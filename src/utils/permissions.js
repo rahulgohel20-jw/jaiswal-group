@@ -43,6 +43,12 @@ export const PAGE_ALIASES = {
   'purchase invoices': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list'],
   'generate purchase invoice': ['generate purchase invoice', 'generate purchase invoices', 'purchase invoice', 'purchase invoice list'],
 
+  // Debit / Credit Note
+  'generate credit debit note': ['generate credit debit note', 'debit credit note', 'generate debit note'],
+  'debit credit note': ['generate credit debit note', 'debit credit note', 'generate debit note'],
+  'debit note report': ['debit note report', 'debit note', 'debit credit note listing'],
+  'debit note': ['debit note report', 'debit note', 'debit credit note listing'],
+
   // GRN => GRN List
   'generate grn': ['generate grn', 'generate goods received note', 'create grn'],
   'grn list': ['grn list', 'grn listing', 'grn', 'goods received note', 'goods received notes'],
@@ -84,9 +90,12 @@ export const PAGE_ALIASES = {
   'approve proposal': ['proposal approval', 'approve proposal', 'proposal approve', 'approve proposals'],
 
   // Production Module
-  'production plans': ['production plans', 'production plan', 'production planning', 'plans', 'day wise production plan'],
-  'production plan': ['production plans', 'production plan', 'production planning', 'plans', 'day wise production plan'],
-  'production execution': ['production execution', 'execution', 'production execute'],
+  'production plans': ['production plans', 'production plan', 'production plan listing', 'generate production plan', 'production planning', 'plans', 'day wise production plan'],
+  'production plan': ['production plans', 'production plan', 'production plan listing', 'generate production plan', 'production planning', 'plans', 'day wise production plan'],
+  'production plan listing': ['production plans', 'production plan', 'production plan listing', 'generate production plan', 'production planning', 'plans', 'day wise production plan'],
+  'generate production plan': ['production plans', 'production plan', 'production plan listing', 'generate production plan', 'production planning', 'plans', 'day wise production plan'],
+  'production execution': ['production execution', 'record production execution', 'execution', 'production execute'],
+  'record production execution': ['production execution', 'record production execution', 'execution', 'production execute'],
   'store issues': ['store issues', 'store issue', 'store issue confirmation', 'store issue register'],
   'store issue': ['store issues', 'store issue', 'store issue confirmation', 'store issue register'],
   'food transfers': ['food transfers', 'food transfer', 'food transfer tracker', 'transfer food'],
@@ -172,7 +181,7 @@ export const getUserPermissions = (userOrAuth) => {
             break;
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
