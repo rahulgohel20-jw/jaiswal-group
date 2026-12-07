@@ -13,15 +13,15 @@ import {
   AlertTriangle,
   Calendar,
   Plus,
-  PackageCheck,
-  Trash2,
-  Truck,
-  ArrowDownLeft,
+  Scale,
+  Lock,
   Utensils,
   Eye,
-  ChefHat,
+  ClipboardCheck,
   Pencil,
+  Play,
   Loader2,
+  X,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -40,8 +40,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { getAllProductionPlans, GetAllStoreByOrg } from '@/services/apiServices';
-import { getOrgIdFromToken, getOutletIdFromToken } from '@/utils/auth';
+import {
+  completeProductionExecution,
+  getAllProductionExecutions,
+  getAllProductionPlans,
+  GetAllStoreByOrg,
+  getProductionPlanById,
+  updateProductionPlanStatus,
+} from '@/services/apiServices';
+import { getOrgIdFromToken, getOutletIdFromToken, getUserIdFromToken } from '@/utils/auth';
+import { ExecuteProductionModal } from './components/ExecuteProductionModal';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { getUserPermissions } from '@/utils/permissions';
@@ -52,14 +60,14 @@ const formatDateDisplay = (dateVal) => {
   const str = String(dateVal).split('T')[0];
   const parts = str.split('-');
   if (parts.length === 3) {
-    const monthNames = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    const monthIdx = parseInt(parts[1], 10) - 1;
-    return `${parts[2]} ${monthNames[monthIdx] || parts[1]} ${parts[0]}`;
+    return `${parts[2]}.${parts[1]}.${parts[0]}`;
   }
-  return dateVal;
+  const dateObj = new Date(dateVal);
+  if (isNaN(dateObj.getTime())) return str;
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const year = dateObj.getFullYear();
+  return `${day}.${month}.${year}`;
 };
 
 export const ProductionPlanListing = () => {
@@ -105,16 +113,20 @@ export const ProductionPlanListing = () => {
       hasPermission('Production Execution', 'view') ||
       hasPermission('Production Execution', 'add') ||
       hasPermission('Production Execution', 'edit') ||
-      hasPermission('Production Plans', 'edit'),
+      hasPermission('Record Production Execution', 'view') ||
+      hasPermission('Record Production Execution', 'add') ||
+      hasPermission('Record Production Execution', 'edit') ||
+      hasPermission('Production Plans', 'edit') ||
+      hasPermission('Production Plan Listing', 'edit'),
     [isAdmin, hasPermission]
   );
 
-  const canFoodTransfer = useMemo(
+  const canPreparationWaste = useMemo(
     () =>
       isAdmin ||
-      hasPermission('Food Transfers', 'view') ||
-      hasPermission('Food Transfers', 'add') ||
-      hasPermission('Food Transfers', 'edit'),
+      hasPermission('Preparation Waste', 'view') ||
+      hasPermission('Preparation Waste', 'add') ||
+      hasPermission('Preparation Waste', 'edit'),
     [isAdmin, hasPermission]
   );
 
@@ -127,12 +139,12 @@ export const ProductionPlanListing = () => {
     [isAdmin, hasPermission]
   );
 
-  const canStoreIssue = useMemo(
+  const canShiftClosing = useMemo(
     () =>
       isAdmin ||
-      hasPermission('Store Issues', 'view') ||
-      hasPermission('Store Issues', 'add') ||
-      hasPermission('Store Issues', 'edit'),
+      hasPermission('Shift Closing', 'view') ||
+      hasPermission('Shift Closing', 'add') ||
+      hasPermission('Shift Closing', 'edit'),
     [isAdmin, hasPermission]
   );
 
@@ -140,7 +152,8 @@ export const ProductionPlanListing = () => {
     () =>
       isAdmin ||
       hasPermission('Production Plans', 'view') ||
-      hasPermission('Production Plan', 'view'),
+      hasPermission('Production Plan', 'view') ||
+      hasPermission('Production Plan Listing', 'view'),
     [isAdmin, hasPermission]
   );
 
@@ -187,6 +200,206 @@ export const ProductionPlanListing = () => {
     };
   }, [resolvedOrgId]);
 
+  const [editingPlanId, setEditingPlanId] = useState(null);
+  const [openingShiftPlanId, setOpeningShiftPlanId] = useState(null);
+  const [isExecuteModalOpen, setIsExecuteModalOpen] = useState(false);
+  const [selectedPlanForExecution, setSelectedPlanForExecution] = useState(null);
+  const [executingPlan, setExecutingPlan] = useState(false);
+  const [planToClose, setPlanToClose] = useState(null);
+  const [closingPlanId, setClosingPlanId] = useState(null);
+
+  const handleClosePlanClick = useCallback((rowPlan) => {
+    setPlanToClose(rowPlan);
+  }, []);
+
+  const handleConfirmClosePlan = async () => {
+    if (!planToClose || closingPlanId) return;
+    const planId = Number(planToClose.raw?.productionPlanId ?? planToClose.id ?? 0);
+    if (!planId) return;
+
+    setClosingPlanId(planId);
+    try {
+      const userId = Number(getUserIdFromToken()) || Number(localStorage.getItem('userId')) || 1;
+      const res = await completeProductionExecution({
+        productionPlanId: planId,
+        userId,
+      });
+
+      const body = res?.data;
+      const isOk =
+        body?.status !== undefined
+          ? String(body.status).toUpperCase() === 'SUCCESS'
+          : body?.success !== undefined
+            ? Boolean(body.success)
+            : res?.status >= 200 && res?.status < 300;
+
+      if (!isOk) {
+        notify.error(
+          body?.message || body?.msg || 'Failed to close production plan.'
+        );
+        return;
+      }
+
+      notify.success(
+        body?.message || body?.msg || `Production plan ${planToClose.planCode} closed successfully.`
+      );
+      setPlanToClose(null);
+      fetchPlans();
+    } catch (err) {
+      console.error('Failed to close production plan:', err);
+      notify.error(
+        err?.response?.data?.message ||
+          err?.response?.data?.msg ||
+          err?.message ||
+          'Failed to close production plan.'
+      );
+    } finally {
+      setClosingPlanId(null);
+    }
+  };
+
+  const handleExecuteClick = useCallback((rowPlan) => {
+    setSelectedPlanForExecution(rowPlan);
+    setIsExecuteModalOpen(true);
+  }, []);
+
+  const handleConfirmExecution = async (remarks) => {
+    if (!selectedPlanForExecution) return;
+    setExecutingPlan(true);
+    try {
+      const planId = Number(selectedPlanForExecution.productionPlanId ?? selectedPlanForExecution.id ?? 0);
+      const userId = Number(getUserIdFromToken()) || Number(localStorage.getItem('userId')) || 1;
+      const payload = {
+        productionPlanId: planId,
+        remarks: remarks || 'Execute production plan',
+        status: 'EXECUTE',
+        userId,
+      };
+      await updateProductionPlanStatus(payload);
+      notify.success('Production plan status updated to EXECUTE.');
+      setIsExecuteModalOpen(false);
+      setSelectedPlanForExecution(null);
+      fetchPlans();
+    } catch (err) {
+      console.error('Failed to update production plan status:', err);
+      notify.error(err?.response?.data?.message || err?.message || 'Failed to execute production plan.');
+    } finally {
+      setExecutingPlan(false);
+    }
+  };
+
+  // When clicking edit, load production plan directly from getProductionPlanById
+  const handleEditPlan = useCallback(
+    async (rowItem) => {
+      if (!rowItem || !rowItem.id) return;
+      const planId = rowItem.id;
+      setEditingPlanId(planId);
+      try {
+        let fullPlan = rowItem.raw || {};
+        try {
+          const res = await getProductionPlanById(planId);
+          const fetched = res?.data?.data ?? res?.data;
+          if (fetched && (fetched.id || fetched.planCode)) {
+            fullPlan = { ...fullPlan, ...fetched };
+          }
+        } catch (fetchErr) {
+          console.warn('Could not fetch full plan by id, falling back to row raw data:', fetchErr);
+        }
+
+        notify.success(`Loaded Production Plan ${fullPlan.planCode || planId}`);
+        navigate(`/production/plans/edit/${planId}`, {
+          state: {
+            planId,
+            id: planId,
+            productionPlanId: planId,
+            isEdit: true,
+            fullPlan,
+            dayPlan: fullPlan,
+            prefillData: fullPlan,
+            savedPlan: fullPlan,
+            ...fullPlan,
+          },
+        });
+      } catch (err) {
+        console.error('Failed to handle edit plan:', err);
+        notify.error('Failed to open production plan for editing.');
+        navigate(`/production/plans/edit/${planId}`, {
+          state: { planId, id: planId, productionPlanId: planId, isEdit: true },
+        });
+      } finally {
+        setEditingPlanId(null);
+      }
+    },
+    [navigate]
+  );
+
+  const handleOpenShiftClosing = useCallback(
+    async (rowItem) => {
+      if (!rowItem || !rowItem.id) return;
+      const planId = Number(rowItem.raw?.productionPlanId ?? rowItem.id ?? 0);
+      const raw = rowItem.raw || {};
+      let mealTypeId = Number(
+        raw.mealTypeId ||
+          raw.items?.[0]?.mealTypeId ||
+          raw.mealTypes?.[0]?.id ||
+          raw.mealTypes?.[0]?.mealTypeId ||
+          0
+      );
+      let orgId = Number(
+        raw.organizationId || raw.outletId || resolvedOrgId || getOrgIdFromToken() || 0
+      );
+      let subOutletId = Number(raw.subOutletId || 0);
+      let mealTypeName = raw.mealTypeName || rowItem.shift || '';
+
+      if ((!mealTypeId || !orgId) && planId > 0) {
+        setOpeningShiftPlanId(planId);
+        try {
+          const res = await getProductionPlanById(planId);
+          const fetched = res?.data?.data ?? res?.data ?? {};
+          mealTypeId =
+            mealTypeId ||
+            Number(
+              fetched.mealTypeId ||
+                fetched.items?.[0]?.mealTypeId ||
+                fetched.mealTypes?.[0]?.id ||
+                fetched.mealTypes?.[0]?.mealTypeId ||
+                0
+            );
+          orgId = orgId || Number(fetched.organizationId || fetched.outletId || 0);
+          subOutletId = subOutletId || Number(fetched.subOutletId || 0);
+          mealTypeName =
+            mealTypeName ||
+            fetched.mealTypeName ||
+            fetched.items?.[0]?.mealTypeName ||
+            '';
+        } catch (err) {
+          console.warn('Could not load plan details for shift closing:', err);
+        } finally {
+          setOpeningShiftPlanId(null);
+        }
+      }
+
+      if (planId > 0 && mealTypeId > 0 && orgId > 0) {
+        navigate('/production/shift-closing/entry', {
+          state: {
+            id: 0,
+            shiftClosingId: 0,
+            productionPlanId: planId,
+            mealTypeId,
+            organizationId: orgId,
+            subOutletId: subOutletId > 0 ? subOutletId : 0,
+            planCode: rowItem.planCode || raw.planCode || `PP-${planId}`,
+            mealTypeName,
+            organizationName: rowItem.site || raw.organizationName || '',
+          },
+        });
+      } else {
+        navigate('/production/shift-closing');
+      }
+    },
+    [navigate, resolvedOrgId]
+  );
+
   // Fetch Production Plans via POST /production/get-all
   const fetchPlans = useCallback(async () => {
     setLoading(true);
@@ -212,8 +425,59 @@ export const ProductionPlanListing = () => {
         toDate: toDate || '',
       };
 
-      const res = await getAllProductionPlans(payload);
+      const [res, execRes] = await Promise.all([
+        getAllProductionPlans(payload),
+        getAllProductionExecutions({
+          page: 0,
+          size: 200,
+          sortBy: 'createdAt',
+          sortDirection: 'DESC',
+        }).catch(() => null),
+      ]);
       const resData = res?.data?.data ?? res?.data;
+
+      const execData = execRes?.data?.data ?? execRes?.data ?? {};
+      const execList = Array.isArray(execData?.content)
+        ? execData.content
+        : Array.isArray(execData?.items)
+          ? execData.items
+          : Array.isArray(execData)
+            ? execData
+            : [];
+
+      const execAggByPlanId = new Map();
+      execList.forEach((execItem) => {
+        const pid = Number(execItem?.productionPlanId ?? execItem?.id ?? 0);
+        if (pid <= 0) return;
+        const pct = Number(execItem?.progressPct ?? execItem?.progress ?? 0);
+        const compQty = Number(
+          execItem?.totalCompletedQty ??
+            execItem?.completedQty ??
+            execItem?.actualOutputQty ??
+            0
+        );
+        if (!execAggByPlanId.has(pid)) {
+          execAggByPlanId.set(pid, { progressValues: [pct], completedQtySum: compQty });
+        } else {
+          const entry = execAggByPlanId.get(pid);
+          entry.progressValues.push(pct);
+          entry.completedQtySum += compQty;
+        }
+      });
+
+      const execSummaryMap = new Map();
+      execAggByPlanId.forEach((val, pid) => {
+        const avgPct =
+          val.progressValues.length > 0
+            ? Math.round(
+                val.progressValues.reduce((sum, v) => sum + v, 0) / val.progressValues.length
+              )
+            : 0;
+        execSummaryMap.set(pid, {
+          progressPct: Math.min(100, Math.max(0, avgPct)),
+          completedQtySum: val.completedQtySum,
+        });
+      });
 
       const rawList = Array.isArray(resData?.content)
         ? resData.content
@@ -235,11 +499,19 @@ export const ProductionPlanListing = () => {
 
       if (rawList.length > 0) {
         const mapped = rawList.map((item, idx) => {
-          const progressVal = Number(
-            item.progressPct ??
-            item.progress ??
-            (item.status === 'COMPLETED' ? 100 : item.status === 'IN_PROGRESS' ? 65 : 0)
-          );
+          const resolvedPlanId = Number(item.id || item.productionPlanId || 0);
+          const execSummary = resolvedPlanId > 0 ? execSummaryMap.get(resolvedPlanId) : null;
+          const rawProgress = Number(item.progressPct ?? item.progress ?? 0);
+          const progressVal =
+            rawProgress > 0
+              ? rawProgress
+              : execSummary && execSummary.progressPct > 0
+                ? execSummary.progressPct
+                : item.status === 'COMPLETED'
+                  ? 100
+                  : item.status === 'IN_PROGRESS'
+                    ? 65
+                    : 0;
 
           const rawMenuPlanCode =
             item.menuPlanCode ||
@@ -261,6 +533,16 @@ export const ProductionPlanListing = () => {
               ? `MPL-${new Date().getFullYear()}-${String(menuPlanIdVal).padStart(4, '0')}`
               : '—');
 
+          const rawCompletedQty = Number(item.totalCompletedQty ?? item.completedQty ?? 0);
+          const completedQtyDisplay =
+            rawCompletedQty > 0
+              ? `${rawCompletedQty} meals`
+              : execSummary && execSummary.completedQtySum > 0
+                ? `${execSummary.completedQtySum} meals`
+                : item.totalCompletedQty != null
+                  ? `${item.totalCompletedQty} meals`
+                  : item.completedQty || '0 meals';
+
           return {
             id: item.id || item.productionPlanId || idx + 1,
             planCode: item.planCode || `PP-${new Date().getFullYear()}-${String(item.id || idx + 1).padStart(4, '0')}`,
@@ -274,7 +556,7 @@ export const ProductionPlanListing = () => {
             kitchen: item.productionLocationName || item.kitchenLocationName || item.kitchenName || item.subLocationName || item.kitchen || 'Central Kitchen',
             progress: Math.min(100, Math.max(0, progressVal)),
             plannedQty: item.totalPlannedQty != null ? `${item.totalPlannedQty} meals` : item.totalPlannedPax != null ? `${item.totalPlannedPax} pax` : (item.plannedQty || '0 meals'),
-            completedQty: item.totalCompletedQty != null ? `${item.totalCompletedQty} meals` : (item.completedQty || '0 meals'),
+            completedQty: completedQtyDisplay,
             status: String(item.status || 'DRAFT').toUpperCase(),
             raw: item,
           };
@@ -330,6 +612,7 @@ export const ProductionPlanListing = () => {
             {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, '0')}
           </span>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
         size: 40,
       },
@@ -348,13 +631,15 @@ export const ProductionPlanListing = () => {
             <div className="py-1">
               <button
                 type="button"
-                onClick={() =>
-                  navigate(
-                    isDraft
-                      ? `/production/plans/edit/${row.original.id}`
-                      : `/production/plans/${row.original.id}/sourcing`
-                  )
-                }
+                onClick={() => {
+                  if (isDraft) {
+                    handleEditPlan(row.original);
+                  } else {
+                    navigate(`/production/plans/view/${row.original.id}`, {
+                      state: { returnTo: '/production/plans' },
+                    });
+                  }
+                }}
                 className="font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left block whitespace-nowrap"
                 title={`Production Plan: ${row.original.planCode}`}
               >
@@ -376,11 +661,10 @@ export const ProductionPlanListing = () => {
                     }
                   }}
                   disabled={!row.original.menuPlanId}
-                  className={`text-[11px] text-left block whitespace-nowrap mt-0.5 ${
-                    row.original.menuPlanId
-                      ? 'text-slate-500 hover:text-[#084E92] hover:underline cursor-pointer'
-                      : 'text-slate-400 cursor-default'
-                  }`}
+                  className={`text-[11px] text-left block whitespace-nowrap mt-0.5 ${row.original.menuPlanId
+                    ? 'text-slate-500 hover:text-[#084E92] hover:underline cursor-pointer'
+                    : 'text-slate-400 cursor-default'
+                    }`}
                   title={row.original.menuPlanId ? `View Menu Plan (${row.original.menuPlanDisplay})` : ''}
                 >
                   <span className="font-normal text-slate-400">Meal: </span>
@@ -390,24 +674,25 @@ export const ProductionPlanListing = () => {
             </div>
           );
         },
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 135,
+        size: 130,
       },
       {
         id: 'productionDate',
         accessorFn: (row) => row.date,
         header: ({ column }) => (
-          <DataGridColumnHeader title="DATE & SHIFT" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="PLAN DATE" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => (
           <div className="flex items-center gap-1.5 text-xs text-gray-800 whitespace-nowrap overflow-hidden">
             <Calendar size={13} className="text-gray-400 shrink-0" />
-            <span className="font-semibold">{row.original.date}</span>
-            <span className="text-[11px] text-gray-500 font-medium">({row.original.shift})</span>
+            <span className="font-semibold truncate">{row.original.date}</span>
           </div>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 165,
+        size: 115,
       },
       {
         id: 'organizationName',
@@ -420,8 +705,9 @@ export const ProductionPlanListing = () => {
             {row.original.site}
           </span>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 85,
+        size: 80,
       },
       {
         id: 'progress',
@@ -433,8 +719,8 @@ export const ProductionPlanListing = () => {
           const pct = Math.min(100, Math.max(0, Number(row.original.progress || 0)));
           const isDone = pct === 100 || row.original.status === 'COMPLETED';
           return (
-            <div className="flex items-center gap-2 whitespace-nowrap">
-              <div className="w-12 bg-gray-100 rounded-full h-1.5 overflow-hidden shrink-0">
+            <div className="flex items-center gap-1.5 whitespace-nowrap overflow-hidden">
+              <div className="w-10 bg-gray-100 rounded-full h-1.5 overflow-hidden shrink-0">
                 <div
                   className={`h-full rounded-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-[#084E92]'
                     }`}
@@ -445,8 +731,9 @@ export const ProductionPlanListing = () => {
             </div>
           );
         },
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 85,
+        size: 80,
       },
       {
         id: 'totalPlannedQty',
@@ -455,12 +742,13 @@ export const ProductionPlanListing = () => {
           <DataGridColumnHeader title="PLANNED QTY" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => (
-          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap">
+          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap truncate block" title={row.original.plannedQty}>
             {row.original.plannedQty}
           </span>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 105,
+        size: 98,
       },
       {
         id: 'totalCompletedQty',
@@ -469,12 +757,13 @@ export const ProductionPlanListing = () => {
           <DataGridColumnHeader title="COMPLETED QTY" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => (
-          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap">
+          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap truncate block" title={row.original.completedQty}>
             {row.original.completedQty}
           </span>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 125,
+        size: 112,
       },
       {
         id: 'status',
@@ -497,18 +786,19 @@ export const ProductionPlanListing = () => {
                       ? 'text-rose-600'
                       : 'text-amber-600';
           return (
-            <span className={`text-xs font-semibold uppercase tracking-wider whitespace-nowrap ${color}`}>
+            <span className={`text-xs font-semibold uppercase tracking-wider whitespace-nowrap truncate block ${color}`}>
               {rawStatus.replace(/_/g, ' ')}
             </span>
           );
         },
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 95,
+        size: 88,
       },
       {
         id: 'actions',
         header: ({ column }) => (
-          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs text-center" />
+          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs text-center justify-center" />
         ),
         cell: ({ row }) => {
           const rawStatus = String(row.original.status || 'DRAFT').toUpperCase();
@@ -521,11 +811,13 @@ export const ProductionPlanListing = () => {
             rawStatus === 'IN_PROGRESS' ||
             rawStatus === 'COMPLETED';
 
-          // When confirmed status: give actions like food transfer, plate waste, view, execute production
-          const showExecution = (isDraft || isConfirmed || isExecuted) && canExecute;
-          const showFoodTransfer = (isConfirmed || isExecuted) && canFoodTransfer;
+          // When draft or confirmed status: show Execute Production (Play) icon to move plan into EXECUTE state
+          // Once in EXECUTE (or IN_PROGRESS / COMPLETED) state: hide Execute Production icon and show Fill Execution Details icon
+          const showExecution = (isDraft || isConfirmed) && canExecute;
+          const showRecordExecution = isExecuted && canExecute;
+          const showPreparationWaste = (isConfirmed || isExecuted) && canPreparationWaste;
           const showPlateWaste = (isConfirmed || isExecuted) && canPlateWaste;
-          const showStoreIssue = (isConfirmed || isExecuted) && canStoreIssue;
+          const showShiftClosing = (isConfirmed || isExecuted) && canShiftClosing;
 
           // View plan is available across statuses (draft, executed, cancelled, etc.) based on user rights
           const showView = canViewPlan;
@@ -533,42 +825,96 @@ export const ProductionPlanListing = () => {
           // Edit plan is available for draft plans
           const showEdit = isDraft && canExecute;
 
+          // Close production plan icon when execution progress reaches 100% and plan is not yet completed/closed
+          const isPlanClosed =
+            rawStatus === 'COMPLETED' ||
+            rawStatus === 'CLOSED' ||
+            rawStatus === 'CANCELLED';
+          const showClosePlan =
+            Math.round(Number(row.original.progress || 0)) >= 100 &&
+            !isPlanClosed &&
+            canExecute;
+
+          const rowMealTypeId = row.original.raw?.mealTypeId;
+          const executionRoute = `/production/execution/${row.original.id}${
+            rowMealTypeId ? `?mealTypeId=${rowMealTypeId}` : ''
+          }`;
+
           return (
-            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+            <div className="flex items-center justify-center gap-1 whitespace-nowrap">
               {showEdit && (
                 <button
                   type="button"
                   title="Edit Plan"
-                  onClick={() =>
-                    navigate(`/production/plans/edit/${row.original.id}`, {
-                      state: { planId: row.original.id, isEdit: true },
-                    })
-                  }
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
+                  disabled={editingPlanId === row.original.id}
+                  onClick={() => handleEditPlan(row.original)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer disabled:opacity-50"
                 >
-                  <Pencil size={15} />
+                  {editingPlanId === row.original.id ? (
+                    <Loader2 size={15} className="animate-spin text-amber-600" />
+                  ) : (
+                    <Pencil size={15} />
+                  )}
                 </button>
               )}
 
               {showExecution && (
                 <button
                   type="button"
-                  title="Production Execution"
-                  onClick={() => navigate(`/production/plans/${row.original.id}/execution`)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-cyan-600 hover:bg-cyan-50 transition cursor-pointer"
+                  title="Execute Production"
+                  onClick={() => handleExecuteClick(row.original)}
+                  className="p-1 rounded-lg text-[#084E92] hover:bg-blue-50 hover:text-[#00376C] transition cursor-pointer"
                 >
-                  <ChefHat size={15} />
+                  <Play size={15} className="fill-[#084E92]" />
                 </button>
               )}
 
-              {showFoodTransfer && (
+              {showRecordExecution && (
                 <button
                   type="button"
-                  title="Food Transfer"
-                  onClick={() => navigate(`/production/transfers`)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer"
+                  title={
+                    rawStatus === 'COMPLETED'
+                      ? 'View Execution Details'
+                      : 'Record Production Execution'
+                  }
+                  onClick={() =>
+                    navigate(executionRoute, {
+                      state: {
+                        productionPlanId: Number(row.original.id),
+                        mealTypeId: rowMealTypeId ? Number(rowMealTypeId) : null,
+                        executionSummary: row.original.raw,
+                        returnTo: '/production/plans',
+                      },
+                    })
+                  }
+                  className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
                 >
-                  <Truck size={15} />
+                  <ClipboardCheck size={15} />
+                </button>
+              )}
+
+              {showPreparationWaste && (
+                <button
+                  type="button"
+                  title="Preparation Waste"
+                  onClick={() =>
+                    navigate(`/production/plans/${row.original.id}/prep-waste`, {
+                      state: {
+                        productionPlanId: Number(row.original.id || 0),
+                        planCode: row.original.planCode || row.original.raw?.planCode || '',
+                        mealTypeId: rowMealTypeId ? Number(rowMealTypeId) : undefined,
+                        productionDate:
+                          row.original.raw?.productionDate ||
+                          row.original.raw?.planDate ||
+                          undefined,
+                        kitchenLocationName: row.original.kitchen || '',
+                        returnTo: '/production/plans',
+                      },
+                    })
+                  }
+                  className="p-1 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
+                >
+                  <Scale size={15} />
                 </button>
               )}
 
@@ -576,25 +922,57 @@ export const ProductionPlanListing = () => {
                 <button
                   type="button"
                   title="Plate Waste"
-                  onClick={() => navigate(`/production/plate-waste/create`)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                  onClick={() =>
+                    navigate(`/production/plate-waste/create`, {
+                      state: {
+                        productionPlanId: Number(row.original.id || 0),
+                        mealTypeId: rowMealTypeId ? Number(rowMealTypeId) : undefined,
+                        organizationId:
+                          row.original.raw?.organizationId || row.original.raw?.outletId
+                            ? Number(row.original.raw?.organizationId || row.original.raw?.outletId)
+                            : undefined,
+                        subOutletId: row.original.raw?.subOutletId
+                          ? Number(row.original.raw.subOutletId)
+                          : undefined,
+                        planCode: row.original.planCode || row.original.raw?.planCode || '',
+                      },
+                    })
+                  }
+                  className="p-1 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                 >
                   <Utensils size={15} />
                 </button>
               )}
 
-              {showStoreIssue && (
+              {showShiftClosing && (
                 <button
                   type="button"
-                  title="Store Issue"
-                  onClick={() =>
-                    navigate(`/production/plans/${row.original.id}/store-issue`, {
-                      state: { returnTo: '/production/plans' },
-                    })
-                  }
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                  title="Shift Closing"
+                  disabled={openingShiftPlanId === Number(row.original.id)}
+                  onClick={() => handleOpenShiftClosing(row.original)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50"
                 >
-                  <PackageCheck size={15} />
+                  {openingShiftPlanId === Number(row.original.id) ? (
+                    <Loader2 size={15} className="animate-spin text-[#084E92]" />
+                  ) : (
+                    <Lock size={15} />
+                  )}
+                </button>
+              )}
+
+              {showClosePlan && (
+                <button
+                  type="button"
+                  title="Close Production Plan"
+                  disabled={closingPlanId === Number(row.original.id)}
+                  onClick={() => handleClosePlanClick(row.original)}
+                  className="p-1 rounded-lg text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  {closingPlanId === Number(row.original.id) ? (
+                    <Loader2 size={15} className="animate-spin text-emerald-600" />
+                  ) : (
+                    <CheckCircle2 size={15} />
+                  )}
                 </button>
               )}
 
@@ -602,8 +980,12 @@ export const ProductionPlanListing = () => {
                 <button
                   type="button"
                   title="View Plan"
-                  onClick={() => navigate(`/production/plans/${row.original.id}/sourcing`)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer"
+                  onClick={() =>
+                    navigate(`/production/plans/view/${row.original.id}`, {
+                      state: { returnTo: '/production/plans' },
+                    })
+                  }
+                  className="p-1 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer"
                 >
                   <Eye size={15} />
                 </button>
@@ -611,8 +993,9 @@ export const ProductionPlanListing = () => {
             </div>
           );
         },
+        meta: { headerClassName: 'px-2 overflow-hidden text-center', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 150,
+        size: 165,
       },
     ],
     [
@@ -620,10 +1003,17 @@ export const ProductionPlanListing = () => {
       pagination.pageSize,
       navigate,
       canExecute,
-      canFoodTransfer,
+      canPreparationWaste,
       canPlateWaste,
-      canStoreIssue,
+      canShiftClosing,
       canViewPlan,
+      handleExecuteClick,
+      handleEditPlan,
+      handleOpenShiftClosing,
+      handleClosePlanClick,
+      editingPlanId,
+      openingShiftPlanId,
+      closingPlanId,
     ]
   );
 
@@ -647,14 +1037,8 @@ export const ProductionPlanListing = () => {
         {/* Standardized PageHeader with HeaderActionButton */}
         <PageHeader
           title="Production Plan Listing"
-          description="Manage production plans and access all related kitchen operations from one place."
-          actions={
-            <HeaderActionButton
-              to="/production/plans/create"
-              icon={Plus}
-              label="Create Production Plan"
-            />
-          }
+          description=""
+          actions=""
         />
 
         {/* 4 KPI Cards */}
@@ -791,6 +1175,101 @@ export const ProductionPlanListing = () => {
           )}
         </div>
       </div>
+
+      {/* Execute Production Confirmation Modal */}
+      <ExecuteProductionModal
+        isOpen={isExecuteModalOpen}
+        onClose={() => {
+          if (!executingPlan) {
+            setIsExecuteModalOpen(false);
+            setSelectedPlanForExecution(null);
+          }
+        }}
+        onConfirm={handleConfirmExecution}
+        loading={executingPlan}
+        plan={selectedPlanForExecution}
+      />
+
+      {/* Close Production Plan Confirmation Modal */}
+      {planToClose && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-2xl p-6 space-y-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="flex items-start justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-200">
+                  <CheckCircle2 size={18} />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Close Production Plan
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Are you sure you want to close this production plan? This will finalize execution and mark it as completed.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(closingPlanId)}
+                onClick={() => setPlanToClose(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-medium">Plan Code:</span>
+                <span className="font-bold text-[#084E92]">{planToClose.planCode}</span>
+              </div>
+              {planToClose.date && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">Date:</span>
+                  <span className="font-semibold text-slate-700">{planToClose.date}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-medium">Progress:</span>
+                <span className="font-bold text-emerald-600">{planToClose.progress}%</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={Boolean(closingPlanId)}
+                onClick={() => setPlanToClose(null)}
+                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(closingPlanId)}
+                onClick={handleConfirmClosePlan}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                {closingPlanId ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Closing...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={13} />
+                    <span>Yes, Close Plan</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Container>
   );
 };

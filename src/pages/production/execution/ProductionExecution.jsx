@@ -27,6 +27,7 @@ import {
   saveProductionExecutionDraft,
   completeProductionExecution,
 } from '@/services/apiServices';
+import { extractMealTypesForPlan, fetchPlanWithMenuShifts } from '../utils/planShiftUtils';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -103,6 +104,7 @@ export const ProductionExecution = () => {
   });
 
   const [mealTypes, setMealTypes] = useState([]);
+  const [planDetails, setPlanDetails] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -202,6 +204,48 @@ export const ProductionExecution = () => {
   useEffect(() => {
     fetchExecution(selectedMealTypeId);
   }, [fetchExecution, selectedMealTypeId]);
+
+  // Fetch Production Plan & linked Menu Plan shifts for the active plan
+  useEffect(() => {
+    if (!resolvedPlanId) {
+      setPlanDetails(null);
+      return;
+    }
+    let isMounted = true;
+    fetchPlanWithMenuShifts(resolvedPlanId)
+      .then((data) => {
+        if (isMounted) setPlanDetails(data);
+      })
+      .catch(() => {
+        if (isMounted) setPlanDetails(null);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [resolvedPlanId]);
+
+  const availableMealTypes = useMemo(() => {
+    const planScoped = extractMealTypesForPlan(
+      [planDetails, productionContext, { items: recipes }].filter(Boolean),
+      mealTypes
+    );
+    if (selectedMealTypeId && !planScoped.some((m) => String(m.id) === String(selectedMealTypeId))) {
+      const masterMatch = mealTypes.find(
+        (mt) => String(mt?.id ?? mt?.mealTypeId) === String(selectedMealTypeId)
+      );
+      return [
+        ...planScoped,
+        {
+          id: Number(selectedMealTypeId),
+          name:
+            masterMatch?.name ||
+            masterMatch?.mealTypeName ||
+            `Meal #${selectedMealTypeId}`,
+        },
+      ];
+    }
+    return planScoped;
+  }, [planDetails, productionContext, recipes, mealTypes, selectedMealTypeId]);
 
   const isPlanCompleted = planStatus === 'COMPLETED';
   const isAllDayView = !selectedMealTypeId;
@@ -459,8 +503,7 @@ export const ProductionExecution = () => {
       <div className="space-y-6 pb-16 pt-2">
         <PageHeader
           title="Production Execution"
-          description="Record actual production quantity and complete kitchen batches."
-          backTo="/production/execution"
+          description=""
           badge={
             <div className="flex items-center gap-2">
               <StatusBadge status={planStatus} />
@@ -473,23 +516,24 @@ export const ProductionExecution = () => {
             </div>
           }
           actions={
-            !isPlanCompleted && (
-              <div className="flex items-center gap-2">
-                <HeaderActionButton
-                  onClick={handleSaveDraft}
-                  icon={savingDraft ? Loader2 : Save}
-                  label={savingDraft ? 'Saving...' : 'Save Draft'}
-                  variant="outline"
-                  disabled={savingDraft || completing || loading}
-                />
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate(location.state?.returnTo || '/production/execution')}
+                className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to List
+              </button>
+              {!isPlanCompleted && (
                 <HeaderActionButton
                   onClick={handleRequestComplete}
                   icon={completing ? Loader2 : Check}
                   label={completing ? 'Completing...' : 'Complete Production'}
                   disabled={savingDraft || completing || loading}
                 />
-              </div>
-            )
+              )}
+            </div>
           }
         />
 
@@ -536,9 +580,9 @@ export const ProductionExecution = () => {
                     className="w-full text-xs font-bold text-gray-900 bg-transparent outline-none cursor-pointer mt-0.5"
                   >
                     <option value="">All Day</option>
-                    {mealTypes.map((mt) => (
+                    {availableMealTypes.map((mt) => (
                       <option key={mt.id} value={String(mt.id)}>
-                        {mt.name || mt.mealTypeName}
+                        {mt.name}
                       </option>
                     ))}
                   </select>
@@ -685,9 +729,8 @@ export const ProductionExecution = () => {
                         return (
                           <React.Fragment key={row.itemId}>
                             <tr
-                              className={`hover:bg-slate-50/50 transition ${
-                                isDirty ? 'bg-amber-50/20' : ''
-                              }`}
+                              className={`hover:bg-slate-50/50 transition ${isDirty ? 'bg-amber-50/20' : ''
+                                }`}
                             >
                               <td className="py-3.5 px-4 font-bold text-gray-900">
                                 <button
@@ -718,11 +761,10 @@ export const ProductionExecution = () => {
                               </td>
                               <td className="py-3.5 px-4">
                                 <div
-                                  className={`inline-flex items-center h-8 px-2 rounded-lg border text-xs ${
-                                    rowReadOnly
-                                      ? 'bg-slate-100 border-slate-200 text-slate-600'
-                                      : 'bg-white border-[#C3C6D1]'
-                                  }`}
+                                  className={`inline-flex items-center h-8 px-2 rounded-lg border text-xs ${rowReadOnly
+                                    ? 'bg-slate-100 border-slate-200 text-slate-600'
+                                    : 'bg-white border-[#C3C6D1]'
+                                    }`}
                                 >
                                   <input
                                     type="number"
@@ -839,11 +881,10 @@ export const ProductionExecution = () => {
                                           Actual Quantity <span className="text-rose-500">*</span>
                                         </label>
                                         <div
-                                          className={`flex items-center h-9 px-3 rounded-xl border ${
-                                            rowReadOnly
-                                              ? 'bg-gray-50 border-gray-200'
-                                              : 'bg-white border-[#084E92] ring-1 ring-[#084E92]'
-                                          }`}
+                                          className={`flex items-center h-9 px-3 rounded-xl border ${rowReadOnly
+                                            ? 'bg-gray-50 border-gray-200'
+                                            : 'bg-white border-[#084E92] ring-1 ring-[#084E92]'
+                                            }`}
                                         >
                                           <input
                                             type="number"

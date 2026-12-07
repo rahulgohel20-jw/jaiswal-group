@@ -1486,12 +1486,57 @@ export const deleteAssetDisposalById = (id) => {
 }
 
 // ---- Stock Transfer APIs ----
+export const STOCK_TRANSFER_ITEM_TYPE_KEYS = [
+  'RAW_MATERIAL',
+  'ASSET',
+  'SEMI_FINISHED',
+  'PACKAGING',
+  'KITCHEN_CONSUMABLE',
+  'MENU_ITEM',
+  'FINISHED_FOOD',
+];
+
+export const STOCK_TRANSFER_REFERENCE_TYPES = [
+  'PRODUCTION_PLAN',
+  'GENERAL',
+];
+
+/**
+ * Normalize an itemType input into one of the canonical ITEM_TYPE enum keys,
+ * returning undefined for empty/ALL/unknown values.
+ */
+export const normalizeStockTransferItemType = (value) => {
+  if (value === null || value === undefined) return undefined;
+  const normalized = String(value)
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (!normalized || normalized === 'ALL') return undefined;
+  return STOCK_TRANSFER_ITEM_TYPE_KEYS.includes(normalized) ? normalized : undefined;
+};
+
+/**
+ * Normalize a referenceType input into one of the canonical StockTransferReferenceType keys,
+ * returning undefined for empty/unknown values.
+ */
+export const normalizeStockTransferReferenceType = (value) => {
+  if (value === null || value === undefined) return undefined;
+  const normalized = String(value)
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (!normalized) return undefined;
+  return STOCK_TRANSFER_REFERENCE_TYPES.includes(normalized) ? normalized : undefined;
+};
+
 export const getTransferById = (id) => {
   return GET(`/stock-transfer/${id}`);
 };
 
-export const getBatchFlow = (params) => {
-  return GET('/stock-transfer/batch-flow', params);
+export const getBatchFlow = (params = {}) => {
+  const cleanParams = { ...params };
+  cleanParams.itemType = normalizeStockTransferItemType(cleanParams.itemType) || 'RAW_MATERIAL';
+  return GET('/stock-transfer/batch-flow', cleanParams);
 };
 
 export const getTransferItemBatchFlow = (transferItemId) => {
@@ -1510,8 +1555,25 @@ export const deleteDraftTransfer = (id) => {
   return DELETE(`/stock-transfer/draft/${id}`);
 };
 
-export const getTransferList = (params) => {
-  return GET('/stock-transfer/list', params);
+export const getTransferList = (params = {}) => {
+  const cleanParams = { ...params };
+  if (cleanParams.itemType !== undefined) {
+    const normalizedItemType = normalizeStockTransferItemType(cleanParams.itemType);
+    if (normalizedItemType) {
+      cleanParams.itemType = normalizedItemType;
+    } else {
+      delete cleanParams.itemType;
+    }
+  }
+  if (cleanParams.referenceType !== undefined) {
+    const normalizedRefType = normalizeStockTransferReferenceType(cleanParams.referenceType);
+    if (normalizedRefType) {
+      cleanParams.referenceType = normalizedRefType;
+    } else {
+      delete cleanParams.referenceType;
+    }
+  }
+  return GET('/stock-transfer/list', cleanParams);
 };
 
 export const previewFifoTransfer = (params) => {
@@ -3020,6 +3082,12 @@ export const GetAllPrepWaste = (payload) => {
   return POST('/production-plan/prep-waste/get-all', payload);
 };
 
+export const GetPrepWaste = (payload) => {
+  return POST('/production-plan/prep-waste/get', payload);
+};
+
+export const getPrepWaste = GetPrepWaste;
+
 export const SavePreWaste = (payload) => {
   return POST('/production-plan/prep-waste/save', payload);
 };
@@ -3066,6 +3134,19 @@ export const saveProductionPlan = async (payload) => {
 
 export const SaveProductionPlan = saveProductionPlan;
 
+export const updateProductionPlanStatus = async (payload) => {
+  try {
+    return await POST('/production-plan/update-status', payload);
+  } catch (err) {
+    if (err?.response?.status === 405) {
+      return await PUT('/production-plan/update-status', payload);
+    }
+    throw err;
+  }
+};
+
+export const UpdateProductionPlanStatus = updateProductionPlanStatus;
+
 export const SaveProductionPlanDispatch = (payload) => {
   return POST('/production-plan/dispatch/dispatch', payload);
 };
@@ -3099,13 +3180,37 @@ export const getAllShiftClosings = (payload) => {
   return POST('/production-plan/shift-closing/list', payload, { skipGlobalToast: true });
 };
 
+// ---- Plate Waste APIs ----
+export const getPlateWaste = (payload) => {
+  return POST('/production-plan/plate-waste/get', payload, { skipGlobalToast: true });
+};
+
+export const getAllPlateWastes = (payload) => {
+  return POST('/production-plan/plate-waste/list', payload, { skipGlobalToast: true });
+};
+
+export const savePlateWasteDraft = (payload) => {
+  return POST('/production-plan/plate-waste/save-draft', payload, { skipGlobalToast: true });
+};
+
+export const submitPlateWaste = (payload) => {
+  return POST('/production-plan/plate-waste/submit', payload, { skipGlobalToast: true });
+};
+
 export const ProductionCosting = (payload) => {
   return POST('/production-plan/analytics/costing-summary', payload);
 };
 
+export const getRmcScreenData = (payload) => {
+  return POST('/production-plan/rmc/screen-data', payload, { skipGlobalToast: true });
+};
 
-
-
+export const exportRmcData = (payload) => {
+  return POST('/production-plan/rmc/export', payload, {
+    responseType: 'blob',
+    skipGlobalToast: true,
+  });
+};
 
 export const generateProductionPlanStoreIndent = (payload) => {
   return POST('/production-plan/store-indent/generate', payload);

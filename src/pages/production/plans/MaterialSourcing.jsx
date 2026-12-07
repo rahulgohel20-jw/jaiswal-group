@@ -19,18 +19,17 @@ import {
   Calendar,
   Store,
   ChevronDown,
+  Pencil,
   Utensils,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PlanStepper } from './components/PlanStepper';
 import { KpiCard } from '@/components/production/KpiCard';
-import { QtyInput } from '@/components/production/QtyInput';
 import { CreatePurchaseRequisitionModal } from './components/CreatePurchaseRequisitionModal';
 import { IngredientDetailsModal } from './components/IngredientDetailsModal';
-import { MOCK_BOM_INGREDIENTS } from '../mockData/productionMockData';
 import {
+  getProductionPlanById,
   saveProductionPlan,
   generateProductionPlanStoreIndent,
   saveProductionPlanStoreIndent,
@@ -45,16 +44,20 @@ export const MaterialSourcing = () => {
   const { planId = '1' } = useParams();
 
   const state = location.state || {};
-  const savedPlan = state.savedPlan || {};
+  const [fetchedPlan, setFetchedPlan] = useState(null);
+  const savedPlan = useMemo(
+    () => ({ ...(fetchedPlan || {}), ...(state.savedPlan || {}) }),
+    [fetchedPlan, state.savedPlan]
+  );
 
-  const planCode = savedPlan.planCode || state.planCode || `PP-${new Date().getFullYear()}-001`;
+  const planCode = savedPlan.planCode || state.planCode || `PP-${planId}`;
   const productionDate =
     savedPlan.productionDate || state.productionDate || new Date().toISOString().split('T')[0];
   const producingKitchen =
     savedPlan.productionsuboutletName ||
     savedPlan.productionLocationName ||
     state.producingKitchen ||
-    'Main Kitchen';
+    '—';
   const productionLocationId = Number(
     savedPlan.productionLocationId ||
     state.productionLocationId ||
@@ -62,32 +65,43 @@ export const MaterialSourcing = () => {
     0
   );
   const productionsuboutletId = Number(
-    savedPlan.productionsuboutletId || state.productionsuboutletId || 29
+    savedPlan.productionsuboutletId || state.productionsuboutletId || 0
   );
   const organizationId = Number(
-    savedPlan.organizationId || state.organizationId || state.selectedPlan?.organizationId || 40
+    savedPlan.organizationId || state.organizationId || state.selectedPlan?.organizationId || 0
   );
-  const organizationName = savedPlan.organizationName || state.organizationName || 'PDEU';
+  const organizationName = savedPlan.organizationName || state.organizationName || '';
   const subOutletId = Number(
     savedPlan.subOutletId || state.subOutletId || state.selectedPlan?.subOutletId || 0
   );
 
-  const defaultApprovedStoreName =
+  const isKitchenName = (val) => {
+    const s = String(val || '').trim().toLowerCase();
+    return Boolean(s && s.includes('kitchen') && !s.includes('store'));
+  };
+
+  const rawDefaultStoreCandidate =
+    savedPlan.rawMaterialIssueStoreName ||
     savedPlan.issueStoreName ||
     state.issueStoreName ||
     state.issueStore ||
-    savedPlan.productionsuboutletName ||
-    state.selectedPlan?.subOutletName ||
     state.selectedPlan?.storeName ||
-    'PDEU - Store';
+    '';
+
+  const defaultApprovedStoreName = isKitchenName(rawDefaultStoreCandidate)
+    ? ''
+    : rawDefaultStoreCandidate;
 
   const [mealType, setMealType] = useState(
-    savedPlan.mealTypeName || state.recipes?.[0]?.mealTypeName || 'Breakfast'
+    savedPlan.mealTypeName || state.recipes?.[0]?.mealTypeName || ''
   );
   const [issueStore, setIssueStore] = useState(defaultApprovedStoreName);
-  const [selectedStoreId, setSelectedStoreId] = useState(productionsuboutletId || 29);
+  const [selectedStoreId, setSelectedStoreId] = useState(
+    savedPlan.rawMaterialIssueStoreId || state.issueStoreId || savedPlan.stockInSubOutletId || savedPlan.stockInLocationId || 0
+  );
   const [storeOptions, setStoreOptions] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedShift, setSelectedShift] = useState('All');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -105,31 +119,59 @@ export const MaterialSourcing = () => {
       it.plannedQty ??
       0
     );
-    const shortfall = Number(it.shortfallQty ?? 0);
-    // Calculate available store qty accurately:
-    // If it.totalAvailableQty > 0, use it. Otherwise calculate as reqQty - shortfall (e.g. Avocado: 200 - 189 = 11 KG)
-    const calculatedAvailable = Math.max(0, reqQty - shortfall);
     const availStock =
-      Number(it.totalAvailableQty) > 0
+      it.totalAvailableQty !== undefined && it.totalAvailableQty !== null
         ? Number(it.totalAvailableQty)
-        : Number(it.availableStock ?? it.availableQty ?? calculatedAvailable);
+        : Number(
+          it.effectiveAvailableQty ??
+          it.liveStockQty ??
+          it.availableStock ??
+          it.availableQty ??
+          0
+        );
 
-    const issueQty = Number(
-      it.totalAllocatedIssueQty ?? it.issueQty ?? Math.min(availStock, reqQty)
-    );
+    const issueQty =
+      it.totalAllocatedIssueQty !== undefined && it.totalAllocatedIssueQty !== null
+        ? Number(it.totalAllocatedIssueQty)
+        : Number(it.issueQty ?? Math.min(availStock, reqQty));
+
+    const shortfall =
+      it.shortfallQty !== undefined && it.shortfallQty !== null
+        ? Number(it.shortfallQty)
+        : Number(it.netShortfallQty ?? it.rawShortfallQty ?? Math.max(0, reqQty - issueQty));
+
     const rate = Number(it.estimatedUnitRate ?? it.unitRate ?? it.rate ?? it.price ?? 0);
     const cost = Number(it.estimatedTotalCost ?? it.estimatedCost ?? reqQty * rate);
     const isShortfall = it.isShortfall !== undefined ? Boolean(it.isShortfall) : shortfall > 0;
+    const firstSplit = Array.isArray(it.storeSplits) ? it.storeSplits[0] : null;
+    const rawMatId = Number(it.rawMaterialId || it.kitchenMenuItemRawMaterialId || 0);
 
     return {
-      id: it.id || it.rawMaterialId || idx + 1,
-      rawMaterialId: it.rawMaterialId || it.kitchenMenuItemRawMaterialId || idx + 1,
+      id: it.id || (rawMatId > 0 ? `rm-${rawMatId}-${it.mealTypeId || 0}` : `indent-${idx}`),
+      storeIndentId: Number(it.id || 0),
+      rawMaterialId: rawMatId || idx + 1,
       ingredient:
         it.rawMaterialName || it.ingredientName || it.materialName || `Item ${idx + 1}`,
       category: it.categoryName || it.category || 'General',
-      issueStore: it.issueStore || it.issueStoreName || defaultApprovedStoreName,
-      issueStoreId: it.issueStoreId || selectedStoreId || productionsuboutletId || 29,
+      issueStore: (() => {
+        const candidate =
+          it.issueStore ||
+          it.issueStoreName ||
+          firstSplit?.storeName ||
+          defaultApprovedStoreName;
+        return isKitchenName(candidate) ? defaultApprovedStoreName : candidate;
+      })(),
+      issueStoreId: Number(
+        it.issueStoreId ||
+        firstSplit?.storeSubLocationId ||
+        firstSplit?.storeSubOutletId ||
+        selectedStoreId ||
+        0
+      ),
       requiredQty: reqQty,
+      recipeRequiredQty: Number(it.recipeRequiredQty ?? reqQty),
+      additionalRequiredQty: Number(it.additionalRequiredQty ?? 0),
+      disposableRequiredQty: Number(it.disposableRequiredQty ?? 0),
       baseUom:
         it.canonicalUomSymbol ||
         it.canonicalUomName ||
@@ -137,89 +179,94 @@ export const MaterialSourcing = () => {
         it.uomName ||
         it.unitName ||
         'KG',
-      canonicalUomId: it.canonicalUomId || it.uomId || 1,
+      canonicalUomId: Number(it.canonicalUomId || it.uomId || 1),
       availableStore: availStock,
       issueQty: issueQty,
       shortfall: shortfall,
       isShortfall: isShortfall,
       rate: rate,
       estimatedCost: cost,
+      estimatedShortfallCost: Number(it.estimatedShortfallCost ?? shortfall * rate),
       status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
       mealTypeId: it.mealTypeId,
       mealTypeName: it.mealTypeName,
+      openPrQty: Number(it.openPrQty ?? 0),
+      openPoQty: Number(it.openPoQty ?? 0),
+      pipelineInboundQty: Number(it.pipelineInboundQty ?? 0),
+      openProcurementReferences: Array.isArray(it.openProcurementReferences)
+        ? it.openProcurementReferences
+        : [],
       storeSplits: it.storeSplits || [],
-      batches:
-        Array.isArray(it.batches) && it.batches.length > 0
-          ? it.batches
-          : [
-            {
-              batchNo: it.batchNo || `B-${new Date().getFullYear()}-${100 + idx}`,
-              expiryDate: it.expiryDate || '2026-12-31',
-              availableStock: `${availStock} ${it.canonicalUomSymbol || it.canonicalUomName || it.baseUom || 'KG'
-                }`,
-              stockAge: it.stockAge || '15 Days',
-            },
-          ],
+      batches: Array.isArray(it.batches) ? it.batches : [],
     };
   };
 
-  // Helper to initialize ingredients from savedPlan or fallback
+  // Helper to initialize ingredients from savedPlan or state (no dummy fallback data)
   const initializeIngredients = useMemo(() => {
-    // 1. From savedPlan store indents if already populated by saveProductionPlan response
-    const apiIndents =
-      savedPlan?.storeIndents ||
-      state.storeIndents ||
-      savedPlan?.storeIndent ||
-      savedPlan?.indents;
-    if (Array.isArray(apiIndents) && apiIndents.length > 0) {
+    const apiIndents = [
+      savedPlan?.storeIndents,
+      state.storeIndents,
+      savedPlan?.storeIndent,
+      savedPlan?.indents,
+    ].find((arr) => Array.isArray(arr) && arr.length > 0);
+    if (apiIndents) {
       return apiIndents.map(mapIndentItem);
     }
 
-    // 2. Synthesize from additional materials if passed
-    const synthesized = [];
-    (state.additionalMaterials || []).forEach((am, aIdx) => {
-      synthesized.push({
-        id: `am-${aIdx}`,
-        rawMaterialId: am.rawMaterialId || 200 + aIdx,
-        ingredient: am.materialName,
-        category: am.materialType || 'Additional RM',
-        requiredQty: Number(am.quantity) || 2,
-        baseUom: am.unitName || 'KG',
-        canonicalUomId: 1,
-        availableStore: 20,
-        issueQty: Number(am.quantity) || 2,
-        shortfall: 0,
-        isShortfall: false,
-        rate: 80,
-        estimatedCost: (Number(am.quantity) || 2) * 80,
-        status: 'FULLY_AVAILABLE',
-        batches: [
-          {
-            batchNo: `B-ADD-${aIdx}`,
-            expiryDate: '2026-12-31',
-            availableStock: `20 ${am.unitName || 'KG'}`,
-            stockAge: '8 Days',
-          },
-        ],
-      });
-    });
+    const additionalSource =
+      (Array.isArray(state.additionalMaterials) && state.additionalMaterials.length > 0
+        ? state.additionalMaterials
+        : savedPlan?.additionalMaterials) || [];
 
-    if (synthesized.length > 0) {
-      return [...synthesized, ...MOCK_BOM_INGREDIENTS];
+    if (Array.isArray(additionalSource) && additionalSource.length > 0) {
+      return additionalSource.map((am, aIdx) => {
+        const qty = Number(am.quantity ?? am.requiredQty) || 0;
+        const rate = Number(am.unitRate ?? am.rate) || 0;
+        const uom = am.uomSymbol || am.uomName || am.unitName || 'KG';
+        const avail = Number(am.availableQty ?? am.availableStore) || 0;
+        const issueQty = Math.min(avail, qty);
+        const shortfall = Math.max(0, Number((qty - avail).toFixed(3)));
+        return {
+          id: am.id || `am-${aIdx}`,
+          rawMaterialId: Number(am.rawMaterialId || 0),
+          ingredient:
+            am.materialName ||
+            am.rawMaterialName ||
+            am.ingredientName ||
+            am.itemName ||
+            am.name ||
+            `Material #${am.rawMaterialId || aIdx + 1}`,
+          category: am.categoryName || am.rawMaterialCategoryName || am.materialType || am.materialSource || 'Additional RM',
+          issueStore: defaultApprovedStoreName,
+          issueStoreId: selectedStoreId,
+          requiredQty: qty,
+          baseUom: uom,
+          canonicalUomId: Number(am.uomId || am.canonicalUomId || 1),
+          availableStore: avail,
+          issueQty,
+          shortfall,
+          isShortfall: shortfall > 0,
+          rate,
+          estimatedCost: Number(am.totalMaterialCost ?? qty * rate),
+          status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+          batches: [],
+        };
+      });
     }
 
-    return MOCK_BOM_INGREDIENTS;
-  }, [savedPlan, state.storeIndents, state.additionalMaterials]);
+    return [];
+  }, [savedPlan, state.storeIndents, state.additionalMaterials, defaultApprovedStoreName, selectedStoreId]);
 
   const [ingredients, setIngredients] = useState(initializeIngredients);
   const [selectedItemIds, setSelectedItemIds] = useState(
     () => new Set(initializeIngredients.map((item) => item.id))
   );
 
-  // Modals state
+  // Modals & Recipe Usage Cache State
   const [isPRModalOpen, setIsPRModalOpen] = useState(false);
   const [isViewingPR, setIsViewingPR] = useState(false);
   const [selectedIngredientForModal, setSelectedIngredientForModal] = useState(null);
+  const [usageByIngredient, setUsageByIngredient] = useState({});
 
   // Call API to generate store indents using strict 4-field payload schema
   const fetchStoreIndents = async (storeId, matchedStoreObj = null, activeStoreName = null) => {
@@ -234,11 +281,12 @@ export const MaterialSourcing = () => {
       const currentStoreName = activeStoreName || matched?.name || issueStore;
 
       const isSubOutlet = Number(subOutletId || savedPlan?.subOutletId) > 0;
+      const useSubLocation = matched ? Boolean(matched.isSubUnit) : isSubOutlet;
       let targetSubOutletIds = [0];
       let targetSubLocationIds = [0];
 
-      if (isSubOutlet) {
-        // Subunit level: store is at stockInLocationId / storeSubLocationIds
+      if (useSubLocation) {
+        // Store of subunit -> storeSubLocationIds
         const locId = Number(
           matched?.subLocationId ||
           (matched?.isSubUnit ? (matched?.storeId || matched?.id) : 0) ||
@@ -248,7 +296,7 @@ export const MaterialSourcing = () => {
         targetSubLocationIds = locId > 0 ? [locId] : [0];
         targetSubOutletIds = [0];
       } else {
-        // Unit level: store is at stockInSubOutletId / storeSubOutletIds
+        // Store of unit -> storeSubOutletIds
         const outId = Number(
           matched?.subOutletId ||
           (!matched?.isSubUnit ? (matched?.storeId || matched?.id) : 0) ||
@@ -260,8 +308,10 @@ export const MaterialSourcing = () => {
       }
 
       const payload = {
+        includePipelineStock: false,
+        includePriorCommitments: true,
         mealTypeId: Number(
-          savedPlan.mealTypeId || state.mealTypeId || state.recipes?.[0]?.mealTypeId || 1
+          savedPlan.mealTypeId || state.mealTypeId || state.recipes?.[0]?.mealTypeId || 0
         ),
         productionPlanId: Number(savedPlan?.id || state.productionPlanId || planId || 0),
         storeSubLocationIds: targetSubLocationIds,
@@ -281,38 +331,75 @@ export const MaterialSourcing = () => {
               : null;
 
       if (Array.isArray(apiItems)) {
-        // Update stock availability and store on existing raw materials
-        // NEVER overwrite or delete the production plan's raw materials list!
+        let newSelectionIds = null;
         setIngredients((prevIngredients) => {
-          return prevIngredients.map((existingItem) => {
-            const matchedApiItem = apiItems.find(
-              (it) =>
+          if (prevIngredients.length === 0 || apiItems.length > 0 && prevIngredients.every((p) => String(p.id).startsWith('am-'))) {
+            const mapped = apiItems.map((it, idx) => ({
+              ...mapIndentItem(it, idx),
+              issueStore: currentStoreName || it.issueStore || it.issueStoreName || defaultApprovedStoreName,
+              issueStoreId: targetStoreId || it.issueStoreId || selectedStoreId || 0,
+            }));
+            newSelectionIds = mapped.map((m) => m.id);
+            return mapped;
+          }
+
+          const matchedApiSet = new Set();
+          const updated = prevIngredients.map((existingItem) => {
+            const existingName = String(
+              existingItem.ingredient ||
+              existingItem.rawMaterialName ||
+              existingItem.materialName ||
+              ''
+            )
+              .trim()
+              .toLowerCase();
+            const matchedApiItem = apiItems.find((it) => {
+              const isMatch =
                 (it.rawMaterialId && Number(it.rawMaterialId) === Number(existingItem.rawMaterialId)) ||
                 (it.kitchenMenuItemRawMaterialId && Number(it.kitchenMenuItemRawMaterialId) === Number(existingItem.rawMaterialId)) ||
                 (it.id && Number(it.id) === Number(existingItem.id)) ||
-                (it.rawMaterialName && it.rawMaterialName.trim().toLowerCase() === existingItem.ingredient.trim().toLowerCase()) ||
-                (it.ingredientName && it.ingredientName.trim().toLowerCase() === existingItem.ingredient.trim().toLowerCase()) ||
-                (it.materialName && it.materialName.trim().toLowerCase() === existingItem.ingredient.trim().toLowerCase())
-            );
+                (existingName && it.rawMaterialName && it.rawMaterialName.trim().toLowerCase() === existingName) ||
+                (existingName && it.ingredientName && it.ingredientName.trim().toLowerCase() === existingName) ||
+                (existingName && it.materialName && it.materialName.trim().toLowerCase() === existingName);
+              if (isMatch) matchedApiSet.add(it);
+              return isMatch;
+            });
 
             const reqQty = Number(existingItem.requiredQty || 0);
 
             if (matchedApiItem) {
-              const shortfallFromApi = Number(matchedApiItem.shortfallQty ?? 0);
-              const calculatedAvailable = Math.max(0, reqQty - shortfallFromApi);
               const availStock =
-                Number(matchedApiItem.totalAvailableQty) > 0
+                matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
                   ? Number(matchedApiItem.totalAvailableQty)
-                  : Number(matchedApiItem.availableStock ?? matchedApiItem.availableQty ?? calculatedAvailable);
+                  : Number(
+                    matchedApiItem.effectiveAvailableQty ??
+                    matchedApiItem.liveStockQty ??
+                    matchedApiItem.availableStock ??
+                    matchedApiItem.availableQty ??
+                    0
+                  );
 
-              const issueQty = Number(
-                matchedApiItem.totalAllocatedIssueQty ?? matchedApiItem.issueQty ?? Math.min(availStock, reqQty)
-              );
-              const shortfall = Math.max(0, reqQty - issueQty);
-              const isShortfall = shortfall > 0;
+              const issueQty =
+                matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
+                  ? Number(matchedApiItem.totalAllocatedIssueQty)
+                  : Number(matchedApiItem.issueQty ?? Math.min(availStock, reqQty));
+              const shortfall =
+                matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
+                  ? Number(matchedApiItem.shortfallQty)
+                  : Math.max(0, reqQty - issueQty);
+              const isShortfall =
+                matchedApiItem.isShortfall !== undefined
+                  ? Boolean(matchedApiItem.isShortfall)
+                  : shortfall > 0;
 
               return {
                 ...existingItem,
+                ingredient:
+                  matchedApiItem.rawMaterialName ||
+                  matchedApiItem.ingredientName ||
+                  matchedApiItem.materialName ||
+                  existingItem.ingredient,
+                rawMaterialId: Number(matchedApiItem.rawMaterialId || existingItem.rawMaterialId || 0),
                 issueStore: currentStoreName,
                 issueStoreId: targetStoreId,
                 availableStore: availStock,
@@ -320,13 +407,15 @@ export const MaterialSourcing = () => {
                 shortfall: shortfall,
                 isShortfall: isShortfall,
                 status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+                storeSplits: Array.isArray(matchedApiItem.storeSplits)
+                  ? matchedApiItem.storeSplits
+                  : (existingItem.storeSplits || []),
                 batches:
                   Array.isArray(matchedApiItem.batches) && matchedApiItem.batches.length > 0
                     ? matchedApiItem.batches
                     : existingItem.batches,
               };
             } else {
-              // Not available in this store (stock is 0), but raw material stays!
               return {
                 ...existingItem,
                 issueStore: currentStoreName,
@@ -340,9 +429,28 @@ export const MaterialSourcing = () => {
               };
             }
           });
+
+          const extras = apiItems
+            .filter((it) => !matchedApiSet.has(it))
+            .map((it, idx) => ({
+              ...mapIndentItem(it, updated.length + idx),
+              issueStore: currentStoreName || it.issueStore || defaultApprovedStoreName,
+              issueStoreId: targetStoreId || it.issueStoreId || selectedStoreId || 0,
+            }));
+
+          const finalItems = [...updated, ...extras];
+          if (extras.length > 0) {
+            newSelectionIds = finalItems.map((m) => m.id);
+          }
+          return finalItems;
         });
 
-        notify.success(`Stock availability updated for store ${currentStoreName}.`);
+        if (newSelectionIds) {
+          setSelectedItemIds(new Set(newSelectionIds));
+        }
+        if (currentStoreName) {
+          notify.success(`Stock availability updated for store ${currentStoreName}.`);
+        }
       }
     } catch (err) {
       console.warn('generateProductionPlanStoreIndent API response:', err);
@@ -377,13 +485,20 @@ export const MaterialSourcing = () => {
           const isSub = idx === 1;
           if (Array.isArray(list) && list.length > 0) {
             list.forEach((st) => {
+              const rawType = String(
+                st.type || st.subOutletType || st.subLocationType || st.locationType || ''
+              )
+                .trim()
+                .toUpperCase();
+              if (rawType && rawType !== 'STORE') return;
+
               const rawId = isSub
                 ? (st.subLocationId ?? st.id ?? st.storeId ?? st.subOutletId)
                 : (st.subOutletId ?? st.id ?? st.storeId ?? st.subLocationId);
               const name = isSub
                 ? (st.subLocationName || st.name || st.storeName || st.subOutletName)
                 : (st.subOutletName || st.name || st.storeName || st.subLocationName);
-              if (!name) return;
+              if (!name || isKitchenName(name)) return;
               const key = String(rawId || name);
               if (seen.has(key)) return;
               seen.add(key);
@@ -402,11 +517,23 @@ export const MaterialSourcing = () => {
           setStoreOptions(merged);
           const currentMatch =
             merged.find((o) => o.name === issueStore) ||
-            merged.find((o) => Number(o.id) === Number(state.issueStoreId || state.stockInSubOutletId || state.stockInLocationId || productionsuboutletId)) ||
+            merged.find((o) => Number(o.id) === Number(state.issueStoreId || state.stockInSubOutletId || state.stockInLocationId)) ||
             merged[0];
           if (currentMatch) {
             setIssueStore(currentMatch.name);
             setSelectedStoreId(currentMatch.id);
+            const validNames = new Set(merged.map((m) => m.name));
+            setIngredients((prev) =>
+              prev.map((item) =>
+                item.issueStore && validNames.has(item.issueStore)
+                  ? item
+                  : {
+                      ...item,
+                      issueStore: currentMatch.name,
+                      issueStoreId: currentMatch.storeId || currentMatch.id,
+                    }
+              )
+            );
           }
         }
       } catch (err) {
@@ -418,7 +545,94 @@ export const MaterialSourcing = () => {
     return () => {
       isMounted = false;
     };
-  }, [organizationId, subOutletId, productionsuboutletId, issueStore, state.issueStoreId, state.stockInSubOutletId, state.stockInLocationId]);
+  }, [organizationId, subOutletId]);
+
+  // Hydrate real plan & store indents from API when state does not already contain storeIndents
+  useEffect(() => {
+    const existingIndents = [
+      state.storeIndents,
+      state.savedPlan?.storeIndents,
+    ].find((arr) => Array.isArray(arr) && arr.length > 0);
+    if (existingIndents) return;
+    const numericPlanId = Number(state.productionPlanId || state.savedPlan?.id || planId || 0);
+    if (!numericPlanId || Number.isNaN(numericPlanId)) return;
+
+    let isMounted = true;
+    const loadPlanIndents = async () => {
+      setLoading(true);
+      try {
+        const res = await getProductionPlanById(numericPlanId);
+        const rawData = res?.data?.data ?? res?.data;
+        const planData =
+          rawData && typeof rawData === 'object' && rawData.data && !rawData.id && !rawData.planCode
+            ? rawData.data
+            : rawData;
+        if (!isMounted || !planData || typeof planData !== 'object') return;
+
+        setFetchedPlan(planData);
+        if (planData.mealTypeName) setMealType(planData.mealTypeName);
+        if (planData.rawMaterialIssueStoreName) {
+          setIssueStore(planData.rawMaterialIssueStoreName);
+        }
+        const resolvedStoreId = Number(
+          planData.rawMaterialIssueStoreId ||
+          planData.stockInSubOutletId ||
+          planData.stockInLocationId ||
+          0
+        );
+        if (resolvedStoreId > 0) {
+          setSelectedStoreId(resolvedStoreId);
+        }
+
+        const planIndents =
+          planData.storeIndents || planData.storeIndent || planData.indents || [];
+        if (Array.isArray(planIndents) && planIndents.length > 0) {
+          const mapped = planIndents.map(mapIndentItem);
+          setIngredients(mapped);
+          setSelectedItemIds(new Set(mapped.map((m) => m.id)));
+          return;
+        }
+
+        // Generate store indents if plan has none persisted yet
+        const isSub = Number(planData.subOutletId || 0) > 0;
+        const locId = Number(planData.stockInLocationId || planData.rawMaterialIssueLocationId || 0);
+        const outId = Number(planData.stockInSubOutletId || planData.rawMaterialIssueSubOutletId || resolvedStoreId || 0);
+        const genRes = await generateProductionPlanStoreIndent({
+          includePipelineStock: false,
+          includePriorCommitments: true,
+          mealTypeId: Number(planData.mealTypeId || state.mealTypeId || 0),
+          productionPlanId: numericPlanId,
+          storeSubLocationIds: isSub && locId > 0 ? [locId] : [0],
+          storeSubOutletIds: !isSub && outId > 0 ? [outId] : [0],
+        });
+        if (!isMounted) return;
+        const genData = genRes?.data?.data ?? genRes?.data;
+        const genItems = Array.isArray(genData)
+          ? genData
+          : Array.isArray(genData?.items)
+            ? genData.items
+            : Array.isArray(genData?.indents)
+              ? genData.indents
+              : Array.isArray(genData?.storeIndents)
+                ? genData.storeIndents
+                : [];
+        if (genItems.length > 0) {
+          const mapped = genItems.map(mapIndentItem);
+          setIngredients(mapped);
+          setSelectedItemIds(new Set(mapped.map((m) => m.id)));
+        }
+      } catch (err) {
+        console.warn('Failed to load production plan store indents:', err);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+
+    loadPlanIndents();
+    return () => {
+      isMounted = false;
+    };
+  }, [planId]);
 
   const handleIssueStoreChange = (newStoreName) => {
     setIssueStore(newStoreName);
@@ -434,49 +648,209 @@ export const MaterialSourcing = () => {
         issueStoreId: newStoreId,
       }))
     );
+    setUsageByIngredient({});
     notify.info(`Issue Store switched to ${newStoreName}. Updating stock...`);
     fetchStoreIndents(newStoreId, matched, newStoreName);
   };
 
-  const handleItemStoreChange = (itemId, newStoreName) => {
+  const handleItemStoreChange = async (itemId, newStoreName) => {
     const matched = storeOptions.find((s) => s.name === newStoreName);
+    const newStoreId = Number(matched ? (matched.storeId || matched.id) : 0);
     setIngredients((prev) =>
       prev.map((item) => {
         if (item.id !== itemId) return item;
         return {
           ...item,
           issueStore: newStoreName,
-          issueStoreId: matched ? (matched.storeId || matched.id) : item.issueStoreId,
+          issueStoreId: newStoreId || item.issueStoreId,
         };
       })
     );
+
+    if (!matched) return;
+    const useSubLocation = Boolean(matched.isSubUnit);
+    const subLocationIdVal = Number(matched.subLocationId || (useSubLocation ? newStoreId : 0) || 0);
+    const subOutletIdVal = Number(matched.subOutletId || (!useSubLocation ? newStoreId : 0) || 0);
+
+    try {
+      const targetItem = ingredients.find((it) => it.id === itemId);
+      const res = await generateProductionPlanStoreIndent({
+        includePipelineStock: false,
+        includePriorCommitments: true,
+        mealTypeId: Number(
+          targetItem?.mealTypeId || savedPlan.mealTypeId || state.mealTypeId || 0
+        ),
+        productionPlanId: Number(savedPlan?.id || state.productionPlanId || planId || 0),
+        storeSubLocationIds: useSubLocation && subLocationIdVal > 0 ? [subLocationIdVal] : [0],
+        storeSubOutletIds: !useSubLocation && subOutletIdVal > 0 ? [subOutletIdVal] : [0],
+      });
+      const data = res?.data?.data || res?.data;
+      const apiItems = Array.isArray(data)
+        ? data
+        : data?.storeIndents || data?.items || data?.indents || [];
+      if (!Array.isArray(apiItems)) return;
+
+      setIngredients((prev) =>
+        prev.map((item) => {
+          if (item.id !== itemId) return item;
+          const itemName = String(item.ingredient || item.rawMaterialName || '')
+            .trim()
+            .toLowerCase();
+          const matchedApiItem = apiItems.find(
+            (it) =>
+              (it.rawMaterialId && Number(it.rawMaterialId) === Number(item.rawMaterialId)) ||
+              (itemName && it.rawMaterialName && it.rawMaterialName.trim().toLowerCase() === itemName)
+          );
+          const reqQty = Number(item.requiredQty || 0);
+          if (!matchedApiItem) {
+            return {
+              ...item,
+              issueStore: newStoreName,
+              issueStoreId: newStoreId || item.issueStoreId,
+              availableStore: 0,
+              issueQty: 0,
+              shortfall: reqQty,
+              isShortfall: reqQty > 0,
+              status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+            };
+          }
+          const availStock =
+            matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
+              ? Number(matchedApiItem.totalAvailableQty)
+              : Number(matchedApiItem.effectiveAvailableQty ?? matchedApiItem.liveStockQty ?? 0);
+          const issueQty =
+            matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
+              ? Number(matchedApiItem.totalAllocatedIssueQty)
+              : Math.min(availStock, reqQty);
+          const shortfall =
+            matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
+              ? Number(matchedApiItem.shortfallQty)
+              : Math.max(0, reqQty - issueQty);
+          return {
+            ...item,
+            issueStore: newStoreName,
+            issueStoreId: newStoreId || item.issueStoreId,
+            availableStore: availStock,
+            issueQty,
+            shortfall,
+            isShortfall: shortfall > 0,
+            status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+            storeSplits: Array.isArray(matchedApiItem.storeSplits)
+              ? matchedApiItem.storeSplits
+              : (item.storeSplits || []),
+          };
+        })
+      );
+      setUsageByIngredient((prev) => {
+        if (!prev[itemId]) return prev;
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+      notify.success(`Stock updated for ${newStoreName}.`);
+    } catch (err) {
+      console.warn('Failed to refresh stock on row store change:', err);
+    }
   };
 
   const handleRecalculateStock = () => {
     fetchStoreIndents(selectedStoreId);
   };
 
-  const handleIssueQtyChange = (id, newQty) => {
+  const resolvedNumericPlanId = Number(
+    savedPlan?.id ||
+    savedPlan?.productionPlanId ||
+    state.productionPlanId ||
+    state.planId ||
+    state.id ||
+    (state.isEdit && planId && !isNaN(Number(planId)) ? planId : 0) ||
+    (planId && planId !== '1' && !isNaN(Number(planId)) ? planId : 0) ||
+    0
+  );
+
+  const handleRecipeUsageIssueQtyChange = (itemId, usageKey, newIssueQtyStr) => {
+    const rawVal = newIssueQtyStr === '' ? '' : newIssueQtyStr;
+
+    const currentEntry = usageByIngredient[itemId];
+    const existingUsages = currentEntry?.items || [];
+
+    const updatedUsages = existingUsages.map((u) =>
+      u.usageKey === usageKey
+        ? {
+          ...u,
+          issueQty: rawVal,
+        }
+        : u
+    );
+
+    setUsageByIngredient((prev) => ({
+      ...prev,
+      [itemId]: { ...(prev[itemId] || {}), loading: false, error: null, items: updatedUsages },
+    }));
+
+    const totalIssueQty = Number(
+      updatedUsages.reduce((sum, u) => sum + Math.max(0, Number(u.issueQty) || 0), 0).toFixed(3)
+    );
+
     setIngredients((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const val = Number(newQty) || 0;
-        const shortfall = Math.max(0, Number(item.requiredQty) - val);
+      prev.map((ing) => {
+        if (ing.id !== itemId) return ing;
+        const reqQty = Number(ing.requiredQty || 0);
+        const shortfall = Math.max(0, Number((reqQty - totalIssueQty).toFixed(3)));
+        const rate = Number(ing.rate || 0);
+        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
+        const updatedSplits =
+          existingSplits.length > 0
+            ? existingSplits.map((sp, spIdx) =>
+              spIdx === 0 ? { ...sp, allocatedIssueQty: totalIssueQty } : sp
+            )
+            : existingSplits;
         return {
-          ...item,
-          issueQty: val,
+          ...ing,
+          issueQty: totalIssueQty,
           shortfall,
           isShortfall: shortfall > 0,
+          estimatedShortfallCost: Number((shortfall * rate).toFixed(2)),
           status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+          storeSplits: updatedSplits,
         };
       })
     );
   };
 
+  const shiftOptions = useMemo(() => {
+    const shifts = new Set(
+      ingredients
+        .map((it) => it.mealTypeName || it.shiftName)
+        .filter(Boolean)
+    );
+    if (mealType && mealType !== 'All') {
+      shifts.add(mealType);
+    }
+    if (Array.isArray(state?.recipes)) {
+      state.recipes.forEach((r) => {
+        if (r.mealTypeName) shifts.add(r.mealTypeName);
+      });
+    }
+    return Array.from(shifts);
+  }, [ingredients, mealType, state?.recipes]);
+
   const filteredIngredients = ingredients.filter((item) => {
-    const matchesSearch = item.ingredient.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
-    return matchesSearch && matchesCategory;
+    const ingredientName = String(
+      item?.ingredient ||
+      item?.rawMaterialName ||
+      item?.ingredientName ||
+      item?.materialName ||
+      item?.name ||
+      ''
+    );
+    const matchesSearch = ingredientName
+      .toLowerCase()
+      .includes((searchQuery || '').toLowerCase());
+    const matchesCategory = selectedCategory === 'All' || item?.category === selectedCategory;
+    const itemShift = item?.mealTypeName || item?.shiftName || mealType || '';
+    const matchesShift = selectedShift === 'All' || itemShift === selectedShift;
+    return matchesSearch && matchesCategory && matchesShift;
   });
 
   const categoryOptions = useMemo(() => {
@@ -543,8 +917,9 @@ export const MaterialSourcing = () => {
   const availabilityPct =
     totalIngredientsCount > 0 ? ((availableCount / totalIngredientsCount) * 100).toFixed(1) : '100';
   const totalBomCost =
-    savedPlan.totalEstimatedCost ??
-    ingredients.reduce((sum, item) => sum + (Number(item.estimatedCost) || 0), 0);
+    ingredients.length > 0
+      ? ingredients.reduce((sum, item) => sum + (Number(item.estimatedCost) || 0), 0)
+      : (savedPlan.totalEstimatedCost ?? 0);
 
   // Save Store Indents / Confirm & Execute Production
   const handleSaveStoreIndent = async (isConfirm = false) => {
@@ -590,16 +965,16 @@ export const MaterialSourcing = () => {
         const itemSubOutletId = isSubOutletMenuPlan
           ? 0
           : Number(
-              matchedItemStore?.subOutletId ||
-              (!matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
-              resolvedStockInSubOutletId
-            );
+            matchedItemStore?.subOutletId ||
+            (!matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
+            resolvedStockInSubOutletId
+          );
         const itemSubLocationId = isSubOutletMenuPlan
           ? Number(
-              matchedItemStore?.subLocationId ||
-              (matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
-              resolvedStockInLocationId
-            )
+            matchedItemStore?.subLocationId ||
+            (matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
+            resolvedStockInLocationId
+          )
           : 0;
 
         const reqQty = Number(ing.requiredQty || ing.recipeRequiredQty || 0);
@@ -612,6 +987,35 @@ export const MaterialSourcing = () => {
           ing.estimatedShortfallCost != null ? ing.estimatedShortfallCost : shortfall * rate
         );
 
+        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
+        const resolvedStoreSplits =
+          existingSplits.length > 0
+            ? existingSplits.map((sp, spIdx) =>
+              spIdx === 0
+                ? {
+                  ...sp,
+                  allocatedIssueQty: issueQty,
+                  availableQtySnapshot: availQty,
+                  storeOrganizationId: Number(organizationId || sp.storeOrganizationId || 0),
+                  storeSubLocationId: Number(itemSubLocationId || 0),
+                  storeSubOutletId: Number(itemSubOutletId || 0),
+                  storeType: sp.storeType || 'STORE',
+                }
+                : sp
+            )
+            : [
+              {
+                allocatedIssueQty: issueQty,
+                availableQtySnapshot: availQty,
+                id: 0,
+                remarks: String(ing.allocationRemarks || ''),
+                storeOrganizationId: Number(organizationId || 0),
+                storeSubLocationId: Number(itemSubLocationId || 0),
+                storeSubOutletId: Number(itemSubOutletId || 0),
+                storeType: 'STORE',
+              },
+            ];
+
         return {
           additionalRequiredQty: Number(ing.additionalRequiredQty || 0),
           canonicalUomId: Number(ing.canonicalUomId || 1),
@@ -619,7 +1023,7 @@ export const MaterialSourcing = () => {
           estimatedShortfallCost: shortfallCost,
           estimatedTotalCost: totalCost,
           estimatedUnitRate: rate,
-          id: typeof ing.id === 'number' ? ing.id : Number(ing.storeIndentId || 0),
+          id: Number(ing.storeIndentId || 0),
           isShortfall: Boolean(shortfall > 0),
           mealTypeId: Number(
             ing.mealTypeId ||
@@ -632,18 +1036,8 @@ export const MaterialSourcing = () => {
           recipeRequiredQty: Number(ing.recipeRequiredQty || reqQty),
           remarks: String(ing.remarks || ''),
           shortfallQty: shortfall,
-          storeAllocations: [
-            {
-              allocatedIssueQty: issueQty,
-              availableQtySnapshot: availQty,
-              id: 0,
-              remarks: String(ing.allocationRemarks || ''),
-              storeOrganizationId: Number(organizationId || 0),
-              storeSubLocationId: Number(itemSubLocationId || 0),
-              storeSubOutletId: Number(itemSubOutletId || 0),
-              storeType: 'STORE',
-            },
-          ],
+          storeAllocations: resolvedStoreSplits,
+          storeSplits: resolvedStoreSplits,
           totalAllocatedIssueQty: issueQty,
           totalAvailableQty: availQty,
           totalRequiredQty: reqQty,
@@ -654,11 +1048,29 @@ export const MaterialSourcing = () => {
         getUserIdFromToken() || savedPlan?.userId || state.userId || 0
       );
       const targetPlanId = Number(
-        savedPlan?.id || state.productionPlanId || (planId !== '1' ? planId : 0) || 0
+        savedPlan?.id ||
+        state.productionPlanId ||
+        state.planId ||
+        state.id ||
+        (state.isEdit && planId && !isNaN(Number(planId)) ? planId : 0) ||
+        (planId && planId !== '1' && !isNaN(Number(planId)) ? planId : 0) ||
+        0
       );
-      const planStatus = isConfirm ? 'EXECUTE' : 'DRAFT';
+      if (!isConfirm) {
+        // Save Draft: only call /production-plan/store-indent/save, not /production-plan/save
+        const storeIndentSavePayload = {
+          productionPlanId: targetPlanId,
+          storeIndents: formattedStoreIndents,
+          userId: currentUserId,
+        };
 
-      // 2. Build full production plan payload matching schema
+        await saveProductionPlanStoreIndent(storeIndentSavePayload);
+        notify.success('Store indent draft saved successfully.');
+        navigate('/production/plans');
+        return;
+      }
+
+      // 2. Build full production plan payload matching schema for Confirm & Execute Production
       const fullPlanPayload = {
         id: targetPlanId,
         organizationId: Number(organizationId || savedPlan?.organizationId || 0),
@@ -687,9 +1099,10 @@ export const MaterialSourcing = () => {
         rawMaterialIssueSubOutletId: resolvedStockInSubOutletId,
         rawMaterialIssueLocationId: resolvedStockInLocationId,
         supervisorId: Number(state.supervisorId || savedPlan?.supervisorId || 0),
+        supervisorName: state.supervisorName || savedPlan?.supervisorName || state.supervisor || '',
         productionDate: productionDate || savedPlan?.productionDate,
         servingDate: productionDate || savedPlan?.servingDate,
-        status: planStatus,
+        status: 'EXECUTE',
         remarks: savedPlan?.remarks || state.notes || '',
         userId: currentUserId,
         items: savedPlan?.items || [],
@@ -710,26 +1123,21 @@ export const MaterialSourcing = () => {
         targetPlanId
       );
 
-      // Call /production-plan/store-indent/save ONLY if user clicks Confirm & Execute Production
-      if (isConfirm) {
-        const storeIndentSavePayload = {
-          productionPlanId: resolvedPlanId,
-          storeIndents: formattedStoreIndents,
-          userId: currentUserId,
-        };
+      const storeIndentSavePayload = {
+        productionPlanId: resolvedPlanId,
+        storeIndents: formattedStoreIndents,
+        userId: currentUserId,
+      };
 
-        try {
-          await saveProductionPlanStoreIndent(storeIndentSavePayload);
-        } catch (e2) {
-          console.error('saveProductionPlanStoreIndent error:', e2);
-          throw e2;
-        }
-
-        notify.success('Production plan confirmed & executed successfully!');
-        navigate('/production/plans');
-      } else {
-        notify.success('Production plan saved as draft.');
+      try {
+        await saveProductionPlanStoreIndent(storeIndentSavePayload);
+      } catch (e2) {
+        console.error('saveProductionPlanStoreIndent error:', e2);
+        throw e2;
       }
+
+      notify.success('Production plan confirmed & executed successfully!');
+      navigate('/production/plans');
     } catch (err) {
       console.error('Failed to save store indent / production plan:', err);
       notify.error(err?.response?.data?.message || err?.message || 'Failed to save production plan.');
@@ -744,15 +1152,20 @@ export const MaterialSourcing = () => {
         {/* Page Header */}
         <PageHeader
           title="Material Sourcing and BOM Explosion"
-          backTo={`/production/plans/${planId}/allocation`}
           actions={
-            <HeaderActionButton
-              onClick={() => handleSaveStoreIndent(false)}
-              icon={Save}
-              label={saving ? 'Saving...' : 'Save Sourcing'}
-              variant="outline"
-              disabled={saving}
-            />
+            <button
+              type="button"
+              onClick={() => {
+                const pId = Number(
+                  savedPlan?.id || state.productionPlanId || (planId !== '1' ? planId : 0) || 0
+                );
+                navigate(`/production/plans/${pId || planId}/allocation`, { state });
+              }}
+              className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back
+            </button>
           }
         />
 
@@ -774,11 +1187,6 @@ export const MaterialSourcing = () => {
 
         {/* BOM Summary KPIs with Kitchen & Date info */}
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-              BOM Summary & Sourcing Status
-            </h3>
-          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard
@@ -816,7 +1224,7 @@ export const MaterialSourcing = () => {
           </div>
         </div>
 
-        {/* Sleek Filters Bar without double border: Search, Category, Issue Store, Meal Type */}
+        {/* Sleek Filters Bar without double border: Search, Shift, Category, Issue Store */}
         <div className="flex flex-wrap items-center gap-3 w-full">
           {/* Search */}
           <div className="relative flex-1 min-w-[220px]">
@@ -828,6 +1236,23 @@ export const MaterialSourcing = () => {
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full h-9 pl-9 pr-3 text-xs rounded-xl border border-gray-200 bg-white shadow-2xs hover:border-gray-300 focus:outline-none focus:border-[#084E92] transition"
             />
+          </div>
+
+          {/* Shift Filter (right after search) */}
+          <div className="relative min-w-[160px]">
+            <select
+              value={selectedShift}
+              onChange={(e) => setSelectedShift(e.target.value)}
+              className="w-full h-9 pl-3 pr-8 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-700 shadow-2xs hover:border-gray-300 focus:border-[#084E92] focus:outline-none appearance-none cursor-pointer transition"
+            >
+              <option value="All">All Shifts {shiftOptions.length > 0 ? `(${shiftOptions.length})` : ''}</option>
+              {shiftOptions.map((sh) => (
+                <option key={sh} value={sh}>
+                  {sh}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
           </div>
 
           {/* Category */}
@@ -864,12 +1289,7 @@ export const MaterialSourcing = () => {
                     </option>
                   ))
                 ) : (
-                  <>
-                    <option value={issueStore}>{issueStore}</option>
-                    <option value="PDEU - Store">PDEU - Store</option>
-                    <option value="Main Store">Main Store</option>
-                    <option value="Central Cold Storage">Central Cold Storage</option>
-                  </>
+                  issueStore && <option value={issueStore}>{issueStore}</option>
                 )}
               </select>
             </div>
@@ -890,7 +1310,7 @@ export const MaterialSourcing = () => {
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-0.5">
-                Review required quantities, available stock at {issueStore}, and adjust issue allocations.
+                Review and adjust required quantities and available stock at {issueStore}.
               </p>
             </div>
 
@@ -961,118 +1381,130 @@ export const MaterialSourcing = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredIngredients.map((item) => {
-                    const isShortfall = item.shortfall > 0 || item.status === 'SHORTFALL';
-                    const isSelected = selectedItemIds.has(item.id);
+                  {filteredIngredients.length === 0 ? (
+                    <tr>
+                      <td colSpan={13} className="py-12 text-center text-xs text-slate-500">
+                        No store indent ingredients found for this production plan.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredIngredients.map((item) => {
+                      const isShortfall = item.shortfall > 0 || item.status === 'SHORTFALL';
+                      const isSelected = selectedItemIds.has(item.id);
+                      const validRowStore =
+                        storeOptions && storeOptions.length > 0
+                          ? storeOptions.some((st) => (st.name || st.label || st) === item.issueStore)
+                            ? item.issueStore
+                            : storeOptions.some((st) => (st.name || st.label || st) === issueStore)
+                              ? issueStore
+                              : storeOptions[0]?.name || storeOptions[0]?.label || storeOptions[0] || ''
+                          : !isKitchenName(item.issueStore)
+                            ? item.issueStore
+                            : !isKitchenName(issueStore)
+                              ? issueStore
+                              : '';
 
-                    return (
-                      <tr
-                        key={item.id}
-                        className={`group hover:bg-slate-50/50 transition ${
-                          !isSelected ? 'opacity-60 bg-gray-50/30' : ''
-                        }`}
-                      >
-                        <td className="sticky left-0 bg-white group-hover:bg-slate-50 z-10 py-2 px-2 text-center whitespace-nowrap">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleToggleSelectItem(item.id)}
-                            className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
-                          />
-                        </td>
-                        <td className="sticky left-8 bg-white group-hover:bg-slate-50 z-10 py-2 px-2.5 font-bold text-gray-900 whitespace-nowrap border-r border-slate-100 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
-                          {item.ingredient}
-                        </td>
-                        <td className="py-2 px-1.5 text-gray-600 font-medium whitespace-nowrap text-[11px]">
-                          {item.category}
-                        </td>
-                        <td className="py-2 px-1.5 whitespace-nowrap">
-                          <select
-                            value={item.issueStore || issueStore}
-                            onChange={(e) => handleItemStoreChange(item.id, e.target.value)}
-                            className="h-7 w-24 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer shadow-2xs hover:border-gray-300"
-                            title={item.issueStore || issueStore}
-                          >
-                            {storeOptions && storeOptions.length > 0 ? (
-                              storeOptions.map((st) => (
-                                <option key={st.id || st.name} value={st.name || st.label || st}>
-                                  {st.name || st.label || st}
-                                </option>
-                              ))
-                            ) : (
-                              <>
-                                <option value={item.issueStore || issueStore}>
-                                  {item.issueStore || issueStore}
-                                </option>
-                                <option value="PDEU - Store">PDEU - Store</option>
-                                <option value="Main Store">Main Store</option>
-                                <option value="Central Cold Storage">Central Cold Storage</option>
-                              </>
-                            )}
-                          </select>
-                        </td>
-                        <td className="py-2 px-1.5 text-right font-bold text-gray-900 whitespace-nowrap">
-                          {item.requiredQty}
-                        </td>
-                        <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
-                          {item.baseUom}
-                        </td>
-                        <td className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap">
-                          {item.availableStore}
-                        </td>
-                        <td className="py-2 px-2 text-center whitespace-nowrap">
-                          <input
-                            type="number"
-                            min={0}
-                            value={item.issueQty ?? ''}
-                            disabled={!isSelected}
-                            placeholder="0"
-                            onChange={(e) =>
-                              handleIssueQtyChange(
-                                item.id,
-                                e.target.value === '' ? 0 : Number(e.target.value)
-                              )
-                            }
-                            className="h-8 w-20 px-2 rounded-lg border border-[#C3C6D1] bg-white text-xs font-semibold text-center text-gray-800 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92] disabled:bg-gray-100 disabled:opacity-70 disabled:cursor-not-allowed transition"
-                          />
-                        </td>
-                        <td
-                          className={`py-2 px-1.5 text-right font-bold whitespace-nowrap ${
-                            isShortfall ? 'text-rose-600' : 'text-emerald-600'
-                          }`}
+                      return (
+                        <tr
+                          key={item.id}
+                          className={`group hover:bg-slate-50/50 transition ${!isSelected ? 'opacity-60 bg-gray-50/30' : ''
+                            }`}
                         >
-                          {item.shortfall}
-                        </td>
-                        <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
-                          ₹{item.rate}
-                        </td>
-                        <td className="py-2 px-1.5 text-right font-bold text-gray-900 whitespace-nowrap">
-                          ₹{Number(item.estimatedCost || 0).toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-2 px-1.5 text-center whitespace-nowrap">
-                          {isShortfall ? (
-                            <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200">
-                              SHORTFALL
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
-                              AVAILABLE
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-1 text-center whitespace-nowrap w-8">
-                          <button
-                            type="button"
-                            title="View Ingredient Details"
-                            onClick={() => setSelectedIngredientForModal(item)}
-                            className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                          <td className="sticky left-0 bg-white group-hover:bg-slate-50 z-10 py-2 px-2 text-center whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectItem(item.id)}
+                              className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
+                            />
+                          </td>
+                          <td className="sticky left-8 bg-white group-hover:bg-slate-50 z-10 py-2 px-2.5 font-bold text-gray-900 whitespace-nowrap border-r border-slate-100 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                            {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
+                          </td>
+                          <td className="py-2 px-1.5 text-gray-600 font-medium whitespace-nowrap text-[11px]">
+                            {item.category}
+                          </td>
+                          <td className="py-2 px-1.5 whitespace-nowrap">
+                            <select
+                              value={validRowStore}
+                              onChange={(e) => handleItemStoreChange(item.id, e.target.value)}
+                              className="h-7 w-24 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer shadow-2xs hover:border-gray-300"
+                              title={validRowStore}
+                            >
+                              {storeOptions && storeOptions.length > 0 ? (
+                                storeOptions.map((st) => (
+                                  <option key={st.id || st.name} value={st.name || st.label || st}>
+                                    {st.name || st.label || st}
+                                  </option>
+                                ))
+                              ) : (
+                                validRowStore && (
+                                  <option value={validRowStore}>{validRowStore}</option>
+                                )
+                              )}
+                            </select>
+                          </td>
+                          <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
+                            {item.requiredQty}
+                          </td>
+                          <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
+                            {item.baseUom}
+                          </td>
+                          <td className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap">
+                            {item.availableStore}
+                          </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <span className="font-bold text-gray-900">
+                                {item.issueQty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedIngredientForModal(item)}
+                                title="Edit issue quantity per recipe in item modal"
+                                className="p-1 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                            </div>
+                          </td>
+                          <td
+                            className={`py-2 px-1.5 text-right font-bold whitespace-nowrap ${isShortfall ? 'text-rose-600' : 'text-emerald-600'
+                              }`}
                           >
-                            <Eye size={15} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            {item.shortfall}
+                          </td>
+                          <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
+                            ₹{item.rate}
+                          </td>
+                          <td className="py-2 px-1.5 text-right font-bold text-gray-900 whitespace-nowrap">
+                            ₹{Number(item.estimatedCost || 0).toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2 px-1.5 text-center whitespace-nowrap">
+                            {isShortfall ? (
+                              <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200">
+                                SHORTFALL
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+                                AVAILABLE
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-1 text-center whitespace-nowrap w-8">
+                            <button
+                              type="button"
+                              title="View Ingredient Details"
+                              onClick={() => setSelectedIngredientForModal(item)}
+                              className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                            >
+                              <Eye size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             )}
@@ -1089,14 +1521,6 @@ export const MaterialSourcing = () => {
             Cancel
           </button>
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigate(`/production/plans/${planId}/allocation`, { state })}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 transition cursor-pointer"
-            >
-              <ArrowLeft size={14} />
-              Back to Recipe Allocation
-            </button>
             <button
               type="button"
               onClick={() => handleSaveStoreIndent(false)}
@@ -1151,8 +1575,28 @@ export const MaterialSourcing = () => {
       <IngredientDetailsModal
         isOpen={Boolean(selectedIngredientForModal)}
         ingredient={selectedIngredientForModal}
-        ingredientName={selectedIngredientForModal?.ingredient || selectedIngredientForModal || 'Paneer'}
-        productionPlanId={Number(savedPlan?.id || state.productionPlanId || (planId !== '1' ? planId : 0) || 0)}
+        ingredientName={selectedIngredientForModal?.ingredient || selectedIngredientForModal || ''}
+        productionPlanId={resolvedNumericPlanId}
+        initialUsages={
+          selectedIngredientForModal
+            ? (usageByIngredient[selectedIngredientForModal.id]?.items ?? null)
+            : null
+        }
+        onUsagesLoaded={(loadedItems) => {
+          if (!selectedIngredientForModal) return;
+          setUsageByIngredient((prev) => ({
+            ...prev,
+            [selectedIngredientForModal.id]: {
+              loading: false,
+              error: null,
+              items: loadedItems,
+            },
+          }));
+        }}
+        onUpdateUsageIssueQty={(usageKey, newVal) => {
+          if (!selectedIngredientForModal) return;
+          handleRecipeUsageIssueQtyChange(selectedIngredientForModal.id, usageKey, newVal);
+        }}
         onClose={() => setSelectedIngredientForModal(null)}
       />
     </Container>

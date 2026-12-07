@@ -16,7 +16,7 @@ import {
   Boxes,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getBatchFlow } from '@/services/apiServices';
+import { getBatchFlow, normalizeStockTransferItemType } from '@/services/apiServices';
 
 const formatDate = (dateStr) => {
   if (!dateStr) return 'N/A';
@@ -151,7 +151,7 @@ const FifoBatchVisualizerModal = ({
           const params = {
             fromOrganizationId: Number(fromOrganizationId),
             itemId: Number(effectiveItemId),
-            itemType: item?.itemType || itemType || 'RAW_MATERIAL',
+            itemType: normalizeStockTransferItemType(item?.itemType || itemType) || 'RAW_MATERIAL',
             requestedQuantity,
             unitId: safeUnitId,
             toOrganizationId: Number(toOrganizationId),

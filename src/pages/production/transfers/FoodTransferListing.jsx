@@ -9,7 +9,6 @@ import {
   Calendar,
   Eye,
   Loader2,
-  RotateCw,
   Search,
   Truck,
 } from 'lucide-react';
@@ -20,7 +19,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -29,12 +27,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import SearchableSelect from '@/utils/SearchableSelect';
-import { StatusBadge } from '@/components/production/StatusBadge';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { useModuleState } from '@/hooks/useModuleState';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import {
-  GetAllProductionPlanDispatch,
+  getTransferList,
   getAllMealTypes,
 } from '@/services/apiServices';
 
@@ -60,14 +57,22 @@ const formatDateDisplay = (d) => {
   return str;
 };
 
-const VIEW_ONLY_STATUSES = [
-  'DISPATCHED',
-  'COMPLETED',
-  'IN_TRANSIT',
-  'DELIVERED',
-  'CANCELLED',
-  'CLOSED',
-];
+const getStatusColorClass = (status) => {
+  const norm = String(status || '').toUpperCase().replace(/[\s-]/g, '_');
+  if (['COMPLETED', 'CONFIRMED', 'APPROVED', 'DISPATCHED'].includes(norm)) {
+    return 'text-emerald-600';
+  }
+  if (['IN_PROGRESS', 'IN_TRANSIT', 'READY_TO_DISPATCH'].includes(norm)) {
+    return 'text-[#084E92]';
+  }
+  if (['PENDING', 'PENDING_ISSUE', 'DRAFT', 'DRAFT_PR'].includes(norm)) {
+    return 'text-amber-600';
+  }
+  if (['CANCELLED', 'REJECTED'].includes(norm)) {
+    return 'text-rose-600';
+  }
+  return 'text-slate-600';
+};
 
 const INITIAL_FILTERS = {
   search: '',
@@ -83,7 +88,10 @@ const INITIAL_FILTERS = {
   pageSize: 10,
 };
 
-const CHILD_ROUTES = ['/production/transfers/:stockTransferId'];
+const CHILD_ROUTES = [
+  '/production/transfers/:stockTransferId',
+  '/inventory/stock-transfer-detail/:id',
+];
 
 export const FoodTransferListing = () => {
   const navigate = useNavigate();
@@ -118,7 +126,6 @@ export const FoodTransferListing = () => {
   } = filters;
 
   const [searchInput, setSearchInput] = useState(search);
-  const [planInput, setPlanInput] = useState(productionPlanId);
   const [mealTypes, setMealTypes] = useState([]);
   const [sorting, setSorting] = useState([{ id: 'createdAt', desc: true }]);
   const [loading, setLoading] = useState(false);
@@ -131,10 +138,6 @@ export const FoodTransferListing = () => {
   useEffect(() => {
     setSearchInput(search);
   }, [search]);
-
-  useEffect(() => {
-    setPlanInput(productionPlanId);
-  }, [productionPlanId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -225,7 +228,8 @@ export const FoodTransferListing = () => {
 
     try {
       const activeSort = sorting[0] || { id: 'createdAt', desc: true };
-      const payload = {
+      const params = {
+        referenceType: 'PRODUCTION_PLAN',
         page: pageIndex,
         size: pageSize,
         sortBy: activeSort.id || 'createdAt',
@@ -233,37 +237,37 @@ export const FoodTransferListing = () => {
       };
 
       if (search && search.trim() !== '') {
-        payload.search = search.trim();
+        params.search = search.trim();
       }
       if (productionPlanId && String(productionPlanId).trim() !== '') {
         const parsedPlanId = Number(productionPlanId);
         if (!Number.isNaN(parsedPlanId) && parsedPlanId > 0) {
-          payload.productionPlanId = parsedPlanId;
+          params.productionPlanId = parsedPlanId;
         }
       }
       if (dispatchDate) {
-        payload.dispatchDate = dispatchDate;
+        params.dispatchDate = dispatchDate;
       }
       if (mealTypeId && Number(mealTypeId) > 0) {
-        payload.mealTypeId = Number(mealTypeId);
+        params.mealTypeId = Number(mealTypeId);
       }
       if (sourceKitchenLocationId && Number(sourceKitchenLocationId) > 0) {
-        payload.sourceKitchenLocationId = Number(sourceKitchenLocationId);
+        params.fromSubLocationId = Number(sourceKitchenLocationId);
       }
       if (destinationOrganizationId && Number(destinationOrganizationId) > 0) {
-        payload.destinationOrganizationId = Number(destinationOrganizationId);
+        params.toOrganizationId = Number(destinationOrganizationId);
       }
       if (destinationSubOutletId && Number(destinationSubOutletId) > 0) {
-        payload.destinationSubOutletId = Number(destinationSubOutletId);
+        params.toSubOutletId = Number(destinationSubOutletId);
       }
       if (destinationLocationId && Number(destinationLocationId) > 0) {
-        payload.destinationLocationId = Number(destinationLocationId);
+        params.toSubLocationId = Number(destinationLocationId);
       }
       if (statusFilter && statusFilter !== 'All Status') {
-        payload.status = statusFilter;
+        params.status = statusFilter;
       }
 
-      const res = await GetAllProductionPlanDispatch(payload);
+      const res = await getTransferList(params);
       if (reqId !== requestIdRef.current) return;
 
       if (!isApiSuccess(res)) {
@@ -278,14 +282,22 @@ export const FoodTransferListing = () => {
       }
 
       const data = res?.data?.data ?? res?.data ?? {};
-      const list = Array.isArray(data.content)
-        ? data.content
-        : Array.isArray(data.items)
-          ? data.items
-          : Array.isArray(data)
-            ? data
-            : [];
-      const total = Number(data.totalElements ?? data.total ?? list.length);
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data.content)
+          ? data.content
+          : Array.isArray(data.items)
+            ? data.items
+            : Array.isArray(res?.data?.content)
+              ? res.data.content
+              : [];
+      const total = Number(
+        res?.data?.totalElements ??
+          data?.totalElements ??
+          data?.totalRecords ??
+          data?.total ??
+          list.length
+      );
 
       setDispatches(list);
       setTotalCount(total);
@@ -330,24 +342,17 @@ export const FoodTransferListing = () => {
     setFilters((prev) => ({
       ...prev,
       search: searchInput.trim(),
-      productionPlanId: planInput.trim(),
       page: 0,
     }));
   };
 
-  const handleResetFilters = () => {
-    setSearchInput('');
-    setPlanInput('');
-    setSorting([{ id: 'createdAt', desc: true }]);
-    setFilters(INITIAL_FILTERS);
-  };
-
   const handleOpenDispatch = useCallback(
     (row) => {
-      const targetId = row?.stockTransferId ?? row?.id;
+      const targetId = row?.stockTransferRequestId ?? row?.stockTransferId ?? row?.id;
       if (!targetId) return;
-      navigate(`/production/transfers/${targetId}`, {
+      navigate(`/inventory/stock-transfer-detail/${targetId}`, {
         state: {
+          from: '/production/transfers',
           stockTransferId: Number(targetId),
           dispatchSummary: row,
         },
@@ -364,47 +369,51 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="S.NO"
             column={column}
-            className="py-4 text-xs uppercase text-[#43474F] font-semibold"
+            className="py-3 text-[11px] uppercase text-[#43474F] font-semibold"
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 text-xs text-gray-500 py-2">
+          <span className="block text-xs text-gray-500 py-1.5 whitespace-nowrap">
             {String(pageIndex * pageSize + row.index + 1).padStart(2, '0')}
           </span>
         ),
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 60,
+        size: 44,
       },
       {
         id: 'transferCode',
         accessorFn: (row) =>
-          row.transferCode || row.transferNumber || row.transferNo || row.stockTransferId,
+          row.transferCode || row.code || row.transferNumber || row.transferNo || row.stockTransferId || row.id,
         header: ({ column }) => (
           <DataGridColumnHeader
             title="Transfer Code"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
           const transferLabel =
             r.transferCode ||
+            r.code ||
             r.transferNumber ||
             r.transferNo ||
             r.dispatchNumber ||
-            `STR-${r.stockTransferId ?? r.id}`;
+            `STR-${r.stockTransferRequestId ?? r.stockTransferId ?? r.id}`;
           return (
             <button
               type="button"
+              title={transferLabel}
               onClick={() => handleOpenDispatch(r)}
-              className="px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left"
+              className="block w-full truncate whitespace-nowrap font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
             >
               {transferLabel}
             </button>
           );
         },
-        size: 195,
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 175,
       },
       {
         id: 'transferDate',
@@ -413,52 +422,58 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Dispatch Date"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const dateText = formatDateDisplay(
+            r.transferDate || r.dispatchDate || r.productionDate || r.createdAt
+          );
+          const tooltipText = r.scheduledDispatchTime
+            ? `${dateText} (${r.scheduledDispatchTime})`
+            : dateText;
           return (
-            <div className="px-2">
-              <div className="flex items-center gap-1.5 text-xs text-slate-800 font-semibold">
-                <Calendar size={13} className="text-slate-400 shrink-0" />
-                <span>
-                  {formatDateDisplay(
-                    r.transferDate || r.dispatchDate || r.productionDate || r.createdAt
-                  )}
-                </span>
-              </div>
-              {r.scheduledDispatchTime && (
-                <span className="text-[10px] text-slate-400 block pl-5 truncate">
-                  {r.scheduledDispatchTime}
-                </span>
-              )}
+            <div
+              title={tooltipText}
+              className="flex items-center gap-1 text-xs text-slate-800 font-semibold whitespace-nowrap overflow-hidden"
+            >
+              <Calendar size={12} className="text-slate-400 shrink-0" />
+              <span className="truncate">{dateText}</span>
             </div>
           );
         },
-        size: 155,
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 102,
       },
       {
         id: 'planCode',
-        accessorFn: (row) => row.planCode || row.productionPlanCode || row.productionPlanId,
+        accessorFn: (row) => row.planCode || row.productionPlanCode || row.referenceCode || row.productionPlanId || row.referenceId,
         header: ({ column }) => (
           <DataGridColumnHeader
             title="Plan Code"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const planLabel =
+            r.planCode ||
+            r.productionPlanCode ||
+            r.referenceCode ||
+            (r.productionPlanId ? `PP-${r.productionPlanId}` : r.referenceId ? `PP-${r.referenceId}` : '—');
           return (
-            <span className="block px-2 text-xs font-semibold text-slate-900">
-              {r.planCode ||
-                r.productionPlanCode ||
-                (r.productionPlanId ? `PP-${r.productionPlanId}` : '—')}
+            <span
+              title={planLabel}
+              className="block truncate whitespace-nowrap text-xs font-semibold text-slate-900"
+            >
+              {planLabel}
             </span>
           );
         },
-        size: 120,
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 108,
       },
       {
         id: 'mealTypeName',
@@ -467,20 +482,24 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Meal Type"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const mealLabel =
+            r.mealTypeName || (r.mealTypeId ? `Meal #${r.mealTypeId}` : 'General');
           return (
-            <div className="px-2">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
-                {r.mealTypeName || (r.mealTypeId ? `Meal #${r.mealTypeId}` : 'General')}
-              </span>
-            </div>
+            <span
+              title={mealLabel}
+              className="block truncate whitespace-nowrap text-xs font-medium text-slate-700"
+            >
+              {mealLabel}
+            </span>
           );
         },
-        size: 115,
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 112,
       },
       {
         id: 'destinationName',
@@ -488,12 +507,14 @@ export const FoodTransferListing = () => {
           row.destinationName ||
           row.destinationOrganizationName ||
           row.destinationOutletName ||
+          row.toOrganizationName ||
+          row.toOutletName ||
           row.toOutlet,
         header: ({ column }) => (
           <DataGridColumnHeader
             title="Destination"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
@@ -502,50 +523,32 @@ export const FoodTransferListing = () => {
             r.destinationName ||
             r.destinationOrganizationName ||
             r.destinationOutletName ||
+            r.toOrganizationName ||
+            r.toOutletName ||
             r.toOutlet ||
             '';
           const subLabel =
-            r.destinationSubOutletName || r.destinationLocationName || r.subLocationName || '';
+            r.destinationSubOutletName ||
+            r.toSubOutletName ||
+            r.destinationLocationName ||
+            r.toSubLocationName ||
+            r.subLocationName ||
+            '';
+          const destLabel =
+            orgLabel && subLabel
+              ? `${orgLabel} - ${subLabel}`
+              : orgLabel || subLabel || '—';
           return (
-            <div className="px-2 text-xs">
-              <span className="font-semibold text-gray-800 block truncate">
-                {orgLabel || subLabel || '—'}
-              </span>
-              {orgLabel && subLabel && (
-                <span className="text-[11px] text-slate-400 block truncate">{subLabel}</span>
-              )}
-            </div>
+            <span
+              title={destLabel}
+              className="block truncate whitespace-nowrap text-xs font-semibold text-gray-800"
+            >
+              {destLabel}
+            </span>
           );
         },
-        size: 165,
-      },
-      {
-        id: 'vehicleNumber',
-        accessorFn: (row) => row.vehicleNumber || row.vehicleNo,
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Vehicle / Driver"
-            column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
-          />
-        ),
-        cell: ({ row }) => {
-          const r = row.original;
-          const vehicle = r.vehicleNumber || r.vehicleNo || '';
-          const driver = r.driverName || '';
-          return (
-            <div className="px-2 text-xs">
-              <span className="font-semibold text-slate-800 block truncate">
-                {vehicle || '—'}
-              </span>
-              {driver && (
-                <span className="text-[11px] text-slate-400 block truncate">{driver}</span>
-              )}
-            </div>
-          );
-        },
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         size: 145,
-        enableSorting: false,
       },
       {
         id: 'itemsCount',
@@ -554,33 +557,64 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Items / Qty"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const itemsArr = Array.isArray(r.items)
+            ? r.items
+            : Array.isArray(r.transferItems)
+              ? r.transferItems
+              : Array.isArray(r.details)
+                ? r.details
+                : [];
           const count =
             r.itemsCount ??
             r.itemCount ??
             r.totalItems ??
-            (Array.isArray(r.items) ? r.items.length : null);
+            (itemsArr.length > 0 ? itemsArr.length : null);
+          const computedQty =
+            itemsArr.length > 0
+              ? Number(
+                  itemsArr
+                    .reduce(
+                      (acc, it) =>
+                        acc + Number(it.requestedQuantity ?? it.transferQty ?? it.quantity ?? 0),
+                      0
+                    )
+                    .toFixed(3)
+                )
+              : null;
           const qty =
-            r.totalQuantity ?? r.totalTransferQuantity ?? r.totalQty ?? r.qty ?? null;
-          const unit = r.uomSymbol || r.unitSymbol || r.unitName || '';
-          const containers = r.totalContainers ?? r.totalContainerCount ?? null;
+            r.totalQuantity ?? r.totalTransferQuantity ?? r.totalQty ?? r.qty ?? computedQty;
+          const unit =
+            r.uomSymbol ||
+            r.unitSymbol ||
+            r.unitName ||
+            itemsArr[0]?.unitSymbol ||
+            itemsArr[0]?.unitName ||
+            itemsArr[0]?.unit ||
+            '';
+          const itemsSuffix =
+            count != null ? ` (${count} ${count === 1 ? 'item' : 'items'})` : '';
+          const label =
+            qty != null
+              ? `${qty}${unit ? ` ${unit}` : ''}${itemsSuffix}`
+              : count != null
+                ? `${count} ${count === 1 ? 'item' : 'items'}`
+                : '—';
           return (
-            <div className="px-2 text-xs">
-              <span className="font-bold text-slate-800 block">
-                {qty != null ? `${qty}${unit ? ` ${unit}` : ''}` : count != null ? `${count} items` : '—'}
-              </span>
-              <span className="text-[11px] text-slate-400 block">
-                {count != null ? `${count} ${count === 1 ? 'item' : 'items'}` : ''}
-                {containers != null && containers > 0 ? ` • ${containers} cnt` : ''}
-              </span>
-            </div>
+            <span
+              title={label}
+              className="block truncate whitespace-nowrap text-xs font-bold text-slate-800"
+            >
+              {label}
+            </span>
           );
         },
-        size: 120,
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 115,
         enableSorting: false,
       },
       {
@@ -590,15 +624,23 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Status"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
-        cell: ({ row }) => (
-          <div className="px-2">
-            <StatusBadge status={row.original.status || 'DRAFT'} />
-          </div>
-        ),
-        size: 130,
+        cell: ({ row }) => {
+          const rawStatus = String(row.original.status || 'DRAFT');
+          const label = rawStatus.replace(/_/g, ' ');
+          return (
+            <span
+              title={label}
+              className={`block truncate whitespace-nowrap text-[11px] font-bold uppercase tracking-wide ${getStatusColorClass(rawStatus)}`}
+            >
+              {label}
+            </span>
+          );
+        },
+        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        size: 105,
       },
       {
         id: 'actions',
@@ -606,30 +648,24 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Actions"
             column={column}
-            className="py-4 uppercase text-[#43474F] font-semibold"
+            className="py-3 uppercase text-[#43474F] font-semibold text-[11px] justify-center"
           />
         ),
-        cell: ({ row }) => {
-          const statusNorm = String(row.original.status || '').toUpperCase();
-          const isViewOnly = VIEW_ONLY_STATUSES.includes(statusNorm);
-          return (
-            <div className="flex items-center gap-1 px-2">
-              <button
-                type="button"
-                onClick={() => handleOpenDispatch(row.original)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  isViewOnly
-                    ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    : 'bg-[#084E92] hover:bg-[#00376C] text-white'
-                }`}
-              >
-                {isViewOnly ? <Eye size={13} /> : <Truck size={13} />}
-                <span>{isViewOnly ? 'View' : 'Dispatch'}</span>
-              </button>
-            </div>
-          );
-        },
-        size: 115,
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => handleOpenDispatch(row.original)}
+              title="View"
+              aria-label="View Transfer"
+              className="p-1 text-slate-600 hover:text-[#084E92] bg-transparent border-0 transition cursor-pointer"
+            >
+              <Eye size={16} />
+            </button>
+          </div>
+        ),
+        meta: { headerClassName: 'px-2 overflow-hidden text-center', cellClassName: 'px-2 overflow-hidden' },
+        size: 58,
         enableSorting: false,
       },
     ],
@@ -656,8 +692,16 @@ export const FoodTransferListing = () => {
     [setFilters]
   );
 
+  const displayDispatches = useMemo(() => {
+    if (totalCount === dispatches.length && dispatches.length > pageSize) {
+      const start = pageIndex * pageSize;
+      return dispatches.slice(start, start + pageSize);
+    }
+    return dispatches;
+  }, [dispatches, totalCount, pageIndex, pageSize]);
+
   const table = useReactTable({
-    data: dispatches,
+    data: displayDispatches,
     columns,
     state: { pagination, sorting },
     onPaginationChange: handlePaginationChange,
@@ -679,8 +723,8 @@ export const FoodTransferListing = () => {
     <Container>
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
-          title="Food Dispatch & Transfers"
-          description="Track, draft, and dispatch finished kitchen meals to destination outlets."
+          title="Food Transfers"
+          description=""
         />
 
         <PageErrorAlert
@@ -696,10 +740,9 @@ export const FoodTransferListing = () => {
         />
 
         {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
             {/* Search */}
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-4">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 Search
               </label>
@@ -715,28 +758,10 @@ export const FoodTransferListing = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleApplyFilters();
                   }}
-                  placeholder="Transfer no., plan, vehicle..."
+                  placeholder="Transfer no., plan, destination..."
                   className="w-full h-10 pl-8 pr-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
                 />
               </div>
-            </div>
-
-            {/* Plan ID */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Plan ID
-              </label>
-              <input
-                type="number"
-                min="1"
-                value={planInput}
-                onChange={(e) => setPlanInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleApplyFilters();
-                }}
-                placeholder="Plan ID..."
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-              />
             </div>
 
             {/* Dispatch Date */}
@@ -759,7 +784,7 @@ export const FoodTransferListing = () => {
             </div>
 
             {/* Meal Type */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-3">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 Meal Type
               </label>
@@ -865,71 +890,51 @@ export const FoodTransferListing = () => {
               />
             </div>
 
-            {/* Status & Actions */}
+            {/* Status */}
             <div className="lg:col-span-3">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 Status
               </label>
-              <div className="flex items-center gap-1.5">
-                <Select
-                  value={statusFilter}
-                  onValueChange={(val) =>
-                    setFilters((prev) => ({ ...prev, status: val, page: 0 }))
-                  }
-                >
-                  <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All Status" className="text-xs">
-                      All Status
-                    </SelectItem>
-                    <SelectItem value="DRAFT" className="text-xs">
-                      Draft
-                    </SelectItem>
-                    <SelectItem value="APPROVED" className="text-xs">
-                      Approved
-                    </SelectItem>
-                    <SelectItem value="PENDING" className="text-xs">
-                      Pending
-                    </SelectItem>
-                    <SelectItem value="READY_TO_DISPATCH" className="text-xs">
-                      Ready to Dispatch
-                    </SelectItem>
-                    <SelectItem value="DISPATCHED" className="text-xs">
-                      Dispatched
-                    </SelectItem>
-                    <SelectItem value="IN_TRANSIT" className="text-xs">
-                      In Transit
-                    </SelectItem>
-                    <SelectItem value="COMPLETED" className="text-xs">
-                      Completed
-                    </SelectItem>
-                    <SelectItem value="CLOSED" className="text-xs">
-                      Closed
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <button
-                  type="button"
-                  onClick={handleApplyFilters}
-                  className="h-10 px-3 rounded-xl bg-[#084E92] hover:bg-[#00376C] text-white text-xs font-semibold transition cursor-pointer shrink-0"
-                >
-                  Apply
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  title="Reset Filters"
-                  className="h-10 px-2.5 rounded-xl border border-[#C3C6D1] bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0 flex items-center justify-center"
-                >
-                  <RotateCw size={14} />
-                </button>
-              </div>
+              <Select
+                value={statusFilter}
+                onValueChange={(val) =>
+                  setFilters((prev) => ({ ...prev, status: val, page: 0 }))
+                }
+              >
+                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                  <SelectValue placeholder="All Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="All Status" className="text-xs">
+                    All Status
+                  </SelectItem>
+                  <SelectItem value="DRAFT" className="text-xs">
+                    Draft
+                  </SelectItem>
+                  <SelectItem value="APPROVED" className="text-xs">
+                    Approved
+                  </SelectItem>
+                  <SelectItem value="PENDING" className="text-xs">
+                    Pending
+                  </SelectItem>
+                  <SelectItem value="READY_TO_DISPATCH" className="text-xs">
+                    Ready to Dispatch
+                  </SelectItem>
+                  <SelectItem value="DISPATCHED" className="text-xs">
+                    Dispatched
+                  </SelectItem>
+                  <SelectItem value="IN_TRANSIT" className="text-xs">
+                    In Transit
+                  </SelectItem>
+                  <SelectItem value="COMPLETED" className="text-xs">
+                    Completed
+                  </SelectItem>
+                  <SelectItem value="CLOSED" className="text-xs">
+                    Closed
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          </div>
         </div>
 
         {/* Table */}
@@ -945,9 +950,6 @@ export const FoodTransferListing = () => {
               <p className="text-sm font-semibold text-slate-600">
                 No Food Dispatches Found
               </p>
-              <p className="text-xs">
-                Try adjusting your filters or click Reset to view all transfers.
-              </p>
             </div>
           ) : (
             <DataGrid
@@ -961,13 +963,13 @@ export const FoodTransferListing = () => {
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                base: 'w-full',
+              }}
             >
               <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable>
-                  <ScrollArea>
-                    <DataGridTable />
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
+                <CardTable className="w-full">
+                  <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
                   <DataGridPagination />

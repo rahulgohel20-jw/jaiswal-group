@@ -45,6 +45,9 @@ const MENU_PLAN_STATUS = {
   PARTIALLY_APPROVED: 'PARTIALLY_APPROVED',
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
+  PARTIALLY_PRODUCTION_PLANNED: 'PARTIALLY_PRODUCTION_PLANNED',
+  PRODUCTION_PLANNED: 'PRODUCTION_PLANNED',
+  CLOSED: 'CLOSED',
 };
 
 const ACTIONABLE_STATUSES = [
@@ -52,7 +55,11 @@ const ACTIONABLE_STATUSES = [
   MENU_PLAN_STATUS.PARTIALLY_APPROVED,
 ];
 
+// "ALL" is a UI-only sentinel — omitted from the API criteria to return all statuses.
+const ALL_STATUS = 'ALL';
+
 const STATUS_FILTER_OPTIONS = [
+  { value: ALL_STATUS, label: 'All Status' },
   { value: MENU_PLAN_STATUS.SUBMITTED, label: 'Submitted' },
   { value: MENU_PLAN_STATUS.PARTIALLY_APPROVED, label: 'Partially Approved' },
   { value: MENU_PLAN_STATUS.APPROVED, label: 'Approved' },
@@ -60,21 +67,37 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 const STATUS_META = {
+  [MENU_PLAN_STATUS.DRAFT]: {
+    label: 'Draft',
+    textClass: 'text-slate-600',
+  },
   [MENU_PLAN_STATUS.SUBMITTED]: {
     label: 'Submitted',
-    badgeClass: 'bg-blue-50 text-[#2952E3] border-blue-200',
+    textClass: 'text-[#2952E3]',
   },
   [MENU_PLAN_STATUS.PARTIALLY_APPROVED]: {
     label: 'Partially Approved',
-    badgeClass: 'bg-amber-50 text-[#B5590B] border-amber-200',
+    textClass: 'text-[#B5590B]',
   },
   [MENU_PLAN_STATUS.APPROVED]: {
     label: 'Approved',
-    badgeClass: 'bg-emerald-50 text-[#14804A] border-emerald-200',
+    textClass: 'text-[#14804A]',
   },
   [MENU_PLAN_STATUS.REJECTED]: {
     label: 'Rejected',
-    badgeClass: 'bg-rose-50 text-[#C0293D] border-rose-200',
+    textClass: 'text-[#C0293D]',
+  },
+  [MENU_PLAN_STATUS.PARTIALLY_PRODUCTION_PLANNED]: {
+    label: 'Partially Production Planned',
+    textClass: 'text-indigo-600',
+  },
+  [MENU_PLAN_STATUS.PRODUCTION_PLANNED]: {
+    label: 'Production Planned',
+    textClass: 'text-emerald-600',
+  },
+  [MENU_PLAN_STATUS.CLOSED]: {
+    label: 'Closed',
+    textClass: 'text-slate-600',
   },
 };
 
@@ -120,14 +143,14 @@ const mapMenuPlan = (mp) => ({
 function StatusPill({ status }) {
   const upper = (status || '').toUpperCase();
   const meta = STATUS_META[upper] ?? {
-    label: status || '—',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    label: status ? String(status).replace(/_/g, ' ') : '—',
+    textClass: 'text-slate-600',
   };
 
   return (
     <span
       title={meta.label}
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${meta.badgeClass}`}
+      className={`block truncate max-w-full text-xs font-semibold ${meta.textClass}`}
     >
       {meta.label}
     </span>
@@ -209,7 +232,7 @@ function MenuPlanApprovalList() {
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState(MENU_PLAN_STATUS.SUBMITTED);
+  const [statusFilter, setStatusFilter] = useState(ALL_STATUS);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
 
   useEffect(() => {
@@ -260,7 +283,7 @@ function MenuPlanApprovalList() {
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
-  // Calls /menu-plan/get-all with single status string (initially SUBMITTED)
+  // Calls /menu-plan/get-all; omits status when "All Status" is selected
   const fetchMenuPlansForApproval = useCallback(async () => {
     if (scopeLoading || scopeError) return;
     setLoading(true);
@@ -269,7 +292,7 @@ function MenuPlanApprovalList() {
       const criteria = {
         pageNo: pagination.pageIndex,
         pageSize: pagination.pageSize,
-        status: statusFilter,
+        ...(statusFilter && statusFilter !== ALL_STATUS ? { status: statusFilter } : {}),
         ...(resolvedOrgId ? { organizationId: Number(resolvedOrgId) } : {}),
         ...(debouncedQuery ? { planCode: debouncedQuery } : {}),
       };
@@ -334,7 +357,7 @@ function MenuPlanApprovalList() {
     menuPlans.forEach((mp) => {
       if (c[mp.status] != null) c[mp.status] += 1;
     });
-    if (c[statusFilter] != null && totalElements > c[statusFilter]) {
+    if (statusFilter !== ALL_STATUS && c[statusFilter] != null && totalElements > c[statusFilter]) {
       c[statusFilter] = totalElements;
     }
     return c;
@@ -457,7 +480,7 @@ function MenuPlanApprovalList() {
         ),
         cell: ({ row }) => <StatusPill status={row.original.status} />,
         enableSorting: false,
-        size: 140,
+        size: 190,
       },
       {
         id: 'action',
@@ -493,6 +516,7 @@ function MenuPlanApprovalList() {
                   >
                     <CheckCircle2 size={16} />
                   </button>
+                  {/* Reject button temporarily hidden
                   <button
                     type="button"
                     onClick={() => handleOpenApprovalFlow(mp, MENU_PLAN_STATUS.REJECTED)}
@@ -501,6 +525,7 @@ function MenuPlanApprovalList() {
                   >
                     <XCircle size={16} />
                   </button>
+                  */}
                 </>
               )}
             </div>
@@ -533,8 +558,8 @@ function MenuPlanApprovalList() {
     <Container>
       <div className="pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title="Menu Plan Approval"
-          description="Review, approve, or reject submitted cyclic menu plans."
+          title="Approve Menu Plan"
+          description=""
         />
 
         <PageErrorAlert

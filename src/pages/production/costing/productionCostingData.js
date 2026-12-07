@@ -117,18 +117,11 @@ export const extractPlanCatalog = (execRows = [], masterMealTypes = []) => {
     });
   });
 
-  const fallbackMeals = (Array.isArray(masterMealTypes) ? masterMealTypes : [])
-    .map((mt) => ({
-      mealTypeId: Number(mt?.id ?? mt?.mealTypeId ?? 0),
-      mealTypeName: pickStr(mt?.name, mt?.mealTypeName),
-    }))
-    .filter((m) => m.mealTypeId > 0);
-
   return Array.from(planMap.values()).map(({ mealsMap, ...plan }) => {
     const specificMeals = Array.from(mealsMap.values());
     return {
       ...plan,
-      meals: specificMeals.length > 0 ? specificMeals : fallbackMeals,
+      meals: specificMeals,
       hasSpecificMeals: specificMeals.length > 0,
     };
   });

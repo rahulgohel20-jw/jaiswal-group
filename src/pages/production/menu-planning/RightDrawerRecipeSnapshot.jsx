@@ -1171,14 +1171,6 @@ const RightDrawerRecipeSnapshot = ({
             </div>
             <div>
               <h4 className="text-sm font-bold text-gray-900">{item.itemName}</h4>
-              <div className="flex items-center gap-1.5 mt-1">
-                <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#084E92] font-semibold text-[10px]">
-                  Kitchen Menu Item
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-semibold text-[10px]">
-                  {item.categoryName}
-                </span>
-              </div>
             </div>
           </div>
 

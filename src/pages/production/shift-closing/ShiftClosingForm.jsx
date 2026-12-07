@@ -4,18 +4,15 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  ClipboardCheck,
   Loader2,
   Lock,
+  Pencil,
   RefreshCw,
   Save,
-  Scale,
-  Trash2,
   Users,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { KpiCard } from '@/components/production/KpiCard';
 import { StatusBadge } from '@/components/production/StatusBadge';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import {
@@ -89,9 +86,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
   const routeState = location.state || null;
 
   const hasRequiredContext = Boolean(
-    routeState?.productionPlanId &&
-      routeState?.mealTypeId &&
-      routeState?.organizationId
+    routeState?.prefetchedData ||
+      routeState?.id ||
+      routeState?.shiftClosingId ||
+      (routeState?.productionPlanId &&
+        routeState?.mealTypeId &&
+        routeState?.organizationId)
   );
 
   // Redirect back to list if opened without router state
@@ -103,6 +103,8 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
 
   const context = useMemo(
     () => ({
+      id: Number(routeState?.id || 0),
+      shiftClosingId: Number(routeState?.shiftClosingId || 0),
       productionPlanId: Number(routeState?.productionPlanId || 0),
       mealTypeId: Number(routeState?.mealTypeId || 0),
       organizationId: Number(routeState?.organizationId || 0),
@@ -112,9 +114,11 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
         routeState?.subOutletId !== '' &&
         Number(routeState?.subOutletId) > 0
           ? Number(routeState.subOutletId)
-          : null,
+          : 0,
     }),
     [
+      routeState?.id,
+      routeState?.shiftClosingId,
       routeState?.productionPlanId,
       routeState?.mealTypeId,
       routeState?.organizationId,
@@ -131,7 +135,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
   const [submitting, setSubmitting] = useState(false);
 
   const [headerInfo, setHeaderInfo] = useState({
-    shiftClosingId: null,
+    id: Number(routeState?.id || 0),
+    shiftClosingId: Number(routeState?.shiftClosingId || 0),
+    productionPlanId: Number(routeState?.productionPlanId || 0),
+    mealTypeId: Number(routeState?.mealTypeId || 0),
+    organizationId: Number(routeState?.organizationId || 0),
+    subOutletId: Number(routeState?.subOutletId || 0),
     planCode: routeState?.planCode || '',
     mealTypeName: routeState?.mealTypeName || '',
     organizationName: routeState?.organizationName || '',
@@ -146,12 +155,22 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
   const [items, setItems] = useState([]);
   const [remarks, setRemarks] = useState('');
   const [itemErrors, setItemErrors] = useState({});
+  const [openRemarksKeys, setOpenRemarksKeys] = useState({});
 
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
   const initialSnapshotRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const consumedPrefetchRef = useRef(false);
+  const idsRef = useRef({
+    id: Number(routeState?.id || 0),
+    shiftClosingId: Number(routeState?.shiftClosingId || 0),
+    productionPlanId: Number(routeState?.productionPlanId || 0),
+    mealTypeId: Number(routeState?.mealTypeId || 0),
+    organizationId: Number(routeState?.organizationId || 0),
+    subOutletId: Number(routeState?.subOutletId || 0),
+  });
 
   const buildSnapshot = (snapDate, snapPax, snapItems, snapRemarks) => {
     return JSON.stringify({
@@ -174,32 +193,66 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
       const prodDate = data.productionDate || '';
       const resolvedClosingDate =
         data.closingDate || prodDate || getTodayDateString();
-      const resolvedShiftClosingId = data.shiftClosingId ?? null;
-      const isUnsavedRecord =
-        resolvedShiftClosingId === null || resolvedShiftClosingId === undefined;
+      const resolvedId = Number(
+        data.id ?? data.shiftClosingId ?? idsRef.current.id ?? context.id ?? 0
+      );
+      const resolvedShiftClosingId = Number(
+        data.shiftClosingId ??
+          data.id ??
+          idsRef.current.shiftClosingId ??
+          context.shiftClosingId ??
+          0
+      );
+      const resolvedPlanId = Number(
+        data.productionPlanId || idsRef.current.productionPlanId || context.productionPlanId || 0
+      );
+      const resolvedMealTypeId = Number(
+        data.mealTypeId || idsRef.current.mealTypeId || context.mealTypeId || 0
+      );
+      const resolvedOrgId = Number(
+        data.organizationId || idsRef.current.organizationId || context.organizationId || 0
+      );
+      const resolvedSubOutletId = Number(
+        data.subOutletId ?? idsRef.current.subOutletId ?? context.subOutletId ?? 0
+      );
+      const isUnsavedRecord = resolvedId <= 0 && resolvedShiftClosingId <= 0;
+
+      idsRef.current = {
+        id: resolvedId,
+        shiftClosingId: resolvedShiftClosingId,
+        productionPlanId: resolvedPlanId,
+        mealTypeId: resolvedMealTypeId,
+        organizationId: resolvedOrgId,
+        subOutletId: resolvedSubOutletId,
+      };
 
       const uPax = data.universalPax || {};
       const expectedPlannedPax =
         uPax.expectedPlannedPax ?? data.expectedPlannedPax ?? null;
 
       setHeaderInfo({
+        id: resolvedId,
         shiftClosingId: resolvedShiftClosingId,
+        productionPlanId: resolvedPlanId,
+        mealTypeId: resolvedMealTypeId,
+        organizationId: resolvedOrgId,
+        subOutletId: resolvedSubOutletId,
         planCode:
           data.planCode ||
           routeState?.planCode ||
-          (context.productionPlanId ? `PP-${context.productionPlanId}` : ''),
+          (resolvedPlanId ? `PP-${resolvedPlanId}` : ''),
         mealTypeName:
           data.mealTypeName ||
           routeState?.mealTypeName ||
-          (context.mealTypeId ? `Meal #${context.mealTypeId}` : ''),
+          (resolvedMealTypeId ? `Meal #${resolvedMealTypeId}` : ''),
         organizationName:
           data.organizationName ||
           routeState?.organizationName ||
-          `Org #${context.organizationId}`,
+          `Org #${resolvedOrgId}`,
         subOutletName:
           data.subOutletName ||
           routeState?.subOutletName ||
-          (context.subOutletId ? `Outlet #${context.subOutletId}` : ''),
+          (resolvedSubOutletId ? `Outlet #${resolvedSubOutletId}` : ''),
         productionDate: prodDate,
         expectedPlannedPax,
         status: statusNorm,
@@ -228,6 +281,7 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
       setItems(mappedItems);
       setRemarks(nextRemarks);
       setItemErrors({});
+      setOpenRemarksKeys({});
       setSubmitFailureNotice(null);
 
       initialSnapshotRef.current = buildSnapshot(
@@ -238,6 +292,8 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
       );
     },
     [
+      context.id,
+      context.shiftClosingId,
       context.productionPlanId,
       context.mealTypeId,
       context.organizationId,
@@ -249,37 +305,57 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     ]
   );
 
-  const loadShiftClosing = useCallback(async () => {
-    if (!hasRequiredContext) return;
-    const seq = ++fetchSeqRef.current;
-    setLoading(true);
-    setError(null);
+  const loadShiftClosing = useCallback(
+    async (overrides) => {
+      if (!hasRequiredContext) return;
+      const seq = ++fetchSeqRef.current;
+      setLoading(true);
+      setError(null);
 
-    try {
-      const res = await fetchShiftClosing(context);
-      if (seq !== fetchSeqRef.current) return;
+      const safeOverrides =
+        overrides &&
+        typeof overrides === 'object' &&
+        !('nativeEvent' in overrides)
+          ? overrides
+          : {};
 
-      if (!isApiSuccess(res)) {
-        setError(getApiMessage(res, null, 'Failed to load shift closing data.'));
-        return;
+      try {
+        const res = await fetchShiftClosing({
+          ...context,
+          ...idsRef.current,
+          ...safeOverrides,
+        });
+        if (seq !== fetchSeqRef.current) return;
+
+        if (!isApiSuccess(res)) {
+          setError(getApiMessage(res, null, 'Failed to load shift closing data.'));
+          return;
+        }
+
+        const data = res?.data?.data ?? res?.data ?? {};
+        applyResponse(data);
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
+        console.error('Failed to fetch shift closing:', err);
+        setError(getApiMessage(null, err, 'Failed to load shift closing data.'));
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+        }
       }
-
-      const data = res?.data?.data ?? res?.data ?? {};
-      applyResponse(data);
-    } catch (err) {
-      if (seq !== fetchSeqRef.current) return;
-      console.error('Failed to fetch shift closing:', err);
-      setError(getApiMessage(null, err, 'Failed to load shift closing data.'));
-    } finally {
-      if (seq === fetchSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [hasRequiredContext, context, applyResponse]);
+    },
+    [hasRequiredContext, context, applyResponse]
+  );
 
   useEffect(() => {
+    if (!hasRequiredContext) return;
+    if (routeState?.prefetchedData && !consumedPrefetchRef.current) {
+      consumedPrefetchRef.current = true;
+      applyResponse(routeState.prefetchedData);
+      return;
+    }
     loadShiftClosing();
-  }, [loadShiftClosing]);
+  }, [hasRequiredContext, routeState?.prefetchedData, applyResponse, loadShiftClosing]);
 
   const isClosed = headerInfo.status === 'CLOSED';
 
@@ -385,6 +461,13 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     );
   };
 
+  const toggleItemRemarks = (localKey) => {
+    setOpenRemarksKeys((prev) => ({
+      ...prev,
+      [localKey]: !prev[localKey],
+    }));
+  };
+
   const handleSaveDraft = async () => {
     if (isClosed || savingDraft || submitting || items.length === 0) return;
 
@@ -399,10 +482,17 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     setSubmitFailureNotice(null);
     try {
       const payload = buildShiftClosingPayload({
+        id: headerInfo.id,
         shiftClosingId: headerInfo.shiftClosingId,
-        context,
+        context: {
+          productionPlanId: headerInfo.productionPlanId || context.productionPlanId,
+          mealTypeId: headerInfo.mealTypeId || context.mealTypeId,
+          organizationId: headerInfo.organizationId || context.organizationId,
+          subOutletId: headerInfo.subOutletId ?? context.subOutletId,
+        },
         closingDate,
         userId: effectiveUserId,
+        expectedPlannedPax: headerInfo.expectedPlannedPax,
         remarks,
         pax,
         items,
@@ -414,8 +504,14 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
         return;
       }
 
+      const savedData = res?.data?.data ?? res?.data ?? {};
+      const nextId = Number(savedData?.id ?? headerInfo.id ?? 0);
+      const nextShiftClosingId = Number(
+        savedData?.shiftClosingId ?? savedData?.id ?? headerInfo.shiftClosingId ?? 0
+      );
+
       notify.success(getApiMessage(res, null, 'Shift closing draft saved.'));
-      await loadShiftClosing();
+      await loadShiftClosing({ id: nextId, shiftClosingId: nextShiftClosingId });
     } catch (err) {
       console.error('Failed to save shift closing draft:', err);
       notify.error(getApiMessage(null, err, 'Failed to save shift closing draft.'));
@@ -444,10 +540,17 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     setSubmitFailureNotice(null);
     try {
       const payload = buildShiftClosingPayload({
+        id: headerInfo.id,
         shiftClosingId: headerInfo.shiftClosingId,
-        context,
+        context: {
+          productionPlanId: headerInfo.productionPlanId || context.productionPlanId,
+          mealTypeId: headerInfo.mealTypeId || context.mealTypeId,
+          organizationId: headerInfo.organizationId || context.organizationId,
+          subOutletId: headerInfo.subOutletId ?? context.subOutletId,
+        },
         closingDate,
         userId: effectiveUserId,
+        expectedPlannedPax: headerInfo.expectedPlannedPax,
         remarks,
         pax,
         items,
@@ -464,9 +567,18 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
         return;
       }
 
+      const submittedData = res?.data?.data ?? res?.data ?? {};
+      const nextId = Number(submittedData?.id ?? headerInfo.id ?? 0);
+      const nextShiftClosingId = Number(
+        submittedData?.shiftClosingId ??
+          submittedData?.id ??
+          headerInfo.shiftClosingId ??
+          0
+      );
+
       setShowCloseConfirm(false);
       notify.success(getApiMessage(res, null, 'Shift closed successfully!'));
-      await loadShiftClosing();
+      await loadShiftClosing({ id: nextId, shiftClosingId: nextShiftClosingId });
     } catch (err) {
       console.error('Failed to close shift:', err);
       const msg = getApiMessage(null, err, 'Failed to close shift.');
@@ -506,12 +618,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
               <StatusBadge status={headerInfo.status || 'DRAFT'} />
             </div>
           }
-          description="Record leftover dish quantities, disposition (Wastage or Reuse), and actual pax served."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={loadShiftClosing}
+                onClick={() => loadShiftClosing()}
                 disabled={loading}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 transition cursor-pointer disabled:opacity-50"
               >
@@ -532,7 +644,7 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
 
         <PageErrorAlert
           error={error}
-          onRetry={loadShiftClosing}
+          onRetry={() => loadShiftClosing()}
           className="my-2"
         />
 
@@ -544,7 +656,7 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
             </div>
             <button
               type="button"
-              onClick={loadShiftClosing}
+              onClick={() => loadShiftClosing()}
               className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
             >
               Reload Status
@@ -708,47 +820,6 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
               </div>
             </div>
 
-            {/* 4 Summary KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <KpiCard
-                icon={Scale}
-                label="Consumed Qty"
-                value={summary.totalConsumedQty.toFixed(3)}
-                subtext={`of ${summary.totalActualQty.toFixed(3)} transferred`}
-                tone="default"
-              />
-              <KpiCard
-                icon={Trash2}
-                label="Leftover Qty"
-                value={summary.totalClosingQty.toFixed(3)}
-                subtext={`Wastage: ${summary.totalWastedQty.toFixed(3)} | Reuse: ${summary.totalReusedQty.toFixed(3)}`}
-                tone="amber"
-              />
-              <KpiCard
-                icon={ClipboardCheck}
-                label="Shift Consumption"
-                value={`${summary.consumptionPct.toFixed(2)}%`}
-                subtext="Consumed ÷ entered actual"
-                tone="emerald"
-              />
-              <KpiCard
-                icon={Users}
-                label="Per Pax (kg)"
-                value={summary.perPaxConsumptionKg.toFixed(3)}
-                subtext="kg items ÷ total actual pax"
-                tone="default"
-              />
-            </div>
-
-            {summary.hasMixedUnits && (
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2.5 flex items-center gap-2 text-xs text-amber-800 font-medium">
-                <AlertTriangle size={14} className="shrink-0 text-amber-600" />
-                <span>
-                  Dishes use multiple units ({summary.unitsList.join(', ')}). Quantity totals add plain numbers across units; Per Pax (kg) only counts kg items.
-                </span>
-              </div>
-            )}
-
             {/* Dish Leftover Table */}
             <div className="bg-white border border-[#E7EAF0] rounded-2xl shadow-xs overflow-hidden">
               <div className="p-4 border-b border-gray-100 flex items-center justify-between">
@@ -760,29 +831,25 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                     {items.length} {items.length === 1 ? 'Dish' : 'Dishes'}
                   </span>
                 </div>
-                <span className="text-[11px] text-gray-400">
-                  Leave leftover blank if not yet counted; blank rows are excluded from consumed totals
-                </span>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
-                      <th className="py-3 px-4">Dish / Recipe</th>
-                      <th className="py-3 px-4">Batch No.</th>
-                      <th className="py-3 px-4 text-right">Transferred Qty</th>
-                      <th className="py-3 px-4 text-right">Leftover Qty</th>
-                      <th className="py-3 px-4 text-right">Consumed Qty</th>
-                      <th className="py-3 px-4 text-right">Consumption %</th>
-                      <th className="py-3 px-4">Disposition</th>
-                      <th className="py-3 px-4">Remarks</th>
+                    <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider whitespace-nowrap">
+                      <th className="py-3 px-4 whitespace-nowrap">Dish / Recipe</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Batch No.</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Actual Qty</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Consumed Qty</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Leftover Qty</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Consumption %</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Disposition</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {items.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-12 text-center text-xs text-slate-400">
+                        <td colSpan={7} className="py-12 text-center text-xs text-slate-400">
                           No transferred dishes found for this shift closing context.
                         </td>
                       </tr>
@@ -791,22 +858,66 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                         const rowErr = itemErrors[row.localKey];
                         const hasClosing = hasEnteredClosingQty(row.closingQty);
                         const closingNum = hasClosing ? Number(row.closingQty) : 0;
+                        const isRemarksOpen = Boolean(openRemarksKeys[row.localKey]);
+                        const hasRemarks = Boolean(row.remarks && String(row.remarks).trim());
 
                         return (
                           <tr key={row.localKey} className="hover:bg-slate-50/50 transition">
-                            <td className="py-3 px-4 font-bold text-gray-900">
-                              {row.recipeName}
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-gray-900">
+                                  {row.recipeName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleItemRemarks(row.localKey)}
+                                  title={
+                                    hasRemarks
+                                      ? `Item remarks: ${row.remarks}`
+                                      : isRemarksOpen
+                                        ? 'Close item remarks'
+                                        : 'Add item remarks'
+                                  }
+                                  className={`p-1 rounded-md transition cursor-pointer shrink-0 ${
+                                    isRemarksOpen || hasRemarks
+                                      ? 'text-[#084E92] bg-blue-50 hover:bg-blue-100'
+                                      : 'text-slate-400 hover:text-[#084E92] hover:bg-blue-50'
+                                  }`}
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                              </div>
+                              {isRemarksOpen && (
+                                <div className="mt-1.5">
+                                  <input
+                                    type="text"
+                                    disabled={isClosed}
+                                    value={row.remarks}
+                                    onChange={(e) =>
+                                      handleItemRemarksChange(row.localKey, e.target.value)
+                                    }
+                                    placeholder="Item remarks..."
+                                    className="w-56 h-8 px-2.5 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 text-xs text-gray-700 focus:border-[#084E92] focus:outline-none"
+                                  />
+                                </div>
+                              )}
                             </td>
 
-                            <td className="py-3 px-4 text-gray-600 font-medium">
+                            <td className="py-3 px-4 text-gray-600 font-medium whitespace-nowrap">
                               {row.batchNumber || '—'}
                             </td>
 
-                            <td className="py-3 px-4 text-right font-semibold text-gray-800">
+                            <td className="py-3 px-4 text-right font-semibold text-gray-800 whitespace-nowrap">
                               {Number(row.actualQty || 0).toFixed(3)} {row.uom}
                             </td>
 
-                            <td className="py-3 px-4 text-right">
+                            <td className="py-3 px-4 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              {row.consumedQty !== null
+                                ? `${row.consumedQty.toFixed(3)} ${row.uom}`
+                                : '—'}
+                            </td>
+
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex flex-col items-end">
                                 <div className="inline-flex items-center gap-1.5">
                                   <input
@@ -836,19 +947,13 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                               </div>
                             </td>
 
-                            <td className="py-3 px-4 text-right font-bold text-emerald-700">
-                              {row.consumedQty !== null
-                                ? `${row.consumedQty.toFixed(3)} ${row.uom}`
-                                : '—'}
-                            </td>
-
-                            <td className="py-3 px-4 text-right font-bold text-[#084E92]">
+                            <td className="py-3 px-4 text-right font-bold text-[#084E92] whitespace-nowrap">
                               {row.consumptionPct !== null
                                 ? `${row.consumptionPct.toFixed(2)}%`
                                 : '—'}
                             </td>
 
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">
                               <Select
                                 disabled={isClosed || (hasClosing && closingNum === 0)}
                                 value={row.disposition || 'NONE'}
@@ -877,19 +982,6 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                                   ))}
                                 </SelectContent>
                               </Select>
-                            </td>
-
-                            <td className="py-3 px-4">
-                              <input
-                                type="text"
-                                disabled={isClosed}
-                                value={row.remarks}
-                                onChange={(e) =>
-                                  handleItemRemarksChange(row.localKey, e.target.value)
-                                }
-                                placeholder="Item remarks..."
-                                className="w-40 h-8 px-2.5 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 text-xs text-gray-700 focus:border-[#084E92] focus:outline-none"
-                              />
                             </td>
                           </tr>
                         );
