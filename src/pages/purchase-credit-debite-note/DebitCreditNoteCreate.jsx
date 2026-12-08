@@ -676,7 +676,7 @@ const DebitCreditNoteCreate = () => {
                     <p className="text-gray-500 mb-4">No eligible purchase invoice selected.</p>
                     <button
                         type="button"
-                        onClick={() => navigate('/purchase/debit-credit-notes/create-selection')}
+                        onClick={() => navigate('/purchase/create-selection')}
                         className="inline-flex items-center gap-2 px-4 py-2 cursor-pointer rounded-lg bg-[#084E92] text-white text-sm"
                     >
                         <ArrowLeft size={16} />
