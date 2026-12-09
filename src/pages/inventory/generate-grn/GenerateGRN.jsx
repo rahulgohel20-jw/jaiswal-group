@@ -222,6 +222,16 @@ const GenerateGRN = () => {
           item.prPoMapping?.[0]?.prcode ||
           '—';
 
+        const prId =
+          item.prId ??
+          item.purchaseRequisitionId ??
+          item.purchaseRequisition?.id ??
+          item.prPoMapping?.[0]?.prId ??
+          item.prPoMapping?.[0]?.purchaseRequisitionId ??
+          item.details?.[0]?.prId ??
+          item.details?.[0]?.purchaseRequisitionId ??
+          null;
+
         const deliveryDateRaw =
           item.expectedDeliveryDate ||
           item.deliveryDate ||
@@ -240,6 +250,7 @@ const GenerateGRN = () => {
 
         return {
           id: item.id,
+          prId: prId ? Number(prId) : null,
           prCode: prCode,
           poCode: item.purchaseOrderCode || item.poCode || `PO-${item.id}`,
           date: formatDate(item.poDate || item.date || item.createdAt),
@@ -450,13 +461,21 @@ const GenerateGRN = () => {
         header: ({ column }) => (
           <DataGridColumnHeader title="PR CODE" column={column} className="text-xs" />
         ),
-        cell: ({ row }) => (
-          <CodeCell
-            code={row.original.prCode}
-            maxWidth="max-w-full"
-            className="font-semibold text-[#084E92] text-xs cursor-pointer hover:underline"
-          />
-        ),
+        cell: ({ row }) => {
+          const canOpenPr = Boolean(row.original.prId && row.original.prCode && row.original.prCode !== '—');
+          return (
+            <CodeCell
+              code={row.original.prCode}
+              maxWidth="max-w-full"
+              className={
+                canOpenPr
+                  ? 'font-semibold text-[#084E92] text-xs cursor-pointer hover:underline'
+                  : 'font-semibold text-[#084E92] text-xs'
+              }
+              onClick={canOpenPr ? () => navigate(`/purchase-requisition/view/${row.original.prId}`) : undefined}
+            />
+          );
+        },
         enableSorting: true,
         size: 110,
       },
@@ -618,7 +637,7 @@ const GenerateGRN = () => {
         {/* Page header */}
         <PageHeader
           title="Generate GRN"
-          description="List of approved Purchase Orders ready for Goods Received Note generation."
+          description=""
           actions={
             canAdd && (
               <button

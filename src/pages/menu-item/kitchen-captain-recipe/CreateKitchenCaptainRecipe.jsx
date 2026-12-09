@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   X,
   Plus,
@@ -108,6 +108,11 @@ const CreateKitchenCaptainRecipe = ({
   const [hasMoreRawMaterials, setHasMoreRawMaterials] = useState(true);
   const [loadingMoreRawMaterials, setLoadingMoreRawMaterials] = useState(false);
   const [rawMaterialsLoading, setRawMaterialsLoading] = useState(false);
+  const rawMaterialSearchRef = useRef("");
+  const rawMaterialSearchTimerRef = useRef(null);
+  const rawMaterialRequestSeqRef = useRef(0);
+  const rawMaterialCacheRef = useRef(new Map());
+  const selectedRawItemIdRef = useRef("");
   const [unitOptions, setUnitOptions] = useState([]);
   const [subOutletOptions, setSubOutletOptions] = useState([]);
 
@@ -187,7 +192,9 @@ const CreateKitchenCaptainRecipe = ({
     return [];
   };
 
-  const fetchRawMaterials = useCallback(async (pageToFetch = 1) => {
+  const fetchRawMaterials = useCallback(async (pageToFetch = 1, searchTerm = "") => {
+    const trimmedSearch = (searchTerm ?? "").trim();
+    const reqSeq = ++rawMaterialRequestSeqRef.current;
     try {
       if (pageToFetch === 1) {
         setRawMaterialsLoading(true);
@@ -196,11 +203,17 @@ const CreateKitchenCaptainRecipe = ({
       }
 
       let res;
-      try {
-        res = await getAllRawMaterial(pageToFetch, 20);
-      } catch (e) {
-        res = await getAllRawMaterialItems(0, 0, true, "", pageToFetch, 20);
+      if (trimmedSearch) {
+        res = await getAllRawMaterialItems(0, 0, true, trimmedSearch, pageToFetch, 20);
+      } else {
+        try {
+          res = await getAllRawMaterial(pageToFetch, 20);
+        } catch (e) {
+          res = await getAllRawMaterialItems(0, 0, true, "", pageToFetch, 20);
+        }
       }
+
+      if (reqSeq !== rawMaterialRequestSeqRef.current) return;
 
       const list = extractRawMaterials(res);
 
@@ -213,12 +226,24 @@ const CreateKitchenCaptainRecipe = ({
         vendorPriceConfigs: item.vendorPriceConfigs || [],
       }));
 
+      newOptions.forEach((opt) => {
+        if (opt?.value != null) {
+          rawMaterialCacheRef.current.set(String(opt.value), opt);
+        }
+      });
+
       if (pageToFetch === 1) {
-        setRawMaterialOptions((prev) => {
-          const newIds = new Set(newOptions.map((o) => String(o.value)));
-          const kept = prev.filter((o) => !newIds.has(String(o.value)));
-          return [...newOptions, ...kept];
-        });
+        if (trimmedSearch) {
+          setRawMaterialOptions(newOptions);
+        } else {
+          const selId = selectedRawItemIdRef.current ? String(selectedRawItemIdRef.current) : "";
+          const cachedSel = selId ? rawMaterialCacheRef.current.get(selId) : null;
+          setRawMaterialOptions(
+            cachedSel && !newOptions.some((o) => String(o.value) === selId)
+              ? [cachedSel, ...newOptions]
+              : newOptions
+          );
+        }
       } else {
         setRawMaterialOptions((prev) => {
           const existingIds = new Set(prev.map((o) => String(o.value)));
@@ -230,18 +255,48 @@ const CreateKitchenCaptainRecipe = ({
       setRawMaterialPage(pageToFetch);
       setHasMoreRawMaterials(list.length >= 20);
     } catch (err) {
+      if (reqSeq !== rawMaterialRequestSeqRef.current) return;
       console.error("Failed to load raw materials:", err);
       if (pageToFetch === 1) setRawMaterialOptions([]);
       setHasMoreRawMaterials(false);
     } finally {
-      setRawMaterialsLoading(false);
-      setLoadingMoreRawMaterials(false);
+      if (reqSeq === rawMaterialRequestSeqRef.current) {
+        setRawMaterialsLoading(false);
+        setLoadingMoreRawMaterials(false);
+      }
     }
   }, []);
 
+  useEffect(() => {
+    selectedRawItemIdRef.current = quick.rawItemId ? String(quick.rawItemId) : "";
+  }, [quick.rawItemId]);
+
+  useEffect(() => {
+    return () => {
+      if (rawMaterialSearchTimerRef.current) {
+        clearTimeout(rawMaterialSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleRawMaterialSearch = useCallback(
+    (term) => {
+      const trimmed = (term ?? "").trim();
+      if (rawMaterialSearchTimerRef.current) {
+        clearTimeout(rawMaterialSearchTimerRef.current);
+      }
+      if (trimmed === rawMaterialSearchRef.current) return;
+      rawMaterialSearchTimerRef.current = setTimeout(() => {
+        rawMaterialSearchRef.current = trimmed;
+        fetchRawMaterials(1, trimmed);
+      }, 500);
+    },
+    [fetchRawMaterials]
+  );
+
   const handleLoadMoreRawMaterials = useCallback(() => {
     if (loadingMoreRawMaterials || rawMaterialsLoading || !hasMoreRawMaterials) return;
-    fetchRawMaterials(rawMaterialPage + 1);
+    fetchRawMaterials(rawMaterialPage + 1, rawMaterialSearchRef.current);
   }, [loadingMoreRawMaterials, rawMaterialsLoading, hasMoreRawMaterials, rawMaterialPage, fetchRawMaterials]);
 
   const fetchUnits = useCallback(async () => {
@@ -1002,10 +1057,12 @@ const CreateKitchenCaptainRecipe = ({
                             ? "Loading materials..."
                             : "Search materials..."
                         }
-                        disabled={rawMaterialsLoading && rawMaterialOptions.length === 0}
+                        disabled={isViewOnly}
+                        loading={rawMaterialsLoading}
                         hasMore={hasMoreRawMaterials}
                         loadingMore={loadingMoreRawMaterials}
                         onLoadMore={handleLoadMoreRawMaterials}
+                        onSearch={handleRawMaterialSearch}
                       />
                     </div>
 

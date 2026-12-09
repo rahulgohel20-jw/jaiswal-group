@@ -589,7 +589,7 @@ const PurchaseInvoiceDetailsModal = () => {
                             ) : (
                                 <>
                                     <Download className="h-4 w-4" />
-                                    <span>Export Report</span>
+                                    <span>Export Purchase Invoice</span>
                                 </>
                             )}
                         </button>

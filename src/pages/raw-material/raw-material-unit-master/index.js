@@ -1,2 +1,2 @@
-export * from './RowMaterialUnit';
+export * from './RawMaterialUnit';
 export * from './AddRawMaterialUnit';

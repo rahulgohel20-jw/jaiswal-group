@@ -100,7 +100,7 @@ const VendorPriceComparisonModal = ({
     if (!localQuotations.length) return null;
     const prices = localQuotations
       .map((q) => Number(q.price))
-      .filter((n) => !Number.isNaN(n));
+      .filter((n) => !Number.isNaN(n) && n > 0);
     return prices.length ? Math.min(...prices) : null;
   }, [localQuotations]);
 
@@ -234,12 +234,14 @@ const VendorPriceComparisonModal = ({
 
               {!loading &&
                 sortedQuotations.map((q) => {
-                  const isLowest = lowestPrice !== null && Number(q.price) === lowestPrice;
+                  const isInvalidRate = Number.isNaN(Number(q.price)) || Number(q.price) <= 0;
+                  const isLowest = !isInvalidRate && lowestPrice !== null && Number(q.price) === lowestPrice;
                   const isSelected = selectedVendorId === q.id;
                   const qty = quantities[q.id] ?? '';
                   const amount =
                     qty !== '' ? Number(q.price) * Number(qty) : null;
                   const isVendorDisabled = Boolean(lockedVendorId && String(q.vendorId) !== String(lockedVendorId));
+                  const isActionDisabled = isVendorDisabled || isInvalidRate;
 
                   return (
                     <tr
@@ -373,25 +375,32 @@ const VendorPriceComparisonModal = ({
                       <td className="px-6 py-4 text-center">
                         <button
                           type="button"
-                          disabled={isVendorDisabled}
+                          disabled={isActionDisabled}
                           onClick={() => {
+                            if (isActionDisabled) return;
                             setSelectedVendorId(q.id);
                             onSelectPrice?.({ ...q, quantity: qty, amount }, item);
                           }}
                           title={
                             isVendorDisabled
                               ? 'This PO is generated for a specific vendor. Only prices from this PO vendor can be selected.'
-                              : 'Select Price'
+                              : isInvalidRate
+                                ? 'Rate is mandatory and must be greater than 0.'
+                                : 'Select Price'
                           }
                           className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors shadow-xs ${
-                            isVendorDisabled
+                            isActionDisabled
                               ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
                               : isLowest
                                 ? 'bg-[#047857] hover:bg-[#036848] text-white cursor-pointer'
                                 : 'bg-[#084E92] hover:bg-[#063d73] text-white cursor-pointer'
                           }`}
                         >
-                          {isVendorDisabled ? 'Different Vendor' : (isSelected ? 'Selected' : 'Select Price')}
+                          {isVendorDisabled
+                            ? 'Different Vendor'
+                            : isInvalidRate
+                              ? 'Invalid Rate'
+                              : (isSelected ? 'Selected' : 'Select Price')}
                         </button>
                       </td>
                     </tr>

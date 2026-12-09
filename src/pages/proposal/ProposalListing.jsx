@@ -428,7 +428,7 @@ const ProposalListing = () => {
             code={row.original.proposalCode}
             maxWidth="max-w-full"
             className="text-xs font-semibold text-[#084E92]"
-            onClick={() => navigate(`/proposals/${row.original.id}/edit`)}
+            onClick={() => navigate(`/proposal/view/${row.original.id}`)}
           />
         ),
         enableSorting: true,

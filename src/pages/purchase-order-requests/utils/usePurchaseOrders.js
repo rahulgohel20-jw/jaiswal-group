@@ -58,7 +58,13 @@ const normalizePo = (po) => {
     status: getPoStatusLabel(po.status),
     rawStatus: po.status,
     vendorId: po.vendorId,
-    vendorName: po.vendorName ?? '',
+    vendorName:
+      po.vendorName ||
+      po.vendor?.companyName ||
+      po.vendor?.fullName ||
+      po.vendor?.name ||
+      po.details?.[0]?.vendorName ||
+      '',
     billTo: po.billTo ?? null,
     shipTo: po.shipTo ?? null,
     supplierAddress: po.supplierAddress ?? null,
@@ -148,8 +154,8 @@ export const usePurchaseOrders = () => {
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
-  // Fetch POs for an outlet with optional status and pagination parameters.
-  const fetchByOutletandStatus = useCallback(async (outletId, status, page, size, search) => {
+  // Fetch POs for an outlet with optional status, pagination, and sort parameters.
+  const fetchByOutletandStatus = useCallback(async (outletId, status, page, size, search, sortBy = 'createdAt', direction = 'DESC') => {
     const finalOutletId = outletId === 'ALL' || !outletId ? 0 : outletId;
 
     setLoading(true);
@@ -160,7 +166,10 @@ export const usePurchaseOrders = () => {
           ? status
           : undefined;
 
-      const queryParams = {};
+      const queryParams = {
+        sortBy: sortBy || 'createdAt',
+        direction: direction || 'DESC',
+      };
       if (finalOutletId && finalOutletId !== 'ALL') {
         queryParams.outletId = Number(finalOutletId);
       }
@@ -193,8 +202,8 @@ export const usePurchaseOrders = () => {
     }
   }, []);
 
-  const fetchByOutlet = useCallback(async (outletId, page, size, search) => {
-    return fetchByOutletandStatus(outletId, undefined, page, size, search);
+  const fetchByOutlet = useCallback(async (outletId, page, size, search, sortBy = 'createdAt', direction = 'DESC') => {
+    return fetchByOutletandStatus(outletId, undefined, page, size, search, sortBy, direction);
   }, [fetchByOutletandStatus]);
 
   const fetchApprovedRequestsByOutlet = useCallback(async (outletId) => {

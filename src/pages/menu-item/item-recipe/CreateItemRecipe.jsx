@@ -32,7 +32,6 @@ import {
     getKitchenCaptainReceipeById,
     getKitchenCaptainReceipeByIdAndOrg,
 } from "../../../services/apiServices";
-import { formatToDDMMYYYY } from "@/utils/dateUtils";
 import { notify } from "@/utils/toast";
 import { getOrgIdFromToken, getUserIdFromToken } from "../../../utils/auth";
 import { useOrgScope } from "@/hooks/useOrgScope";
@@ -47,7 +46,6 @@ import { DataGrid } from "@/components/ui/data-grid";
 import { DataGridColumnHeader } from "@/components/ui/data-grid-column-header";
 import { DataGridPagination } from "@/components/ui/data-grid-pagination";
 import { DataGridTable } from "@/components/ui/data-grid-table";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import DeleteConfirmModal from "@/utils/DeleteConfirmModal";
 import KitchenCopyRecipeModal from "./KitchenCopyRecipeModal";
@@ -299,6 +297,11 @@ const CreateItemRecipe = () => {
     const [hasMoreRawMaterials, setHasMoreRawMaterials] = useState(true);
     const [loadingMoreRawMaterials, setLoadingMoreRawMaterials] = useState(false);
     const [selectedRawMaterial, setSelectedRawMaterial] = useState("");
+    const rawMaterialSearchRef = useRef("");
+    const rawMaterialSearchTimerRef = useRef(null);
+    const rawMaterialRequestSeqRef = useRef(0);
+    const rawMaterialCacheRef = useRef(new Map());
+    const selectedRawMaterialRef = useRef("");
     const [selectedRawMaterialUnit, setSelectedRawMaterialUnit] = useState("");
     const [rawMaterialWeight, setRawMaterialWeight] = useState("");
     const [rawMaterialRate, setRawMaterialRate] = useState("");
@@ -925,7 +928,9 @@ const CreateItemRecipe = () => {
         return [];
     };
 
-    const fetchRawMaterialCatalog = useCallback(async (pageToFetch = 1) => {
+    const fetchRawMaterialCatalog = useCallback(async (pageToFetch = 1, searchTerm = "") => {
+        const trimmedSearch = (searchTerm ?? "").trim();
+        const reqSeq = ++rawMaterialRequestSeqRef.current;
         try {
             if (pageToFetch === 1) {
                 setRawMaterialLoading(true);
@@ -934,11 +939,17 @@ const CreateItemRecipe = () => {
             }
 
             let res;
-            try {
-                res = await getAllRawMaterial(pageToFetch, 20);
-            } catch (e) {
-                res = await getAllRawMaterialItems(0, 0, true, "", pageToFetch, 20);
+            if (trimmedSearch) {
+                res = await getAllRawMaterialItems(0, 0, true, trimmedSearch, pageToFetch, 20);
+            } else {
+                try {
+                    res = await getAllRawMaterial(pageToFetch, 20);
+                } catch (e) {
+                    res = await getAllRawMaterialItems(0, 0, true, "", pageToFetch, 20);
+                }
             }
+
+            if (reqSeq !== rawMaterialRequestSeqRef.current) return [];
 
             const data = extractRawMaterials(res);
 
@@ -955,12 +966,24 @@ const CreateItemRecipe = () => {
                 }))
                 : [];
 
+            mappedData.forEach((item) => {
+                if (item?.id != null) {
+                    rawMaterialCacheRef.current.set(String(item.id), item);
+                }
+            });
+
             if (pageToFetch === 1) {
-                setRawMaterialCatalog((prev) => {
-                    const newIds = new Set(mappedData.map((m) => String(m.id)));
-                    const kept = prev.filter((m) => !newIds.has(String(m.id)));
-                    return [...mappedData, ...kept];
-                });
+                if (trimmedSearch) {
+                    setRawMaterialCatalog(mappedData);
+                } else {
+                    const selId = selectedRawMaterialRef.current ? String(selectedRawMaterialRef.current) : "";
+                    const cachedSel = selId ? rawMaterialCacheRef.current.get(selId) : null;
+                    setRawMaterialCatalog(
+                        cachedSel && !mappedData.some((m) => String(m.id) === selId)
+                            ? [cachedSel, ...mappedData]
+                            : mappedData
+                    );
+                }
             } else {
                 setRawMaterialCatalog((prev) => {
                     const existingIds = new Set(prev.map((m) => String(m.id)));
@@ -973,6 +996,7 @@ const CreateItemRecipe = () => {
             setHasMoreRawMaterials(mappedData.length >= 20);
             return mappedData;
         } catch (err) {
+            if (reqSeq !== rawMaterialRequestSeqRef.current) return [];
             console.error("Failed to load raw materials:", err);
             if (pageToFetch === 1) {
                 setRawMaterialCatalog([]);
@@ -980,14 +1004,43 @@ const CreateItemRecipe = () => {
             setHasMoreRawMaterials(false);
             return [];
         } finally {
-            setRawMaterialLoading(false);
-            setLoadingMoreRawMaterials(false);
+            if (reqSeq === rawMaterialRequestSeqRef.current) {
+                setRawMaterialLoading(false);
+                setLoadingMoreRawMaterials(false);
+            }
         }
     }, []);
 
+    useEffect(() => {
+        selectedRawMaterialRef.current = selectedRawMaterial ? String(selectedRawMaterial) : "";
+    }, [selectedRawMaterial]);
+
+    useEffect(() => {
+        return () => {
+            if (rawMaterialSearchTimerRef.current) {
+                clearTimeout(rawMaterialSearchTimerRef.current);
+            }
+        };
+    }, []);
+
+    const handleRawMaterialSearch = useCallback(
+        (term) => {
+            const trimmed = (term ?? "").trim();
+            if (rawMaterialSearchTimerRef.current) {
+                clearTimeout(rawMaterialSearchTimerRef.current);
+            }
+            if (trimmed === rawMaterialSearchRef.current) return;
+            rawMaterialSearchTimerRef.current = setTimeout(() => {
+                rawMaterialSearchRef.current = trimmed;
+                fetchRawMaterialCatalog(1, trimmed);
+            }, 500);
+        },
+        [fetchRawMaterialCatalog]
+    );
+
     const handleLoadMoreRawMaterials = useCallback(() => {
         if (loadingMoreRawMaterials || rawMaterialLoading || !hasMoreRawMaterials) return;
-        fetchRawMaterialCatalog(rawMaterialPage + 1);
+        fetchRawMaterialCatalog(rawMaterialPage + 1, rawMaterialSearchRef.current);
     }, [loadingMoreRawMaterials, rawMaterialLoading, hasMoreRawMaterials, rawMaterialPage, fetchRawMaterialCatalog]);
 
     const fetchUnits = useCallback(async () => {
@@ -3103,10 +3156,12 @@ const CreateItemRecipe = () => {
                                                                     ? "Loading Raw Materials..."
                                                                     : "Select Raw Material"
                                                             }
-                                                            disabled={rawMaterialLoading && rawMaterialCatalog.length === 0}
+                                                            disabled={false}
+                                                            loading={rawMaterialLoading}
                                                             hasMore={hasMoreRawMaterials}
                                                             loadingMore={loadingMoreRawMaterials}
                                                             onLoadMore={handleLoadMoreRawMaterials}
+                                                            onSearch={handleRawMaterialSearch}
                                                         />
                                                     </div>
                                                     <button

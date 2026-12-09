@@ -12,7 +12,7 @@ export const PR_STATUS = {
 };
 
 export const PR_STATUS_LIST = [
-  { value: PR_STATUS.PENDING, label: 'Pending', description: 'Saved as draft' },
+  { value: PR_STATUS.PENDING, label: 'Pending ( DRAFT )', description: 'Saved as draft' },
   { value: PR_STATUS.SENT_FOR_APPROVAL, label: 'Sent for Approval', description: 'Not yet seen by approver' },
   { value: PR_STATUS.IN_PROGRESS, label: 'In Progress', description: 'Edited by approver' },
   { value: PR_STATUS.APPROVED, label: 'Approved', description: 'Approved by approver' },

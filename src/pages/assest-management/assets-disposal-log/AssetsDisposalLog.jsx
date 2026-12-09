@@ -177,7 +177,15 @@ const AssetsDisposalLog = () => {
             {
                 accessorKey: "assetId",
                 header: ({ column }) => <DataGridColumnHeader title="ASSET ID" column={column} className="my-2 text-xs" />,
-                cell: ({ row }) => <span className="font-semibold text-[#084E92] text-xs">{row.original.assetId}</span>,
+                cell: ({ row }) => (
+                    <button
+                        type="button"
+                        onClick={() => handleViewDisposal(row.original.id)}
+                        className="font-semibold text-[#084E92] text-xs hover:underline cursor-pointer text-left"
+                    >
+                        {row.original.assetId}
+                    </button>
+                ),
                 enableSorting: true,
                 size: 100,
             },

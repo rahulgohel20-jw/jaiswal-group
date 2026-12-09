@@ -12,9 +12,6 @@ import {
     AlertTriangle,
     CalendarClock,
     Save,
-    ChevronDown,
-    ChevronRight,
-    Barcode,
     Camera,
     CameraOff,
     SwitchCamera,
@@ -27,7 +24,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import { useOrgScope } from "@/hooks/useOrgScope";
-import { notify } from "@/utils/toast";
+import { getApiErrorMessage, notify } from "@/utils/toast";
 import {
     getAllSubOutletsByOrganization,
     getAllSubLocationsByOrganizationId,
@@ -38,6 +35,8 @@ import {
     getScanReportById,
     updateAssetAuditEvent,
 } from "../../../services/apiServices";
+import { fetchUnscannedAssetsForEvent } from "./auditEventHelpers";
+import AuditAssetsBreakdown from "./AuditAssetsBreakdown";
 
 const extractArray = (res) => {
     if (!res) return [];
@@ -86,6 +85,14 @@ const convertToInputDateFormat = (dateTimeStr) => {
     return `${yyyy}-${mm}-${dd}`;
 };
 
+const getTodayDateString = () => {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+};
+
 const CreateAuditEvent = () => {
     const navigate = useNavigate();
     const { id: routeEventId } = useParams();
@@ -112,6 +119,8 @@ const CreateAuditEvent = () => {
     const [subLocations, setSubLocations] = useState([]);
     const [loadingLocations, setLoadingLocations] = useState(false);
 
+    const todayDate = getTodayDateString();
+
     // Form Fields
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
@@ -129,9 +138,12 @@ const CreateAuditEvent = () => {
 
     // Scanned Report & Aggregated Asset Details State
     const [assetDetails, setAssetDetails] = useState([]);
-    const [totalAssetsScanned, setTotalAssetsScanned] = useState(0);
-    const [totalItemsScanned, setTotalItemsScanned] = useState(0);
-    const [expandedAssetIds, setExpandedAssetIds] = useState(new Set());
+
+    // Remaining (Unscanned) Assets State
+    const [unscannedAssets, setUnscannedAssets] = useState([]);
+    const [totalUnscannedAssets, setTotalUnscannedAssets] = useState(0);
+    const [loadingUnscanned, setLoadingUnscanned] = useState(false);
+    const [unscannedError, setUnscannedError] = useState("");
 
     // Scanner Controls
     const [scanMessage, setScanMessage] = useState("");
@@ -151,7 +163,6 @@ const CreateAuditEvent = () => {
     const lastScannedCodeRef = useRef("");
     const lastScanTimestampRef = useRef(0);
     const debounceTimerRef = useRef(null);
-    const tableBottomRef = useRef(null);
     const gunInputRef = useRef(null);
     const endDateInputRef = useRef(null);
 
@@ -188,6 +199,18 @@ const CreateAuditEvent = () => {
     }, [rawEndDateTime, endDate]);
 
     const isTerminalState = auditStatus === "COMPLETED" || auditStatus === "CANCELLED";
+
+    const scannedUuidsSet = useMemo(() => {
+        const set = new Set();
+        (assetDetails || []).forEach((asset) => {
+            (asset?.subDetails || []).forEach((sub) => {
+                if (sub?.uuid) {
+                    set.add(String(sub.uuid).trim().toLowerCase());
+                }
+            });
+        });
+        return set;
+    }, [assetDetails]);
 
     const outletOptions = useMemo(() => {
         let list = Array.isArray(scopeUnits) ? scopeUnits : [];
@@ -280,6 +303,24 @@ const CreateAuditEvent = () => {
         return () => { isMounted = false; };
     }, [outletId, subOutletId, showUnitDropdown]);
 
+    const loadUnscannedAssets = useCallback(async (eventId) => {
+        const resolvedEventId = Number(eventId);
+        if (!resolvedEventId) return;
+        try {
+            setLoadingUnscanned(true);
+            setUnscannedError("");
+            const result = await fetchUnscannedAssetsForEvent(resolvedEventId);
+            setUnscannedAssets(result.items);
+            setTotalUnscannedAssets(result.totalAssets);
+        } catch (err) {
+            setUnscannedError(getApiErrorMessage(err, "Failed to load remaining assets."));
+            setUnscannedAssets([]);
+            setTotalUnscannedAssets(0);
+        } finally {
+            setLoadingUnscanned(false);
+        }
+    }, []);
+
     // Function to reload full audit report state
     const fetchLatestReport = useCallback(async (eventId) => {
         if (!eventId) return;
@@ -288,16 +329,18 @@ const CreateAuditEvent = () => {
             const reportData = res?.data?.data || res?.data;
 
             if (reportData) {
-                setAuditEventId(Number(reportData.auditEventId || reportData.id));
+                const resolvedEventId = Number(reportData.auditEventId || reportData.id || eventId);
+
+                setAuditEventId(resolvedEventId);
                 setEventCode(reportData.eventCode || "");
-                setOutletId(String(reportData.organizationId || ""));
+                if (reportData.organizationId) {
+                    setOutletId(String(reportData.organizationId));
+                }
                 setSubOutletId(String(reportData.subOutletId || ""));
                 setUnitLocationId(String(reportData.assetUnitLocationId || ""));
                 setSubLocationId(String(reportData.assetSubLocationId || ""));
                 setRemarks(reportData.remarks || "");
                 setAuditStatus(reportData.status || "NOT_STARTED");
-                setTotalAssetsScanned(reportData.totalAssetsScanned ?? 0);
-                setTotalItemsScanned(reportData.totalItemsScanned ?? 0);
 
                 if (Array.isArray(reportData.assetDetails)) {
                     setAssetDetails(reportData.assetDetails);
@@ -311,11 +354,13 @@ const CreateAuditEvent = () => {
                     setRawEndDateTime(reportData.auditEndDateTime);
                     setEndDate(convertToInputDateFormat(reportData.auditEndDateTime));
                 }
+
+                loadUnscannedAssets(resolvedEventId);
             }
         } catch (err) {
             setError("Failed to fetch audit report details.");
         }
-    }, []);
+    }, [loadUnscannedAssets]);
 
     // Initial load when opening existing audit event
     useEffect(() => {
@@ -323,7 +368,11 @@ const CreateAuditEvent = () => {
         fetchLatestReport(routeEventId);
 
         if (searchParams.get("mode") === "edit-date") {
-            setTimeout(() => endDateInputRef.current?.focus(), 300);
+            setTimeout(() => {
+                if (endDateInputRef.current && !endDateInputRef.current.disabled) {
+                    endDateInputRef.current.focus();
+                }
+            }, 300);
         }
     }, [routeEventId, searchParams, fetchLatestReport]);
 
@@ -333,19 +382,6 @@ const CreateAuditEvent = () => {
             gunInputRef.current?.focus();
         }
     }, [auditStatus, isAuditExpired, isCameraActive]);
-
-    // Accordion toggle handler for subDetails
-    const toggleAssetExpansion = (assetId) => {
-        setExpandedAssetIds((prev) => {
-            const next = new Set(prev);
-            if (next.has(assetId)) {
-                next.delete(assetId);
-            } else {
-                next.add(assetId);
-            }
-            return next;
-        });
-    };
 
     // Unified QR & Barcode Processing Handler (Invoked by Camera, Gun & Input)
     const handleProcessScan = useCallback(async (rawUuid) => {
@@ -371,6 +407,22 @@ const CreateAuditEvent = () => {
             debounceTimerRef.current = null;
         }
 
+        // Block re-scanning items that have already been audited in this event
+        if (scannedUuidsSet.has(trimmedUuid.toLowerCase())) {
+            lastScannedCodeRef.current = trimmedUuid;
+            lastScanTimestampRef.current = now;
+            setScanMessage(`Already audited: ${trimmedUuid} (re-scan blocked)`);
+            setGunInput("");
+            notify.warning(
+                `Item "${trimmedUuid}" has already been audited in this event.`,
+                { id: `already-audited-${trimmedUuid.toLowerCase()}` }
+            );
+            if (!isCameraActive) {
+                gunInputRef.current?.focus();
+            }
+            return;
+        }
+
         isProcessingRef.current = true;
         setIsScanning(true);
         lastScannedCodeRef.current = trimmedUuid;
@@ -393,11 +445,15 @@ const CreateAuditEvent = () => {
             setScanMessage(`Logged asset: ${trimmedUuid}`);
             setGunInput("");
 
-            // Re-fetch report after each successful scan to update quantities & subDetails
+            // Re-fetch report & remaining unscanned assets after each successful scan
             await fetchLatestReport(auditEventId);
         } catch (err) {
-            setScanMessage(`Scan rejected for ${trimmedUuid}`);
+            const errMsg = getApiErrorMessage(err, "Scan rejected");
+            setScanMessage(`Scan rejected for ${trimmedUuid}: ${errMsg}`);
             setGunInput("");
+            if (/already|duplicate|audited|scanned/i.test(errMsg)) {
+                fetchLatestReport(auditEventId);
+            }
         } finally {
             setTimeout(() => {
                 isProcessingRef.current = false;
@@ -407,7 +463,7 @@ const CreateAuditEvent = () => {
                 }
             }, 450);
         }
-    }, [auditEventId, auditStatus, outletId, subOutletId, unitLocationId, subLocationId, isAuditExpired, isCameraActive, fetchLatestReport]);
+    }, [auditEventId, auditStatus, outletId, subOutletId, unitLocationId, subLocationId, isAuditExpired, isCameraActive, scannedUuidsSet, fetchLatestReport]);
 
     // Input change and auto-trigger on complete UUID
     const onInputChange = (e) => {
@@ -467,7 +523,7 @@ const CreateAuditEvent = () => {
         }
     }, []);
 
-   // Start Camera Stream Utility
+    // Start Camera Stream Utility
     const startCamera = useCallback(async (cameraId = null) => {
         if (isStartingCameraRef.current || isTerminalState || auditStatus !== "STARTED" || isAuditExpired) {
             return;
@@ -527,7 +583,7 @@ const CreateAuditEvent = () => {
                 (decodedText) => {
                     handleProcessScan(decodedText);
                 },
-                () => {}
+                () => { }
             );
 
             // Abort if camera mode was closed during start()
@@ -678,13 +734,16 @@ const CreateAuditEvent = () => {
             notify.error("Please select Start and End dates");
             return;
         }
+        if (startDate < todayDate) {
+            notify.error("Start date cannot be earlier than current date");
+            return;
+        }
         if (new Date(endDate) < new Date(startDate)) {
             notify.error("End date cannot be earlier than start date");
             return;
         }
 
         setSavingAction(true);
-        setError(null);
 
         const formattedStart = formatToAuditDateTime(startDate, "12:00:00 AM");
         const formattedEnd = formatToAuditDateTime(endDate, "11:59:59 PM");
@@ -706,30 +765,40 @@ const CreateAuditEvent = () => {
 
             if (!newId) throw new Error("Missing auditEventId in response");
 
-            setAuditEventId(Number(newId));
+            const createdEventId = Number(newId);
+            setAuditEventId(createdEventId);
             setRawStartDateTime(formattedStart);
             setRawEndDateTime(formattedEnd);
             setAuditStatus("NOT_STARTED");
+
+            fetchLatestReport(createdEventId);
         } catch (err) {
-            setError("Failed to create audit event.");
+            if (!err?.isHandled) {
+                notify.error(err, "Failed to create audit event.");
+            }
         } finally {
             setSavingAction(false);
         }
     };
 
-    // Phase: Update Event End Date via PUT /asset-audit/update?id={id}
+    // Phase: Update Event Schedule & Remarks via PUT /asset-audit/update?id={id} (only allowed in NOT_STARTED)
     const handleUpdateEndDate = async () => {
-        if (!auditEventId || !endDate) return;
+        if (!auditEventId || !startDate || !endDate || auditStatus !== "NOT_STARTED") return;
 
+        const existingStartDate = convertToInputDateFormat(rawStartDateTime);
+        if (startDate !== existingStartDate && startDate < todayDate) {
+            notify.error("Start date cannot be earlier than current date");
+            return;
+        }
         if (new Date(endDate) < new Date(startDate)) {
             notify.error("End date cannot be earlier than start date");
             return;
         }
 
-        const formattedEnd = formatToAuditDateTime(endDate, "11:59:59 PM");
-        const formattedStart = rawStartDateTime || formatToAuditDateTime(startDate, "12:00:00 AM");
-
         setUpdatingDate(true);
+
+        const formattedEnd = formatToAuditDateTime(endDate, "11:59:59 PM");
+        const formattedStart = formatToAuditDateTime(startDate, "12:00:00 AM");
 
         const updatePayload = {
             organizationId: Number(outletId) || 0,
@@ -739,13 +808,17 @@ const CreateAuditEvent = () => {
             auditStartDateTime: formattedStart,
             auditEndDateTime: formattedEnd,
             createdBy: 1,
-            remarks: remarks.trim() || "Extended audit end date",
+            remarks: remarks.trim(),
         };
 
         try {
             await updateAssetAuditEvent(auditEventId, updatePayload);
+            setRawStartDateTime(formattedStart);
             setRawEndDateTime(formattedEnd);
         } catch (err) {
+            if (!err?.isHandled) {
+                notify.error(err, "Failed to update audit event details.");
+            }
         } finally {
             setUpdatingDate(false);
         }
@@ -781,14 +854,16 @@ const CreateAuditEvent = () => {
                 navigate("/assets/asset-audit-event");
             }
         } catch (err) {
-            notify.error(`Failed to transition status to ${nextStatus}.`);
+            if (!err?.isHandled) {
+                notify.error(err, `Failed to transition status to ${nextStatus}.`);
+            }
         } finally {
             setSavingAction(false);
         }
     };
 
     const isFormLocked = auditStatus !== "UNCREATED";
-    const canEditEndDate = !isTerminalState;
+    const canEditScheduleFields = auditStatus === "UNCREATED" || auditStatus === "NOT_STARTED";
 
     return (
         <Container>
@@ -800,15 +875,15 @@ const CreateAuditEvent = () => {
                             ? `Audit Event - ${eventCode || `EVT-${String(auditEventId).padStart(4, "0")}`}`
                             : "Create Audit Event"
                     }
-                    description="Schedule the event, start scanning, and record physical asset verification."
+                    description=""
                     actions={
                         <button
                             type="button"
                             onClick={() => navigate("/assets/asset-audit-event")}
-                            className="h-10 inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-gray-700 bg-white border border-[#C3C6D1] hover:bg-gray-50 rounded-xl transition cursor-pointer"
+                            className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0"
                         >
-                            <ArrowLeft size={15} />
-                            <span>Back to Events</span>
+                            <ArrowLeft className="w-4 h-4" />
+                            Back to Events
                         </button>
                     }
                 />
@@ -823,18 +898,22 @@ const CreateAuditEvent = () => {
                             <div>
                                 <h4 className="text-xs font-bold text-amber-900">Audit Window Expired</h4>
                                 <p className="text-xs text-amber-700 mt-0.5">
-                                    The scheduled end date has passed. You cannot start or resume scanning until you extend the end date.
+                                    {auditStatus === "NOT_STARTED"
+                                        ? "The scheduled end date has passed. Update the end date before starting the audit."
+                                        : "The scheduled end date has passed. Start date, end date, and remarks cannot be edited once an audit has started."}
                                 </p>
                             </div>
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => endDateInputRef.current?.focus()}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold shrink-0 transition cursor-pointer"
-                        >
-                            <CalendarClock size={14} />
-                            <span>Edit End Date</span>
-                        </button>
+                        {auditStatus === "NOT_STARTED" && (
+                            <button
+                                type="button"
+                                onClick={() => endDateInputRef.current?.focus()}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold shrink-0 transition cursor-pointer"
+                            >
+                                <CalendarClock size={14} />
+                                <span>Edit End Date</span>
+                            </button>
+                        )}
                     </div>
                 )}
 
@@ -903,6 +982,8 @@ const CreateAuditEvent = () => {
                             </label>
                             <input
                                 type="date"
+                                min={todayDate}
+                                disabled={!canEditScheduleFields}
                                 value={startDate}
                                 onChange={(e) => setStartDate(e.target.value)}
                                 className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs text-gray-800 outline-none focus:border-[#084E92] disabled:bg-gray-100 disabled:text-gray-400"
@@ -920,20 +1001,20 @@ const CreateAuditEvent = () => {
                                 <input
                                     ref={endDateInputRef}
                                     type="date"
-                                    min={startDate}
-                                    disabled={!canEditEndDate}
+                                    min={startDate || todayDate}
+                                    disabled={!canEditScheduleFields}
                                     value={endDate}
                                     onChange={(e) => setEndDate(e.target.value)}
-                                    className={`w-full h-10 px-3 bg-white border rounded-xl text-xs outline-none transition ${isAuditExpired
+                                    className={`w-full h-10 px-3 bg-white border rounded-xl text-xs outline-none transition ${isAuditExpired && canEditScheduleFields
                                         ? "border-amber-400 focus:border-amber-500 bg-amber-50/30 text-amber-900"
                                         : "border-[#C3C6D1] focus:border-[#084E92] text-gray-800"
                                         } disabled:bg-gray-100 disabled:text-gray-400`}
                                 />
-                                {auditEventId && canEditEndDate && (
+                                {auditEventId && auditStatus === "NOT_STARTED" && (
                                     <button
                                         type="button"
-                                        title="Save New End Date"
-                                        disabled={updatingDate || !endDate}
+                                        title="Save Changes"
+                                        disabled={updatingDate || !startDate || !endDate}
                                         onClick={handleUpdateEndDate}
                                         className="h-10 px-3 bg-[#084E92] hover:bg-[#073c6f] text-white rounded-xl flex items-center justify-center shrink-0 disabled:opacity-50 transition cursor-pointer"
                                     >
@@ -948,7 +1029,7 @@ const CreateAuditEvent = () => {
                             <label className="text-xs font-semibold text-gray-700 block mb-1.5">Remarks</label>
                             <input
                                 type="text"
-                                disabled={isFormLocked && isTerminalState}
+                                disabled={!canEditScheduleFields}
                                 placeholder="Audit description or remarks..."
                                 value={remarks}
                                 onChange={(e) => setRemarks(e.target.value)}
@@ -978,24 +1059,15 @@ const CreateAuditEvent = () => {
                         <div className="flex items-center gap-2">
                             {/* State 1: UNCREATED */}
                             {auditStatus === "UNCREATED" && (
-                                <>
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate("/assets/asset-audit-event")}
-                                        className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition cursor-pointer"
-                                    >
-                                        Close
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={savingAction || !outletId || !startDate || !endDate}
-                                        onClick={handleCreateEvent}
-                                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#084E92] hover:bg-[#00376C] text-white text-xs font-semibold rounded-xl transition disabled:opacity-50 cursor-pointer shadow-xs"
-                                    >
-                                        {savingAction ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                                        <span>Create</span>
-                                    </button>
-                                </>
+                                <button
+                                    type="button"
+                                    disabled={savingAction || !outletId || !startDate || !endDate}
+                                    onClick={handleCreateEvent}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#084E92] hover:bg-[#00376C] text-white text-xs font-semibold rounded-xl transition disabled:opacity-50 cursor-pointer shadow-xs"
+                                >
+                                    {savingAction ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                                    <span>Create</span>
+                                </button>
                             )}
 
                             {/* State 2: NOT_STARTED */}
@@ -1107,7 +1179,7 @@ const CreateAuditEvent = () => {
                                             : "text-gray-600 hover:text-gray-900"
                                             }`}
                                     >
-                                        <Keyboard size={13} className="shrink-0"/>
+                                        <Keyboard size={13} className="shrink-0" />
                                         <span>Barcode Gun / Input</span>
                                     </button>
                                     <button
@@ -1245,145 +1317,16 @@ const CreateAuditEvent = () => {
                     </div>
                 )}
 
-                {/* 3. Aggregated Assets & Scanned Sub-details Table */}
+                {/* 3. Scanned & Remaining Assets Breakdown */}
                 {auditStatus !== "UNCREATED" && (
-                    <div className="bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden shadow-2xs">
-                        <div className="px-4 py-3 bg-[#EFF4FF] border-b border-[#E2E8F0] flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-[#00376C]">
-                                    Verified Assets ({assetDetails.length})
-                                </span>
-                            </div>
-                            <span className="text-[11px] text-gray-500 font-medium">
-                                Total Items: {totalItemsScanned}
-                            </span>
-                        </div>
-
-                        <div className="max-h-96 overflow-y-auto">
-                            <table className="w-full text-xs text-left">
-                                <thead className="bg-gray-50 text-gray-500 font-semibold sticky top-0 border-b border-gray-200 z-10">
-                                    <tr>
-                                        <th className="px-3 py-2.5 w-16 text-center">Sr No</th>
-                                        <th className="px-3 py-2.5">Asset / Item Name</th>
-                                        <th className="px-3 py-2.5">Category</th>
-                                        <th className="px-3 py-2.5 w-32 text-center">Scanned Qty</th>
-                                        <th className="px-3 py-2.5 w-36">Last Scanned Time</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-100 bg-white">
-                                    {assetDetails.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={5} className="py-12 text-center text-gray-400">
-                                                No assets scanned yet. Scan an asset QR with camera or Scanner gun.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        assetDetails.map((asset, idx) => {
-                                            const isExpanded = expandedAssetIds.has(asset.id || asset.assetId);
-                                            const subDetails = asset.subDetails || [];
-
-                                            return (
-                                                <React.Fragment key={asset.id || `${asset.assetId}-${idx}`}>
-                                                    <tr className="hover:bg-blue-50/40 transition">
-                                                        <td className="px-3 py-2.5 text-center text-gray-400 font-medium">
-                                                            {idx + 1}
-                                                        </td>
-                                                        <td className="px-3 py-2.5">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleAssetExpansion(asset.id || asset.assetId)}
-                                                                className="font-semibold text-gray-800 text-left hover:text-[#084E92] hover:underline cursor-pointer flex items-center gap-1.5 transition"
-                                                            >
-                                                                {isExpanded ? (
-                                                                    <ChevronDown size={14} className="text-[#084E92] shrink-0" />
-                                                                ) : (
-                                                                    <ChevronRight size={14} className="text-gray-400 shrink-0" />
-                                                                )}
-                                                                <span>{asset.itemName}</span>
-                                                                {asset.assetCode && (
-                                                                    <span className="text-[10px] text-gray-400 font-mono font-normal sm:flex hidden">
-                                                                        ({asset.assetCode})
-                                                                    </span>
-                                                                )}
-                                                            </button>
-                                                        </td>
-                                                        <td className="px-3 py-2.5 font-medium text-gray-600 truncate" title={asset.categoryName}>
-                                                            {asset.categoryName || "-"}
-                                                        </td>
-                                                        <td className="px-3 py-2.5 text-center">
-                                                            <span className="inline-flex items-center justify-center font-bold text-xs bg-blue-50 text-[#084E92] px-2.5 py-0.5 rounded-full border border-blue-200">
-                                                                {asset.totalScannedQty || subDetails.length || 1}
-                                                            </span>
-                                                        </td>
-                                                        <td className="px-3 py-2.5 text-gray-500 whitespace-nowrap">
-                                                            {asset.lastScanDateTime || asset.firstScanDateTime || "-"}
-                                                        </td>
-                                                    </tr>
-
-                                                    {/* Expanded Sub-details Row */}
-                                                    {isExpanded && (
-                                                        <tr className="bg-gray-50/70 border-b border-gray-100">
-                                                            <td colSpan={5} className="px-6 py-3">
-                                                                <div className="bg-white rounded-xl border border-gray-200 p-3 space-y-2 shadow-2xs">
-                                                                    <div className="flex items-center justify-between pb-1 border-b border-gray-100">
-                                                                        <span className="text-[11px] font-bold text-gray-600 uppercase flex items-center gap-1.5">
-                                                                            <Barcode size={13} className="text-[#084E92]" />
-                                                                            Verified Scan Instances ({subDetails.length})
-                                                                        </span>
-                                                                        <span className="text-[10px] text-gray-400">
-                                                                            Brand: {asset.brandName || "N/A"} {asset.modelNumber ? `| Model: ${asset.modelNumber}` : ""}
-                                                                        </span>
-                                                                    </div>
-
-                                                                    {subDetails.length === 0 ? (
-                                                                        <p className="text-[11px] text-gray-400 py-1 italic">
-                                                                            No instance details recorded.
-                                                                        </p>
-                                                                    ) : (
-                                                                        <div className="divide-y divide-gray-100 max-h-40 overflow-y-auto">
-                                                                            {subDetails.map((sub, sIdx) => (
-                                                                                <div
-                                                                                    key={sub.id || sub.uuid || sIdx}
-                                                                                    className="py-1.5 flex items-center justify-between text-xs hover:bg-gray-50 px-1 rounded transition"
-                                                                                >
-                                                                                    <div className="hidden sm:flex items-center gap-2 font-mono text-gray-700">
-                                                                                        <span className="text-gray-400 text-[10px]">{sIdx + 1}.</span>
-                                                                                        <span className="truncate max-w-70" title={sub.uuid}>
-                                                                                            {sub.uuid}
-                                                                                        </span>
-                                                                                    </div>
-                                                                                    <div className="flex items-center gap-1.5 text-gray-600 sm:hidden">
-                                                                                        <span className="text-gray-400 font-mono text-[10px]">{sIdx + 1}.</span>
-                                                                                        <span className="text-[11px] font-medium text-gray-600">
-                                                                                            {sub.scanDateTime || "-"}
-                                                                                        </span>
-                                                                                    </div>
-                                                                                    <div className="flex items-center gap-3">
-                                                                                        <span className="hidden sm:inline text-gray-500 text-[11px]">
-                                                                                            {sub.scanDateTime || "-"}
-                                                                                        </span>
-                                                                                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                                                                                            <CheckCircle2 size={10} />
-                                                                                            Qty: {sub.qty || 1}
-                                                                                        </span>
-                                                                                    </div>
-                                                                                </div>
-                                                                            ))}
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                </React.Fragment>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                            <div ref={tableBottomRef} />
-                        </div>
-                    </div>
+                    <AuditAssetsBreakdown
+                        scannedAssets={assetDetails}
+                        unscannedAssets={unscannedAssets}
+                        totalUnscannedAssets={totalUnscannedAssets}
+                        loadingUnscanned={loadingUnscanned}
+                        unscannedError={unscannedError}
+                        onRefreshRemaining={() => loadUnscannedAssets(auditEventId)}
+                    />
                 )}
             </div>
         </Container>

@@ -211,9 +211,19 @@ const VendorList = () => {
               <p className="font-medium text-xs text-gray-800 leading-none truncate">
                 {row.original.name}
               </p>
-              <p className="text-xs text-[#084E92] font-semibold mt-1">
-                {row.original.vendorCode}
-              </p>
+              {row.original.vendorCode ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate('/vendors/view-vendor', {
+                      state: { vendorId: row.original.id },
+                    })
+                  }
+                  className="text-xs text-[#084E92] font-semibold mt-1 hover:underline cursor-pointer text-left block"
+                >
+                  {row.original.vendorCode}
+                </button>
+              ) : null}
             </div>
           </div>
         ),

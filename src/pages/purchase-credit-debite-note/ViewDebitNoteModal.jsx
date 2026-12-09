@@ -68,8 +68,8 @@ export const ViewDebitNoteModal = ({ isOpen, onClose, debitNote }) => {
               <thead className="border-b border-gray-200 bg-gray-50 font-semibold uppercase text-gray-600">
                 <tr>
                   <th className="px-3 py-2.5">Item Name</th>
-                  <th className="px-3 py-2.5 text-center">Unit</th>
-                  <th className="px-3 py-2.5 text-right">Invoiced Qty</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Invoiced Qty</th>
+                  <th className="px-3 py-2.5 text-center whitespace-nowrap">Unit</th>
                   <th className="px-3 py-2.5 text-right">Invoiced Rate (₹)</th>
                   <th className="px-3 py-2.5 text-right">Revised Rate (₹)</th>
                   <th className="px-3 py-2.5 text-right">Rate Diff (₹)</th>
@@ -110,11 +110,11 @@ export const ViewDebitNoteModal = ({ isOpen, onClose, debitNote }) => {
                             </p>
                           )}
                         </td>
+                        <td className="px-3 py-2.5 text-right font-medium text-gray-700 align-top whitespace-nowrap">
+                          {Number(item.originalQuantity || 0).toFixed(2)}
+                        </td>
                         <td className="px-3 py-2.5 text-center align-top text-gray-600">
                           {item.unitName || '—'}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-medium text-gray-700 align-top">
-                          {Number(item.originalQuantity || 0).toFixed(2)}
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono font-medium text-gray-700 align-top">
                           ₹{formatAmount(originalRate)}

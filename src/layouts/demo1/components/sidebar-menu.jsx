@@ -44,6 +44,13 @@ export function SidebarMenu() {
     ) {
       return '/proposals-approval';
     }
+    if (
+      pathname.startsWith('/material/vendor-price-approval') ||
+      pathname.startsWith('/material/vendor-price-association/approve') ||
+      pathname.startsWith('/material/vendor-price-association/view')
+    ) {
+      return '/material/vendor-price-approval';
+    }
     return pathname;
   }, [pathname, search]);
 
@@ -79,6 +86,29 @@ export function SidebarMenu() {
           return true;
         }
         if (path === '/proposal' || path === '/proposals') {
+          return false;
+        }
+      }
+
+      const isVendorPriceApproval =
+        pathname.startsWith('/material/vendor-price-approval') ||
+        pathname.startsWith('/material/vendor-price-association/approve') ||
+        pathname.startsWith('/material/vendor-price-association/view');
+
+      if (isVendorPriceApproval) {
+        if (path === '/material/vendor-price-approval') {
+          return true;
+        }
+        if (path === '/material/vendor-price-association') {
+          return false;
+        }
+      }
+
+      if (pathname.startsWith('/vendors/deductee-type')) {
+        if (path === '/vendors/deductee-type') {
+          return true;
+        }
+        if (path === '/vendors') {
           return false;
         }
       }

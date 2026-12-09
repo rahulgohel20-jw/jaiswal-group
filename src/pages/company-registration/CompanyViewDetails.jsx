@@ -20,19 +20,19 @@ import { PageHeader } from '@/components/common/PageHeader';
 
 const SectionCard = ({ title, icon: Icon, children }) => (
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
+        <div className="flex items-center gap-2.5 px-5 py-3 border-b border-gray-100">
 
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-                <Icon className="w-5 h-5 text-[#084E92]" />
+            <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center">
+                <Icon className="w-4 h-4 text-[#084E92]" />
             </div>
 
-            <h2 className="font-bold text-gray-800">
+            <h2 className="text-sm font-bold text-gray-800">
                 {title}
             </h2>
 
         </div>
 
-        <div className="px-6 py-4">
+        <div className="px-5 py-4">
             {children}
         </div>
 
@@ -41,13 +41,13 @@ const SectionCard = ({ title, icon: Icon, children }) => (
 
 
 const InfoCard = ({ label, value }) => (
-    <div className="bg-gray-50 border border-gray-100 rounded-xl p-4">
+    <div className="bg-gray-50 border border-gray-100 rounded-xl p-3">
 
-        <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">
+        <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">
             {label}
         </p>
 
-        <p className="text-sm font-semibold text-gray-800 mt-1">
+        <p className="text-xs font-semibold text-gray-800 mt-0.5 break-words">
             {typeof value === "object"
                 ? value?.msg
                 : value || "—"}
@@ -58,13 +58,13 @@ const InfoCard = ({ label, value }) => (
 
 
 const StatCard = ({ label, value, icon: Icon }) => (
-    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
-        <div className="w-9 h-9 rounded-xl bg-[#D5E3FF] flex items-center justify-center shrink-0">
-            <Icon className="w-5 h-5 text-[#00376C]" />
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3 flex items-center justify-between shadow-2xs">
+        <div className="w-8 h-8 rounded-xl bg-[#D5E3FF] flex items-center justify-center shrink-0">
+            <Icon className="w-4 h-4 text-[#00376C]" />
         </div>
         <div className="flex flex-col items-end text-right">
-            <span className="text-xs font-semibold text-[#00376C]">{label}</span>
-            <span className="text-base sm:text-lg font-bold text-[#1B1B1F] mt-0.5">{value || "—"}</span>
+            <span className="text-[11px] font-semibold text-[#00376C]">{label}</span>
+            <span className="text-xs sm:text-sm font-bold text-[#1B1B1F] mt-0.5">{value || "—"}</span>
         </div>
     </div>
 );
@@ -91,18 +91,19 @@ const CompanyViewDetails = () => {
 
 
             <PageHeader
-                title={company.companyNameEnglish}
-                description="Complete company profile and registration information."
+                title={<span className="text-base sm:text-lg">{company.companyNameEnglish}</span>}
                 actions={
                     <div className="flex items-center gap-3">
                         <button
+                            type="button"
                             onClick={() => navigate("/companies")}
-                            className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-sm cursor-pointer bg-transparent border-0 p-0"
+                            className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-xs cursor-pointer bg-transparent border-0 p-0"
                         >
-                            <ArrowLeft className="w-4 h-4" />
+                            <ArrowLeft className="w-3.5 h-3.5" />
                             Back to Companies
                         </button>
                         <button
+                            type="button"
                             onClick={() =>
                                 navigate("/companies/update-company", {
                                     state: {
@@ -110,9 +111,9 @@ const CompanyViewDetails = () => {
                                     }
                                 })
                             }
-                            className="bg-[#084E92] text-white px-5 py-3 cursor-pointer rounded-xl flex items-center gap-2"
+                            className="bg-[#084E92] hover:bg-[#073e77] text-white px-3.5 py-2 cursor-pointer rounded-xl flex items-center gap-1.5 text-xs font-semibold transition"
                         >
-                            <SquarePen className="w-4 h-4" />
+                            <SquarePen className="w-3.5 h-3.5" />
                             Edit Company
                         </button>
                     </div>
@@ -123,11 +124,11 @@ const CompanyViewDetails = () => {
 
             {/* Company Profile Card */}
 
-            <div className="my-6 bg-white border border-gray-100 rounded-3xl shadow-sm p-6 flex flex-col sm:flex-row items-center sm:items-start gap-5">
+            <div className="my-4 bg-white border border-gray-100 rounded-2xl shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row items-center sm:items-start gap-4">
 
 
-                <div className="w-24 h-24 rounded-full bg-[#084E92]/10 flex items-center justify-center">
-                    <div className="w-24 h-24 rounded-full overflow-hidden border border-gray-200 bg-white flex items-center justify-center shrink-0">
+                <div className="w-20 h-20 rounded-full bg-[#084E92]/10 flex items-center justify-center shrink-0">
+                    <div className="w-20 h-20 rounded-full overflow-hidden border border-gray-200 bg-white flex items-center justify-center shrink-0">
                         {company.images?.length > 0 ? (
                             <img
                                 src={company.images[company.images.length - 1]?.path}
@@ -138,7 +139,7 @@ const CompanyViewDetails = () => {
                                 }}
                             />
                         ) : (
-                            <Building2 className="w-12 h-12 text-[#084E92]" />
+                            <Building2 className="w-9 h-9 text-[#084E92]" />
                         )}
                     </div>
                 </div>
@@ -146,31 +147,31 @@ const CompanyViewDetails = () => {
 
                 <div className="text-center sm:text-left">
 
-                    <h2 className="text-2xl font-bold text-gray-900">
+                    <h2 className="text-base sm:text-lg font-bold text-gray-900">
                         {company.companyNameEnglish}
                     </h2>
 
 
-                    <p className="text-gray-500 mt-1">
+                    <p className="text-xs text-gray-500 mt-0.5">
                         {company.companyCode}
                     </p>
 
 
-                    <p className="text-[#084E92] text-sm mt-2">
+                    <p className="text-[#084E92] text-xs mt-1">
                         {company.emailid}
                     </p>
 
 
 
-                    <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-4">
+                    <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-2.5">
 
 
-                        <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
+                        <span className="bg-blue-50 text-[#084E92] text-[11px] font-medium px-2.5 py-0.5 rounded-full">
                             {company.shortCode}
                         </span>
 
 
-                        <span className={`text-xs font-medium px-3 py-1 rounded-full ${company.isActive
+                        <span className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full ${company.isActive
                             ? "bg-green-50 text-green-700"
                             : "bg-red-50 text-red-700"
                             }`}>

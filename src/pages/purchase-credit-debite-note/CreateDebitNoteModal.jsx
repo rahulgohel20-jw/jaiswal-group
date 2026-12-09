@@ -54,13 +54,17 @@ export const CreateDebitNoteModal = ({
       return;
     }
 
-    // Ensure no item has an empty or invalid revised rate
+    // Ensure no item has an empty, <= 0, or invalid revised rate
     const hasInvalidRate = items.some(
-      (item) => item.revisedRate === '' || Number(item.revisedRate) > Number(item.originalRate)
+      (item) =>
+        item.revisedRate === '' ||
+        isNaN(Number(item.revisedRate)) ||
+        Number(item.revisedRate) <= 0 ||
+        Number(item.revisedRate) > Number(item.originalRate)
     );
 
     if (hasInvalidRate) {
-      toast.error('Please enter valid revised rates lower than or equal to invoiced rates.');
+      toast.error('Please enter valid revised rates greater than 0 and lower than or equal to invoiced rates.');
       return;
     }
 

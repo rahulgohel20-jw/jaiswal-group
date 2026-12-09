@@ -753,19 +753,22 @@ export const getAllRawMaterialItems = (
   subOutletId = ""
 ) => {
   const params = [];
-  if (
-    rawMateriaCatlId !== null &&
-    rawMateriaCatlId !== undefined &&
-    rawMateriaCatlId !== "" &&
-    rawMateriaCatlId !== 0 &&
-    rawMateriaCatlId !== "0"
-  ) {
-    params.push(`rawMateriaCatlId=${encodeURIComponent(rawMateriaCatlId)}`);
+  const rawCatIds = Array.isArray(rawMateriaCatlId)
+    ? rawMateriaCatlId
+    : rawMateriaCatlId !== null && rawMateriaCatlId !== undefined
+      ? String(rawMateriaCatlId).split(",")
+      : [];
+  const validCatIds = rawCatIds
+    .map((id) => String(id ?? "").trim())
+    .filter((id) => id !== "" && id !== "0");
+  if (validCatIds.length > 0) {
+    params.push(`rawMateriaCatlId=${validCatIds.map(encodeURIComponent).join(",")}`);
   }
   if (isActive !== null && isActive !== undefined && isActive !== "") {
     params.push(`isActive=${encodeURIComponent(isActive)}`);
   }
   if (pageNo !== null && pageNo !== undefined && pageNo !== "") {
+    params.push(`page=${encodeURIComponent(pageNo)}`);
     params.push(`pageNo=${encodeURIComponent(pageNo)}`);
   }
   if (pageSize !== null && pageSize !== undefined && pageSize !== "") {
@@ -1064,15 +1067,47 @@ export const getVendorById = (id) => {
 };
 
 export const saveVendor = (payload) => {
-  return POST('/vendor/save', payload);
+  return POST('/vendor/save', payload, { skipGlobalToast: true });
 };
 
-export const updateVendor = (payload) => {
-  return PUT('/vendor/update', payload, { id: payload.id });
+export const updateVendor = (payload, vendorId) => {
+  const id = vendorId ?? (payload instanceof FormData ? undefined : payload?.id);
+  return PUT(
+    '/vendor/update',
+    payload,
+    id != null ? { id } : undefined,
+    { skipGlobalToast: true }
+  );
 };
 
 export const deleteVendorById = (id) => {
   return DELETE(`/vendor/delete/${id}`);
+};
+
+// ---- Deductee Type APIs ----
+
+export const getAllDeducteeTypes = () => {
+  return GET('/deductee-type/get-all');
+};
+
+export const getAllActiveDeducteeTypes = () => {
+  return GET('/deductee-type/get-all-active');
+};
+
+export const getDeducteeTypeById = (id) => {
+  return GET(`/deductee-type/get/${id}`);
+};
+
+export const saveDeducteeType = (payload) => {
+  return POST('/deductee-type/save', payload);
+};
+
+export const updateDeducteeType = (payload) => {
+  return PUT('/deductee-type/update', payload, { id: payload.id });
+};
+
+export const deleteDeducteeTypeById = (id) => {
+  return DELETE(`/deductee-type/delete/${id}`);
 };
 
 // ---- Vendor-Outlet Mapping APIs ----
@@ -1197,7 +1232,7 @@ export const getPurchaseRequisitionById = (id) => {
   return GET('/purchase-requisitions/getbyid', { id });
 };
 
-export const getPurchaseRequisitionsByOutlet = (outletId, status, page, size, search) => {
+export const getPurchaseRequisitionsByOutlet = (outletId, status, page, size, search, sortBy, direction) => {
   let params = {};
   if (typeof outletId === 'object' && outletId !== null) {
     params = { ...outletId };
@@ -1209,7 +1244,11 @@ export const getPurchaseRequisitionsByOutlet = (outletId, status, page, size, se
     if (page !== undefined && page !== null) params.page = page;
     if (size !== undefined && size !== null) params.size = size;
     if (search) params.search = search;
+    if (sortBy) params.sortBy = sortBy;
+    if (direction) params.direction = direction;
   }
+  if (!params.sortBy) params.sortBy = 'createdAt';
+  if (!params.direction) params.direction = 'DESC';
   return GET('/purchase-requisitions/getbyoutlet', params);
 };
 
@@ -1288,7 +1327,7 @@ export const getPOByIdAndOpenItem = (payload) => {
 export const getPOByIdAndOpenItems = getPOByIdAndOpenItem;
 export const getPOByidandopenitems = getPOByIdAndOpenItem;
 
-export const getPurchaseOrdersByOutlet = (outletId, status, page, size, search) => {
+export const getPurchaseOrdersByOutlet = (outletId, status, page, size, search, sortBy, direction) => {
   let params = {};
   if (typeof outletId === 'object' && outletId !== null) {
     params = { ...outletId };
@@ -1300,10 +1339,14 @@ export const getPurchaseOrdersByOutlet = (outletId, status, page, size, search) 
     if (page !== undefined && page !== null) params.page = page;
     if (size !== undefined && size !== null) params.size = size;
     if (search) params.search = search;
+    if (sortBy) params.sortBy = sortBy;
+    if (direction) params.direction = direction;
   }
   if (params.outletId === 'ALL' || params.outletId === 0 || params.outletId === '0') {
     delete params.outletId;
   }
+  if (!params.sortBy) params.sortBy = 'createdAt';
+  if (!params.direction) params.direction = 'DESC';
   return GET('/purchase-orders/getbyoutlet', params);
 };
 
@@ -1383,8 +1426,8 @@ export const getGrnByOutletOrStatus = (outletId, status, page, size) => {
   return GET('/grn/getbyoutletorstatus', params);
 };
 
-export const getPOsByOutlet = (outletId, status, page, size, search) => {
-  return getPurchaseOrdersByOutlet(outletId, status, page, size, search);
+export const getPOsByOutlet = (outletId, status, page, size, search, sortBy, direction) => {
+  return getPurchaseOrdersByOutlet(outletId, status, page, size, search, sortBy, direction);
 };
 
 // ---- GRN Detail / Return & Replacement APIs ----
@@ -1609,11 +1652,14 @@ export const getOpbById = (id) => {
 };
 
 //Purchase Invoice API
-export const getEligibleGrns = ({ outletId, vendorId } = {}) => {
+export const getEligibleGrns = ({ outletId, organizationId, vendorId } = {}) => {
   const params = {};
 
   if (outletId !== undefined && outletId !== null && outletId !== '') {
     params.outletId = outletId;
+  }
+  if (organizationId !== undefined && organizationId !== null && organizationId !== '') {
+    params.organizationId = organizationId;
   }
   if (vendorId !== undefined && vendorId !== null && vendorId !== '') {
     params.vendorId = vendorId;
@@ -1645,8 +1691,23 @@ export const updatePurchaseInvoiceStatus = (id, status, userId) => {
 export const getLedgerList = (params = {}) => {
   const queryParams = { ...params };
   Object.keys(queryParams).forEach((key) => {
-    if (queryParams[key] === undefined || queryParams[key] === null || queryParams[key] === '') {
+    const val = queryParams[key];
+    if (
+      val === undefined ||
+      val === null ||
+      val === '' ||
+      (Array.isArray(val) && val.length === 0)
+    ) {
       delete queryParams[key];
+    } else if (Array.isArray(val)) {
+      const normalized = val
+        .map((v) => String(v ?? '').trim())
+        .filter((v) => v !== '');
+      if (normalized.length === 0) {
+        delete queryParams[key];
+      } else {
+        queryParams[key] = normalized.join(',');
+      }
     }
   });
   return GET('/stock-ledger/list', queryParams);
@@ -1958,9 +2019,9 @@ export const getAssetQrByUuid = (uuid) => {
   return GET(`/asset-qr/uuid/${uuid}`);
 };
 // Asset Audit Endpoints
-export const getAllAssetAuditEventsPaginated = (params) => {
+export const getAllAssetAuditEventsPaginated = (params, config = {}) => {
   const queryParams = new URLSearchParams(params).toString();
-  return GET(`/asset-audit/getall/page?${queryParams}`);
+  return GET(`/asset-audit/getall/page?${queryParams}`, undefined, config);
 };
 
 export const getAssetAuditEventById = (id) => {
@@ -1986,9 +2047,12 @@ export const scanAssetAuditQr = (payload) => {
 };
 export const getScanReportById = (id) => {
   return GET(`/asset-audit/report?id=${id}`);
-}
+};
 export const getAllAssetAuditEvents = (params) => {
   return GET('/asset-audit/getall', params);
+};
+export const getUnscannedAssetAuditItems = (auditEventId, id = '') => {
+  return GET('/asset-audit/unscanned', { id, auditEventId }, { skipGlobalToast: true });
 };
 
 // Meal Type API
@@ -2884,35 +2948,35 @@ export const getEligibleSlotRecipes = (params = {}) => {
 
 // ---- Debit / Credit Note APIs ----
 export const getEligibleInvoices = (params = {}) => {
-  return GET('/purchase-invoice/eligible-invoices', params);
+  return GET('/debit-credit-notes/eligible-invoices', params);
 };
 
 export const getAllDebitCreditNotesPaginated = (params = {}) => {
-  return GET('/debit-credit-note/getall', params);
+  return GET('/debit-credit-notes/getall/page', params);
 };
 
 export const getDebitCreditNoteById = (id) => {
-  return GET(`/debit-credit-note/${id}`);
+  return GET('/debit-credit-notes/getbyid', { id });
 };
 
 export const createDebitCreditNote = (payload) => {
-  return POST('/debit-credit-note/create', payload);
+  return POST('/debit-credit-notes/create', payload);
 };
 
 export const updateDebitCreditNote = (id, payload) => {
-  return PUT(`/debit-credit-note/update/${id}`, payload);
+  return PUT(`/debit-credit-notes/update/${id}`, payload);
 };
 
 export const approveDebitCreditNote = (id, userId) => {
-  return POST(`/debit-credit-note/approve/${id}`, null, { params: { userId } });
+  return POST(`/debit-credit-notes/approve/${id}`, null, { params: { userId } });
 };
 
 export const cancelDebitCreditNote = (id, userId, reason) => {
-  return POST(`/debit-credit-note/cancel/${id}`, null, { params: { userId, reason } });
+  return POST(`/debit-credit-notes/cancel/${id}`, null, { params: { userId, reason } });
 };
 
 export const getNotesByPurchaseInvoiceId = (invoiceId) => {
-  return GET(`/debit-credit-note/by-invoice/${invoiceId}`);
+  return GET(`/debit-credit-notes/by-invoice/${invoiceId}`);
 };
 
 export const getRecipeCosting = (menuItemId, params) => {

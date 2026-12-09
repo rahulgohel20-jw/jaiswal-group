@@ -29,6 +29,7 @@ import { CodeCell } from "@/components/common/CodeCell";
 import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { PageHeader } from "@/components/common/PageHeader";
 import { SearchBar } from "@/components/common/SearchBar";
+import { useServerSort } from "@/hooks/useServerSort";
 import {
   Select,
   SelectContent,
@@ -94,42 +95,13 @@ const mapPr = (pr) => ({
   details: pr.details ?? [],
 });
 
-const parseDateToTime = (dateStr, createdAt, id) => {
-  if (createdAt) {
-    const match = String(createdAt).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i);
-    if (match) {
-      let [, d, m, y, h = '0', min = '0', ampm] = match;
-      let hour = parseInt(h, 10);
-      if (ampm) {
-        if (ampm.toUpperCase() === 'PM' && hour < 12) hour += 12;
-        if (ampm.toUpperCase() === 'AM' && hour === 12) hour = 0;
-      }
-      return new Date(y, m - 1, d, hour, parseInt(min, 10)).getTime();
-    }
-    const t = new Date(createdAt).getTime();
-    if (!isNaN(t)) return t;
-  }
-  if (dateStr) {
-    const match = String(dateStr).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (match) {
-      const [, d, m, y] = match;
-      return new Date(y, m - 1, d).getTime();
-    }
-    const t = new Date(dateStr).getTime();
-    if (!isNaN(t)) return t;
-  }
-  return Number(id) || 0;
-};
-
-const sortByDateDesc = (a, b) => {
-  const timeA = parseDateToTime(a.date, a.createdAt, a.id);
-  const timeB = parseDateToTime(b.date, b.createdAt, b.id);
-  if (timeB !== timeA) return timeB - timeA;
-  return (Number(b.id) || 0) - (Number(a.id) || 0);
+const PR_COLUMN_TO_SORT_FIELD = {
+  date: "prDate",
+  requiredDate: "prRequiredDate",
 };
 
 // ---- PR fetch hook — fetches purchase requisitions for the selected outlet with pagination.
-function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pagination, query, statusFilter) {
+function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pagination, query, statusFilter, sortBy, direction) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [requisitions, setRequisitions] = useState([]);
@@ -152,6 +124,8 @@ function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pag
         search: search ? search.trim() : undefined,
         page: pageIndex ?? 0,
         size: pageSize || 10,
+        sortBy: sortBy || "createdAt",
+        direction: direction || "DESC",
       };
       const res = await getPurchaseRequisitionsByOutlet(reqPayload);
       const body = res?.data || {};
@@ -172,7 +146,7 @@ function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pag
     } finally {
       setLoading(false);
     }
-  }, [effectiveOutletId, filterRowsByScope, scopeLoading, pagination?.pageIndex, pagination?.pageSize, query, statusFilter]);
+  }, [effectiveOutletId, filterRowsByScope, scopeLoading, pagination?.pageIndex, pagination?.pageSize, query, statusFilter, sortBy, direction]);
 
   useEffect(() => {
     reload();
@@ -259,6 +233,17 @@ function ListView({ onApprove, onReject, onView }) {
   const [statusFilter, setStatusFilter] = useState(ALL_STATUS);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
 
+  const {
+    sortBy,
+    direction,
+    sorting,
+    onSortingChange,
+  } = useServerSort({
+    defaultSortBy: "createdAt",
+    defaultDirection: "DESC",
+    columnToField: PR_COLUMN_TO_SORT_FIELD,
+  });
+
   const handlePaginationChange = useCallback((updater) => {
     setPagination((old) => {
       const next = typeof updater === 'function' ? updater(old) : updater;
@@ -303,7 +288,9 @@ function ListView({ onApprove, onReject, onView }) {
     scopeLoading || Boolean(scopeError),
     pagination,
     query,
-    statusFilter
+    statusFilter,
+    sortBy,
+    direction
   );
 
   // Counts reflect whatever is currently loaded across all statuses.
@@ -332,12 +319,12 @@ function ListView({ onApprove, onReject, onView }) {
           (r.createdByName || "").toLowerCase().includes(q)
       );
     }
-    return rows.slice().sort(sortByDateDesc);
+    return rows;
   }, [requisitions, statusFilter, query]);
 
   useEffect(() => {
-    setPagination((p) => ({ ...p, pageIndex: 0 }));
-  }, [query, statusFilter, selectedUnitId]);
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+  }, [query, statusFilter, selectedUnitId, sortBy, direction]);
 
     const columns = useMemo(
       () => [
@@ -361,7 +348,12 @@ function ListView({ onApprove, onReject, onView }) {
             <DataGridColumnHeader title="PR CODE" column={column} className="my-2 text-xs" />
           ),
           cell: ({ row }) => (
-            <CodeCell code={row.original.code} maxWidth="max-w-full" className="text-xs" />
+            <CodeCell
+              code={row.original.code}
+              maxWidth="max-w-full"
+              className="text-xs"
+              onClick={() => onView(row.original)}
+            />
           ),
           enableSorting: false,
           size: 195,
@@ -373,7 +365,7 @@ function ListView({ onApprove, onReject, onView }) {
             <DataGridColumnHeader title="DATE" column={column} className="my-2 text-xs" />
           ),
           cell: ({ row }) => <span className="text-gray-800 font-medium whitespace-nowrap text-xs">{row.original.date || '—'}</span>,
-          enableSorting: false,
+          enableSorting: true,
           size: 85,
         },
         {
@@ -383,7 +375,7 @@ function ListView({ onApprove, onReject, onView }) {
             <DataGridColumnHeader title="REQ. DATE" column={column} className="my-2 text-xs" />
           ),
           cell: ({ row }) => <span className="text-gray-800 font-medium whitespace-nowrap text-xs">{row.original.requiredDate || '—'}</span>,
-          enableSorting: false,
+          enableSorting: true,
           size: 85,
         },
         {
@@ -395,16 +387,6 @@ function ListView({ onApprove, onReject, onView }) {
           cell: ({ row }) => <TruncatedCell value={row.original.outlet} widthClass="max-w-full" />,
           enableSorting: false,
           size: 120,
-        },
-        {
-          id: "subOutletName",
-          accessorFn: (row) => row.subOutletName,
-          header: ({ column }) => (
-            <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />
-          ),
-          cell: ({ row }) => <TruncatedCell value={row.original.subOutletName || '—'} widthClass="max-w-full" />,
-          enableSorting: false,
-          size: 100,
         },
         {
           id: "raisedBy",
@@ -484,10 +466,12 @@ function ListView({ onApprove, onReject, onView }) {
   const table = useReactTable({
     data: filtered,
     columns,
-    state: { pagination },
+    state: { pagination, sorting },
     manualPagination: true,
+    manualSorting: true,
     pageCount,
     onPaginationChange: handlePaginationChange,
+    onSortingChange,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
   });

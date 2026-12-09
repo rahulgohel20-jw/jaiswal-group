@@ -571,7 +571,7 @@ const KitchenMenuItemListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Menu Items Master"
-                    description="Configure and manage kitchen menu items, pricing, categories, and item availability."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {canExport && <HeaderActionButton

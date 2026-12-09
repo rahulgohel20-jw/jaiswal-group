@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Receipt, Trash2, Save, Loader2, Plus, FileCheck, FileText, Eye, FileMinus, X } from 'lucide-react';
+import { ArrowLeft, Receipt, Trash2, Save, Loader2, Plus, FileCheck, FileText, Eye } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { toast } from 'sonner';
@@ -14,14 +14,11 @@ import {
   getRawMaterialById,
   updatePurchaseInvoiceStatus,
   getEligibleGrnDetails,
-  createDebitCreditNote,
 } from '@/services/apiServices';
 import { getUserIdFromToken } from '../../utils/auth';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { CreateDebitNoteModal } from '@/pages/purchase-credit-debite-note/CreateDebitNoteModal';
-import { formatToDDMMYYYY } from '@/utils/dateUtils';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
@@ -72,13 +69,6 @@ const GenerateGrnInvoice = () => {
   const [rows, setRows] = useState([]);
   const [attachedImages, setAttachedImages] = useState([]);
   const [activeGrnIds, setActiveGrnIds] = useState([]);
-
-  const [selectedRowKeys, setSelectedRowKeys] = useState([]);
-  const [isDebitModalOpen, setIsDebitModalOpen] = useState(false);
-  const [debitNoteGeneralRemarks, setDebitNoteGeneralRemarks] = useState('');
-  const [debitNoteItems, setDebitNoteItems] = useState([]);
-  const [isCreatingDebitNote, setIsCreatingDebitNote] = useState(false);
-  const [pendingDebitNotes, setPendingDebitNotes] = useState([]);
 
   useEffect(() => {
     if (isEditMode) return;
@@ -221,8 +211,6 @@ const GenerateGrnInvoice = () => {
               : (Number(detail.cgstRate) || 0) + (Number(detail.sgstRate) || 0),
             cess: Number(detail.cessRate) || 0,
             isCessApplicable: Boolean(detail.isCessApplicable),
-            hasDebitNote: false,
-            debitNoteInfo: null,
           };
         });
 
@@ -360,8 +348,6 @@ const GenerateGrnInvoice = () => {
                 : (Number(detail.cgstRate) || 0) + (Number(detail.sgstRate) || 0),
               cess: Number(detail.cessRate) || 0,
               isCessApplicable: Boolean(detail.isCessApplicable ?? itemDetails?.isCessApplicable),
-              hasDebitNote: false,
-              debitNoteInfo: null,
             };
           })
         );
@@ -448,37 +434,6 @@ const GenerateGrnInvoice = () => {
 
   const removeRow = key => {
     setRows(prev => prev.filter(r => r.key !== key));
-    setSelectedRowKeys(prev => prev.filter(k => k !== key));
-    setPendingDebitNotes(prev => prev.filter(n => !n.rowKeys.includes(key)));
-  };
-
-  const handleRemoveDebitNote = (rowKey) => {
-    setRows(prev =>
-      prev.map(r => {
-        if (r.key === rowKey) {
-          const originalRate = r.debitNoteInfo?.originalRate ?? r.rate;
-          return {
-            ...r,
-            rate: originalRate,
-            hasDebitNote: false,
-            debitNoteInfo: null,
-          };
-        }
-        return r;
-      })
-    );
-
-    setPendingDebitNotes(prev =>
-      prev
-        .map(note => ({
-          ...note,
-          details: note.details.filter(d => d.key !== rowKey),
-          rowKeys: note.rowKeys.filter(k => k !== rowKey),
-        }))
-        .filter(note => note.details.length > 0)
-    );
-
-    toast.success('Debit note removed');
   };
 
   const handleOverallDiscountChange = value => {
@@ -684,133 +639,6 @@ const GenerateGrnInvoice = () => {
     return Object.values(taxRateGroups).sort((a, b) => b.gstPct - a.gstPct || b.cessPct - a.cessPct);
   }, [rows, isInterState]);
 
-  const selectableRows = useMemo(() => rows.filter(r => !r.hasDebitNote), [rows]);
-
-  const handleToggleSelectAll = (checked) => {
-    if (checked) {
-      setSelectedRowKeys(selectableRows.map(r => r.key));
-    } else {
-      setSelectedRowKeys([]);
-    }
-  };
-
-  const handleToggleSelectRow = (key) => {
-    const targetRow = rows.find(r => r.key === key);
-    if (targetRow?.hasDebitNote) return;
-
-    setSelectedRowKeys(prev =>
-      prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
-    );
-  };
-
-  const handleOpenDebitNoteModal = () => {
-    const selected = rows.filter(r => selectedRowKeys.includes(r.key) && !r.hasDebitNote);
-    if (!selected.length) {
-      toast.error('Select at least one eligible item to create a debit note');
-      return;
-    }
-
-    setDebitNoteItems(
-      selected.map(r => ({
-        key: r.key,
-        rawMaterialId: r.rawMaterialId,
-        itemName: r.itemName,
-        unitId: r.unitId,
-        unitName: r.unitName,
-        qty: Number(r.qty) || 0,
-        originalRate: Number(r.rate) || 0,
-        revisedRate: Number(r.rate) || 0,
-        remarks: '',
-        grnDetailId: r.grnDetailId,
-        purchaseOrderDetailId: r.purchaseOrderDetailId,
-        purchaseOrderId: r.purchaseOrderId,
-        grnId: r.grnId,
-        rowRef: r
-      }))
-    );
-    setDebitNoteGeneralRemarks('');
-    setIsDebitModalOpen(true);
-  };
-
-  const updateDebitModalItem = (key, field, value) => {
-    setDebitNoteItems(prev =>
-      prev.map(item => item.key === key ? { ...item, [field]: value } : item)
-    );
-  };
-
-  const handleStageDebitNote = () => {
-    const hasInvalidDifference = debitNoteItems.some(
-      item => Number(item.revisedRate) >= Number(item.originalRate)
-    );
-    if (hasInvalidDifference) {
-      toast.warning('Revised rate should be lower than original rate for rate difference.');
-    }
-
-    const details = debitNoteItems.map(item => {
-      const calc = rowCalculation(item.rowRef);
-      const originalRate = Number(item.originalRate) || 0;
-      const revisedRate = Number(item.revisedRate) || 0;
-      const rateDiff = Number((originalRate - revisedRate).toFixed(2));
-      const taxableAmount = Number((rateDiff * item.qty).toFixed(2));
-
-      return {
-        key: item.key,
-        rawMaterialId: Number(item.rawMaterialId) || 0,
-        unitId: Number(item.unitId) || 0,
-        originalQuantity: Number(item.qty) || 0,
-        adjustedQuantity: Number(item.qty) || 0,
-        originalRate: originalRate,
-        revisedRate: revisedRate,
-        rateDifference: rateDiff,
-        taxableAmount: taxableAmount,
-        cgstRate: Number(calc.cgstPct || 0),
-        sgstRate: Number(calc.sgstPct || 0),
-        igstRate: Number(calc.igstPct || 0),
-        cessRate: Number(calc.cessPct || 0),
-        remarks: item.remarks || '',
-        batchNo: '',
-        grnDetailId: Number(item.grnDetailId) || 0,
-        purchaseOrderDetailId: Number(item.purchaseOrderDetailId) || 0,
-        purchaseInvoiceDetailId: isEditMode && item.rowRef.id ? Number(item.rowRef.id) : 0,
-      };
-    });
-
-    const stagedNote = {
-      purchaseOrderId: debitNoteItems[0]?.purchaseOrderId ? Number(debitNoteItems[0].purchaseOrderId) : 0,
-      grnId: debitNoteItems[0]?.grnId ? Number(debitNoteItems[0].grnId) : (activeGrnIds[0] ? Number(activeGrnIds[0]) : 0),
-      remarks: debitNoteGeneralRemarks || 'Debit note created for rate difference',
-      details,
-      rowKeys: debitNoteItems.map(item => item.key)
-    };
-
-    setPendingDebitNotes(prev => [...prev, stagedNote]);
-
-    setRows(prevRows =>
-      prevRows.map(r => {
-        const matchedModalItem = debitNoteItems.find(item => item.key === r.key);
-        if (matchedModalItem) {
-          const originalRate = Number(matchedModalItem.originalRate) || 0;
-          const revisedRate = Number(matchedModalItem.revisedRate) || 0;
-          return {
-            ...r,
-            rate: revisedRate || r.rate,
-            hasDebitNote: true,
-            debitNoteInfo: {
-              originalRate,
-              revisedRate,
-              rateDifference: Number((originalRate - revisedRate).toFixed(2))
-            }
-          };
-        }
-        return r;
-      })
-    );
-
-    toast.success('Debit note staged! It will be generated when you create the invoice.');
-    setIsDebitModalOpen(false);
-    setSelectedRowKeys([]);
-  };
-
   const handleGenerate = async (approve = false) => {
     if (!rows.length) {
       toast.error('Please add at least one item');
@@ -834,6 +662,21 @@ const GenerateGrnInvoice = () => {
 
     if (vendorStateId == null || outletStateId == null) {
       toast.error('Vendor or unit state is missing');
+      return;
+    }
+
+    const invalidRateRow = rows.find(
+      (r) =>
+        r.rate === '' ||
+        r.rate === undefined ||
+        r.rate === null ||
+        isNaN(Number(r.rate)) ||
+        Number(r.rate) <= 0
+    );
+    if (invalidRateRow) {
+      toast.error(
+        `Rate is mandatory and must be greater than 0 for "${invalidRateRow.itemName}". An invoice with a rate of 0 cannot be generated.`
+      );
       return;
     }
 
@@ -907,47 +750,12 @@ const GenerateGrnInvoice = () => {
         throw new Error('Invoice ID was not returned after saving invoice');
       }
 
-      const shouldApprove = approve || pendingDebitNotes.length > 0;
-      if (shouldApprove) {
+      if (approve) {
         await updatePurchaseInvoiceStatus(
           invoiceId,
           'APPROVED',
           Number(getUserIdFromToken()) || 0
         );
-      }
-
-      if (pendingDebitNotes.length > 0) {
-        for (const note of pendingDebitNotes) {
-          const debitPayload = {
-            noteType: 'DEBIT_NOTE',
-            adjustmentNature: 'RATE_DIFFERENCE',
-            referenceType: 'PURCHASE_INVOICE',
-            autoApprove: false,
-            organizationId: Number(selectedOutletId) || 0,
-            subOutletId: 0,
-            subLocationId: 0,
-            vendorId: Number(selectedVendorId) || 0,
-            purchaseInvoiceId: invoiceId,
-            purchaseOrderId: note.purchaseOrderId,
-            grnId: note.grnId,
-            noteDate: formatToDDMMYYYY(invoiceDate),
-            remarks: note.remarks,
-            vendorNoteNumber: '',
-            userId: Number(getUserIdFromToken()) || 0,
-            details: note.details.map(({ key, ...item }) => item)
-          };
-
-          try {
-            await createDebitCreditNote(debitPayload);
-          } catch (debitErr) {
-            console.error('Failed to create debit note for invoice:', debitErr);
-            toast.error(
-              debitErr?.response?.data?.message ||
-              debitErr?.response?.data?.msg ||
-              'Invoice approved, but failed to generate debit note'
-            );
-          }
-        }
       }
 
       toast.success(
@@ -1018,7 +826,7 @@ const GenerateGrnInvoice = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? 'Edit Purchase Invoice' : 'Generate Purchase Invoice'}
-          description={isEditMode ? 'Update purchase invoice details' : 'Create purchase invoice from selected GRNs'}
+          description=''
           actions={
             <button
               type="button"
@@ -1131,39 +939,17 @@ const GenerateGrnInvoice = () => {
           <div className="px-3 sm:px-5 py-4 border-b border-gray-200 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h2 className="font-semibold text-gray-900">Invoice Items</h2>
-              <p className="text-xs text-gray-500 mt-0.5">Overall discount updates all items. Individual discount can be changed separately.</p>
             </div>
-            <button
-              type="button"
-              onClick={handleOpenDebitNoteModal}
-              disabled={selectedRowKeys.length === 0}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${selectedRowKeys.length > 0
-                  ? 'bg-amber-600 text-white hover:bg-amber-700 cursor-pointer shadow-sm'
-                  : 'bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200'
-                }`}
-            >
-              <FileMinus size={15} />
-              Create Debit Note {selectedRowKeys.length > 0 ? `(${selectedRowKeys.length})` : ''}
-            </button>
           </div>
 
           <div className="w-full max-w-full overflow-x-auto">
             <table className="w-full table-fixed text-xs">
               <thead className="bg-gray-50 border-b border-gray-200 uppercase text-gray-700">
                 <tr>
-                  <th className="w-8 px-2 py-2.5 text-center">
-                    <input
-                      type="checkbox"
-                      checked={selectableRows.length > 0 && selectedRowKeys.length === selectableRows.length}
-                      disabled={selectableRows.length === 0}
-                      onChange={(e) => handleToggleSelectAll(e.target.checked)}
-                      className="rounded border-gray-300 text-[#084E92] focus:ring-0 cursor-pointer h-3.5 w-3.5 disabled:opacity-40 disabled:cursor-not-allowed"
-                    />
-                  </th>
-                  <th className="w-[18%] px-2 py-2.5 text-left font-semibold">Item Description</th>
+                  <th className="w-[18%] px-3 py-2.5 text-left font-semibold">Item Description</th>
                   <th className="w-[10%] px-1 py-2.5 text-left font-semibold">Unit</th>
                   <th className="w-[6%] px-1 py-2.5 text-right font-semibold">Qty</th>
-                  <th className="w-[8%] px-1 py-2.5 text-right font-semibold">Rate (₹)</th>
+                  <th className="w-[8%] px-1 py-2.5 text-right font-semibold">Rate (₹) <span className="text-red-500">*</span></th>
                   <th className="w-[7%] px-1 py-2.5 text-right font-semibold">Disc(%)</th>
                   <th className="w-[8%] px-1 py-2.5 text-left font-semibold">HSN/SAC</th>
                   <th className="w-[6%] px-1 py-2.5 text-right font-semibold">GST(%)</th>
@@ -1180,45 +966,13 @@ const GenerateGrnInvoice = () => {
               <tbody className="divide-y divide-gray-100 text-xs">
                 {rows.map(row => {
                   const calc = rowCalculation(row);
-                  const isChecked = selectedRowKeys.includes(row.key);
 
                   return (
-                    <tr key={row.key} className={`hover:bg-gray-50/70 ${isChecked ? 'bg-blue-50/30' : ''} ${row.hasDebitNote ? 'bg-amber-50/20' : ''}`}>
-                      <td className="px-2 py-2.5 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          disabled={row.hasDebitNote}
-                          onChange={() => handleToggleSelectRow(row.key)}
-                          title={row.hasDebitNote ? 'Debit note created/staged for this item' : ''}
-                          className={`rounded border-gray-300 text-[#084E92] focus:ring-0 h-3.5 w-3.5 ${row.hasDebitNote ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'
-                            }`}
-                        />
-                      </td>
-
-                      <td className="px-2 py-2.5 min-w-0">
+                    <tr key={row.key} className="hover:bg-gray-50/70">
+                      <td className="px-3 py-2.5 min-w-0">
                         <div className="font-medium text-[#084E92] truncate" title={row.itemName}>
                           {row.itemName}
                         </div>
-                        {row.hasDebitNote && (
-                          <div className="flex items-center gap-1 mt-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded w-fit max-w-full">
-                            <FileMinus size={11} className="shrink-0 text-amber-600" />
-                            <span className="font-semibold shrink-0">Debit Note</span>
-                            {row.debitNoteInfo && (
-                              <span className="truncate text-gray-500 font-mono">
-                                (₹{row.debitNoteInfo.originalRate}→₹{row.debitNoteInfo.revisedRate})
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDebitNote(row.key)}
-                              title="Remove staged debit note"
-                              className="ml-1 text-gray-400 hover:text-red-500 transition-colors p-0.5 rounded cursor-pointer"
-                            >
-                              <X size={11} />
-                            </button>
-                          </div>
-                        )}
                       </td>
 
                       <td className="px-1 py-2.5">
@@ -1256,7 +1010,13 @@ const GenerateGrnInvoice = () => {
                         />
                       </td>
 
-                      <td className="px-1 py-2.5  font-medium text-right text-gray-700">
+                      <td
+                        className={`px-1 py-2.5 font-medium text-right ${
+                          Number(row.rate) <= 0 || isNaN(Number(row.rate))
+                            ? 'text-red-600 font-semibold'
+                            : 'text-gray-700'
+                        }`}
+                      >
                         {formatCurrency(row.rate)}
                       </td>
 
@@ -1341,7 +1101,7 @@ const GenerateGrnInvoice = () => {
 
                 {!rows.length && (
                   <tr>
-                    <td colSpan={hasAnyCessApplicable ? 13 : 12} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={hasAnyCessApplicable ? 12 : 11} className="px-4 py-8 text-center text-gray-500">
                       No invoice items.
                     </td>
                   </tr>
@@ -1350,17 +1110,6 @@ const GenerateGrnInvoice = () => {
             </table>
           </div>
         </div>
-
-        <CreateDebitNoteModal
-          isOpen={isDebitModalOpen}
-          onClose={() => setIsDebitModalOpen(false)}
-          items={debitNoteItems}
-          onItemChange={updateDebitModalItem}
-          generalRemarks={debitNoteGeneralRemarks}
-          onGeneralRemarksChange={setDebitNoteGeneralRemarks}
-          onSubmit={handleStageDebitNote}
-          isSubmitting={isCreatingDebitNote}
-        />
 
         <div className="w-full max-w-full min-w-0 bg-white border border-gray-200 rounded-xl p-3 sm:p-4 mb-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-gray-200 pb-3">
@@ -1634,6 +1383,12 @@ const GenerateGrnInvoice = () => {
           </div>
         </div>
 
+        {rows.some((r) => r.rate === '' || r.rate === undefined || r.rate === null || isNaN(Number(r.rate)) || Number(r.rate) <= 0) && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-700">
+            Rate is mandatory and must be greater than 0 for all items. An invoice with a rate of 0 cannot be generated.
+          </div>
+        )}
+
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 sm:gap-3 pb-5">
           <button
             type="button"
@@ -1644,16 +1399,14 @@ const GenerateGrnInvoice = () => {
             Cancel
           </button>
 
-          {pendingDebitNotes.length === 0 && (
-            <button
-              type="button"
-              onClick={() => handleGenerate(false)}
-              disabled={isSubmitting || invoiceLoading || !rows.length}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-lg border border-[#084E92] text-[#084E92] cursor-pointer text-sm font-medium hover:bg-blue-50 disabled:opacity-50"
-            >
-              {isEditMode ? 'Update Draft' : 'Save Draft'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => handleGenerate(false)}
+            disabled={isSubmitting || invoiceLoading || !rows.length}
+            className="w-full sm:w-auto px-5 py-2.5 rounded-lg border border-[#084E92] text-[#084E92] cursor-pointer text-sm font-medium hover:bg-blue-50 disabled:opacity-50"
+          >
+            {isEditMode ? 'Update Draft' : 'Save Draft'}
+          </button>
 
           <button
             type="button"
@@ -1665,17 +1418,6 @@ const GenerateGrnInvoice = () => {
             {isEditMode ? 'Update' : 'Create Invoice'}
           </button>
         </div>
-
-        <CreateDebitNoteModal
-          isOpen={isDebitModalOpen}
-          onClose={() => setIsDebitModalOpen(false)}
-          items={debitNoteItems}
-          onItemChange={updateDebitModalItem}
-          generalRemarks={debitNoteGeneralRemarks}
-          onGeneralRemarksChange={setDebitNoteGeneralRemarks}
-          onSubmit={handleStageDebitNote}
-          isSubmitting={isCreatingDebitNote}
-        />
       </div>
     </Container>
   );

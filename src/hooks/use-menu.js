@@ -1,5 +1,18 @@
 export const useMenu = (pathname) => {
+  const isVendorPriceApproval =
+    pathname.startsWith('/material/vendor-price-approval') ||
+    pathname.startsWith('/material/vendor-price-association/approve') ||
+    pathname.startsWith('/material/vendor-price-association/view');
+
   const isActive = (path) => {
+    if (isVendorPriceApproval) {
+      if (path === '/material/vendor-price-approval') return true;
+      if (path === '/material/vendor-price-association') return false;
+    }
+    if (pathname.startsWith('/vendors/deductee-type')) {
+      if (path === '/vendors/deductee-type') return true;
+      if (path === '/vendors') return false;
+    }
     if (path && path === '/') {
       return path === pathname;
     } else {

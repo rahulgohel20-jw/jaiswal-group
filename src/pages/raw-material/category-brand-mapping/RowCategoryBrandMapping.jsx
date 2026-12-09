@@ -614,8 +614,8 @@ const RowCategoryBrandMapping = () => {
     <Container>
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
-          title="Raw Material Category Brand Mapping"
-          description="Map raw material categories with their respective brands."
+          title="Category Brand Mapping"
+          description=""
         />
 
         {/* Configure Mapping & Search / Filters in one single row */}
