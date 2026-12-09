@@ -3197,7 +3197,18 @@ export const GetProductionPlanById = getProductionPlanById;
 
 // ---- Production Plans List APIs ----
 export const getAllProductionPlans = async (payload) => {
-    return await POST('/production-plan/get-all', payload, { skipGlobalToast: true });
+  return await POST('/production-plan/get-all', payload, { skipGlobalToast: true });
 };
 
 export const GetAllProductionPlans = getAllProductionPlans;
+
+export const SaveUpdateMenuRecipe = async (payload) => {
+  return await POST('/menuitemrawmaterial/addorupdate', payload);
+};
+
+
+export const GetMenuRecipeFilter = (id) => {
+  return GET(`/menuitemrawmaterial/getallbyfilter`);
+};
+
+

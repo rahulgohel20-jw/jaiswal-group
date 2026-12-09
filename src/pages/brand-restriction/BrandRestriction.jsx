@@ -1,0 +1,388 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Info } from 'lucide-react';
+import { Container } from '@/components/common/container';
+import { PageHeader } from '@/components/common/PageHeader';
+import { PageErrorAlert } from '@/components/common/PageErrorAlert';
+import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
+import { getUserIdFromToken } from '@/utils/auth';
+import { getApiErrorMessage, notify } from '@/utils/toast';
+import { getUnits, getSubUnits } from '@/utils/orgHierarchyCache';
+import {
+  createBrandMapping,
+  deleteBrandMappingById,
+  getAllActiveRawMaterialBrand,
+  getAllOutletsWithSubOutlets,
+  getAllSubOutletsByOrganization,
+  getBrandMappingByOutlet,
+  getBrandMappingBySubOutlet,
+} from '@/services/apiServices';
+import BrandRestrictionForm from './BrandRestrictionForm';
+import BrandRestrictionTable from './BrandRestrictionTable';
+import { deleteBrandRestrictionsByScope } from './brandRestrictionService';
+import {
+  ALL_SUB_OUTLETS_VALUE,
+  buildBrandRestrictionPayload,
+  extractBrands,
+  extractOutlets,
+  extractRestrictions,
+  extractSubOutlets,
+} from './brandRestrictionModel';
+
+const BrandRestriction = () => {
+  const [outlets, setOutlets] = useState([]);
+  const [loadingOutlets, setLoadingOutlets] = useState(false);
+  const [outletsError, setOutletsError] = useState(null);
+  const [selectedOutletId, setSelectedOutletId] = useState('');
+  // true when units came from session storage (sub units then also come from it)
+  const [unitsFromCache, setUnitsFromCache] = useState(false);
+
+  const [subOutlets, setSubOutlets] = useState([]);
+  const [loadingSubOutlets, setLoadingSubOutlets] = useState(false);
+  const [selectedSubOutletId, setSelectedSubOutletId] = useState(ALL_SUB_OUTLETS_VALUE);
+
+  const [brands, setBrands] = useState([]);
+  const [loadingBrands, setLoadingBrands] = useState(false);
+  const [brandsError, setBrandsError] = useState(null);
+  const [selectedBrandIds, setSelectedBrandIds] = useState([]);
+
+  const [restrictions, setRestrictions] = useState([]);
+  const [loadingRestrictions, setLoadingRestrictions] = useState(false);
+  const [restrictionsError, setRestrictionsError] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingRow, setDeletingRow] = useState(false);
+  const [confirmRemoveAllOpen, setConfirmRemoveAllOpen] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+
+  const restrictionSeqRef = useRef(0);
+
+  const loadInitialLookups = useCallback(async () => {
+    setLoadingBrands(true);
+    setOutletsError(null);
+    setBrandsError(null);
+
+    // Units: session storage first
+    const cachedUnits = getUnits();
+    const needUnitsApi = cachedUnits.length === 0;
+
+    if (!needUnitsApi) {
+      setOutlets(cachedUnits);
+      setUnitsFromCache(true);
+      setLoadingOutlets(false);
+    } else {
+      setLoadingOutlets(true);
+      setUnitsFromCache(false);
+    }
+
+    const [outletRes, brandRes] = await Promise.allSettled([
+      needUnitsApi ? getAllOutletsWithSubOutlets() : Promise.resolve(null),
+      getAllActiveRawMaterialBrand(),
+    ]);
+
+    if (needUnitsApi) {
+      if (outletRes.status === 'fulfilled') {
+        setOutlets(extractOutlets(outletRes.value));
+      } else {
+        setOutlets([]);
+        setOutletsError(getApiErrorMessage(outletRes.reason, 'Failed to load units.'));
+      }
+      setLoadingOutlets(false);
+    }
+
+    if (brandRes.status === 'fulfilled') {
+      setBrands(extractBrands(brandRes.value));
+    } else {
+      setBrands([]);
+      setBrandsError(getApiErrorMessage(brandRes.reason, 'Failed to load active brands.'));
+    }
+    setLoadingBrands(false);
+  }, []);
+
+  useEffect(() => {
+    loadInitialLookups();
+  }, [loadInitialLookups]);
+
+  const loadSubOutletsForOutlet = useCallback(
+    async (outletId) => {
+      if (!outletId) {
+        setSubOutlets([]);
+        return;
+      }
+
+      // Session storage (synchronous)
+      if (unitsFromCache) {
+        setSubOutlets(getSubUnits(outletId));
+        return;
+      }
+
+      // API fallback
+      setLoadingSubOutlets(true);
+      try {
+        const res = await getAllSubOutletsByOrganization(Number(outletId));
+        setSubOutlets(extractSubOutlets(res));
+      } catch (err) {
+        console.error('Failed to load sub-outlets:', err);
+        setSubOutlets([]);
+      } finally {
+        setLoadingSubOutlets(false);
+      }
+    },
+    [unitsFromCache]
+  );
+
+  const loadRestrictions = useCallback(async (outletId, subOutletId) => {
+    if (!outletId) {
+      setRestrictions([]);
+      setRestrictionsError(null);
+      return;
+    }
+
+    const seq = ++restrictionSeqRef.current;
+    setLoadingRestrictions(true);
+    setRestrictionsError(null);
+
+    try {
+      const isSpecificSubOutlet =
+        subOutletId && subOutletId !== ALL_SUB_OUTLETS_VALUE;
+      const res = isSpecificSubOutlet
+        ? await getBrandMappingBySubOutlet(Number(outletId), Number(subOutletId))
+        : await getBrandMappingByOutlet(Number(outletId));
+
+      if (seq !== restrictionSeqRef.current) return;
+      setRestrictions(extractRestrictions(res));
+    } catch (err) {
+      if (seq !== restrictionSeqRef.current) return;
+      console.error('Failed to load brand restrictions:', err);
+      setRestrictions([]);
+      setRestrictionsError(
+        getApiErrorMessage(err, 'Failed to load restrictions for selected unit.')
+      );
+    } finally {
+      if (seq === restrictionSeqRef.current) {
+        setLoadingRestrictions(false);
+      }
+    }
+  }, []);
+
+  const handleOutletChange = (nextOutletId) => {
+    setSelectedOutletId(nextOutletId);
+    setSelectedSubOutletId(ALL_SUB_OUTLETS_VALUE);
+    setSelectedBrandIds([]);
+    setRestrictions([]);
+    setSearchTerm('');
+
+    if (nextOutletId) {
+      loadSubOutletsForOutlet(nextOutletId);
+      loadRestrictions(nextOutletId, ALL_SUB_OUTLETS_VALUE);
+    } else {
+      setSubOutlets([]);
+    }
+  };
+
+  const handleSubOutletChange = (nextSubOutletId) => {
+    setSelectedSubOutletId(nextSubOutletId);
+    setSelectedBrandIds([]);
+    if (selectedOutletId) {
+      loadRestrictions(selectedOutletId, nextSubOutletId);
+    }
+  };
+
+  const restrictedBrandIds = useMemo(
+    () => new Set(restrictions.map((r) => Number(r.brandId)).filter((id) => id > 0)),
+    [restrictions]
+  );
+
+  const selectedOutletName = useMemo(
+    () => outlets.find((o) => String(o.id) === String(selectedOutletId))?.name || '',
+    [outlets, selectedOutletId]
+  );
+
+  const selectedSubOutletName = useMemo(() => {
+    if (!selectedSubOutletId || selectedSubOutletId === ALL_SUB_OUTLETS_VALUE) {
+      return 'All Sub Units';
+    }
+    return (
+      subOutlets.find((s) => String(s.id) === String(selectedSubOutletId))?.name ||
+      `Sub Unit #${selectedSubOutletId}`
+    );
+  }, [subOutlets, selectedSubOutletId]);
+
+  const handleSaveRestriction = async () => {
+    if (saving || !selectedOutletId || selectedBrandIds.length === 0) return;
+
+    setSaving(true);
+    const payload = buildBrandRestrictionPayload({
+      outletId: selectedOutletId,
+      subOutletId: selectedSubOutletId,
+      brandIds: selectedBrandIds,
+      createdBy: getUserIdFromToken(),
+    });
+
+    try {
+      const res = await createBrandMapping(payload);
+      const body = res?.data || {};
+      const msg = body.msg || body.message || '';
+
+      if (body.success === false) {
+        if (/already\s*(exists|restricted|mapped)/i.test(msg)) {
+          notify.info(msg);
+          setSelectedBrandIds([]);
+          await loadRestrictions(selectedOutletId, selectedSubOutletId);
+          return;
+        }
+        notify.error(msg || 'Failed to save brand restriction.');
+        return;
+      }
+
+      notify.success(msg || 'Brand restriction saved successfully.');
+      setSelectedBrandIds([]);
+      await loadRestrictions(selectedOutletId, selectedSubOutletId);
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to save brand restriction.');
+      if (/already\s*(exists|restricted|mapped)|duplicate/i.test(msg)) {
+        notify.info(msg);
+        setSelectedBrandIds([]);
+        await loadRestrictions(selectedOutletId, selectedSubOutletId);
+      } else {
+        console.error('Save restriction failed:', err);
+        notify.error(msg);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDeleteRow = async () => {
+    if (!deleteTarget?.id) return;
+    setDeletingRow(true);
+    try {
+      const res = await deleteBrandMappingById(deleteTarget.id);
+      if (res?.data?.success === false) {
+        notify.error(res?.data?.msg || res?.data?.message || 'Failed to remove restriction.');
+        return;
+      }
+      notify.success(`Removed "${deleteTarget.brandName}" restriction.`);
+      setDeleteTarget(null);
+      await loadRestrictions(selectedOutletId, selectedSubOutletId);
+    } catch (err) {
+      console.error('Delete restriction failed:', err);
+      notify.error(err, 'Failed to remove restriction.');
+    } finally {
+      setDeletingRow(false);
+    }
+  };
+
+  const handleConfirmRemoveAll = async () => {
+    if (!selectedOutletId) return;
+    setDeletingAll(true);
+    const subId =
+      selectedSubOutletId && selectedSubOutletId !== ALL_SUB_OUTLETS_VALUE
+        ? Number(selectedSubOutletId)
+        : null;
+
+    try {
+      const res = await deleteBrandRestrictionsByScope(selectedOutletId, subId);
+      if (res?.data?.success === false) {
+        notify.error(res?.data?.msg || res?.data?.message || 'Failed to remove restrictions.');
+        return;
+      }
+      notify.success(
+        `Removed all restrictions for ${selectedOutletName || 'unit'} / ${selectedSubOutletName}.`
+      );
+      setConfirmRemoveAllOpen(false);
+      await loadRestrictions(selectedOutletId, selectedSubOutletId);
+    } catch (err) {
+      console.error('Remove all restrictions failed:', err);
+      notify.error(err, 'Failed to remove restrictions.');
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
+  return (
+    <Container>
+      <div className="pt-2 pb-8 mx-auto space-y-5">
+        <PageHeader
+          title="Brand Restriction"
+          description="Restrict specific raw material brands per unit or sub unit."
+        />
+
+        <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-100 flex items-center gap-2.5 text-xs text-[#084E92]">
+          <Info size={16} className="shrink-0" />
+          <span>
+            Brands restricted for a unit will be hidden from brand dropdowns. If no sub unit is
+            selected, the restriction applies to all its sub units.
+          </span>
+        </div>
+
+        <PageErrorAlert
+          error={outletsError || brandsError}
+          onRetry={loadInitialLookups}
+          className="mb-2"
+        />
+        <PageErrorAlert
+          error={restrictionsError}
+          onRetry={() => loadRestrictions(selectedOutletId, selectedSubOutletId)}
+          className="mb-2"
+        />
+
+        <BrandRestrictionForm
+          outlets={outlets}
+          loadingOutlets={loadingOutlets}
+          selectedOutletId={selectedOutletId}
+          onOutletChange={handleOutletChange}
+          subOutlets={subOutlets}
+          loadingSubOutlets={loadingSubOutlets}
+          selectedSubOutletId={selectedSubOutletId}
+          onSubOutletChange={handleSubOutletChange}
+          brands={brands}
+          loadingBrands={loadingBrands}
+          selectedBrandIds={selectedBrandIds}
+          onBrandsChange={setSelectedBrandIds}
+          restrictedBrandIds={restrictedBrandIds}
+          saving={saving}
+          onSave={handleSaveRestriction}
+        />
+
+        <BrandRestrictionTable
+          outletSelected={Boolean(selectedOutletId)}
+          restrictions={restrictions}
+          loading={loadingRestrictions}
+          searchTerm={searchTerm}
+          onSearchChange={setSearchTerm}
+          onDeleteRow={(row) => setDeleteTarget(row)}
+          onRemoveAll={() => setConfirmRemoveAllOpen(true)}
+          deletingAll={deletingAll}
+        />
+      </div>
+
+      {/* Per-row delete confirmation */}
+      <DeleteConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deletingRow && setDeleteTarget(null)}
+        onConfirm={handleConfirmDeleteRow}
+        title="Remove Brand Restriction"
+        itemLabel={
+          deleteTarget
+            ? `${deleteTarget.brandName} for ${deleteTarget.outletName}`
+            : ''
+        }
+        saving={deletingRow}
+      />
+
+      {/* Remove all restrictions confirmation */}
+      <DeleteConfirmModal
+        isOpen={confirmRemoveAllOpen}
+        onClose={() => !deletingAll && setConfirmRemoveAllOpen(false)}
+        onConfirm={handleConfirmRemoveAll}
+        title="Remove All Restrictions"
+        description={`Remove all restrictions for ${selectedOutletName || 'this unit'} / ${selectedSubOutletName}?`}
+        saving={deletingAll}
+      />
+    </Container>
+  );
+};
+
+export default BrandRestriction;

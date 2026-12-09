@@ -213,6 +213,7 @@ import PurchaseRequisitionList from '../pages/purchase-requisition/PurchaseRequi
 import PurchaseRequisitionView from '../pages/purchase-requisition/PurchaseRequisitionView';
 import AddPurchaseReturn from '../pages/purchase-return-list/AddPurchaseReturn';
 import BrandUnitMapping from '../pages/raw-material/brand-unit-mapping/BrandUnitMapping';
+import BrandRestriction from '../pages/brand-restriction/BrandRestriction';
 import RowCategoryBrandMapping from '../pages/raw-material/category-brand-mapping/RowCategoryBrandMapping';
 import RowMaterialBrandMaster from '../pages/raw-material/raw-material-brand-master/RowMaterialBrandMaster';
 import AddRawMaterialItemModal from '../pages/raw-material/raw-material-item-master/AddRawMaterialItemModal';
@@ -224,6 +225,7 @@ import RawMaterialSubCategory from '../pages/raw-material/raw-material-subcatego
 import RawMaterialTypeListing from '../pages/raw-material/raw-material-type/RawMaterialTypeListing';
 import RawMaterialUnit from '../pages/raw-material/raw-material-unit-master/RawMaterialUnit';
 import RowMaterialCategories from '../pages/raw-material/row-material-categories/RowMaterialCategories';
+import AssignBrandsToRawMaterials from '../pages/raw-material/raw-material-brand-mapping/AssignBrandsToRawMaterials';
 import Setting from '../pages/settings/Settings';
 import PurchaseListing from '../pages/stock-purchase/PurchaseListing';
 import AddSubLocation from '../pages/sub-location/AddSubLocation';
@@ -470,8 +472,16 @@ export function AppRoutingSetup() {
             element={<RowCategoryBrandMapping />}
           />
           <Route
+            path="/material/raw-material-brand-mapping"
+            element={<AssignBrandsToRawMaterials />}
+          />
+          <Route
             path="/material/brand-unit-mapping"
             element={<BrandUnitMapping />}
+          />
+          <Route
+            path="/brand-restriction"
+            element={<BrandRestriction />}
           />
           <Route
             path="/assets/asset-transfer-log"

@@ -10,6 +10,8 @@ import {
     ShieldAlert,
     Calendar,
     BadgeCheck,
+    Tags,
+    Star,
 } from "lucide-react";
 import { Container } from "@/components/common/container";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -100,6 +102,12 @@ const ViewRawMaterialItem = () => {
     const categoryType = item.rawMaterialCat?.rawMaterialCatType;
     const category = item.rawMaterialCat;
     const unit = item.unit;
+    const brandMappings = Array.isArray(item.brandMappings) ? item.brandMappings : [];
+    const defaultMappedBrand = brandMappings.find((bm) => bm.isDefault) || brandMappings[0];
+    const displayBrandNames =
+        brandMappings.length > 0
+            ? brandMappings.map((bm) => bm.brandName).filter(Boolean).join(", ")
+            : item.brandName || defaultMappedBrand?.brandName || "—";
 
     const latestImage = Array.isArray(item.images) && item.images.length > 0
         ? [...item.images].sort((a, b) => Number(b.id) - Number(a.id))[0]?.path || ""
@@ -250,50 +258,108 @@ const ViewRawMaterialItem = () => {
 
                         <InfoCard
                             label="Brand"
-                            value={item.brandName}
+                            value={displayBrandNames}
                         />
                     </div>
                 </SectionCard>
 
-                {/* Section 2: Stock Inventory */}
-                <SectionCard title="Stock Inventory" icon={Layers}>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        <InfoCard
-                            label="Minimum Stock"
-                            value={item.minStock}
-                        />
-
-                        <InfoCard
-                            label="Maximum Stock"
-                            value={item.maxStock}
-                        />
-                    </div>
-                </SectionCard>
-
-                {/* Section 3: Taxation & Compliance */}
-                <SectionCard title="Taxation & Compliance" icon={ShieldAlert}>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                        <InfoCard
-                            label="HSN / SAC Code"
-                            value={item.hsnCode}
-                        />
-
-                        <InfoCard
-                            label="Tax (%)"
-                            value={item.tax !== null && item.tax !== undefined ? `${item.tax} %` : "0 %"}
-                        />
-
-                        <InfoCard
-                            label="Is Cess Applicable?"
-                            value={item.isCessApplicable || Number(item.cess) > 0 ? "Yes" : "No"}
-                        />
-
+                {/* Section 2: General Configuration */}
+                <SectionCard title="General Configuration" icon={Layers}>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <InfoCard
                             label="Is Use By?"
                             value={item.isUsedBy || item.useByDate ? "Yes" : "No"}
                         />
+
+                        <InfoCard
+                            label="Is General Fix?"
+                            value={item.isGeneralFix ? "Yes" : "No"}
+                        />
+
+                        {item.isGeneralFix && (
+                            <InfoCard
+                                label="Weight Per 100 Pax"
+                                value={item.weightPer100Pax ?? 0}
+                            />
+                        )}
                     </div>
                 </SectionCard>
+
+                {/* Section 3: Brand Mappings (Stock Inventory & Taxation per Brand) */}
+                {brandMappings.length > 0 && (
+                    <SectionCard title="Mapped Brands (Stock Inventory & Taxation)" icon={Tags}>
+                        <div className="space-y-3">
+                            {brandMappings.map((bm, idx) => (
+                                <div
+                                    key={bm.id || `${bm.brandId}-${idx}`}
+                                    className="border border-gray-200 rounded-xl p-3 bg-gray-50/40 space-y-2.5"
+                                >
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs font-bold text-gray-900">
+                                                {bm.brandName || `Brand #${bm.brandId}`}
+                                            </span>
+                                            {bm.isDefault && (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    <Star size={10} />
+                                                    Default
+                                                </span>
+                                            )}
+                                            <span
+                                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                                    bm.isActive !== false
+                                                        ? "bg-blue-50 text-[#084E92]"
+                                                        : "bg-gray-100 text-gray-500"
+                                                }`}
+                                            >
+                                                {bm.isActive !== false ? "Active" : "Inactive"}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                                        <InfoCard
+                                            label="Min Stock"
+                                            value={String(bm.minStock ?? bm.effectiveMinStock ?? 0)}
+                                        />
+                                        <InfoCard
+                                            label="Max Stock"
+                                            value={String(bm.maxStock ?? bm.effectiveMaxStock ?? 0)}
+                                        />
+                                        <InfoCard
+                                            label="Min Order"
+                                            value={String(bm.minOrder ?? bm.effectiveMinOrder ?? 0)}
+                                        />
+                                        <InfoCard
+                                            label="HSN Code"
+                                            value={bm.hsnCode || bm.effectiveHsnCode || "—"}
+                                        />
+                                        <InfoCard
+                                            label="Tax (%)"
+                                            value={`${bm.tax ?? bm.effectiveTax ?? 0} %`}
+                                        />
+                                        <InfoCard
+                                            label="CGST / SGST"
+                                            value={`${bm.cgst ?? bm.effectiveCgst ?? 0}% / ${bm.sgst ?? bm.effectiveSgst ?? 0}%`}
+                                        />
+                                        <InfoCard
+                                            label="IGST (%)"
+                                            value={`${bm.igst ?? bm.effectiveIgst ?? 0} %`}
+                                        />
+                                        <InfoCard
+                                            label="Cess"
+                                            value={
+                                                (bm.isCessApplicable ?? bm.effectiveIsCessApplicable)
+                                                    ? `${bm.cess ?? bm.effectiveCess ?? 0} %`
+                                                    : "No"
+                                            }
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </SectionCard>
+                )}
             </div>
         </Container>
     );

@@ -550,6 +550,14 @@ export const MENU_SIDEBAR = [
         title: 'Category Brand Mapping',
         path: '/material/category-brand-mapping',
       },
+      {
+        title: 'Assign Brands to Raw Materials',
+        path: '/material/raw-material-brand-mapping',
+      },
+      {
+        title: 'Brand Restriction',
+        path: '/brand-restriction',
+      },
     ],
   },
   {
@@ -724,6 +732,14 @@ export const MENU_SIDEBAR_ADMIN = [
       {
         title: 'Category Brand Mapping',
         path: '/material/category-brand-mapping',
+      },
+      {
+        title: 'Assign Brands to Raw Materials',
+        path: '/material/raw-material-brand-mapping',
+      },
+      {
+        title: 'Brand Restriction',
+        path: '/brand-restriction',
       },
 
     ],
