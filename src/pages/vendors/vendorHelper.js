@@ -24,6 +24,86 @@ export const getKycTypeLabel = (val) => {
   return KYC_DOCUMENT_TYPES.find((t) => t.value === normalized)?.label || val || 'Other';
 };
 
+export const resolveKycFileUrl = (filePath) => {
+  if (!filePath || typeof filePath !== 'string') return '';
+  const trimmed = filePath.trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|blob:|data:)/i.test(trimmed)) return trimmed;
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '')
+    .trim()
+    .replace(/\/api\/?$/i, '')
+    .replace(/\/+$/, '');
+  const cleanPath = trimmed.replace(/^\/+/, '');
+  return apiBase ? `${apiBase}/${cleanPath}` : `/${cleanPath}`;
+};
+
+export const extractKycDocFiles = (doc = {}, idx = 0) => {
+  if (Array.isArray(doc.files) && doc.files.length > 0) {
+    return doc.files.map((f, fIdx) => {
+      const rawPath = f.filePath ?? f.path ?? f.url ?? '';
+      return {
+        id: f.id ?? `${doc.id ?? idx}-${fIdx}`,
+        fileName:
+          f.fileName ||
+          f.name ||
+          (rawPath ? rawPath.split('/').pop() : `Document ${idx + 1}`),
+        filePath: rawPath,
+        url: resolveKycFileUrl(rawPath),
+        fileSize: f.fileSize ?? null,
+        fileType: f.fileType ?? '',
+      };
+    });
+  }
+
+  const rawPath = doc.filePath ?? doc.path ?? doc.url ?? '';
+  const fileName =
+    (Array.isArray(doc.fileNames) && doc.fileNames[0]) ||
+    doc.fileName ||
+    doc.name ||
+    (rawPath ? rawPath.split('/').pop() : `Document ${idx + 1}`);
+  return [
+    {
+      id: doc.id ?? idx,
+      fileName,
+      filePath: rawPath,
+      url: resolveKycFileUrl(rawPath),
+      fileSize: doc.fileSize ?? null,
+      fileType: doc.fileType ?? '',
+    },
+  ];
+};
+
+export const downloadKycFile = async (filePath, fileName) => {
+  const url = resolveKycFileUrl(filePath);
+  if (!url) return;
+  const safeName = fileName || url.split('/').pop() || 'document';
+  try {
+    const res = await fetch(url);
+    if (res.ok) {
+      const blob = await res.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = safeName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2000);
+      return;
+    }
+  } catch {
+    // Fall back to direct link if CORS blocks fetch
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', safeName);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
 const toInputDate = (val) => {
   if (!val || typeof val !== 'string') return '';
   const trimmed = val.trim();
@@ -170,31 +250,25 @@ export const mapVendorToForm = (vendor = {}) => {
     [];
   const documents = Array.isArray(rawDocs)
     ? rawDocs.map((doc, idx) => {
-        const firstFileName =
-          (Array.isArray(doc.fileNames) && doc.fileNames[0]) ||
-          doc.fileName ||
-          doc.name ||
-          (doc.path || doc.filePath || doc.url || '').split('/').pop() ||
-          `Document ${idx + 1}`;
+        const extractedFiles = extractKycDocFiles(doc, idx);
+        const firstFile = extractedFiles[0] || {};
+        const fileNames = extractedFiles.map((f) => f.fileName).filter(Boolean);
         return {
           uid: doc.id != null ? `doc-id-${doc.id}` : `doc-existing-${idx}`,
           id: doc.id ?? null,
           kycType: normalizeKycType(doc.kycType ?? doc.documentType ?? doc.moduleName ?? doc.type),
           kycNumber: doc.kycNumber ?? doc.documentNumber ?? '',
           expiryDate: toInputDate(doc.expiryDate ?? ''),
-          fileName: firstFileName,
-          fileNames: Array.isArray(doc.fileNames)
-            ? doc.fileNames
-            : firstFileName
-              ? [firstFileName]
-              : [],
-          fileSize: doc.fileSize ?? null,
-          url:
-            doc.path ??
-            doc.filePath ??
-            doc.url ??
-            (Array.isArray(doc.files) && doc.files[0]?.path) ??
-            '',
+          fileName: firstFile.fileName || `Document ${idx + 1}`,
+          fileNames:
+            fileNames.length > 0
+              ? fileNames
+              : Array.isArray(doc.fileNames)
+                ? doc.fileNames
+                : [],
+          fileSize: firstFile.fileSize ?? doc.fileSize ?? null,
+          url: firstFile.url || '',
+          files: extractedFiles,
           file: null,
         };
       })
@@ -273,7 +347,7 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
     ...(isEditMode && vendorId ? { id: vendorId } : {}),
 
     fullName: form.vendorName,
-    username: form.username,
+    username: form.username?.trim() || form.email?.trim() || form.mobile?.trim() || '',
     contactpersonName: form.contactPersonName,
     companyName: form.tradeName,
     emailid: form.email,
