@@ -1,6 +1,39 @@
 // Shared conversions between the /api/vendor/* payload shape and the
 // shapes the UI already works with (form state + table rows).
 import { formatRemarks } from '@/utils/textUtils';
+import { formatToDDMMYYYY } from '@/utils/dateUtils';
+
+export const KYC_DOCUMENT_TYPES = [
+  { value: 'AADHAAR', label: 'Aadhaar' },
+  { value: 'PAN', label: 'PAN' },
+  { value: 'GST', label: 'GST' },
+  { value: 'TRADE_LICENSE', label: 'Trade License' },
+  { value: 'PASSPORT', label: 'Passport' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+export const normalizeKycType = (val) => {
+  if (!val) return 'OTHER';
+  const upper = String(val).trim().toUpperCase().replace(/\s+/g, '_');
+  const match = KYC_DOCUMENT_TYPES.find((t) => t.value === upper);
+  return match ? match.value : 'OTHER';
+};
+
+export const getKycTypeLabel = (val) => {
+  const normalized = normalizeKycType(val);
+  return KYC_DOCUMENT_TYPES.find((t) => t.value === normalized)?.label || val || 'Other';
+};
+
+const toInputDate = (val) => {
+  if (!val || typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('/');
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return '';
+};
 
 // Unwraps varying API response shapes into a plain array or object.
 export const extractList = (res) => {
@@ -27,7 +60,11 @@ export const DEFAULT_ADDRESS = {
   longitude: '',
 };
 
-export const makeBank = () => ({
+let bankRowSeq = 0;
+const nextBankUid = () => `bank-${Date.now()}-${++bankRowSeq}`;
+
+export const makeBank = (overrides = {}) => ({
+  uid: nextBankUid(),
   id: null,
   accountHolderName: '',
   bankName: '',
@@ -35,6 +72,7 @@ export const makeBank = () => ({
   reAccountNumber: '',
   ifsc: '',
   isPrimary: false,
+  ...overrides,
 });
 
 export const DEFAULT_FORM = {
@@ -58,24 +96,25 @@ export const DEFAULT_FORM = {
   gstin: '', // -> gstNumber
   gstCompanyName: '', // -> gstRegisteredName
   registeredName: '', // kept in form only — no matching backend field
+  panNumber: '', // -> panNumber (mandatory for non-GST vendors)
   msmeRegistered: false, // -> isMsmeRegistered
   msmeType: '', // -> msmeRegistrationType
   msmeNumber: '', // -> msmeRegistrationNumber
   currency: 'INR - Indian Rupee',
   accountsPayable: 'Trade Creditors', // -> accountsPayableLedger
   openingBalance: '',
-  paymentTerms: 'Due on Receipt',
-  tdsApplicability: 'No TDS',
+  paymentTerms: '',
+  tdsApplicability: 'No',
+  deducteeTypeId: '',
 
   // Common address -> sent as top-level fields on the payload (not addresses[])
   commonAddress: { ...DEFAULT_ADDRESS },
-  // Billing / Shipping -> sent as entries in addresses[]
-  billingAddress: { ...DEFAULT_ADDRESS },
-  shippingAddress: { ...DEFAULT_ADDRESS },
-  shippingSameAsBilling: true,
 
   // Bank details -> bankDetails[]
-  banks: [makeBank()],
+  banks: [makeBank({ isPrimary: true })],
+
+  // KYC Document attachments (optional)
+  documents: [],
 
   // Remarks
   remarks: '',
@@ -97,21 +136,6 @@ const toAddressForm = (a = {}) => ({
 
 // Vendor (from GET /vendor/:id) -> registration form state
 export const mapVendorToForm = (vendor = {}) => {
-  const addresses = vendor.addresses ?? [];
-  // Backend uses lowercase "addresstype" and values like BILLING / SHIPPING.
-  const billingRaw =
-    addresses.find((a) => (a.addresstype ?? '').toUpperCase() === 'BILLING') ??
-    {};
-  const shippingRaw =
-    addresses.find((a) => (a.addresstype ?? '').toUpperCase() === 'SHIPPING') ??
-    {};
-
-  const billingAddress = toAddressForm(billingRaw);
-  const shippingAddress = toAddressForm(shippingRaw);
-  const shippingSameAsBilling =
-    JSON.stringify({ ...billingAddress, id: null }) ===
-    JSON.stringify({ ...shippingAddress, id: null });
-
   // The vendor's own "common" address lives on the vendor root, not in addresses[].
   const commonAddress = toAddressForm({
     addressLine1: vendor.addressLine1,
@@ -124,15 +148,66 @@ export const mapVendorToForm = (vendor = {}) => {
     longitude: vendor.longitude,
   });
 
-  const banks = (vendor.bankDetails ?? []).map((b) => ({
+  const rawBanks = vendor.bankDetails ?? [];
+  const banks = rawBanks.map((b) => ({
+    uid: b.id != null ? `bank-id-${b.id}` : nextBankUid(),
     id: b.id ?? null,
     accountHolderName: b.accountHolderName ?? '',
     bankName: b.bankName ?? '',
     accountNumber: b.accountNumber ?? '',
-    reAccountNumber: b.accountNumber ?? '', 
+    reAccountNumber: b.accountNumber ?? '',
     ifsc: b.ifscCode ?? '',
-    isPrimary: !!b.isPrimary,
+    isPrimary: rawBanks.length === 1 ? true : !!b.isPrimary,
   }));
+
+  const rawDocs =
+    vendor.kycDetails ??
+    vendor.kycDocuments ??
+    vendor.kycs ??
+    vendor.documents ??
+    vendor.attachments ??
+    vendor.images ??
+    [];
+  const documents = Array.isArray(rawDocs)
+    ? rawDocs.map((doc, idx) => {
+        const firstFileName =
+          (Array.isArray(doc.fileNames) && doc.fileNames[0]) ||
+          doc.fileName ||
+          doc.name ||
+          (doc.path || doc.filePath || doc.url || '').split('/').pop() ||
+          `Document ${idx + 1}`;
+        return {
+          uid: doc.id != null ? `doc-id-${doc.id}` : `doc-existing-${idx}`,
+          id: doc.id ?? null,
+          kycType: normalizeKycType(doc.kycType ?? doc.documentType ?? doc.moduleName ?? doc.type),
+          kycNumber: doc.kycNumber ?? doc.documentNumber ?? '',
+          expiryDate: toInputDate(doc.expiryDate ?? ''),
+          fileName: firstFileName,
+          fileNames: Array.isArray(doc.fileNames)
+            ? doc.fileNames
+            : firstFileName
+              ? [firstFileName]
+              : [],
+          fileSize: doc.fileSize ?? null,
+          url:
+            doc.path ??
+            doc.filePath ??
+            doc.url ??
+            (Array.isArray(doc.files) && doc.files[0]?.path) ??
+            '',
+          file: null,
+        };
+      })
+    : [];
+
+  const rawTds = vendor.isTdsApplicable ?? vendor.tdsApplicability;
+  const isTdsYes =
+    rawTds === true ||
+    (typeof rawTds === 'string' &&
+      rawTds.trim() !== '' &&
+      rawTds.trim().toLowerCase() !== 'no' &&
+      rawTds.trim().toLowerCase() !== 'no tds' &&
+      rawTds.trim().toLowerCase() !== 'false');
 
   return {
     ...DEFAULT_FORM,
@@ -155,6 +230,7 @@ export const mapVendorToForm = (vendor = {}) => {
     gstin: vendor.gstNumber ?? '',
     gstCompanyName: vendor.gstRegisteredName ?? '',
     registeredName: '',
+    panNumber: vendor.panNumber ?? vendor.pan ?? '',
     msmeRegistered: !!vendor.isMsmeRegistered,
     msmeType: vendor.msmeRegistrationType ?? '',
     msmeNumber: vendor.msmeRegistrationNumber ?? '',
@@ -164,39 +240,18 @@ export const mapVendorToForm = (vendor = {}) => {
         ? String(vendor.openingBalance)
         : '',
     paymentTerms: vendor.paymentTerms ?? DEFAULT_FORM.paymentTerms,
-    tdsApplicability: vendor.tdsApplicability ?? DEFAULT_FORM.tdsApplicability,
+    tdsApplicability: isTdsYes ? 'Yes' : 'No',
+    deducteeTypeId: vendor.deducteeTypeId ?? vendor.deducteeType?.id ?? '',
     remarks: vendor.remarks ?? '',
     termsAndConditions: vendor.termsAndConditions ?? '',
     commonAddress,
-    billingAddress,
-    shippingAddress,
-    shippingSameAsBilling,
-    banks: banks.length > 0 ? banks : [makeBank()],
+    banks: banks.length > 0 ? banks : [makeBank({ isPrimary: true })],
+    documents,
   };
 };
 
-// Builds one addresses[] entry (billing / shipping only — common address is
-// sent flat on the payload root, see buildVendorPayload).
-const buildAddressPayload = (address, type, { isEditMode, vendorId, phoneNumber }) => ({
-  ...(isEditMode && address.id ? { id: address.id } : {}),
-  ...(isEditMode && vendorId ? { vendorId } : {}),
-  addresstype: type,
-  addressLine1: address.addressLine1,
-  addressLine2: address.addressLine2,
-  countryId: address.countryId,
-  stateId: address.stateId,
-  cityId: address.cityId,
-  pincode: address.pincode,
-  latitude: address.latitude,
-  longitude: address.longitude,
-  phoneNumber: phoneNumber ?? '',
-});
-
 // Form state -> POST /vendor/save or PUT /vendor/update payload
 export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) => {
-  const shippingSource = form.shippingSameAsBilling
-    ? form.billingAddress
-    : form.shippingAddress;
   const vendorId = isEditMode ? editingVendor?.id : undefined;
 
   /*
@@ -225,13 +280,14 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
     mobileNumber: form.mobile,
     alternateMobile: form.altMobile,
     organizationId: form.organizationId,
-    deptId: form.deptId ? Number(form.deptId) : form.deptId,
-    roleId: form.roleId ? Number(form.roleId) : form.roleId,
+    deptId: form.deptId ? Number(form.deptId) : null,
+    roleId: form.roleId ? Number(form.roleId) : null,
     // rightsList,
 
     isGstApplicable: !!form.isGstApplicable,
     gstNumber: form.isGstApplicable ? (form.gstin || '') : '',
     gstRegisteredName: form.isGstApplicable ? (form.gstCompanyName || '') : '',
+    panNumber: form.panNumber ? form.panNumber.trim().toUpperCase() : '',
     isMsmeRegistered: form.msmeRegistered,
     msmeRegistrationType: form.msmeRegistered ? form.msmeType : '',
     msmeRegistrationNumber: form.msmeRegistered ? form.msmeNumber : '',
@@ -240,8 +296,13 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
     currency: 'INR',
     accountsPayableLedger: form.accountsPayable,
     openingBalance: form.openingBalance === '' ? 0 : Number(form.openingBalance),
-    paymentTerms: form.paymentTerms,
+    paymentTerms: form.paymentTerms?.trim() ?? '',
     tdsApplicability: form.tdsApplicability,
+    isTdsApplicable: form.tdsApplicability === 'Yes',
+    deducteeTypeId:
+      form.tdsApplicability === 'Yes' && form.deducteeTypeId
+        ? Number(form.deducteeTypeId)
+        : null,
 
     // Common address — flat on the payload root.
     addressLine1: form.commonAddress.addressLine1,
@@ -253,28 +314,16 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
     latitude: form.commonAddress.latitude,
     longitude: form.commonAddress.longitude,
 
-    // Billing / Shipping — entries in addresses[].
-    addresses: [
-      buildAddressPayload(form.billingAddress, 'BILLING', {
-        isEditMode,
-        vendorId,
-        phoneNumber: form.mobile,
-      }),
-      buildAddressPayload(shippingSource, 'SHIPPING', {
-        isEditMode,
-        vendorId,
-        phoneNumber: form.altMobile || form.mobile,
-      }),
-    ],
+    addresses: [],
 
-    bankDetails: form.banks.map((bank, index) => ({
+    bankDetails: form.banks.map((bank) => ({
       ...(isEditMode && bank.id ? { id: bank.id } : {}),
       ...(isEditMode && vendorId ? { vendorId } : {}),
       accountHolderName: bank.accountHolderName,
       bankName: bank.bankName,
       accountNumber: bank.accountNumber,
       ifscCode: bank.ifsc,
-      isPrimary: index === 0, // first bank row treated as primary
+      isPrimary: form.banks.length === 1 ? true : Boolean(bank.isPrimary),
       // NOTE: backend schema has a "username" field per bank entry with no
       // obvious UI equivalent — defaulting to accountHolderName. Confirm
       // with backend what this is actually meant to hold.
@@ -285,6 +334,54 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
     termsAndConditions: form.termsAndConditions,
     password: form.password,
   };
+};
+
+// Builds multipart FormData (`request` JSON Blob + `files` array) for
+// POST /vendor/save and PUT /vendor/update.
+export const buildVendorFormData = (form, { isEditMode, editingVendor, checks }) => {
+  const filesToAppend = [];
+  const kycList = (form.documents || []).map((doc) => {
+    const fileIndexes = [];
+    const fileNames = [];
+
+    if (doc.file instanceof File) {
+      const idx = filesToAppend.length;
+      filesToAppend.push(doc.file);
+      fileIndexes.push(idx);
+      fileNames.push(doc.file.name);
+    } else if (Array.isArray(doc.fileNames) && doc.fileNames.length > 0) {
+      fileNames.push(...doc.fileNames);
+    } else if (doc.fileName) {
+      fileNames.push(doc.fileName);
+    }
+
+    return {
+      ...(isEditMode && doc.id ? { id: doc.id } : {}),
+      kycType: doc.kycType || 'OTHER',
+      kycNumber: (doc.kycNumber || '').trim(),
+      expiryDate: doc.expiryDate ? formatToDDMMYYYY(doc.expiryDate) : '',
+      fileIndexes,
+      fileNames,
+    };
+  });
+
+  const requestPayload = {
+    ...buildVendorPayload(form, { isEditMode, editingVendor, checks }),
+    kycDetails: kycList,
+    kycDocuments: kycList,
+  };
+
+  const formData = new FormData();
+  formData.append(
+    'request',
+    new Blob([JSON.stringify(requestPayload)], { type: 'application/json' })
+  );
+
+  filesToAppend.forEach((file) => {
+    formData.append('files', file);
+  });
+
+  return formData;
 };
 
 // Vendor (from API) -> vendor listing table row
@@ -311,6 +408,7 @@ export const mapVendorToRow = (vendor = {}) => {
     isGstApplicable: vendor.isGstApplicable ?? false,
     gstin: vendor.gstNumber ?? '',
     gstCompanyName: vendor.gstRegisteredName ?? '',
+    panNumber: vendor.panNumber ?? vendor.pan ?? '',
     registeredName: '',
     kycStatus: vendor.kycStatus ?? 'pending',
     createdOn: vendor.createdAt

@@ -17,6 +17,7 @@ import {
     RotateCw,
     X,
     AlertCircle,
+    AlertTriangle,
     Send,
     CheckSquare,
     Square,
@@ -50,6 +51,34 @@ import AddKitchenItemModal from './AddKitchenItemModal';
 import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
 
 const EMPTY_ARRAY = [];
+
+const buildShiftSnapshot = (recipesMap) => {
+    const normalized = {};
+    Object.keys(recipesMap || {})
+        .sort()
+        .forEach((slotKey) => {
+            normalized[slotKey] = (recipesMap[slotKey] || []).map((r) => ({
+                kitchenMenuItemId: Number(r.kitchenMenuItemId || 0),
+                actualPax: String(r.actualPax ?? ''),
+                totalPlannedQty: String(r.totalPlannedQty ?? ''),
+                portionQuantity: String(r.portionQuantity ?? ''),
+                rateSource: String(r.rateSource || 'LAST_PURCHASE'),
+                rateFromDate: String(r.rateFromDate || ''),
+                rateToDate: String(r.rateToDate || ''),
+                remarks: String(r.remarks || ''),
+                destinations: (Array.isArray(r.destinations) ? r.destinations : []).map((d) => ({
+                    destinationOutletId: Number(d.destinationOutletId || 0),
+                    destinationSubOutletId: Number(d.destinationSubOutletId || 0),
+                    plannedPax: String(d.plannedPax ?? ''),
+                    plannedQty: String(d.plannedQty ?? ''),
+                    portionSize: String(d.portionSize ?? ''),
+                    transferRequired: Boolean(d.transferRequired),
+                    remarks: String(d.remarks || ''),
+                })),
+            }));
+        });
+    return JSON.stringify(normalized);
+};
 
 const PRICING_BASIS_OPTIONS = [
     { value: 'LAST_PURCHASE', label: 'Last Purchase' },
@@ -369,9 +398,19 @@ const MenuRecipeCosting = () => {
         toDate: '',
     });
 
+    // Unsaved Shift Switch Confirmation Modal State
+    const [unsavedSwitchModal, setUnsavedSwitchModal] = useState({
+        isOpen: false,
+        type: 'SHIFT', // 'SHIFT' | 'DAY'
+        targetValue: null,
+        targetWeekNum: null,
+        saving: false,
+    });
+
     const portionTimersRef = useRef({});
     const destPaxTimersRef = useRef({});
     const lastLoadedShiftKeyRef = useRef('');
+    const initialShiftSnapshotRef = useRef(null);
     const unitMasterListRef = useRef(null);
 
     useEffect(() => {
@@ -532,10 +571,43 @@ const MenuRecipeCosting = () => {
         fetchPlanDetails(passedPlanId);
     }, [passedPlanId]);
 
-    const handleSelectDay = (dayId) => {
+    const applySelectDay = (dayId) => {
         setSelectedDayId(dayId);
         lastLoadedShiftKeyRef.current = '';
         loadDayData(dayId);
+    };
+
+    const handleSelectDay = (dayId, targetWeekNum = null) => {
+        if (Number(dayId) === Number(selectedDayId) && targetWeekNum === null) return;
+        if (hasUnsavedShiftChanges) {
+            setUnsavedSwitchModal({
+                isOpen: true,
+                type: 'DAY',
+                targetValue: dayId,
+                targetWeekNum,
+                saving: false,
+            });
+            return;
+        }
+        if (targetWeekNum !== null) {
+            setSelectedWeek(targetWeekNum);
+        }
+        applySelectDay(dayId);
+    };
+
+    const handleSelectShift = (newMealTypeId) => {
+        if (String(newMealTypeId) === String(selectedMealTypeId)) return;
+        if (hasUnsavedShiftChanges) {
+            setUnsavedSwitchModal({
+                isOpen: true,
+                type: 'SHIFT',
+                targetValue: newMealTypeId,
+                targetWeekNum: null,
+                saving: false,
+            });
+            return;
+        }
+        setSelectedMealTypeId(newMealTypeId);
     };
 
     // Multi-select checkbox toggle for SUBMITTED days in Approval Flow
@@ -665,6 +737,7 @@ const MenuRecipeCosting = () => {
     useEffect(() => {
         if (!activeShift) {
             setSlotRecipes({});
+            initialShiftSnapshotRef.current = null;
             lastLoadedShiftKeyRef.current = '';
             return;
         }
@@ -788,7 +861,13 @@ const MenuRecipeCosting = () => {
         });
 
         setSlotRecipes(initialMap);
+        initialShiftSnapshotRef.current = buildShiftSnapshot(initialMap);
     }, [activeDay, activeShift, activeShiftSlots, buildDestinationsForItem]);
+
+    const hasUnsavedShiftChanges = useMemo(() => {
+        if (!activeShift || !initialShiftSnapshotRef.current) return false;
+        return buildShiftSnapshot(slotRecipes) !== initialShiftSnapshotRef.current;
+    }, [activeShift, slotRecipes]);
 
     const allActiveItems = useMemo(() => {
         return Object.values(slotRecipes).flat();
@@ -1649,93 +1728,113 @@ const MenuRecipeCosting = () => {
     };
 
     const handleOpenEditForSlot = (slotDetailId, item) => {
+        const existingInSlot = slotRecipes[slotDetailId] || [];
+        const allIds = existingInSlot
+            .map((r) => r.kitchenMenuItemId)
+            .filter(Boolean);
         setModalPreselectedSlotId(slotDetailId);
-        setModalInitialItemIds([item.kitchenMenuItemId]);
+        setModalInitialItemIds(
+            allIds.length > 0 ? allIds : item?.kitchenMenuItemId ? [item.kitchenMenuItemId] : []
+        );
         setIsAddModalOpen(true);
     };
 
     const handleSaveSlotRecipes = ({ slotDetailId, chosenItems }) => {
         if (!activeDay || !activeShift) return;
 
-        const newRecipeObjects = chosenItems.map((item, idx) => {
-            const displayName = item.recipeName || item.itemName || item.nameEnglish || item.name;
-
-            const unitSym = getShortUnit(
-                item.perPersonConsumptionUnitSymbol ||
-                item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
-                item.recipeCostingData?.uomSymbol ||
-                item.recipeCostingData?.baseRecipeUnitSymbol ||
-                item.portionUnitSymbol ||
-                item.portionUnitName ||
-                item.uomSymbol ||
-                'g'
+        setSlotRecipes((prev) => {
+            const existingList = prev[slotDetailId] || [];
+            const existingByMenuItemId = new Map(
+                existingList.map((r) => [Number(r.kitchenMenuItemId), r])
             );
 
-            const unitIdVal = extractPortionUnitId(item);
-            const portionQty =
-                item.portionQuantity ||
-                (item.recipeCostingData?.perPersonConsumptionQuantity
-                    ? String(item.recipeCostingData.perPersonConsumptionQuantity)
-                    : '150');
-            const resolvedImg = resolveItemImage(item);
-            const normalizedFromDate = normalizeToIsoDate(item.fromDate || item.rateFromDate || '');
-            const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
-            const builtDestinations = buildDestinationsForItem(item.destinations);
+            const mergedRecipes = chosenItems.map((item, idx) => {
+                const menuItemId = Number(item.kitchenMenuItemId || item.id);
+                const existing = existingByMenuItemId.get(menuItemId);
+                if (existing) {
+                    return {
+                        ...existing,
+                        sequenceOrder: idx + 1,
+                    };
+                }
+
+                const displayName = item.recipeName || item.itemName || item.nameEnglish || item.name;
+
+                const unitSym = getShortUnit(
+                    item.perPersonConsumptionUnitSymbol ||
+                    item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
+                    item.recipeCostingData?.uomSymbol ||
+                    item.recipeCostingData?.baseRecipeUnitSymbol ||
+                    item.portionUnitSymbol ||
+                    item.portionUnitName ||
+                    item.uomSymbol ||
+                    'g'
+                );
+
+                const unitIdVal = extractPortionUnitId(item);
+                const portionQty =
+                    item.portionQuantity ||
+                    (item.recipeCostingData?.perPersonConsumptionQuantity
+                        ? String(item.recipeCostingData.perPersonConsumptionQuantity)
+                        : '150');
+                const resolvedImg = resolveItemImage(item);
+                const normalizedFromDate = normalizeToIsoDate(item.fromDate || item.rateFromDate || '');
+                const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
+                const builtDestinations = buildDestinationsForItem(item.destinations);
+
+                return {
+                    costPerPortion: Number(item.costPerPortion ?? item.price ?? 0),
+                    dayItemId: item.dayItemId || 0,
+                    id: item.dayItemId || 0,
+                    rowKey: `${menuItemId}-${slotDetailId}-${Date.now()}-${idx}`,
+                    kitchenMenuItemId: menuItemId,
+                    mealStructureDetailId: Number(slotDetailId),
+                    mealStructureId: Number(activeShift.mealStructureId),
+                    mealTypeId: Number(activeShift.mealTypeId),
+                    plannedPax: Number(activeShift.plannedPax) || 0,
+                    actualPax: String(activeShift.plannedPax ?? ''),
+                    totalPlannedQty: item.plannedQty
+                        ? String(item.plannedQty)
+                        : item.recipeCostingData?.scaledWeight != null
+                            ? String(item.recipeCostingData.scaledWeight)
+                            : '',
+                    plannedQty:
+                        Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
+                    portionSize: Number(portionQty) || 150,
+                    portionUnitId: unitIdVal,
+                    perPersonConsumptionUnitId: unitIdVal,
+                    perPersonPortionUnitId: unitIdVal,
+                    perPersonConsumptionUnitSymbol: unitSym,
+                    portionUnitSymbol: unitSym,
+                    portionUnitName: unitSym,
+                    rateSource: item.pricingBasis || item.rateSource || 'LAST_PURCHASE',
+                    rateFromDate: normalizedFromDate,
+                    rateToDate: normalizedToDate,
+                    fromDate: normalizedFromDate,
+                    toDate: normalizedToDate,
+                    remarks: item.remarks || '',
+                    sequenceOrder: idx + 1,
+                    categoryName: item.categoryName,
+                    itemName: displayName,
+                    imageUrl: resolvedImg,
+                    files: item.files || [],
+                    portionQuantity: portionQty,
+                    portion: portionQty ? `${portionQty} ${unitSym}` : '',
+                    recipeCostingData: item.recipeCostingData,
+                    destinations: builtDestinations,
+                    captainRecipes:
+                        item.recipeCostingData?.captainRecipes ||
+                        item.recipeCostingData?.captainReceipes ||
+                        item.captainRecipes ||
+                        [],
+                };
+            });
 
             return {
-                costPerPortion: Number(item.costPerPortion ?? item.price ?? 0),
-                dayItemId: item.dayItemId || 0,
-                id: item.dayItemId || 0,
-                rowKey: `${item.kitchenMenuItemId || item.id}-${slotDetailId}-${Date.now()}-${idx}`,
-                kitchenMenuItemId: Number(item.kitchenMenuItemId || item.id),
-                mealStructureDetailId: Number(slotDetailId),
-                mealStructureId: Number(activeShift.mealStructureId),
-                mealTypeId: Number(activeShift.mealTypeId),
-                plannedPax: Number(activeShift.plannedPax) || 0,
-                actualPax: String(activeShift.plannedPax ?? ''),
-                totalPlannedQty: item.plannedQty
-                    ? String(item.plannedQty)
-                    : item.recipeCostingData?.scaledWeight != null
-                        ? String(item.recipeCostingData.scaledWeight)
-                        : '',
-                plannedQty:
-                    Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
-
-
-                portionSize: Number(portionQty) || 150,
-                portionUnitId: unitIdVal,
-                perPersonConsumptionUnitId: unitIdVal,
-                perPersonPortionUnitId: unitIdVal,
-                perPersonConsumptionUnitSymbol: unitSym,
-                portionUnitSymbol: unitSym,
-                portionUnitName: unitSym,
-                rateSource: item.pricingBasis || item.rateSource || 'LAST_PURCHASE',
-                rateFromDate: normalizedFromDate,
-                rateToDate: normalizedToDate,
-                fromDate: normalizedFromDate,
-                toDate: normalizedToDate,
-                remarks: item.remarks || '',
-                sequenceOrder: idx + 1,
-                categoryName: item.categoryName,
-                itemName: displayName,
-                imageUrl: resolvedImg,
-                files: item.files || [],
-                portionQuantity: portionQty,
-                portion: portionQty ? `${portionQty} ${unitSym}` : '',
-                recipeCostingData: item.recipeCostingData,
-                destinations: builtDestinations,
-                captainRecipes:
-                    item.recipeCostingData?.captainRecipes ||
-                    item.recipeCostingData?.captainReceipes ||
-                    item.captainRecipes ||
-                    [],
+                ...prev,
+                [slotDetailId]: mergedRecipes,
             };
         });
-
-        setSlotRecipes((prev) => ({
-            ...prev,
-            [slotDetailId]: newRecipeObjects,
-        }));
 
         notify.success('Recipe updated in slot. Click "Save Shift (Draft)" to persist.');
     };
@@ -2042,6 +2141,62 @@ const MenuRecipeCosting = () => {
         }
     };
 
+    const executePendingSwitch = (pending) => {
+        if (!pending) return;
+        if (pending.type === 'SHIFT') {
+            setSelectedMealTypeId(pending.targetValue);
+        } else if (pending.type === 'DAY') {
+            if (pending.targetWeekNum !== null && pending.targetWeekNum !== undefined) {
+                setSelectedWeek(pending.targetWeekNum);
+            }
+            applySelectDay(pending.targetValue);
+        }
+    };
+
+    const handleContinueWithoutSave = () => {
+        const pending = { ...unsavedSwitchModal };
+        initialShiftSnapshotRef.current = null;
+        setUnsavedSwitchModal({
+            isOpen: false,
+            type: 'SHIFT',
+            targetValue: null,
+            targetWeekNum: null,
+            saving: false,
+        });
+        executePendingSwitch(pending);
+    };
+
+    const handleSaveDraftAndContinue = async () => {
+        if (!activeDay || !activeShift) return;
+        if (!validateShiftDestinationAllocations()) {
+            setUnsavedSwitchModal((prev) => ({ ...prev, isOpen: false, saving: false }));
+            return;
+        }
+
+        const pending = { ...unsavedSwitchModal };
+        setUnsavedSwitchModal((prev) => ({ ...prev, saving: true }));
+        try {
+            const ok = await saveShiftRecipesInternal();
+            if (!ok) {
+                setUnsavedSwitchModal((prev) => ({ ...prev, isOpen: false, saving: false }));
+                return;
+            }
+            notify.success('Shift saved as draft.');
+            setUnsavedSwitchModal({
+                isOpen: false,
+                type: 'SHIFT',
+                targetValue: null,
+                targetWeekNum: null,
+                saving: false,
+            });
+            executePendingSwitch(pending);
+        } catch (err) {
+            console.error('Failed to save shift recipes before switch:', err);
+            notify.error(err?.response?.data?.message || 'Failed to save shift as draft.');
+            setUnsavedSwitchModal((prev) => ({ ...prev, saving: false }));
+        }
+    };
+
     // Open Confirmation Modal (Submit / Approve / Reject across Shift, Multi-Day, or Whole Plan)
     const openDecisionModal = (scope, action) => {
         const planLabel = planData?.planCode || `Plan #${passedPlanId}`;
@@ -2336,7 +2491,7 @@ const MenuRecipeCosting = () => {
                                     </label>
                                     <Select
                                         value={selectedMealTypeId}
-                                        onValueChange={setSelectedMealTypeId}
+                                        onValueChange={handleSelectShift}
                                         disabled={activeDayShifts.length === 0}
                                     >
                                         <SelectTrigger className="h-10 w-full rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium">
@@ -2376,10 +2531,11 @@ const MenuRecipeCosting = () => {
                                             value={String(selectedWeek)}
                                             onValueChange={(val) => {
                                                 const wNum = Number(val);
-                                                setSelectedWeek(wNum);
                                                 const newWeekFirstDay = allDaysList[(wNum - 1) * 7];
                                                 if (newWeekFirstDay) {
-                                                    handleSelectDay(newWeekFirstDay.id);
+                                                    handleSelectDay(newWeekFirstDay.id, wNum);
+                                                } else {
+                                                    setSelectedWeek(wNum);
                                                 }
                                             }}
                                         >
@@ -2564,36 +2720,36 @@ const MenuRecipeCosting = () => {
                                         </div>
                                     )}
 
-                                {/* Vertical-Only Scrollable Recipe Table (No Horizontal Scroll Needed) */}
-                                <div className="flex-1 min-h-0 border border-slate-100 rounded-xl overflow-y-auto overflow-x-hidden w-full">
+                                {/* Vertical-Only Scrollable Recipe Table */}
+                                <div className="flex-1 min-h-0 border border-slate-100 rounded-xl overflow-y-auto overflow-x-auto w-full">
                                     {loadingDaySchedule ? (
                                         <div className="flex items-center justify-center gap-2 h-full py-12 text-slate-400 text-xs">
                                             <Loader2 size={16} className="animate-spin text-[#084E92]" />
                                             Loading day schedule…
                                         </div>
                                     ) : (
-                                        <table className="w-full text-xs table-fixed">
+                                        <table className="w-full text-xs table-fixed min-w-[850px]">
                                             <thead className="sticky top-0 z-10">
                                                 <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
                                                     <th className="py-2.5 px-2.5 text-left w-[10%]">Category</th>
-                                                    <th className="py-2.5 px-2.5 text-left w-[19%]">Kitchen Menu Item</th>
-                                                    <th className="py-2.5 px-2 text-left w-[9%]">Actual<span className="block">Pax</span></th>
-                                                    <th className="py-2.5 px-2 text-left w-[12%]">
+                                                    <th className="py-2.5 px-2.5 text-left w-[18%]">Kitchen Menu Item</th>
+                                                    <th className="py-2.5 px-2 text-left w-[8%]">Actual<span className="block">Pax</span></th>
+                                                    <th className="py-2.5 px-2 text-left w-[11%]">
                                                         Total Planned
                                                         <span className="block">Qty</span>
                                                     </th>
 
-                                                    <th className="py-2.5 px-2 text-left w-[10%]">
+                                                    <th className="py-2.5 px-2 text-left w-[9%]">
                                                         Allocated
                                                         <span className="block">Qty</span>
                                                     </th>
-                                                    <th className="py-2.5 px-2 text-left w-[10%]">Portion</th>
-                                                    <th className="py-2.5 px-2 text-left w-[9%]">
+                                                    <th className="py-2.5 px-2 text-left w-[9%]">Portion</th>
+                                                    <th className="py-2.5 px-2 text-left w-[8%]">
                                                         Cost /
                                                         <span className="block">Portion (₹)</span>
                                                     </th>
-                                                    <th className="py-2.5 px-2 text-left w-[14%]">Rate Source</th>
-                                                    <th className="py-2.5 px-2.5 w-[7%]">Actions</th>
+                                                    <th className="py-2.5 px-2 text-left w-[15%]">Rate Source</th>
+                                                    <th className="py-2.5 px-2 text-center w-[12%]">Actions</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-slate-100">
@@ -2628,11 +2784,11 @@ const MenuRecipeCosting = () => {
                                                                     <td className="py-3 px-2 text-slate-400">-</td>
                                                                     <td className="py-3 px-2 text-slate-400">-</td>
                                                                     <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2.5 text-right">
+                                                                    <td className="py-3 px-2 text-center">
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => handleOpenAddForSlot(slotKey)}
-                                                                            className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                                                            className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
                                                                             title={`Add recipe for ${categoryLabel}`}
                                                                         >
                                                                             <Plus size={15} />
@@ -2846,12 +3002,12 @@ const MenuRecipeCosting = () => {
                                                                             </div>
                                                                         </td>
 
-                                                                        <td className="py-3 px-2.5">
-                                                                            <div className="flex items-center gap-1.5">
+                                                                        <td className="py-3 px-2">
+                                                                            <div className="flex items-center justify-center gap-1.5 shrink-0">
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => handleOpenEditForSlot(slotKey, item)}
-                                                                                    className="text-gray-500 hover:text-blue-800 cursor-pointer"
+                                                                                    className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
                                                                                     title="Edit Recipe in Slot"
                                                                                 >
                                                                                     <Pencil size={14} />
@@ -2860,7 +3016,7 @@ const MenuRecipeCosting = () => {
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => setSelectedSnapshotItem(item)}
-                                                                                    className="text-gray-500 hover:text-blue-800 cursor-pointer"
+                                                                                    className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
                                                                                     title="View Recipe Snapshot"
                                                                                 >
                                                                                     <Eye size={14} />
@@ -2869,7 +3025,7 @@ const MenuRecipeCosting = () => {
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => handleRemoveItem(slotKey, item.rowKey)}
-                                                                                    className="text-red-300 hover:text-red-700 cursor-pointer"
+                                                                                    className="p-1 text-red-400 hover:text-red-700 hover:bg-rose-50 rounded transition cursor-pointer shrink-0"
                                                                                     title="Delete Item"
                                                                                 >
                                                                                     <Trash2 size={14} />
@@ -2899,11 +3055,10 @@ const MenuRecipeCosting = () => {
                                                                                             {hasDestinations && (
                                                                                                 <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium flex-wrap">
                                                                                                     <span
-                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${
-                                                                                                            allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                                : 'border-slate-200'
-                                                                                                        }`}
+                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                            ? 'border-rose-300 text-rose-600 bg-rose-50'
+                                                                                                            : 'border-slate-200'
+                                                                                                            }`}
                                                                                                     >
                                                                                                         PAX:{' '}
                                                                                                         <strong
@@ -2917,21 +3072,19 @@ const MenuRecipeCosting = () => {
                                                                                                         </strong>{' '}
                                                                                                         / {itemTotalPax || 0}
                                                                                                         <span
-                                                                                                            className={`ml-1 font-semibold ${
-                                                                                                                allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                    ? 'text-rose-600 font-bold'
-                                                                                                                    : 'text-[#084E92]'
-                                                                                                            }`}
+                                                                                                            className={`ml-1 font-semibold ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                                ? 'text-rose-600 font-bold'
+                                                                                                                : 'text-[#084E92]'
+                                                                                                                }`}
                                                                                                         >
                                                                                                             (Rem: {remainingPax})
                                                                                                         </span>
                                                                                                     </span>
                                                                                                     <span
-                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${
-                                                                                                            allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                                : 'border-slate-200'
-                                                                                                        }`}
+                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                            ? 'border-rose-300 text-rose-600 bg-rose-50'
+                                                                                                            : 'border-slate-200'
+                                                                                                            }`}
                                                                                                     >
                                                                                                         Qty:{' '}
                                                                                                         <strong
@@ -2947,11 +3100,10 @@ const MenuRecipeCosting = () => {
                                                                                                         </strong>{' '}
                                                                                                         / {itemTotalQty || 0} {itemQtyUnit}
                                                                                                         <span
-                                                                                                            className={`ml-1 font-semibold ${
-                                                                                                                allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                    ? 'text-rose-600 font-bold'
-                                                                                                                    : 'text-[#084E92]'
-                                                                                                            }`}
+                                                                                                            className={`ml-1 font-semibold ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                                ? 'text-rose-600 font-bold'
+                                                                                                                : 'text-[#084E92]'
+                                                                                                                }`}
                                                                                                         >
                                                                                                             (Rem: {remainingQty} {itemQtyUnit})
                                                                                                         </span>
@@ -3440,6 +3592,63 @@ const MenuRecipeCosting = () => {
                                     className="px-4 py-1.5 text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063d73] rounded-xl transition shadow-xs cursor-pointer"
                                 >
                                     Apply & Recalculate
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Unsaved Shift Data Modal */}
+                {unsavedSwitchModal.isOpen && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
+                        <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-md overflow-hidden">
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                                        <AlertTriangle size={18} />
+                                    </div>
+                                    <h3 className="text-sm font-bold text-slate-900">
+                                        Unsaved Shift Changes
+                                    </h3>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={unsavedSwitchModal.saving}
+                                    onClick={() =>
+                                        setUnsavedSwitchModal((prev) => ({
+                                            ...prev,
+                                            isOpen: false,
+                                        }))
+                                    }
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
+                                >
+                                    <X size={16} />
+                                </button>
+                            </div>
+
+                            <div className="p-5 text-xs text-slate-600 leading-relaxed">
+                                Your data is not saved. It will be lost if not saved as draft.
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 bg-slate-50 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    disabled={unsavedSwitchModal.saving}
+                                    onClick={handleContinueWithoutSave}
+                                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+                                >
+                                    Continue without Save
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={unsavedSwitchModal.saving}
+                                    onClick={handleSaveDraftAndContinue}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063d73] rounded-xl transition shadow-xs cursor-pointer disabled:opacity-60"
+                                >
+                                    {unsavedSwitchModal.saving && (
+                                        <Loader2 size={13} className="animate-spin" />
+                                    )}
+                                    {unsavedSwitchModal.saving ? 'Saving...' : 'Save Draft'}
                                 </button>
                             </div>
                         </div>

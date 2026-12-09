@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Container } from '@/components/common/container';
 import {
     ChevronDown,
     Trash2,
-    Users,
     X,
     AlertCircle,
     Check,
@@ -32,12 +31,10 @@ import {
     saveBulkVendorPrice,
     approveVendorPricing,
     rejectVendorPricing,
-    getAllRawMaterial,
     getAllRawMaterialItems,
     getVendorOutletMappingByVendorId,
     getAllVendorPriceConfigurations,
 } from '../../../services/apiServices';
-import SearchableSelect from '../../../utils/SearchableSelect';
 import { useOrgScope } from '../../../hooks/useOrgScope';
 import { getUserIdFromToken } from '../../../utils/auth';
 import { usePagePermissions } from '@/utils/permissions';
@@ -45,6 +42,13 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { SearchBar } from '@/components/common/SearchBar';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
+import {
+    extractRawMaterialPage,
+    mergePaginatedItems,
+    RAW_MATERIAL_PAGE_SIZE,
+    RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import { formatRemarks } from '@/utils/textUtils';
 
 const formatDateForBackend = (dateStr) => {
@@ -116,196 +120,11 @@ const isValidPricingEntry = (status) => {
     return normStatus !== 'APPROVED';
 };
 
-const RawMaterialMultiSelect = ({
-    options = [],
-    selected = [],
-    onChange,
-    disabled = false,
-    hasError = false,
-    loading = false,
-}) => {
-    const [open, setOpen] = useState(false);
-    const [query, setQuery] = useState('');
-    const inputRef = useRef(null);
-
-    const filteredOptions = useMemo(() => {
-        const term = query.trim().toLowerCase();
-        if (!term) return options;
-        return options.filter((o) => (o.nameEnglish ?? o.name ?? o.label ?? '').toLowerCase().includes(term));
-    }, [options, query]);
-
-    const isSelected = (id) => selected.includes(String(id));
-
-    const toggleOption = (id) => {
-        const strId = String(id);
-        if (isSelected(strId)) {
-            onChange(selected.filter((s) => s !== strId));
-        } else {
-            onChange([...selected, strId]);
-        }
-    };
-
-    const removeOption = (id) => {
-        const strId = String(id);
-        onChange(selected.filter((s) => s !== strId));
-    };
-
-    const isAllSelected = options.length > 0 && selected.length === options.length;
-
-    const toggleSelectAll = () => {
-        if (isAllSelected) {
-            onChange([]);
-        } else {
-            onChange(options.map((o) => String(o.id ?? o.value)));
-        }
-    };
-
-    return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <div
-                    role="button"
-                    tabIndex={disabled ? -1 : 0}
-                    className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${disabled
-                        ? 'bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none'
-                        : 'bg-white cursor-pointer hover:border-gray-400 focus-within:border-[#084E92] focus-within:ring-2 focus-within:ring-[#084E92]/15'
-                        } ${hasError ? 'border-red-500! bg-red-50/20' : 'border-[#C3C6D1]'}`}
-                >
-                    {selected.length > 2 ? (
-                        <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-semibold px-2 py-0.5">
-                            {isAllSelected
-                                ? `All Materials (${options.length})`
-                                : `Selected Materials (${selected.length})`}
-                            {!disabled && (
-                                <X
-                                    size={12}
-                                    className="cursor-pointer hover:text-red-500 ml-1"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onChange([]);
-                                    }}
-                                />
-                            )}
-                        </span>
-                    ) : (
-                        selected.map((selectedId) => {
-                            const matObj = options.find((o) => String(o.id ?? o.value) === String(selectedId));
-                            const matName = matObj?.nameEnglish || matObj?.name || matObj?.label || `Material #${selectedId}`;
-
-                            return (
-                                <span
-                                    key={selectedId}
-                                    className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-0.5 rounded"
-                                >
-                                    <span className="truncate max-w-32">{matName}</span>
-                                    {!disabled && (
-                                        <X
-                                            size={12}
-                                            className="cursor-pointer hover:text-red-500 shrink-0"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                removeOption(selectedId);
-                                            }}
-                                        />
-                                    )}
-                                </span>
-                            );
-                        })
-                    )}
-
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        value={query}
-                        disabled={disabled}
-                        placeholder={
-                            selected.length === 0
-                                ? loading
-                                    ? 'Loading materials...'
-                                    : 'Select Raw Materials...'
-                                : ''
-                        }
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            if (!open) setOpen(true);
-                        }}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            if (!open) setOpen(true);
-                        }}
-                        className="flex-1 min-w-20 bg-transparent text-sm text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
-                    />
-
-                    <div className="flex items-center gap-1 ml-auto shrink-0">
-                        {selected.length > 0 && !disabled && (
-                            <X
-                                size={14}
-                                className="text-gray-400 hover:text-red-500 cursor-pointer"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    onChange([]);
-                                    setQuery('');
-                                }}
-                            />
-                        )}
-                        <ChevronDown
-                            size={16}
-                            className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
-                        />
-                    </div>
-                </div>
-            </PopoverTrigger>
-
-            <PopoverContent
-                align="start"
-                sideOffset={4}
-                onOpenAutoFocus={(e) => e.preventDefault()}
-                className="p-1 w-(--radix-popover-trigger-width) min-w-64 max-h-60 overflow-y-auto bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs"
-            >
-                {filteredOptions.length === 0 ? (
-                    <p className="px-3 py-3 text-gray-400 text-center">No raw materials found.</p>
-                ) : (
-                    <>
-                        {options.length > 0 && !query.trim() && (
-                            <label className="flex items-center gap-2 px-3 py-2 font-semibold text-[#00376C] hover:bg-blue-50/70 rounded cursor-pointer border-b border-gray-100 mb-1">
-                                <input
-                                    type="checkbox"
-                                    checked={isAllSelected}
-                                    onChange={toggleSelectAll}
-                                    className="accent-[#00376C] rounded"
-                                />
-                                All Materials ({options.length})
-                            </label>
-                        )}
-
-                        {filteredOptions.map((opt) => {
-                            const optId = String(opt.id ?? opt.value);
-                            return (
-                                <label
-                                    key={optId}
-                                    className="flex items-center gap-2 px-3 py-1.5 text-gray-700 hover:bg-blue-50/70 rounded cursor-pointer"
-                                >
-                                    <input
-                                        type="checkbox"
-                                        checked={isSelected(optId)}
-                                        onChange={() => toggleOption(optId)}
-                                        className="accent-[#00376C] rounded"
-                                    />
-                                    <span className="truncate">{opt.nameEnglish || opt.name || opt.label}</span>
-                                </label>
-                            );
-                        })}
-                    </>
-                )}
-            </PopoverContent>
-        </Popover>
-    );
-};
-
 const TableOutletMultiSelect = ({
     options = [],
     selected = [],
     onChange,
+    onClose,
     disabled = false,
     error = false,
 }) => {
@@ -340,8 +159,16 @@ const TableOutletMultiSelect = ({
         }
     };
 
+    const handleOpenChange = (nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+            setQuery('');
+            if (onClose) onClose();
+        }
+    };
+
     return (
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={handleOpenChange}>
             <PopoverTrigger asChild>
                 <div
                     role="button"
@@ -530,6 +357,8 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                     return;
                 }
 
+                const formattedFrom = formatDateToInputValue(from);
+                const formattedTo = formatDateToInputValue(to);
                 rows.push({
                     id: s.id || 0,
                     outletPriceId: op.id || 0,
@@ -540,13 +369,28 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                     name: vendorName,
                     outletIds: outletOrgId ? [outletOrgId] : [],
                     outletNames: backendOutletName ? [backendOutletName] : [],
+                    outletPricing: outletOrgId
+                        ? {
+                            [outletOrgId]: {
+                                outletPriceId: op.id || 0,
+                                from: formattedFrom,
+                                to: formattedTo,
+                                price: price,
+                                status: status,
+                                remarks: remarks,
+                            },
+                        }
+                        : {},
                     initialStatus: status,
                     status: status,
                     rejectReason: remarks,
                     remarks: remarks,
-                    from: formatDateToInputValue(from),
-                    to: formatDateToInputValue(to),
+                    from: formattedFrom,
+                    to: formattedTo,
                     price: price,
+                    bulkFrom: '',
+                    bulkTo: '',
+                    bulkPrice: '',
                     isExistingMapping: true,
                 });
             });
@@ -578,6 +422,8 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                 return;
             }
 
+            const formattedFrom = formatDateToInputValue(from);
+            const formattedTo = formatDateToInputValue(to);
             rows.push({
                 id: s.id || 0,
                 outletPriceId: 0,
@@ -588,13 +434,27 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                 name: vendorName,
                 outletIds,
                 outletNames: fallbackName ? [fallbackName] : [],
+                outletPricing: outletIds.reduce((acc, oid) => {
+                    acc[String(oid)] = {
+                        outletPriceId: 0,
+                        from: formattedFrom,
+                        to: formattedTo,
+                        price: price,
+                        status: status,
+                        remarks: remarks,
+                    };
+                    return acc;
+                }, {}),
                 initialStatus: status,
                 status: status,
                 rejectReason: remarks,
                 remarks: remarks,
-                from: formatDateToInputValue(from),
-                to: formatDateToInputValue(to),
+                from: formattedFrom,
+                to: formattedTo,
                 price: price,
+                bulkFrom: '',
+                bulkTo: '',
+                bulkPrice: '',
                 isExistingMapping: true,
             });
         }
@@ -631,18 +491,27 @@ const VendorPriceAssociation = () => {
         return null;
     }, [location.state?.outletIds]);
 
-    const [selectedCategoryId, setSelectedCategoryId] = useState('');
-    const [selectedSubCategoryId, setSelectedSubCategoryId] = useState('');
+    const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
+    const [selectedSubCategoryIds, setSelectedSubCategoryIds] = useState([]);
     const [selectedMaterialIds, setSelectedMaterialIds] = useState([]);
 
     const [categories, setCategories] = useState([]);
     const [subCategories, setSubCategories] = useState([]);
+    const [loadingCategories, setLoadingCategories] = useState(false);
+    const [loadingSubCategories, setLoadingSubCategories] = useState(false);
     const [rawMaterials, setRawMaterials] = useState([]);
+    const [materialPage, setMaterialPage] = useState(1);
+    const [hasMoreMaterials, setHasMoreMaterials] = useState(false);
+    const [loadingMoreMaterials, setLoadingMoreMaterials] = useState(false);
+    const [materialSearch, setMaterialSearch] = useState('');
+    const loadingMoreMaterialsRef = useRef(false);
+    const materialCategoryKeyRef = useRef('');
+    const materialSearchRef = useRef('');
+    const materialSearchTimerRef = useRef(null);
     const [loadingMaterials, setLoadingMaterials] = useState(false);
     const [materialError, setMaterialError] = useState('');
 
     const [supplierOptions, setSupplierOptions] = useState([]);
-    const [selectedSupplierIds, setSelectedSupplierIds] = useState([]);
     const [supplierRows, setSupplierRows] = useState([]);
     const [supplierSearch, setSupplierSearch] = useState('');
     const [supplierDropdownOpen, setSupplierDropdownOpen] = useState(false);
@@ -724,6 +593,7 @@ const VendorPriceAssociation = () => {
 
         const initData = async () => {
             try {
+                setLoadingCategories(true);
                 const [catRes, vendorRes] = await Promise.all([
                     getAllRawMaterialCategory(),
                     getAllActiveVendors(),
@@ -736,6 +606,8 @@ const VendorPriceAssociation = () => {
                 setSupplierOptions(vendorRes?.data?.data || []);
             } catch (err) {
                 console.error('Failed to load initial lookups:', err);
+            } finally {
+                setLoadingCategories(false);
             }
         };
         initData();
@@ -743,70 +615,242 @@ const VendorPriceAssociation = () => {
 
     useEffect(() => {
         if (isViewOnly || isApprovalMode) return;
-        if (!selectedCategoryId) {
+        if (selectedCategoryIds.length === 0) {
             setSubCategories([]);
-            setSelectedSubCategoryId('');
+            setSelectedSubCategoryIds([]);
+            setLoadingSubCategories(false);
             return;
         }
+
+        let cancelled = false;
         const loadSubs = async () => {
             try {
-                const res = await getAllSubCategoryByCategoryId(selectedCategoryId);
-                const subData = Array.isArray(res?.data) ? res.data : res?.data?.data || [];
-                setSubCategories(subData.filter((i) => i.isActive === true));
+                setLoadingSubCategories(true);
+                const responses = await Promise.all(
+                    selectedCategoryIds.map((catId) =>
+                        getAllSubCategoryByCategoryId(catId).catch((err) => {
+                            console.error(`Failed to fetch subcategories for category ${catId}:`, err);
+                            return null;
+                        })
+                    )
+                );
+
+                if (cancelled) return;
+
+                const subMap = new Map();
+                responses.forEach((res) => {
+                    if (!res) return;
+                    const subData = Array.isArray(res?.data) ? res.data : res?.data?.data || [];
+                    subData
+                        .filter((i) => i.isActive === true)
+                        .forEach((sub) => {
+                            if (sub.id == null) return;
+                            const key = String(sub.id);
+                            if (!subMap.has(key)) {
+                                subMap.set(key, sub);
+                            }
+                        });
+                });
+
+                const mergedSubs = Array.from(subMap.values());
+                const validSubIds = new Set(mergedSubs.map((s) => String(s.id)));
+
+                setSubCategories(mergedSubs);
+                setSelectedSubCategoryIds((prev) => {
+                    const next = prev.filter((id) => validSubIds.has(String(id)));
+                    return next.length === prev.length ? prev : next;
+                });
             } catch (err) {
                 console.error('Failed to fetch subcategories:', err);
-                setSubCategories([]);
+                if (!cancelled) {
+                    setSubCategories([]);
+                    setSelectedSubCategoryIds([]);
+                }
+            } finally {
+                if (!cancelled) {
+                    setLoadingSubCategories(false);
+                }
             }
         };
         loadSubs();
-    }, [selectedCategoryId, isViewOnly, isApprovalMode]);
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedCategoryIds, isViewOnly, isApprovalMode]);
 
     useEffect(() => {
         if (isViewOnly || isApprovalMode) {
             setLoadingMaterials(false);
+            setHasMoreMaterials(false);
+            setLoadingMoreMaterials(false);
             return;
         }
+
+        let cancelled = false;
+
+        if (selectedCategoryIds.length === 0) {
+            materialCategoryKeyRef.current = '';
+            loadingMoreMaterialsRef.current = false;
+            setRawMaterials([]);
+            setMaterialPage(1);
+            setHasMoreMaterials(false);
+            setLoadingMaterials(false);
+            setLoadingMoreMaterials(false);
+            return;
+        }
+
+        const categoryKey = selectedCategoryIds.map(String).join(',');
+        const searchTerm = materialSearch.trim();
+        const requestKey = `${categoryKey}::${searchTerm}`;
+        materialCategoryKeyRef.current = requestKey;
+        loadingMoreMaterialsRef.current = false;
+        setMaterialPage(1);
+        setHasMoreMaterials(false);
+        setLoadingMoreMaterials(false);
 
         const fetchMaterials = async () => {
             try {
                 setLoadingMaterials(true);
-                let list = [];
+                const res = await getAllRawMaterialItems(
+                    selectedCategoryIds,
+                    0,
+                    true,
+                    searchTerm,
+                    1,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
+                const { items: list, hasMore } = extractRawMaterialPage(
+                    res,
+                    1,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
 
-                if (selectedCategoryId) {
-                    const res = await getAllRawMaterialItems(
-                        Number(selectedCategoryId),
-                        0,
-                        true
-                    );
-                    list =
-                        res?.data?.data?.['Raw Material Details'] ||
-                        res?.data?.data ||
-                        res?.data?.['Raw Material Details'] ||
-                        (Array.isArray(res?.data) ? res.data : []);
-                } else {
-                    const res = await getAllRawMaterial();
-                    list = res?.data?.data?.['Raw Material Details'] || res?.data?.data || [];
-                }
+                if (cancelled || materialCategoryKeyRef.current !== requestKey) return;
 
-                let filtered = list;
-                if (selectedSubCategoryId) {
-                    filtered = filtered.filter(
-                        (m) =>
-                            String(m.subCategoryId || m.rawMaterialSubCatId || m.rawMaterialSubCat?.id) ===
-                            String(selectedSubCategoryId)
-                    );
-                }
-                setRawMaterials(filtered);
+                list.forEach((m) => {
+                    if (m?.id != null) {
+                        cachedMaterialsRef.current.set(String(m.id), m);
+                    }
+                });
+
+                setRawMaterials(mergePaginatedItems([], list, 1));
+                setMaterialPage(1);
+                setHasMoreMaterials(hasMore);
             } catch (err) {
                 console.error('Failed to load raw materials:', err);
-                setRawMaterials([]);
+                if (!cancelled) {
+                    setRawMaterials([]);
+                    setHasMoreMaterials(false);
+                }
             } finally {
-                setLoadingMaterials(false);
+                if (!cancelled) {
+                    setLoadingMaterials(false);
+                }
             }
         };
 
         fetchMaterials();
-    }, [selectedCategoryId, selectedSubCategoryId, isViewOnly, isApprovalMode]);
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedCategoryIds, materialSearch, isViewOnly, isApprovalMode]);
+
+    useEffect(() => {
+        return () => {
+            if (materialSearchTimerRef.current) {
+                clearTimeout(materialSearchTimerRef.current);
+            }
+        };
+    }, []);
+
+    const handleMaterialSearch = useCallback((term) => {
+        const trimmed = (term ?? '').trim();
+        if (materialSearchTimerRef.current) {
+            clearTimeout(materialSearchTimerRef.current);
+        }
+        if (trimmed === materialSearchRef.current) return;
+        materialSearchTimerRef.current = setTimeout(() => {
+            materialSearchRef.current = trimmed;
+            setMaterialSearch(trimmed);
+        }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+    }, []);
+
+    const handleLoadMoreMaterials = useCallback(async () => {
+        if (
+            isViewOnly ||
+            isApprovalMode ||
+            selectedCategoryIds.length === 0 ||
+            !hasMoreMaterials ||
+            loadingMoreMaterialsRef.current ||
+            loadingMaterials
+        ) {
+            return;
+        }
+
+        const requestKey = materialCategoryKeyRef.current;
+        const activeSearch = materialSearchRef.current;
+        const nextPage = materialPage + 1;
+        loadingMoreMaterialsRef.current = true;
+        setLoadingMoreMaterials(true);
+
+        try {
+            const res = await getAllRawMaterialItems(
+                selectedCategoryIds,
+                0,
+                true,
+                activeSearch,
+                nextPage,
+                RAW_MATERIAL_PAGE_SIZE
+            );
+            if (materialCategoryKeyRef.current !== requestKey) return;
+
+            const { items: list, hasMore } = extractRawMaterialPage(
+                res,
+                nextPage,
+                RAW_MATERIAL_PAGE_SIZE
+            );
+
+            list.forEach((m) => {
+                if (m?.id != null) {
+                    cachedMaterialsRef.current.set(String(m.id), m);
+                }
+            });
+
+            setRawMaterials((prev) => mergePaginatedItems(prev, list, nextPage));
+            setMaterialPage(nextPage);
+            setHasMoreMaterials(hasMore);
+        } catch (err) {
+            console.error('Failed to load more raw materials:', err);
+        } finally {
+            loadingMoreMaterialsRef.current = false;
+            setLoadingMoreMaterials(false);
+        }
+    }, [
+        isViewOnly,
+        isApprovalMode,
+        selectedCategoryIds,
+        hasMoreMaterials,
+        loadingMaterials,
+        materialPage,
+    ]);
+
+    const filteredRawMaterials = useMemo(() => {
+        if (isViewOnly || isApprovalMode || selectedSubCategoryIds.length === 0) {
+            return rawMaterials;
+        }
+        const subIdSet = new Set(selectedSubCategoryIds.map(String));
+        return rawMaterials.filter((m) =>
+            subIdSet.has(
+                String(
+                    m.subCategoryId ||
+                    m.rawMaterialSubCatId ||
+                    m.rawMaterialSubCat?.id ||
+                    m.subCategory?.id ||
+                    ''
+                )
+            )
+        );
+    }, [rawMaterials, selectedSubCategoryIds, isViewOnly, isApprovalMode]);
 
     useEffect(() => {
         if (paramMaterialId) {
@@ -972,22 +1016,42 @@ const VendorPriceAssociation = () => {
         passedOutletIds,
     ]);
 
-    const toggleSupplierSelection = (supplierId) => {
-        setSelectedSupplierIds((prev) =>
-            prev.includes(supplierId)
-                ? prev.filter((id) => id !== supplierId)
-                : [...prev, supplierId]
+    const isVendorAddedForSelectedMaterials = (vendorId) => {
+        if (selectedMaterialIds.length === 0) return false;
+        const vIdStr = String(vendorId);
+        return selectedMaterialIds.every((matId) =>
+            supplierRows.some(
+                (r) => String(r.supplierId) === vIdStr && String(r.rawMaterialId) === String(matId)
+            )
         );
     };
 
-    const handleAddSupplier = async () => {
-        if (selectedSupplierIds.length === 0 || isViewOnly || isApprovalMode) return;
+    const handleToggleVendor = async (supplierId) => {
+        if (isViewOnly || isApprovalMode) return;
         if (selectedMaterialIds.length === 0) {
             setMaterialError('Please select at least one Raw Material first');
+            setSupplierDropdownOpen(false);
             return;
         }
 
-        await ensureVendorOutletMappingsLoaded(selectedSupplierIds);
+        const vIdStr = String(supplierId);
+        const alreadyAddedAll = isVendorAddedForSelectedMaterials(vIdStr);
+
+        if (alreadyAddedAll) {
+            setSupplierRows((prev) =>
+                prev.filter(
+                    (r) =>
+                        !(
+                            String(r.supplierId) === vIdStr &&
+                            selectedMaterialIds.includes(String(r.rawMaterialId)) &&
+                            !r.isExistingMapping
+                        )
+                )
+            );
+            return;
+        }
+
+        await ensureVendorOutletMappingsLoaded([vIdStr]);
 
         setSupplierRows((prev) => {
             const newRows = [];
@@ -995,74 +1059,208 @@ const VendorPriceAssociation = () => {
                 outletList.find((o) => String(o.id) === String(outletUserOutletId))?.name || '';
 
             selectedMaterialIds.forEach((matId) => {
+                const supplierAlreadyAdded = prev.some(
+                    (r) => String(r.supplierId) === vIdStr && String(r.rawMaterialId) === String(matId)
+                );
+                if (supplierAlreadyAdded) return;
+
                 const cachedData = cachedMaterialsRef.current.get(String(matId));
                 const matObj = rawMaterials.find((m) => String(m.id) === String(matId)) || cachedData;
                 const matName = matObj?.nameEnglish || matObj?.name || `Material #${matId}`;
 
-                selectedSupplierIds.forEach((supplierId) => {
-                    const supplierAlreadyAdded = prev.some(
-                        (r) => String(r.supplierId) === String(supplierId) && String(r.rawMaterialId) === String(matId)
-                    );
-                    if (supplierAlreadyAdded) return;
+                const supplier = supplierOptions.find((s) => String(s.id) === vIdStr);
+                const isMappedToUserOutlet = isOutletUser && outletUserOutletId
+                    ? isVendorMappedToOutlet(vIdStr, outletUserOutletId)
+                    : true;
 
-                    const supplier = supplierOptions.find((s) => String(s.id) === String(supplierId));
-                    const isMappedToUserOutlet = isOutletUser && outletUserOutletId
-                        ? isVendorMappedToOutlet(supplierId, outletUserOutletId)
-                        : true;
+                const defaultOutletIds = isOutletUser && outletUserOutletId && isMappedToUserOutlet
+                    ? [String(outletUserOutletId)]
+                    : [];
 
-                    newRows.push({
-                        id: 0,
-                        outletPriceId: 0,
-                        rowId: generateRowId(`${matId}-${supplierId}`),
-                        rawMaterialId: String(matId),
-                        rawMaterialName: matName,
-                        supplierId: String(supplierId),
-                        name: supplier?.fullName || supplier?.name || 'Unknown Supplier',
-                        outletIds: isOutletUser && outletUserOutletId && isMappedToUserOutlet
-                            ? [String(outletUserOutletId)]
-                            : [],
-                        outletNames: isOutletUser && currentOutletName && isMappedToUserOutlet
-                            ? [currentOutletName]
-                            : [],
-                        initialStatus: 'PENDING',
-                        status: 'PENDING',
-                        rejectReason: '',
-                        remarks: '',
-                        from: '',
-                        to: '',
-                        price: '',
-                        isExistingMapping: false,
-                        isNotMappedForUser: isOutletUser && !isMappedToUserOutlet,
-                    });
+                newRows.push({
+                    id: 0,
+                    outletPriceId: 0,
+                    rowId: generateRowId(`${matId}-${vIdStr}`),
+                    rawMaterialId: String(matId),
+                    rawMaterialName: matName,
+                    supplierId: vIdStr,
+                    name: supplier?.fullName || supplier?.name || 'Unknown Supplier',
+                    outletIds: defaultOutletIds,
+                    outletNames: isOutletUser && currentOutletName && isMappedToUserOutlet
+                        ? [currentOutletName]
+                        : [],
+                    outletPricing: defaultOutletIds.reduce((acc, oid) => {
+                        acc[oid] = {
+                            outletPriceId: 0,
+                            from: '',
+                            to: '',
+                            price: '',
+                            status: 'PENDING',
+                            remarks: '',
+                        };
+                        return acc;
+                    }, {}),
+                    initialStatus: 'PENDING',
+                    status: 'PENDING',
+                    rejectReason: '',
+                    remarks: '',
+                    from: '',
+                    to: '',
+                    price: '',
+                    bulkFrom: '',
+                    bulkTo: '',
+                    bulkPrice: '',
+                    isExistingMapping: false,
+                    isNotMappedForUser: isOutletUser && !isMappedToUserOutlet,
                 });
             });
 
             return [...prev, ...newRows];
         });
+    };
 
-        setSelectedSupplierIds([]);
-        setSupplierSearch('');
-        setSupplierDropdownOpen(false);
+    const clearRowErrors = (rowId) => {
+        setSupplierErrors((prevErr) => {
+            const next = { ...prevErr };
+            Object.keys(next).forEach((k) => {
+                if (k === rowId || k.startsWith(`${rowId}_`)) {
+                    delete next[k];
+                }
+            });
+            return next;
+        });
     };
 
     const updateSupplierOutlets = (rowId, newOutletIds) => {
         if (isOutletUser || isViewOnly) return;
 
-        setSupplierErrors((prevErr) => {
-            const next = { ...prevErr };
-            delete next[rowId];
-            return next;
-        });
+        clearRowErrors(rowId);
+        const normalizedIds = (newOutletIds || []).map(String);
 
         setSupplierRows((prev) =>
             prev.map((row) => {
                 if (row.rowId !== rowId) return row;
-                const names = newOutletIds.map(
+
+                const currentOutletPricing = { ...(row.outletPricing || {}) };
+                if ((row.outletIds || []).length === 1) {
+                    const prevSingleId = String(row.outletIds[0]);
+                    if (!currentOutletPricing[prevSingleId]) {
+                        currentOutletPricing[prevSingleId] = {
+                            outletPriceId: row.outletPriceId || 0,
+                            from: row.from || '',
+                            to: row.to || '',
+                            price: row.price ?? '',
+                            status: row.status || 'PENDING',
+                            remarks: row.remarks || '',
+                        };
+                    } else {
+                        currentOutletPricing[prevSingleId] = {
+                            ...currentOutletPricing[prevSingleId],
+                            from: row.from ?? currentOutletPricing[prevSingleId].from ?? '',
+                            to: row.to ?? currentOutletPricing[prevSingleId].to ?? '',
+                            price: row.price ?? currentOutletPricing[prevSingleId].price ?? '',
+                        };
+                    }
+                }
+
+                const nextOutletPricing = {};
+                normalizedIds.forEach((oid) => {
+                    nextOutletPricing[oid] = currentOutletPricing[oid]
+                        ? { ...currentOutletPricing[oid] }
+                        : {
+                            outletPriceId: 0,
+                            from: row.bulkFrom || '',
+                            to: row.bulkTo || '',
+                            price: row.bulkPrice || '',
+                            status: 'PENDING',
+                            remarks: '',
+                        };
+                });
+
+                const names = normalizedIds.map(
                     (oid) => outletList.find((o) => String(o.id) === String(oid))?.name || `Outlet #${oid}`
                 );
-                return { ...row, outletIds: newOutletIds, outletNames: names };
+
+                if (normalizedIds.length === 1) {
+                    const singleEntry = nextOutletPricing[normalizedIds[0]] || {};
+                    return {
+                        ...row,
+                        outletIds: normalizedIds,
+                        outletNames: names,
+                        outletPricing: nextOutletPricing,
+                        outletPriceId: singleEntry.outletPriceId || 0,
+                        from: singleEntry.from ?? '',
+                        to: singleEntry.to ?? '',
+                        price: singleEntry.price ?? '',
+                        bulkFrom: '',
+                        bulkTo: '',
+                        bulkPrice: '',
+                    };
+                }
+
+                return {
+                    ...row,
+                    outletIds: normalizedIds,
+                    outletNames: names,
+                    outletPricing: nextOutletPricing,
+                    ...(normalizedIds.length === 0 ? { bulkFrom: '', bulkTo: '', bulkPrice: '' } : {}),
+                };
             })
         );
+    };
+
+    const splitRowIntoUnitRows = (rowId) => {
+        if (isOutletUser || isViewOnly || isApprovalMode) return;
+
+        setSupplierRows((prev) => {
+            const targetIdx = prev.findIndex((r) => r.rowId === rowId);
+            if (targetIdx === -1) return prev;
+            const row = prev[targetIdx];
+            const oids = (row.outletIds || []).map(String);
+            if (oids.length <= 1) return prev;
+
+            const expandedRows = oids.map((oid, idx) => {
+                const unitObj = outletList.find((o) => String(o.id) === oid);
+                const unitName = unitObj?.name || `Outlet #${oid}`;
+                const existingEntry = row.outletPricing?.[oid];
+                const fromVal = existingEntry?.from ?? (idx === 0 ? row.from : '') ?? '';
+                const toVal = existingEntry?.to ?? (idx === 0 ? row.to : '') ?? '';
+                const priceVal = existingEntry?.price ?? (idx === 0 ? row.price : '') ?? '';
+                const opId = existingEntry?.outletPriceId ?? (idx === 0 ? row.outletPriceId : 0) ?? 0;
+                const statusVal = existingEntry?.status || row.status || 'PENDING';
+                const remarksVal = existingEntry?.remarks || row.remarks || '';
+
+                return {
+                    ...row,
+                    id: idx === 0 ? row.id : 0,
+                    outletPriceId: opId,
+                    rowId: idx === 0 ? row.rowId : generateRowId(`${row.rawMaterialId}-${row.supplierId}-${oid}`),
+                    outletIds: [oid],
+                    outletNames: [unitName],
+                    outletPricing: {
+                        [oid]: {
+                            outletPriceId: opId,
+                            from: fromVal,
+                            to: toVal,
+                            price: priceVal,
+                            status: statusVal,
+                            remarks: remarksVal,
+                        },
+                    },
+                    from: fromVal,
+                    to: toVal,
+                    price: priceVal,
+                    bulkFrom: '',
+                    bulkTo: '',
+                    bulkPrice: '',
+                    isExistingMapping: idx === 0 ? row.isExistingMapping : false,
+                };
+            });
+
+            const next = [...prev];
+            next.splice(targetIdx, 1, ...expandedRows);
+            return next;
+        });
     };
 
     const updateSupplierRow = (rowId, field, value) => {
@@ -1076,18 +1274,40 @@ const VendorPriceAssociation = () => {
             });
         }
         setSupplierRows((prev) =>
-            prev.map((row) => (row.rowId === rowId ? { ...row, [field]: value } : row))
+            prev.map((row) => {
+                if (row.rowId !== rowId) return row;
+                if ((field === 'from' || field === 'to' || field === 'price') && (row.outletIds || []).length === 1) {
+                    const oid = String(row.outletIds[0]);
+                    const prevMap = row.outletPricing || {};
+                    const existing = prevMap[oid] || {
+                        outletPriceId: row.outletPriceId || 0,
+                        from: row.from || '',
+                        to: row.to || '',
+                        price: row.price ?? '',
+                        status: row.status || 'PENDING',
+                        remarks: row.remarks || '',
+                    };
+                    return {
+                        ...row,
+                        [field]: value,
+                        outletPricing: {
+                            ...prevMap,
+                            [oid]: {
+                                ...existing,
+                                [field]: value,
+                            },
+                        },
+                    };
+                }
+                return { ...row, [field]: value };
+            })
         );
     };
 
     const removeSupplierRow = (rowId) => {
         if (isViewOnly || isApprovalMode) return;
         setSupplierRows((prev) => prev.filter((row) => row.rowId !== rowId));
-        setSupplierErrors((prevErr) => {
-            const next = { ...prevErr };
-            delete next[rowId];
-            return next;
-        });
+        clearRowErrors(rowId);
     };
 
     const getOutletOptionsForRow = (row) => {
@@ -1206,17 +1426,30 @@ const VendorPriceAssociation = () => {
             outletIds: isOutletUser ? [String(outletUserOutletId)] : row.outletIds || [],
         }));
 
-        const invalidPriceRows = effectiveRows.filter(
-            (r) => r.price === '' || isNaN(Number(r.price)) || Number(r.price) <= 0
-        );
-        if (invalidPriceRows.length > 0) {
-            const errs = {};
-            invalidPriceRows.forEach((r) => {
-                errs[`${r.rowId}_price`] = 'Valid positive price is required';
+        const getRowOutletEntries = (row) => {
+            const oids = row.outletIds || [];
+            if (oids.length <= 1) {
+                const singleId = oids[0];
+                const fromMap = singleId ? row.outletPricing?.[String(singleId)] : null;
+                return oids.map((outId) => ({
+                    outId: String(outId),
+                    outletPriceId: Number(fromMap?.outletPriceId ?? row.outletPriceId) || 0,
+                    from: fromMap?.from ?? row.from ?? '',
+                    to: fromMap?.to ?? row.to ?? '',
+                    price: fromMap?.price ?? row.price ?? '',
+                }));
+            }
+            return oids.map((outId) => {
+                const entry = row.outletPricing?.[String(outId)] || {};
+                return {
+                    outId: String(outId),
+                    outletPriceId: Number(entry.outletPriceId) || 0,
+                    from: entry.from ?? '',
+                    to: entry.to ?? '',
+                    price: entry.price ?? '',
+                };
             });
-            setSupplierErrors((prev) => ({ ...prev, ...errs }));
-            return;
-        }
+        };
 
         const missingOutletRows = effectiveRows.filter(
             (row) => !row.outletIds || row.outletIds.length === 0
@@ -1227,6 +1460,22 @@ const VendorPriceAssociation = () => {
                 errs[row.rowId] = 'At least one unit is required';
             });
             setSupplierErrors((prev) => ({ ...prev, ...errs }));
+            return;
+        }
+
+        const priceErrs = {};
+        effectiveRows.forEach((row) => {
+            const isMulti = !isOutletUser && row.outletIds.length > 1;
+            const entries = getRowOutletEntries(row);
+            entries.forEach((entry) => {
+                if (entry.price === '' || isNaN(Number(entry.price)) || Number(entry.price) <= 0) {
+                    const errKey = isMulti ? `${row.rowId}_${entry.outId}_price` : `${row.rowId}_price`;
+                    priceErrs[errKey] = 'Valid positive price is required';
+                }
+            });
+        });
+        if (Object.keys(priceErrs).length > 0) {
+            setSupplierErrors((prev) => ({ ...prev, ...priceErrs }));
             return;
         }
 
@@ -1284,23 +1533,24 @@ const VendorPriceAssociation = () => {
                     const primaryRow = rows[0];
 
                     const outletPrices = rows.flatMap((r) =>
-                        (r.outletIds || []).map((outId) => ({
-                            id: Number(r.outletPriceId) || 0,
-                            organizationId: Number(outId),
-                            price: Number(r.price) || 0,
-                            fromDate: formatDateForBackend(r.from),
-                            toDate: formatDateForBackend(r.to),
+                        getRowOutletEntries(r).map((entry) => ({
+                            id: entry.outletPriceId,
+                            organizationId: Number(entry.outId),
+                            price: Number(entry.price) || 0,
+                            fromDate: formatDateForBackend(entry.from),
+                            toDate: formatDateForBackend(entry.to),
                         }))
                     );
 
+                    const firstOutletPrice = outletPrices[0] || {};
                     const payload = {
                         id: Number(primaryRow.id) || 0,
                         vendorId: Number(vId),
                         userId: currentUserId,
                         rawMaterialIds: [Number(matId)],
-                        price: Number(primaryRow.price) || 0,
-                        fromDate: formatDateForBackend(primaryRow.from),
-                        toDate: formatDateForBackend(primaryRow.to),
+                        price: firstOutletPrice.price ?? (Number(primaryRow.price) || 0),
+                        fromDate: firstOutletPrice.fromDate || formatDateForBackend(primaryRow.from),
+                        toDate: firstOutletPrice.toDate || formatDateForBackend(primaryRow.to),
                         outletPrices,
                     };
 
@@ -1336,17 +1586,7 @@ const VendorPriceAssociation = () => {
                                 ? 'View Vendor Price Association'
                                 : 'Vendor Price Association'
                     }
-                    description={
-                        isApprovalMode
-                            ? targetStatusFilter
-                                ? `Review ${targetStatusFilter.toLowerCase()} vendor outlet pricing for your outlet.`
-                                : 'Review vendor outlet pricing. Only pending entries can be approved or rejected.'
-                            : isViewOnly
-                                ? targetStatusFilter
-                                    ? `View ${targetStatusFilter.toLowerCase()} vendor outlet pricing records.`
-                                    : 'View all raw material vendor pricing associations across outlets.'
-                                : 'Configure raw material vendor associations and outlet pricing across multiple materials.'
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"
@@ -1361,60 +1601,90 @@ const VendorPriceAssociation = () => {
 
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
                     <h3 className="text-sm font-semibold text-[#00376C] border-b border-gray-100 pb-2.5 mb-4">
-                        Select Raw Material
+                        {!isViewOnly && !isApprovalMode ? 'Select Raw Material & Vendor' : 'Select Raw Material'}
                     </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
+                    <div
+                        className={
+                            !isViewOnly && !isApprovalMode
+                                ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start'
+                                : 'grid grid-cols-1 md:grid-cols-3 gap-4'
+                        }
+                    >
+                        <div className="min-w-0">
                             <label className="text-xs font-semibold text-gray-700 block mb-1.5">Category Filter</label>
-                            <SearchableSelect
-                                name="categoryId"
-                                value={selectedCategoryId}
+                            <MultiSelectFilter
+                                options={categories}
+                                selected={selectedCategoryIds}
                                 disabled={isApprovalMode || isViewOnly}
-                                isClearable={true}
-                                onChange={(e) => {
-                                    setSelectedCategoryId(String(e.target.value));
-                                    setSelectedSubCategoryId('');
-                                    setSelectedMaterialIds([]);
-                                    setSupplierRows([]);
-                                }}
-                                options={categories.map((c) => ({
-                                    value: String(c.id),
-                                    label: c.nameEnglish,
-                                }))}
+                                loading={loadingCategories}
                                 placeholder="All Categories"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="text-xs font-semibold text-gray-700 block mb-1.5">Sub Category Filter</label>
-                            <SearchableSelect
-                                name="subCategoryId"
-                                value={selectedSubCategoryId}
-                                disabled={isApprovalMode || isViewOnly || !selectedCategoryId}
-                                isClearable={true}
-                                onChange={(e) => {
-                                    setSelectedSubCategoryId(String(e.target.value));
-                                    setSelectedMaterialIds([]);
-                                    setSupplierRows([]);
+                                loadingPlaceholder="Loading categories..."
+                                allLabel="All"
+                                allSelectedLabel={`All Categories (${categories.length})`}
+                                emptyText="No categories found."
+                                fallbackLabelPrefix="Category"
+                                onChange={(newIds) => {
+                                    setSelectedCategoryIds(newIds);
+                                    if (newIds.length === 0) {
+                                        setSelectedSubCategoryIds([]);
+                                    }
+                                    setMaterialError('');
                                 }}
-                                options={subCategories.map((s) => ({
-                                    value: String(s.id),
-                                    label: s.nameEnglish,
-                                }))}
-                                placeholder={!selectedCategoryId ? 'Select Category First' : 'All Sub Categories'}
                             />
                         </div>
 
-                        <div>
+                        <div className="min-w-0">
+                            <label className="text-xs font-semibold text-gray-700 block mb-1.5">Sub Category Filter</label>
+                            <MultiSelectFilter
+                                options={subCategories}
+                                selected={selectedSubCategoryIds}
+                                disabled={isApprovalMode || isViewOnly || selectedCategoryIds.length === 0}
+                                loading={loadingSubCategories}
+                                placeholder={
+                                    selectedCategoryIds.length === 0
+                                        ? 'Select Category First'
+                                        : 'All Sub Categories'
+                                }
+                                loadingPlaceholder="Loading subcategories..."
+                                allLabel="All"
+                                allSelectedLabel={`All Sub Categories (${subCategories.length})`}
+                                emptyText="No subcategories found."
+                                fallbackLabelPrefix="Sub Category"
+                                onChange={(newIds) => {
+                                    setSelectedSubCategoryIds(newIds);
+                                    setMaterialError('');
+                                }}
+                            />
+                        </div>
+
+                        <div className="min-w-0">
                             <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                                 Raw Material <span className="text-red-500">*</span>
                             </label>
-                            <RawMaterialMultiSelect
-                                options={rawMaterials}
+                            <MultiSelectFilter
+                                options={filteredRawMaterials}
                                 selected={selectedMaterialIds}
-                                disabled={isApprovalMode || isViewOnly}
+                                disabled={isApprovalMode || isViewOnly || selectedCategoryIds.length === 0}
                                 loading={loadingMaterials}
+                                hasMore={hasMoreMaterials}
+                                loadingMore={loadingMoreMaterials}
+                                onLoadMore={handleLoadMoreMaterials}
+                                onSearch={handleMaterialSearch}
                                 hasError={Boolean(materialError)}
+                                placeholder={
+                                    selectedCategoryIds.length === 0 && !isViewOnly && !isApprovalMode
+                                        ? 'Select Category first'
+                                        : 'Select Raw Materials...'
+                                }
+                                loadingPlaceholder="Loading materials..."
+                                allLabel="All Materials"
+                                allSelectedLabel={`All Materials (${filteredRawMaterials.length})`}
+                                emptyText="No raw materials found."
+                                fallbackLabelPrefix="Material"
+                                resolveFallbackName={(id) => {
+                                    const cached = cachedMaterialsRef.current.get(String(id));
+                                    return cached?.nameEnglish || cached?.name || '';
+                                }}
                                 onChange={(newIds) => {
                                     setSelectedMaterialIds(newIds);
                                     setMaterialError('');
@@ -1424,38 +1694,31 @@ const VendorPriceAssociation = () => {
                                 <p className="text-red-500 text-xs mt-1 font-medium">{materialError}</p>
                             )}
                         </div>
-                    </div>
-                </div>
 
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
-                    <h3 className="font-semibold text-[#00376C] mb-4">Vendor Association</h3>
-
-                    {!isViewOnly && !isApprovalMode && (
-                        <div className="flex gap-3 w-full justify-between flex-col sm:flex-row mb-4">
-                            <div className="flex-1 min-w-0">
+                        {!isViewOnly && !isApprovalMode && (
+                            <div className="min-w-0">
+                                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                                    Vendor
+                                </label>
                                 <Popover
                                     open={supplierDropdownOpen}
-                                    onOpenChange={setSupplierDropdownOpen}
+                                    onOpenChange={(nextOpen) => {
+                                        setSupplierDropdownOpen(nextOpen);
+                                        if (!nextOpen) setSupplierSearch('');
+                                    }}
                                     modal={false}
                                 >
                                     <PopoverTrigger asChild>
                                         <div className="w-full">
                                             <SearchBar
-                                                value={
-                                                    selectedSupplierIds.length > 0
-                                                        ? `${selectedSupplierIds.length} vendor${selectedSupplierIds.length > 1 ? 's' : ''} selected`
-                                                        : supplierSearch
-                                                }
+                                                value={supplierSearch}
                                                 placeholder="Search and select vendor..."
                                                 onClick={() => setSupplierDropdownOpen(true)}
                                                 onChange={(e) => {
                                                     setSupplierSearch(e.target.value);
                                                     setSupplierDropdownOpen(true);
                                                 }}
-                                                onClear={() => {
-                                                    setSupplierSearch('');
-                                                    setSelectedSupplierIds([]);
-                                                }}
+                                                onClear={() => setSupplierSearch('')}
                                             />
                                         </div>
                                     </PopoverTrigger>
@@ -1465,16 +1728,16 @@ const VendorPriceAssociation = () => {
                                         align="start"
                                         sideOffset={4}
                                         onOpenAutoFocus={(e) => e.preventDefault()}
-                                        className="p-0 w-(--radix-popover-trigger-width) overflow-hidden z-100 bg-white"
+                                        className="p-0 w-(--radix-popover-trigger-width) min-w-60 overflow-hidden z-100 bg-white"
                                     >
                                         <div className="max-h-60 overflow-y-auto">
                                             {filteredSuppliers.map((item) => {
-                                                const isChecked = selectedSupplierIds.includes(item.id);
+                                                const isChecked = isVendorAddedForSelectedMaterials(item.id);
                                                 return (
                                                     <button
                                                         key={item.id}
                                                         type="button"
-                                                        onClick={() => toggleSupplierSelection(item.id)}
+                                                        onClick={() => handleToggleVendor(item.id)}
                                                         className={`w-full flex items-center gap-2 text-left px-3 py-2.5 text-sm hover:bg-blue-50 cursor-pointer ${isChecked ? 'bg-blue-50 text-[#00376C] font-medium' : 'text-gray-700'
                                                             }`}
                                                     >
@@ -1499,30 +1762,26 @@ const VendorPriceAssociation = () => {
                                     </PopoverContent>
                                 </Popover>
                             </div>
+                        )}
+                    </div>
+                </div>
 
-                            <HeaderActionButton
-                                onClick={handleAddSupplier}
-                                disabled={selectedSupplierIds.length === 0 || selectedMaterialIds.length === 0}
-                                icon={Users}
-                                label="Add Vendor"
-                                className="h-10 px-5 text-sm"
-                            />
-                        </div>
-                    )}
+                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
+                    <h3 className="font-semibold text-[#00376C] mb-4">Vendor Association</h3>
 
-                    <div className="border rounded-xl min-h-40 overflow-hidden">
+                    <div className="rounded-xl overflow-hidden">
                         {supplierRows.length > 0 ? (
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
                                     <thead className="bg-[#EEF4FF] text-[#00376C]">
                                         <tr>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px]">Raw Material</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[120px]">Vendor Name</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[180px]">Outlets</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px]">From</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px]">To</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[120px] w-[120px]">Price</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[110px]">Status</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] whitespace-nowrap">Raw Material</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[140px] whitespace-nowrap">Vendor Name</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[180px] whitespace-nowrap">Units</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">From</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">To</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[120px] w-[120px] whitespace-nowrap">Price</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[110px] whitespace-nowrap">Status</th>
                                             {!isViewOnly && !isApprovalMode && <th className="px-4 py-2.5 w-12" />}
                                         </tr>
                                     </thead>
@@ -1536,172 +1795,164 @@ const VendorPriceAssociation = () => {
                                                 ? (row.outletIds || []).filter((oid) => userAccessibleOutletIds.has(String(oid)))
                                                 : (row.outletIds || []);
 
-                                            return (
-                                                <React.Fragment key={row.rowId}>
-                                                    <tr className={`border-t ${isRejectedRow ? 'bg-red-50/20 hover:bg-red-50/30' : 'hover:bg-gray-50/50'}`}>
-                                                        <td className="px-4 py-2.5 font-medium text-gray-800">
-                                                            <div className="flex flex-col">
-                                                                <span className="font-semibold text-[#00376C]">
-                                                                    {row.rawMaterialName}
-                                                                </span>
-                                                            </div>
-                                                        </td>
+                                            const rowUnitOptions = getOutletOptionsForRow(row);
 
-                                                        <td className="px-4 py-2.5 font-medium">{row.name}</td>
-                                                        <td className="px-4 py-2.5 min-w-55">
-                                                            {isOutletUser && row.isNotMappedForUser ? (
-                                                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 text-red-700 text-xs font-medium border border-red-200">
-                                                                    <AlertCircle size={14} className="shrink-0 text-red-500" />
-                                                                    <span>Not Mapped with this Outlet</span>
-                                                                </div>
-                                                            ) : isOutletUser || isViewOnly || isApprovalMode ? (
-                                                                <div className="w-full border rounded-md px-3 py-1.5 bg-gray-100 text-gray-600 text-xs">
-                                                                    {visibleOutletIds.length > 0 ? (
-                                                                        visibleOutletIds
-                                                                            .map((oid) => {
-                                                                                const fromList = outletList.find((o) => String(o.id) === String(oid))?.name;
-                                                                                const name = fromList || `Outlet #${oid}`;
-                                                                                const mapped = isVendorMappedToOutlet(row.supplierId, oid);
-                                                                                return mapped ? name : `${name} (Not Mapped)`;
-                                                                            })
-                                                                            .join(', ')
-                                                                    ) : (
-                                                                        <span className="text-red-500 font-medium">Not Mapped</span>
+                                            return (
+                                                <tr key={row.rowId} className={`border-t border-gray-100 ${isRejectedRow ? 'bg-red-50/20 hover:bg-red-50/30' : 'hover:bg-gray-50/50'}`}>
+                                                    <td className="px-4 py-2.5 font-medium text-gray-800">
+                                                        <div className="flex flex-col">
+                                                            <span className="font-semibold text-[#00376C]">
+                                                                {row.rawMaterialName}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="px-4 py-2.5 font-medium">{row.name}</td>
+                                                    <td className="px-4 py-2.5 min-w-55">
+                                                        {isOutletUser && row.isNotMappedForUser ? (
+                                                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 text-red-700 text-xs font-medium border border-red-200">
+                                                                <AlertCircle size={14} className="shrink-0 text-red-500" />
+                                                                <span>Not Mapped with this Outlet</span>
+                                                            </div>
+                                                        ) : isOutletUser || isViewOnly || isApprovalMode ? (
+                                                            <div className="w-full border rounded-md px-3 py-1.5 bg-gray-100 text-gray-600 text-xs">
+                                                                {visibleOutletIds.length > 0 ? (
+                                                                    visibleOutletIds
+                                                                        .map((oid) => {
+                                                                            const fromList = outletList.find((o) => String(o.id) === String(oid))?.name;
+                                                                            const name = fromList || `Outlet #${oid}`;
+                                                                            const mapped = isVendorMappedToOutlet(row.supplierId, oid);
+                                                                            return mapped ? name : `${name} (Not Mapped)`;
+                                                                        })
+                                                                        .join(', ')
+                                                                ) : (
+                                                                    <span className="text-red-500 font-medium">Not Mapped</span>
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            <TableOutletMultiSelect
+                                                                options={rowUnitOptions}
+                                                                selected={visibleOutletIds}
+                                                                onChange={(newOutlets) => updateSupplierOutlets(row.rowId, newOutlets)}
+                                                                onClose={() => splitRowIntoUnitRows(row.rowId)}
+                                                                disabled={outletsLoading}
+                                                                error={Boolean(supplierErrors[row.rowId])}
+                                                            />
+                                                        )}
+                                                        {supplierErrors[row.rowId] && (
+                                                            <p className="mt-1 text-xs text-red-500 font-medium">
+                                                                {supplierErrors[row.rowId]}
+                                                            </p>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
+                                                        <input
+                                                            type="date"
+                                                            disabled={isViewOnly || isApprovalMode}
+                                                            value={row.from}
+                                                            onChange={(e) => updateSupplierRow(row.rowId, 'from', e.target.value)}
+                                                            className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                        />
+                                                    </td>
+                                                    <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
+                                                        <input
+                                                            type="date"
+                                                            disabled={isViewOnly || isApprovalMode}
+                                                            value={row.to}
+                                                            onChange={(e) => updateSupplierRow(row.rowId, 'to', e.target.value)}
+                                                            className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                        />
+                                                    </td>
+                                                    <td className="px-4 py-2.5 min-w-[120px] w-[120px]">
+                                                        <div className="relative w-full">
+                                                            <input
+                                                                type="number"
+                                                                min="0"
+                                                                step="any"
+                                                                disabled={isViewOnly || isApprovalMode}
+                                                                value={row.price}
+                                                                onWheel={blurOnWheel}
+                                                                onChange={(e) => updateSupplierRow(row.rowId, 'price', e.target.value)}
+                                                                placeholder="0.00"
+                                                                className={`w-full border rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
+                                                                    ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
+                                                                    : 'border-[#C3C6D1]'
+                                                                    }`}
+                                                            />
+                                                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                ₹
+                                                            </span>
+                                                        </div>
+                                                        {supplierErrors[`${row.rowId}_price`] && (
+                                                            <p className="text-[10px] text-red-500 font-medium mt-0.5">
+                                                                {supplierErrors[`${row.rowId}_price`]}
+                                                            </p>
+                                                        )}
+                                                    </td>
+
+                                                    <td className={`px-4 py-2.5 ${isApprovalMode && isPending && isRejectedSelected ? 'min-w-64' : 'min-w-[110px]'}`}>
+                                                        <div className={`flex flex-col ${isApprovalMode && isPending && isRejectedSelected && 'flex-row'} gap-1.5 items-start`}>
+                                                            {isApprovalMode && isPending ? (
+                                                                <StatusSelect
+                                                                    status={row.status}
+                                                                    onChange={(value) => updateSupplierRow(row.rowId, 'status', value)}
+                                                                />
+                                                            ) : (
+                                                                <StatusBadge status={row.status} />
+                                                            )}
+
+                                                            {/* Input box when Reject is selected in approval mode */}
+                                                            {isApprovalMode && isPending && isRejectedSelected && (
+                                                                <div className="w-full flex flex-col gap-1">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={row.rejectReason || ''}
+                                                                        onChange={(e) => updateSupplierRow(row.rowId, 'rejectReason', e.target.value)}
+                                                                        onBlur={() => updateSupplierRow(row.rowId, 'rejectReason', formatRemarks(row.rejectReason || ''))}
+                                                                        placeholder="Enter reason..."
+                                                                        className="w-full text-xs border py-1.5 px-2.5 border-red-400 rounded-md outline-none bg-white placeholder:text-gray-400"
+                                                                    />
+                                                                    {supplierErrors[`${row.rowId}_reason`] && (
+                                                                        <span className="text-[10px] text-red-500 font-medium">
+                                                                            {supplierErrors[`${row.rowId}_reason`]}
+                                                                        </span>
                                                                     )}
                                                                 </div>
-                                                            ) : (
-                                                                <TableOutletMultiSelect
-                                                                    options={getOutletOptionsForRow(row)}
-                                                                    selected={visibleOutletIds}
-                                                                    onChange={(newOutlets) => updateSupplierOutlets(row.rowId, newOutlets)}
-                                                                    disabled={outletsLoading}
-                                                                    error={Boolean(supplierErrors[row.rowId])}
-                                                                />
                                                             )}
-                                                            {supplierErrors[row.rowId] && (
-                                                                <p className="mt-1 text-xs text-red-500 font-medium">
-                                                                    {supplierErrors[row.rowId]}
-                                                                </p>
-                                                            )}
-                                                        </td>
-                                                        <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
-                                                            <input
-                                                                type="date"
-                                                                disabled={isViewOnly || isApprovalMode}
-                                                                value={row.from}
-                                                                onChange={(e) => updateSupplierRow(row.rowId, 'from', e.target.value)}
-                                                                className="w-full border rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
-                                                            />
-                                                        </td>
-                                                        <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
-                                                            <input
-                                                                type="date"
-                                                                disabled={isViewOnly || isApprovalMode}
-                                                                value={row.to}
-                                                                onChange={(e) => updateSupplierRow(row.rowId, 'to', e.target.value)}
-                                                                className="w-full border rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
-                                                            />
-                                                        </td>
-                                                        <td className="px-4 py-2.5 min-w-[120px] w-[120px]">
-                                                            <div className="relative w-full">
-                                                                <input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    step="any"
-                                                                    disabled={isViewOnly || isApprovalMode}
-                                                                    value={row.price}
-                                                                    onWheel={blurOnWheel}
-                                                                    onChange={(e) => updateSupplierRow(row.rowId, 'price', e.target.value)}
-                                                                    placeholder="0.00"
-                                                                    className={`w-full border rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
-                                                                        ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
-                                                                        : 'border-[#C3C6D1]'
-                                                                        }`}
-                                                                />
-                                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
-                                                                    ₹
-                                                                </span>
-                                                            </div>
-                                                            {supplierErrors[`${row.rowId}_price`] && (
-                                                                <p className="text-[10px] text-red-500 font-medium mt-0.5">
-                                                                    {supplierErrors[`${row.rowId}_price`]}
-                                                                </p>
-                                                            )}
-                                                        </td>
 
-                                                        <td className={`px-4 py-2.5 ${isApprovalMode && isPending && isRejectedSelected ? 'min-w-64' : 'min-w-[110px]'}`}>
-                                                            <div className={`flex flex-col ${isApprovalMode && isPending && isRejectedSelected && 'flex-row'} gap-1.5 items-start`}>
-                                                                {isApprovalMode && isPending ? (
-                                                                    <StatusSelect
-                                                                        status={row.status}
-                                                                        onChange={(value) => updateSupplierRow(row.rowId, 'status', value)}
-                                                                    />
-                                                                ) : (
-                                                                    <StatusBadge status={row.status} />
-                                                                )}
-
-                                                                {/* Input box when Reject is selected in approval mode */}
-                                                                {isApprovalMode && isPending && isRejectedSelected && (
-                                                                    <div className="w-full flex flex-col gap-1">
-                                                                        <input
-                                                                            type="text"
-                                                                            value={row.rejectReason || ''}
-                                                                            onChange={(e) => updateSupplierRow(row.rowId, 'rejectReason', e.target.value)}
-                                                                            onBlur={() => updateSupplierRow(row.rowId, 'rejectReason', formatRemarks(row.rejectReason || ''))}
-                                                                            placeholder="Enter reason..."
-                                                                            className="w-full text-xs border py-1.5 px-2.5 border-red-400 rounded-md outline-none bg-white placeholder:text-gray-400"
-                                                                        />
-                                                                        {supplierErrors[`${row.rowId}_reason`] && (
-                                                                            <span className="text-[10px] text-red-500 font-medium">
-                                                                                {supplierErrors[`${row.rowId}_reason`]}
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-
-                                                                {/* Display reason when already rejected */}
-                                                                {(!isApprovalMode || !isPending) && (isRejectedRow || isRejectedSelected) && (
-                                                                    <span
-                                                                        className="text-[11px] text-gray-600 max-w-40 truncate"
-                                                                        title={row.remarks || row.rejectReason || 'No reason provided'}
-                                                                    >
-                                                                        - {row.remarks?.trim() || row.rejectReason?.trim() || 'No reason provided'}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </td>
-
-                                                        {!isViewOnly && !isApprovalMode && (
-                                                            <td className="px-4 py-2.5 text-right">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => removeSupplierRow(row.rowId)}
-                                                                    className="text-gray-400 hover:text-red-500 cursor-pointer"
-                                                                    title="Remove vendor"
+                                                            {/* Display reason when already rejected */}
+                                                            {(!isApprovalMode || !isPending) && (isRejectedRow || isRejectedSelected) && (
+                                                                <span
+                                                                    className="text-[11px] text-gray-600 max-w-40 truncate"
+                                                                    title={row.remarks || row.rejectReason || 'No reason provided'}
                                                                 >
-                                                                    <Trash2 size={16} />
-                                                                </button>
-                                                            </td>
-                                                        )}
-                                                    </tr>
+                                                                    - {row.remarks?.trim() || row.rejectReason?.trim() || 'No reason provided'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </td>
 
-
-                                                </React.Fragment>
+                                                    {!isViewOnly && !isApprovalMode && (
+                                                        <td className="px-4 py-2.5 text-right">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeSupplierRow(row.rowId)}
+                                                                className="text-gray-400 hover:text-red-500 cursor-pointer"
+                                                                title="Remove row"
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </td>
+                                                    )}
+                                                </tr>
                                             );
                                         })}
                                     </tbody>
                                 </table>
                             </div>
                         ) : (
-                            <div className="h-32 flex flex-col justify-center items-center p-4">
+                            <div className="h-36 rounded-xl bg-[#F8FAFC] flex flex-col justify-center items-center p-4">
                                 <h4 className="font-semibold text-[#00376C]">No records found</h4>
-                                <p className="text-sm text-gray-500">
-                                    {targetStatusFilter
-                                        ? `No ${targetStatusFilter.toLowerCase()} vendor pricing records exist for this raw material.`
-                                        : selectedMaterialIds.length > 0
-                                            ? 'Add vendors above to associate pricing.'
-                                            : 'Select raw materials above to view or link vendor pricing.'}
-                                </p>
                             </div>
                         )}
                     </div>

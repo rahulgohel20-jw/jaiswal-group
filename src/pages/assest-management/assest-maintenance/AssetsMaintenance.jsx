@@ -256,7 +256,14 @@ const AssetsMaintenance = () => {
             header: ({ column }) => <DataGridColumnHeader title="ASSET IDENTITY" column={column} className="text-[#43474F] font-semibold whitespace-nowrap" />,
             cell: ({ row }) => (
                 <div>
-                   <p className="text-[#084E92] font-semibold text-xs truncate max-w-[120px]" title={row.original.assetCode}> {row.original.assetCode}</p>
+                   <button
+                     type="button"
+                     onClick={() => handleViewMaintenance(row.original.id)}
+                     className="text-[#084E92] font-semibold text-xs truncate max-w-[120px] hover:underline cursor-pointer text-left block"
+                     title={row.original.assetCode}
+                   >
+                     {row.original.assetCode}
+                   </button>
                    <span className="text-gray-500 text-[11px] truncate block max-w-[120px]">{row.original.itemName || '-'}</span>
                 </div>
             ),

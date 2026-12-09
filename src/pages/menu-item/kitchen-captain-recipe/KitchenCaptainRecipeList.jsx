@@ -528,8 +528,8 @@ const KitchenCaptainRecipeList = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 {/* Standardized PageHeader with HeaderActionButton */}
                 <PageHeader
-                    title="Captain Recipes"
-                    description="Configure and manage kitchen captain recipes and constituent raw materials across outlets."
+                    title="Captain Recipe"
+                    description=""
                     actions={
                         <div className="flex items-center gap-2.5">
                             {canExport && <HeaderActionButton

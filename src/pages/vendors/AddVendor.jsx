@@ -9,20 +9,24 @@ import {
   Check,
   ChevronDown,
   ClipboardList,
+  Eye,
+  FileText,
   Landmark,
   Loader2,
   Map,
-  MapPin,
   Plus,
   Receipt,
   RefreshCw,
   ShieldCheck,
+  Trash2,
+  Upload,
   User,
   X,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   getAllCountries,
+  getAllActiveDeducteeTypes,
   getAllDepartmentMaster,
   getAllRoleMasterByUserId,
   getCitiesByState,
@@ -35,9 +39,10 @@ import {
   getVendorById,
 } from '@/services/apiServices';
 import {
-  buildVendorPayload,
+  buildVendorFormData,
   DEFAULT_FORM,
   extractList,
+  KYC_DOCUMENT_TYPES,
   makeBank,
   mapVendorToForm,
 } from './vendorHelper';
@@ -47,6 +52,7 @@ import {
   validateMobile,
   validatePincode,
   validateGSTIN,
+  validatePAN,
   validateMSMEType,
   validateMSMENumber,
   validateAccountHolderName,
@@ -379,21 +385,7 @@ const MapPickerModal = ({ initialLat, initialLng, onConfirm, onClose }) => {
   );
 };
 
-// Small checkbox used for "Same as Billing Address".
-const Checkbox = ({ checked, onChange, label }) => (
-  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600 cursor-pointer select-none">
-    <input
-      type="checkbox"
-      checked={checked}
-      onChange={(e) => onChange(e.target.checked)}
-      className="w-3.5 h-3.5 rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
-    />
-    {label}
-  </label>
-);
-
-// Reusable address field block — used for Common, Billing, and Shipping cards.
-// Compact 2-column layout so two of these can sit side by side.
+// Reusable address field block for Common Address.
 const AddressFields = ({
   address,
   onFieldChange,
@@ -532,9 +524,24 @@ const SECTIONS = {
   PERMISSIONS: 'permissions',
   COMMON: 'common',
   BUSINESS: 'business',
-  ADDRESS: 'address',
   BANK: 'bank',
+  KYC: 'kyc',
   REMARKS: 'remarks',
+};
+
+const formatFileSize = (bytes) => {
+  if (!bytes || typeof bytes !== 'number') return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const validateVendorPAN = (value, isGstApplicable) => {
+  if (!isGstApplicable) {
+    return validatePAN(value);
+  }
+  if (!value?.trim()) return '';
+  return validatePAN(value);
 };
 
 const validateAddressFields = (address) => {
@@ -573,10 +580,9 @@ const validateAddressFieldValue = (field, value) => {
 
 const sectionForKey = (key) => {
   if (key.startsWith('commonAddress.')) return SECTIONS.COMMON;
-  if (key.startsWith('billingAddress.') || key.startsWith('shippingAddress.'))
-    return SECTIONS.ADDRESS;
-  if (['gstin', 'gstCompanyName', 'msmeType', 'msmeNumber'].includes(key))
+  if (['gstin', 'gstCompanyName', 'msmeType', 'msmeNumber', 'panNumber', 'deducteeTypeId'].includes(key))
     return SECTIONS.BUSINESS;
+  if (key === 'banksDefault') return SECTIONS.BANK;
   return SECTIONS.PERSONAL;
 };
 
@@ -604,8 +610,8 @@ const VendorRegistration = () => {
     [SECTIONS.PERMISSIONS]: true,
     [SECTIONS.COMMON]: true,
     [SECTIONS.BUSINESS]: true,
-    [SECTIONS.ADDRESS]: true,
     [SECTIONS.BANK]: true,
+    [SECTIONS.KYC]: true,
     [SECTIONS.REMARKS]: true,
     terms: true,
   });
@@ -613,7 +619,7 @@ const VendorRegistration = () => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // Which address the map picker modal is currently editing.
-  const [mapPickerTarget, setMapPickerTarget] = useState(null); // 'commonAddress' | 'billingAddress' | 'shippingAddress' | null
+  const [mapPickerTarget, setMapPickerTarget] = useState(null); // 'commonAddress' | null
 
   const [form, setForm] = useState(DEFAULT_FORM);
   const [savedTermsContent, setSavedTermsContent] = useState('');
@@ -625,6 +631,10 @@ const VendorRegistration = () => {
   // Roles from /api/roles/getallbyuserid
   const [roles, setRoles] = useState([]);
   const [loadingRoles, setLoadingRoles] = useState(false);
+
+  // Deductee types from /api/deductee-type/get-all-active
+  const [deducteeTypes, setDeducteeTypes] = useState([]);
+  const [loadingDeducteeTypes, setLoadingDeducteeTypes] = useState(false);
 
   // Permissions / Pages state
   const [pagesByModule, setPagesByModule] = useState({});
@@ -662,7 +672,7 @@ const VendorRegistration = () => {
               if (bank.ifsc && !validateIFSC(bank.ifsc)) {
                 lookupIFSC(bank.ifsc).then((result) => {
                   if (result) {
-                    setBankField(bank.id, 'bankBranch', result.branch);
+                    setBankField(bank.uid, 'bankBranch', result.branch);
                   }
                 });
               }
@@ -715,6 +725,34 @@ const VendorRegistration = () => {
       }
     };
     fetchDepartments();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Fetch active deductee types for TDS dropdown
+  useEffect(() => {
+    let cancelled = false;
+    const fetchDeducteeTypes = async () => {
+      setLoadingDeducteeTypes(true);
+      try {
+        const res = await getAllActiveDeducteeTypes();
+        if (!cancelled) {
+          const list = extractList(res).map((item) => ({
+            id: item.id,
+            name: item.name ?? item.deducteeTypeName ?? '',
+            code: item.code ?? '',
+          }));
+          setDeducteeTypes(list);
+        }
+      } catch (err) {
+        console.error('Failed to load deductee types:', err);
+        if (!cancelled) setDeducteeTypes([]);
+      } finally {
+        if (!cancelled) setLoadingDeducteeTypes(false);
+      }
+    };
+    fetchDeducteeTypes();
     return () => {
       cancelled = true;
     };
@@ -829,47 +867,152 @@ const VendorRegistration = () => {
   };
 
   const addBank = () =>
-    setForm((f) => ({ ...f, banks: [...f.banks, makeBank()] }));
-  const removeBank = (id) => {
-    setForm((f) => ({ ...f, banks: f.banks.filter((b) => b.id !== id) }));
-    setBankErrors((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  };
-  const setBankField = (id, key, val) =>
     setForm((f) => ({
       ...f,
-      banks: f.banks.map((b) => (b.id === id ? { ...b, [key]: val } : b)),
+      banks: [...f.banks, makeBank({ isPrimary: f.banks.length === 0 })],
+    }));
+  const removeBank = (uid) => {
+    setForm((f) => {
+      const remaining = f.banks.filter((b) => b.uid !== uid);
+      if (remaining.length === 1) {
+        return {
+          ...f,
+          banks: [{ ...remaining[0], isPrimary: true }],
+        };
+      }
+      return { ...f, banks: remaining };
+    });
+    setBankErrors((prev) => {
+      const next = { ...prev };
+      delete next[uid];
+      return next;
+    });
+    setErrorFor('banksDefault', '');
+  };
+  const setBankField = (uid, key, val) =>
+    setForm((f) => ({
+      ...f,
+      banks: f.banks.map((b) => (b.uid === uid ? { ...b, [key]: val } : b)),
+    }));
+  const setPrimaryBank = (uid) => {
+    setForm((f) => ({
+      ...f,
+      banks: f.banks.map((b) => ({ ...b, isPrimary: b.uid === uid })),
+    }));
+    setErrorFor('banksDefault', '');
+  };
+
+  // --- KYC Document Attachments (optional, multiple files) ---
+  const handleDocumentFilesChange = (e) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    if (!selectedFiles.length) return;
+
+    const maxBytes = 10 * 1024 * 1024; // 10 MB per file
+    const validFiles = [];
+
+    selectedFiles.forEach((file) => {
+      if (file.size > maxBytes) {
+        notify.error(`"${file.name}" exceeds the 10 MB file size limit.`);
+        return;
+      }
+      validFiles.push(file);
+    });
+
+    if (validFiles.length > 0) {
+      setForm((f) => {
+        const existingDocs = f.documents || [];
+        const existingKeys = new Set(
+          existingDocs.map(
+            (d) => `${d.fileName}__${d.fileSize ?? ''}__${d.file?.lastModified ?? ''}`
+          )
+        );
+
+        const additions = [];
+        validFiles.forEach((file, idx) => {
+          const key = `${file.name}__${file.size}__${file.lastModified}`;
+          if (!existingKeys.has(key)) {
+            existingKeys.add(key);
+            additions.push({
+              uid: `doc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+              id: null,
+              kycType: 'PAN',
+              kycNumber: '',
+              expiryDate: '',
+              fileName: file.name,
+              fileNames: [file.name],
+              fileSize: file.size,
+              url: '',
+              file,
+            });
+          }
+        });
+
+        return {
+          ...f,
+          documents: [...existingDocs, ...additions],
+        };
+      });
+    }
+
+    e.target.value = '';
+  };
+
+  const updateDocumentField = (uid, key, value) =>
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).map((doc) =>
+        doc.uid === uid ? { ...doc, [key]: value } : doc
+      ),
     }));
 
-  const [ifscLoading, setIfscLoading] = useState({}); // { [bankId]: boolean }
+  const removeDocument = (uid) =>
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).filter((doc) => doc.uid !== uid),
+    }));
 
-  const handleIfscBlur = async (bankId, ifscValue) => {
+  const removeAllDocuments = () =>
+    setForm((f) => ({
+      ...f,
+      documents: [],
+    }));
+
+  const handleViewDocument = (doc) => {
+    if (doc.file instanceof File) {
+      const objectUrl = URL.createObjectURL(doc.file);
+      window.open(objectUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } else if (doc.url) {
+      window.open(doc.url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const [ifscLoading, setIfscLoading] = useState({}); // { [bankUid]: boolean }
+
+  const handleIfscBlur = async (bankUid, ifscValue) => {
     const formatErr = validateIFSC(ifscValue);
-    setBankErrorFor(bankId, 'ifsc', formatErr);
+    setBankErrorFor(bankUid, 'ifsc', formatErr);
     if (formatErr) {
-      setBankField(bankId, 'bankName', '');
-      setBankField(bankId, 'bankBranch', '');
+      setBankField(bankUid, 'bankName', '');
+      setBankField(bankUid, 'bankBranch', '');
       return;
     }
 
-    setIfscLoading((prev) => ({ ...prev, [bankId]: true }));
+    setIfscLoading((prev) => ({ ...prev, [bankUid]: true }));
     try {
       const result = await lookupIFSC(ifscValue);
       if (!result) {
-        setBankErrorFor(bankId, 'ifsc', 'This IFSC code was not found. Please check and re-enter.');
-        setBankField(bankId, 'bankName', '');
-        setBankField(bankId, 'bankBranch', '');
+        setBankErrorFor(bankUid, 'ifsc', 'This IFSC code was not found. Please check and re-enter.');
+        setBankField(bankUid, 'bankName', '');
+        setBankField(bankUid, 'bankBranch', '');
         return;
       }
-      setBankErrorFor(bankId, 'ifsc', '');
-      setBankErrorFor(bankId, 'bankName', '');
-      setBankField(bankId, 'bankName', result.bank);
-      setBankField(bankId, 'bankBranch', result.branch);
+      setBankErrorFor(bankUid, 'ifsc', '');
+      setBankErrorFor(bankUid, 'bankName', '');
+      setBankField(bankUid, 'bankName', result.bank);
+      setBankField(bankUid, 'bankBranch', result.branch);
     } finally {
-      setIfscLoading((prev) => ({ ...prev, [bankId]: false }));
+      setIfscLoading((prev) => ({ ...prev, [bankUid]: false }));
     }
   };
 
@@ -1074,113 +1217,6 @@ const VendorRegistration = () => {
     };
   }, [form.commonAddress.stateId]);
 
-  // --- Billing address: State / City lookups ---
-  const [billingStates, setBillingStates] = useState([]);
-  const [billingCities, setBillingCities] = useState([]);
-  const [loadingBillingStates, setLoadingBillingStates] = useState(false);
-  const [loadingBillingCities, setLoadingBillingCities] = useState(false);
-
-  useEffect(() => {
-    if (!form.billingAddress.countryId) {
-      setBillingStates([]);
-      return;
-    }
-    let cancelled = false;
-    const fetchStates = async () => {
-      setLoadingBillingStates(true);
-      try {
-        const res = await getStatesByCountry(form.billingAddress.countryId);
-        if (!cancelled) setBillingStates(extractList(res));
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setBillingStates([]);
-      } finally {
-        if (!cancelled) setLoadingBillingStates(false);
-      }
-    };
-    fetchStates();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.billingAddress.countryId]);
-
-  useEffect(() => {
-    if (!form.billingAddress.stateId) {
-      setBillingCities([]);
-      return;
-    }
-    let cancelled = false;
-    const fetchCities = async () => {
-      setLoadingBillingCities(true);
-      try {
-        const res = await getCitiesByState(form.billingAddress.stateId);
-        if (!cancelled) setBillingCities(extractList(res));
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setBillingCities([]);
-      } finally {
-        if (!cancelled) setLoadingBillingCities(false);
-      }
-    };
-    fetchCities();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.billingAddress.stateId]);
-
-  const [shippingStates, setShippingStates] = useState([]);
-  const [shippingCities, setShippingCities] = useState([]);
-  const [loadingShippingStates, setLoadingShippingStates] = useState(false);
-  const [loadingShippingCities, setLoadingShippingCities] = useState(false);
-
-  useEffect(() => {
-    if (form.shippingSameAsBilling || !form.shippingAddress.countryId) {
-      setShippingStates([]);
-      return;
-    }
-    let cancelled = false;
-    const fetchStates = async () => {
-      setLoadingShippingStates(true);
-      try {
-        const res = await getStatesByCountry(form.shippingAddress.countryId);
-        if (!cancelled) setShippingStates(extractList(res));
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setShippingStates([]);
-      } finally {
-        if (!cancelled) setLoadingShippingStates(false);
-      }
-    };
-    fetchStates();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.shippingAddress.countryId, form.shippingSameAsBilling]);
-
-  useEffect(() => {
-    if (form.shippingSameAsBilling || !form.shippingAddress.stateId) {
-      setShippingCities([]);
-      return;
-    }
-    let cancelled = false;
-    const fetchCities = async () => {
-      setLoadingShippingCities(true);
-      try {
-        const res = await getCitiesByState(form.shippingAddress.stateId);
-        if (!cancelled) setShippingCities(extractList(res));
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setShippingCities([]);
-      } finally {
-        if (!cancelled) setLoadingShippingCities(false);
-      }
-    };
-    fetchCities();
-    return () => {
-      cancelled = true;
-    };
-  }, [form.shippingAddress.stateId, form.shippingSameAsBilling]);
-
   // --- Common address handlers ---
   const handleCommonFieldChange = (key, val) => {
     setAddressField('commonAddress', key, val);
@@ -1225,81 +1261,6 @@ const VendorRegistration = () => {
     setAddressField('commonAddress', 'cityId', cityId);
     setAddressErrorFor('commonAddress', 'cityId', validateRequired(cityId, 'City'));
   };
-  // --- Billing address handlers ---
-  const handleBillingFieldChange = (key, val) => {
-    setAddressField('billingAddress', key, val);
-    setAddressErrorFor('billingAddress', key, validateAddressFieldValue(key, val));
-  };
-
-  const handleBillingCountryChange = (e) => {
-    const value = e.target.value;
-    setForm((f) => ({
-      ...f,
-      billingAddress: {
-        ...f.billingAddress,
-        countryId: value,
-        stateId: '',
-        cityId: '',
-      },
-    }));
-    setBillingStates([]);
-    setBillingCities([]);
-    setAddressErrorFor('billingAddress', 'countryId', validateRequired(value, 'Country'));
-  };
-
-  const handleBillingStateChange = (e) => {
-    const value = e.target.value;
-    setForm((f) => ({
-      ...f,
-      billingAddress: { ...f.billingAddress, stateId: value, cityId: '' },
-    }));
-    setBillingCities([]);
-    setAddressErrorFor('billingAddress', 'stateId', validateRequired(value, 'State'));
-  };
-
-  const handleBillingCityChange = (e) => {
-    const value = e.target.value;
-    setAddressField('billingAddress', 'cityId', value);
-    setAddressErrorFor('billingAddress', 'cityId', validateRequired(value, 'City'));
-  };
-
-  // --- Shipping address handlers ---
-  const handleShippingFieldChange = (key, val) => {
-    setAddressField('shippingAddress', key, val);
-    setAddressErrorFor('shippingAddress', key, validateAddressFieldValue(key, val));
-  };
-
-  const handleShippingCountryChange = (e) => {
-    const value = e.target.value;
-    setForm((f) => ({
-      ...f,
-      shippingAddress: {
-        ...f.shippingAddress,
-        countryId: value,
-        stateId: '',
-        cityId: '',
-      },
-    }));
-    setShippingStates([]);
-    setShippingCities([]);
-    setAddressErrorFor('shippingAddress', 'countryId', validateRequired(value, 'Country'));
-  };
-
-  const handleShippingStateChange = (e) => {
-    const value = e.target.value;
-    setForm((f) => ({
-      ...f,
-      shippingAddress: { ...f.shippingAddress, stateId: value, cityId: '' },
-    }));
-    setShippingCities([]);
-    setAddressErrorFor('shippingAddress', 'stateId', validateRequired(value, 'State'));
-  };
-
-  const handleShippingCityChange = (e) => {
-    const value = e.target.value;
-    setAddressField('shippingAddress', 'cityId', value);
-    setAddressErrorFor('shippingAddress', 'cityId', validateRequired(value, 'City'));
-  };
 
   const runValidation = () => {
     const formErrors = {};
@@ -1315,9 +1276,6 @@ const VendorRegistration = () => {
 
     const mobileErr = validateMobile(form.mobile);
     if (mobileErr) formErrors.mobile = mobileErr;
-
-    const deptErr = validateRequired(form.deptId, 'Department');
-    if (deptErr) formErrors.deptId = deptErr;
 
     // Password is optional in edit/update mode — only validate if the user has typed something.
     if (!isEditMode && form.password === '' ) {
@@ -1344,6 +1302,9 @@ const VendorRegistration = () => {
       if (gstCompanyNameErr) formErrors.gstCompanyName = gstCompanyNameErr;
     }
 
+    const panErr = validateVendorPAN(form.panNumber, form.isGstApplicable);
+    if (panErr) formErrors.panNumber = panErr;
+
     if (form.msmeRegistered) {
       const msmeTypeErr = validateMSMEType(form.msmeType, true);
       if (msmeTypeErr) formErrors.msmeType = msmeTypeErr;
@@ -1352,16 +1313,16 @@ const VendorRegistration = () => {
       if (msmeNumberErr) formErrors.msmeNumber = msmeNumberErr;
     }
 
-    const billingErrors = validateAddressFields(form.billingAddress);
-    Object.entries(billingErrors).forEach(([k, v]) => {
-      formErrors[`billingAddress.${k}`] = v;
-    });
+    if (form.tdsApplicability === 'Yes') {
+      const deducteeErr = validateRequired(form.deducteeTypeId, 'Deductee Type');
+      if (deducteeErr) formErrors.deducteeTypeId = deducteeErr;
+    }
 
-    if (!form.shippingSameAsBilling) {
-      const shippingErrors = validateAddressFields(form.shippingAddress);
-      Object.entries(shippingErrors).forEach(([k, v]) => {
-        formErrors[`shippingAddress.${k}`] = v;
-      });
+    if (form.banks.length > 1) {
+      const primaryCount = form.banks.filter((b) => b.isPrimary).length;
+      if (primaryCount !== 1) {
+        formErrors.banksDefault = 'Please select one bank account as the default.';
+      }
     }
 
     const bankErrs = {};
@@ -1389,7 +1350,7 @@ const VendorRegistration = () => {
       }
 
       if (Object.keys(be).length > 0) {
-        bankErrs[bank.id] = be;
+        bankErrs[bank.uid] = be;
       }
     });
 
@@ -1421,13 +1382,14 @@ const VendorRegistration = () => {
     const { formErrors, bankErrs } = runValidation();
     if (applyValidationResult(formErrors, bankErrs)) return;
 
-    const payload = buildVendorPayload(form, { isEditMode, editingVendor, checks });
+    const formData = buildVendorFormData(form, { isEditMode, editingVendor, checks });
+    const targetVendorId = editingVendor?.id ?? vendorId;
     setSubmitting(true);
     try {
       if (isEditMode) {
-        await updateVendor(payload);
+        await updateVendor(formData, targetVendorId);
       } else {
-        await saveVendor(payload);
+        await saveVendor(formData);
       }
       notify.success(`Vendor ${isEditMode ? 'updated' : 'created'} successfully`);
       navigate('/vendors');
@@ -1446,12 +1408,16 @@ const VendorRegistration = () => {
     const { formErrors, bankErrs } = runValidation();
     if (applyValidationResult(formErrors, bankErrs)) return;
 
-    const payload = buildVendorPayload(form, { isEditMode, editingVendor, checks });
+    const formData = buildVendorFormData(form, { isEditMode, editingVendor, checks });
     setSubmitting(true);
     try {
-      await saveVendor(payload);
+      await saveVendor(formData);
       notify.success('Vendor created successfully');
-      setForm((f) => ({ ...DEFAULT_FORM, organizationId: f.organizationId }));
+      setForm((f) => ({
+        ...DEFAULT_FORM,
+        banks: [makeBank({ isPrimary: true })],
+        organizationId: f.organizationId,
+      }));
       setChecks({});
       setSavedTermsContent('');
       setTradeNameTouched(false);
@@ -1462,8 +1428,8 @@ const VendorRegistration = () => {
         [SECTIONS.PERMISSIONS]: true,
         [SECTIONS.COMMON]: true,
         [SECTIONS.BUSINESS]: true,
-        [SECTIONS.ADDRESS]: true,
         [SECTIONS.BANK]: true,
+        [SECTIONS.KYC]: true,
         [SECTIONS.REMARKS]: true,
         terms: true,
       });
@@ -1482,7 +1448,6 @@ const VendorRegistration = () => {
     'username',
     'email',
     'mobile',
-    'deptId',
     'password',
   ].some((k) => errors[k]);
   const commonSectionHasError = Object.keys(errors).some((k) =>
@@ -1491,11 +1456,11 @@ const VendorRegistration = () => {
   const businessSectionHasError = [
     ...(form.isGstApplicable ? ['gstin', 'gstCompanyName'] : []),
     ...(form.msmeRegistered ? ['msmeType', 'msmeNumber'] : []),
+    ...(form.tdsApplicability === 'Yes' ? ['deducteeTypeId'] : []),
+    'panNumber',
   ].some((k) => errors[k]);
-  const addressSectionHasError = Object.keys(errors).some(
-    (k) => k.startsWith('billingAddress.') || k.startsWith('shippingAddress.'),
-  );
-  const bankSectionHasError = Object.keys(bankErrors).length > 0;
+  const bankSectionHasError =
+    Object.keys(bankErrors).length > 0 || Boolean(errors.banksDefault);
 
   if (loadingVendor) {
     return (
@@ -1511,11 +1476,7 @@ const VendorRegistration = () => {
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
         title={isEditMode ? 'Update Vendor' : 'Vendor Registration'}
-        description={
-          isEditMode
-            ? `Update the account details for ${editingVendor?.fullName ?? editingVendor?.name ?? 'this vendor'}.`
-            : 'Onboard a new vendor to the Jaiswal ERP ecosystem with comprehensive business and financial details.'
-        }
+        description=''
         actions={
           <button
             type="button"
@@ -1565,6 +1526,11 @@ const VendorRegistration = () => {
                 />
                 <ErrorText error={errors.username} />
               </div>
+            </div>
+
+            <div
+              className={`grid grid-cols-1 ${isEditMode ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}
+            >
               <div>
                 <Label>Contact Person Name</Label>
                 <input
@@ -1579,21 +1545,6 @@ const VendorRegistration = () => {
                   className={inputCls}
                 />
               </div>
-            </div>
-
-            <div
-              className={`grid grid-cols-1 ${isEditMode ? 'sm:grid-cols-2' : 'grid-cols-1'} gap-4`}
-            >
-              {isEditMode && (
-                <div>
-                  <Label>Vendor Code (Auto Generated)</Label>
-                  <input
-                    value={form.vendorCode}
-                    disabled
-                    className={inputCls}
-                  />
-                </div>
-              )}
 
               <div>
                 <Label>Company Name</Label>
@@ -1604,6 +1555,17 @@ const VendorRegistration = () => {
                   className={inputCls}
                 />
               </div>
+
+              {isEditMode && (
+                <div>
+                  <Label>Vendor Code (Auto Generated)</Label>
+                  <input
+                    value={form.vendorCode}
+                    disabled
+                    className={inputCls}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1653,24 +1615,21 @@ const VendorRegistration = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <Label required>Department</Label>
+                <Label>Department</Label>
                 <SearchableSelect
                   name="deptId"
                   value={form.deptId}
                   onChange={(e) => {
                     const val = e.target.value;
                     setField('deptId', val);
-                    setErrorFor('deptId', validateRequired(val, 'Department'));
                   }}
                   options={departments.map((d) => ({
                     value: d.id,
                     label: d.name,
                   }))}
-                  placeholder={loadingDepartments ? 'Loading...' : 'Select Department'}
+                  placeholder={loadingDepartments ? 'Loading...' : 'Select Department (optional)'}
                   disabled={loadingDepartments}
-                  hasError={!!errors.deptId}
                 />
-                <ErrorText error={errors.deptId} />
               </div>
 
               <div>
@@ -1830,7 +1789,7 @@ const VendorRegistration = () => {
         <SectionHeader
           icon={Building2}
           title="Common Address"
-          subtitle="A general address on record for this vendor"
+          subtitle=""
           open={!!openSections[SECTIONS.COMMON]}
           onToggle={() => toggleSection(SECTIONS.COMMON)}
           hasError={commonSectionHasError}
@@ -1896,6 +1855,8 @@ const VendorRegistration = () => {
                     if (!next) {
                       setErrorFor('gstin', '');
                       setErrorFor('gstCompanyName', '');
+                    } else {
+                      setErrorFor('panNumber', validateVendorPAN(form.panNumber, true));
                     }
                   }}
                   className={`group relative flex items-center justify-between border-2 rounded-2xl p-4.5 transition-all duration-300 cursor-pointer select-none ${
@@ -1942,6 +1903,8 @@ const VendorRegistration = () => {
                         if (!v) {
                           setErrorFor('gstin', '');
                           setErrorFor('gstCompanyName', '');
+                        } else {
+                          setErrorFor('panNumber', validateVendorPAN(form.panNumber, true));
                         }
                       }}
                     />
@@ -2123,6 +2086,30 @@ const VendorRegistration = () => {
                   </div>
                 </div>
               )}
+
+              {/* PAN Details */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <Label required={!form.isGstApplicable}>PAN Number</Label>
+                  <input
+                    value={form.panNumber}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                      setField('panNumber', val);
+                      setErrorFor('panNumber', validateVendorPAN(val, form.isGstApplicable));
+                    }}
+                    placeholder="ABCDE1234F"
+                    maxLength={10}
+                    className={`${inputCls} ${errors.panNumber ? errorInputCls : ''}`}
+                  />
+                  <ErrorText error={errors.panNumber} />
+                  {!errors.panNumber && !form.isGstApplicable && (
+                    <p className="text-xs text-gray-400 mt-1">
+                      Mandatory for non-GST-registered vendors
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="border-t border-gray-100 pt-6 space-y-5">
@@ -2164,179 +2151,63 @@ const VendorRegistration = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div
+                className={`grid grid-cols-1 ${form.tdsApplicability === 'Yes' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}
+              >
                 <div>
                   <Label>Payment Terms</Label>
-                  <SearchableSelect
-                    name="paymentTerms"
+                  <input
+                    type="text"
                     value={form.paymentTerms}
                     onChange={(e) => setField('paymentTerms', e.target.value)}
-                    options={[
-                      'Due on Receipt',
-                      'Net 15',
-                      'Net 30',
-                      'Net 45',
-                      'Net 60',
-                    ].map((v) => ({ value: v, label: v }))}
-                    placeholder="Select terms"
+                    placeholder=""
+                    className={inputCls}
                   />
                 </div>
                 <div>
-                  <Label>TDS Applicability</Label>
+                  <Label>TDS Applicable</Label>
                   <SearchableSelect
                     name="tdsApplicability"
                     value={form.tdsApplicability}
-                    onChange={(e) => setField('tdsApplicability', e.target.value)}
+                    isClearable={false}
+                    onChange={(e) => {
+                      const val = e.target.value || 'No';
+                      setField('tdsApplicability', val);
+                      if (val !== 'Yes') {
+                        setField('deducteeTypeId', '');
+                        setErrorFor('deducteeTypeId', '');
+                      }
+                    }}
                     options={[
-                      'No TDS',
-                      '194C - Contractor',
-                      '194J - Professional Fees',
-                      '194I - Rent',
-                    ].map((v) => ({ value: v, label: v }))}
-                    placeholder="Select TDS"
+                      { value: 'No', label: 'No' },
+                      { value: 'Yes', label: 'Yes' },
+                    ]}
+                    placeholder="Select TDS Applicable"
                   />
                 </div>
+                {form.tdsApplicability === 'Yes' && (
+                  <div>
+                    <Label required>Deductee Type</Label>
+                    <SearchableSelect
+                      name="deducteeTypeId"
+                      value={form.deducteeTypeId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setField('deducteeTypeId', val);
+                        setErrorFor('deducteeTypeId', validateRequired(val, 'Deductee Type'));
+                      }}
+                      options={deducteeTypes.map((d) => ({
+                        value: d.id,
+                        label: d.code && !d.name.includes(d.code) ? `${d.name} (${d.code})` : d.name,
+                      }))}
+                      placeholder={loadingDeducteeTypes ? 'Loading...' : 'Select Deductee Type'}
+                      disabled={loadingDeducteeTypes}
+                      hasError={!!errors.deducteeTypeId}
+                    />
+                    <ErrorText error={errors.deducteeTypeId} />
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
-        )}
-      </SectionCard>
-
-      {/* Address Details — Billing & Shipping side by side */}
-      <SectionCard className="mt-4">
-        <SectionHeader
-          icon={MapPin}
-          title="Address Details"
-          subtitle="Billing and shipping addresses for this vendor"
-          open={!!openSections[SECTIONS.ADDRESS]}
-          onToggle={() => toggleSection(SECTIONS.ADDRESS)}
-          hasError={addressSectionHasError}
-        />
-
-        {openSections[SECTIONS.ADDRESS] && (
-          <div className="px-6 py-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Billing Address card */}
-            <div className="border border-gray-200 rounded-xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-gray-800">
-                  <h3 className="text-sm font-bold">Billing Address</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMapPickerTarget('billingAddress')}
-                  className="flex items-center gap-1 text-[#084E92] cursor-pointer bg-transparent border-0 p-0"
-                >
-                  <Map size={13} />
-                  <span className="text-xs font-semibold">Pick from Map</span>
-                </button>
-              </div>
-
-              <AddressFields
-                address={form.billingAddress}
-                onFieldChange={handleBillingFieldChange}
-                onCountryChange={handleBillingCountryChange}
-                onStateChange={handleBillingStateChange}
-                onCityChange={handleBillingCityChange}
-                countries={countries}
-                loadingCountries={loadingCountries}
-                states={billingStates}
-                loadingStates={loadingBillingStates}
-                cities={billingCities}
-                loadingCities={loadingBillingCities}
-                errors={{
-                  countryId: errors['billingAddress.countryId'],
-                  stateId: errors['billingAddress.stateId'],
-                  addressLine1: errors['billingAddress.addressLine1'],
-                  cityId: errors['billingAddress.cityId'],
-                  pincode: errors['billingAddress.pincode'],
-                }}
-              />
-            </div>
-
-            {/* Shipping Address card */}
-            <div className="border border-gray-200 rounded-xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-gray-800">
-                  <h3 className="text-sm font-bold">Shipping Address</h3>
-                </div>
-                <div className="flex items-center gap-3">
-                  {!form.shippingSameAsBilling && (
-                    <button
-                      type="button"
-                      onClick={() => setMapPickerTarget('shippingAddress')}
-                      className="flex items-center gap-1 text-[#084E92] cursor-pointer bg-transparent border-0 p-0"
-                    >
-                      <Map size={13} />
-                      <span className="text-xs font-semibold">
-                        Pick from Map
-                      </span>
-                    </button>
-                  )}
-                  <Checkbox
-                    checked={form.shippingSameAsBilling}
-                    onChange={(v) => setField('shippingSameAsBilling', v)}
-                    label="Same as Billing Address"
-                  />
-                </div>
-              </div>
-
-              <AddressFields
-                address={
-                  form.shippingSameAsBilling
-                    ? form.billingAddress
-                    : form.shippingAddress
-                }
-                onFieldChange={
-                  form.shippingSameAsBilling
-                    ? handleBillingFieldChange
-                    : handleShippingFieldChange
-                }
-                onCountryChange={
-                  form.shippingSameAsBilling
-                    ? handleBillingCountryChange
-                    : handleShippingCountryChange
-                }
-                onStateChange={
-                  form.shippingSameAsBilling
-                    ? handleBillingStateChange
-                    : handleShippingStateChange
-                }
-                onCityChange={
-                  form.shippingSameAsBilling
-                    ? handleBillingCityChange
-                    : handleShippingCityChange
-                }
-                countries={countries}
-                loadingCountries={loadingCountries}
-                states={
-                  form.shippingSameAsBilling ? billingStates : shippingStates
-                }
-                loadingStates={
-                  form.shippingSameAsBilling
-                    ? loadingBillingStates
-                    : loadingShippingStates
-                }
-                cities={
-                  form.shippingSameAsBilling ? billingCities : shippingCities
-                }
-                loadingCities={
-                  form.shippingSameAsBilling
-                    ? loadingBillingCities
-                    : loadingShippingCities
-                }
-                disabled={form.shippingSameAsBilling}
-                errors={
-                  form.shippingSameAsBilling
-                    ? {}
-                    : {
-                      countryId: errors['shippingAddress.countryId'],
-                      stateId: errors['shippingAddress.stateId'],
-                      addressLine1: errors['shippingAddress.addressLine1'],
-                      cityId: errors['shippingAddress.cityId'],
-                      pincode: errors['shippingAddress.pincode'],
-                    }
-                }
-              />
             </div>
           </div>
         )}
@@ -2354,22 +2225,53 @@ const VendorRegistration = () => {
 
         {openSections[SECTIONS.BANK] && (
           <div className="px-6 py-6 space-y-4">
-            {form.banks.map((bank) => {
-              const be = bankErrors[bank.id] || {};
+            {errors.banksDefault && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-600">
+                {errors.banksDefault}
+              </div>
+            )}
+            {form.banks.map((bank, index) => {
+              const be = bankErrors[bank.uid] || {};
               return (
                 <div
-                  key={bank.id}
-                  className="border border-gray-200 rounded-xl p-5 space-y-4 relative"
+                  key={bank.uid}
+                  className={`border rounded-xl p-5 space-y-4 relative ${
+                    bank.isPrimary ? 'border-[#084E92]/40 bg-blue-50/10' : 'border-gray-200'
+                  }`}
                 >
-                  {form.banks.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeBank(bank.id)}
-                      className="absolute top-4 right-4 text-gray-400 hover:text-red-500 cursor-pointer bg-transparent border-0"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
+                  <div className="flex items-center justify-between gap-3 pb-2 border-b border-gray-100">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-bold uppercase tracking-wide text-gray-500">
+                        Bank Account {index + 1}
+                      </span>
+                      <label
+                        className={`inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none px-2.5 py-1 rounded-full border transition ${
+                          bank.isPrimary
+                            ? 'bg-blue-50 text-[#084E92] border-[#084E92]/30'
+                            : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="defaultBankAccount"
+                          checked={Boolean(bank.isPrimary)}
+                          onChange={() => setPrimaryBank(bank.uid)}
+                          className="w-3.5 h-3.5 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
+                        />
+                        {bank.isPrimary ? 'Default Account' : 'Set as Default'}
+                      </label>
+                    </div>
+                    {form.banks.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeBank(bank.uid)}
+                        className="text-gray-400 hover:text-red-500 cursor-pointer bg-transparent border-0 p-1"
+                        title="Remove bank account"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <Label required>Account Holder Name</Label>
@@ -2377,9 +2279,9 @@ const VendorRegistration = () => {
                         value={bank.accountHolderName}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setBankField(bank.id, 'accountHolderName', val);
+                          setBankField(bank.uid, 'accountHolderName', val);
                           setBankErrorFor(
-                            bank.id,
+                            bank.uid,
                             'accountHolderName',
                             validateAccountHolderName(val),
                           );
@@ -2395,7 +2297,7 @@ const VendorRegistration = () => {
                       <input
                         value={bank.bankName}
                         disabled
-                        placeholder={ifscLoading[bank.id] ? 'Looking up bank…' : 'Auto-filled from IFSC'}
+                        placeholder={ifscLoading[bank.uid] ? 'Looking up bank…' : 'Auto-filled from IFSC'}
                         className={`${inputCls} ${be.bankName ? errorInputCls : ''}`}
                       />
                       <ErrorText error={be.bankName} />
@@ -2408,15 +2310,15 @@ const VendorRegistration = () => {
                         value={bank.accountNumber}
                         onChange={(e) => {
                           const val = e.target.value.replace(/\D/g, '');
-                          setBankField(bank.id, 'accountNumber', val);
+                          setBankField(bank.uid, 'accountNumber', val);
                           setBankErrorFor(
-                            bank.id,
+                            bank.uid,
                             'accountNumber',
                             validateAccountNumber(val),
                           );
                           if (bank.reAccountNumber) {
                             setBankErrorFor(
-                              bank.id,
+                              bank.uid,
                               'reAccountNumber',
                               validateReAccountNumber(bank.reAccountNumber, val),
                             );
@@ -2434,9 +2336,9 @@ const VendorRegistration = () => {
                         value={bank.reAccountNumber}
                         onChange={(e) => {
                           const val = e.target.value.replace(/\D/g, '');
-                          setBankField(bank.id, 'reAccountNumber', val);
+                          setBankField(bank.uid, 'reAccountNumber', val);
                           setBankErrorFor(
-                            bank.id,
+                            bank.uid,
                             'reAccountNumber',
                             validateReAccountNumber(val, bank.accountNumber),
                           );
@@ -2455,16 +2357,16 @@ const VendorRegistration = () => {
       value={bank.ifsc}
       onChange={(e) => {
         const val = e.target.value.toUpperCase();
-        setBankField(bank.id, 'ifsc', val);
-        setBankErrorFor(bank.id, 'ifsc', validateIFSC(val));
+        setBankField(bank.uid, 'ifsc', val);
+        setBankErrorFor(bank.uid, 'ifsc', validateIFSC(val));
       }}
-      onBlur={(e) => handleIfscBlur(bank.id, e.target.value)}
-      disabled={ifscLoading[bank.id]}
+      onBlur={(e) => handleIfscBlur(bank.uid, e.target.value)}
+      disabled={ifscLoading[bank.uid]}
       placeholder="HDFC0000123"
       className={`${inputCls} ${be.ifsc ? errorInputCls : ''}`}
     />
     <ErrorText error={be.ifsc} />
-    {ifscLoading[bank.id] && (
+    {ifscLoading[bank.uid] && (
       <p className="text-xs text-gray-400 mt-1">Verifying IFSC…</p>
     )}
   </div>
@@ -2481,6 +2383,158 @@ const VendorRegistration = () => {
               <Plus className="w-4 h-4" />
               Add New Bank Details
             </button>
+          </div>
+        )}
+      </SectionCard>
+
+      {/* KYC & Document Attachments (Optional) */}
+      <SectionCard className="mt-4">
+        <SectionHeader
+          icon={FileText}
+          title="KYC & Document Attachments"
+          subtitle=""
+          open={!!openSections[SECTIONS.KYC]}
+          onToggle={() => toggleSection(SECTIONS.KYC)}
+        />
+
+        {openSections[SECTIONS.KYC] && (
+          <div className="px-6 py-6 space-y-4">
+            <label className="w-full border-2 border-dashed border-gray-300 rounded-xl px-4 py-6 flex flex-col items-center justify-center gap-2 bg-gray-50/50 hover:bg-blue-50/30 hover:border-[#084E92]/50 transition cursor-pointer">
+              <div className="w-10 h-10 rounded-full bg-blue-50 text-[#084E92] flex items-center justify-center">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div className="text-center">
+                <p className="text-sm font-semibold text-[#084E92]">
+                  {(form.documents || []).length > 0
+                    ? 'Click to add more KYC documents'
+                    : 'Click to upload KYC documents'}
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Multiple files supported — PDF, JPG, PNG, DOC, DOCX, XLS, XLSX (Max 10 MB per file)
+                </p>
+              </div>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,image/*"
+                onChange={handleDocumentFilesChange}
+                className="hidden"
+              />
+            </label>
+
+            {(form.documents || []).length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                    Attached Documents ({form.documents.length})
+                  </span>
+                  {form.documents.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={removeAllDocuments}
+                      className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                    >
+                      Remove all
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {form.documents.map((doc) => (
+                    <div
+                      key={doc.uid}
+                      className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="text-sm font-medium text-gray-800 truncate"
+                              title={doc.fileName}
+                            >
+                              {doc.fileName}
+                            </p>
+                            <p className="text-xs text-gray-400">
+                              {doc.fileSize ? formatFileSize(doc.fileSize) : 'Existing document'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {(doc.file instanceof File || doc.url) && (
+                            <button
+                              type="button"
+                              onClick={() => handleViewDocument(doc)}
+                              title="View document"
+                              className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => removeDocument(doc.uid)}
+                            title="Remove document"
+                            className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-400 hover:text-red-600 hover:border-red-200 transition cursor-pointer bg-white"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">
+                            KYC Type
+                          </label>
+                          <select
+                            value={doc.kycType || 'OTHER'}
+                            onChange={(e) => updateDocumentField(doc.uid, 'kycType', e.target.value)}
+                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-700 bg-white outline-none focus:border-[#084E92]"
+                            aria-label="KYC Type"
+                          >
+                            {KYC_DOCUMENT_TYPES.map((type) => (
+                              <option key={type.value} value={type.value}>
+                                {type.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">
+                            KYC Number
+                          </label>
+                          <input
+                            type="text"
+                            value={doc.kycNumber || ''}
+                            onChange={(e) => updateDocumentField(doc.uid, 'kycNumber', e.target.value)}
+                            placeholder="Enter document number"
+                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">
+                            Expiry Date
+                          </label>
+                          <input
+                            type="date"
+                            value={doc.expiryDate || ''}
+                            onChange={(e) => updateDocumentField(doc.uid, 'expiryDate', e.target.value)}
+                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </SectionCard>
@@ -2513,7 +2567,7 @@ const VendorRegistration = () => {
         <SectionHeader
           icon={ClipboardList}
           title="Terms & Conditions"
-          subtitle="Add the terms and conditions applicable to this vendor"
+          subtitle=""
           open={!!openSections.terms}
           onToggle={() => toggleSection('terms')}
         />
@@ -2527,19 +2581,6 @@ const VendorRegistration = () => {
               placeholder="Write the terms and conditions for this vendor..."
               className={`${inputCls} resize-y min-h-48 leading-6`}
             />
-
-            <div className="flex items-center justify-end gap-3 border-t border-gray-100 pt-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setField('termsAndConditions', savedTermsContent);
-                  toggleSection('terms');
-                }}
-                className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-600 transition hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-            </div>
           </div>
         )}
       </SectionCard>

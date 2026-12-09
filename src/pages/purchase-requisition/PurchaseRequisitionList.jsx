@@ -12,10 +12,7 @@
   import {
     Eye,
     Pencil,
-    Plus,
-    Search,
     Trash2,
-    ChevronRight,
     Copy,
     Filter,
     Loader2,
@@ -41,6 +38,7 @@ import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { CodeCell } from '@/components/common/CodeCell';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useServerPagination } from '@/hooks/useServerPagination';
+import { useServerSort } from '@/hooks/useServerSort';
 import {
   Select,
   SelectContent,
@@ -154,38 +152,9 @@ import {
     updatedAt: pr.updatedAt,
   });
 
-  const parseDateToTime = (dateStr, createdAt, id) => {
-    if (createdAt) {
-      const match = String(createdAt).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i);
-      if (match) {
-        let [, d, m, y, h = '0', min = '0', ampm] = match;
-        let hour = parseInt(h, 10);
-        if (ampm) {
-          if (ampm.toUpperCase() === 'PM' && hour < 12) hour += 12;
-          if (ampm.toUpperCase() === 'AM' && hour === 12) hour = 0;
-        }
-        return new Date(y, m - 1, d, hour, parseInt(min, 10)).getTime();
-      }
-      const t = new Date(createdAt).getTime();
-      if (!isNaN(t)) return t;
-    }
-    if (dateStr) {
-      const match = String(dateStr).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-      if (match) {
-        const [, d, m, y] = match;
-        return new Date(y, m - 1, d).getTime();
-      }
-      const t = new Date(dateStr).getTime();
-      if (!isNaN(t)) return t;
-    }
-    return Number(id) || 0;
-  };
-
-  const sortByDateDesc = (a, b) => {
-    const timeA = parseDateToTime(a.date, a.createdAt, a.id);
-    const timeB = parseDateToTime(b.date, b.createdAt, b.id);
-    if (timeB !== timeA) return timeB - timeA;
-    return (Number(b.id) || 0) - (Number(a.id) || 0);
+  const PR_COLUMN_TO_SORT_FIELD = {
+    date: 'prDate',
+    requiredDate: 'prRequiredDate',
   };
 
   /* -------------------------------------------------------------------------
@@ -224,7 +193,18 @@ import {
     const [prError, setPrError] = useState(null);
 
     const [searchQuery, setSearchQuery] = useState('');
-    const [statusFilter, setStatusFilter] = useState(''); // default: all statuses
+    const [statusFilter, setStatusFilter] = useState(''); // default: all status
+
+    const {
+      sortBy,
+      direction,
+      sorting,
+      onSortingChange,
+    } = useServerSort({
+      defaultSortBy: 'createdAt',
+      defaultDirection: 'DESC',
+      columnToField: PR_COLUMN_TO_SORT_FIELD,
+    });
 
     const {
       pagination,
@@ -253,6 +233,8 @@ import {
           search: searchQuery.trim() || undefined,
           page: pagination.pageIndex,
           size: pagination.pageSize,
+          sortBy,
+          direction,
         };
         const res = await getPurchaseRequisitionsByOutlet(reqPayload);
         const body = res?.data || {};
@@ -284,13 +266,15 @@ import {
       pagination.pageIndex,
       pagination.pageSize,
       searchQuery,
+      sortBy,
+      direction,
       filterRowsByScope,
       updateFromResponse,
     ]);
 
     useEffect(() => {
       resetPage();
-    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedUnitId, companyId, resetPage]);
+    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedUnitId, companyId, sortBy, direction, resetPage]);
 
     useEffect(() => {
       loadData();
@@ -336,12 +320,8 @@ import {
             (r.createdByName || '').toLowerCase().includes(q),
         );
       }
-      return rows.slice().sort(sortByDateDesc);
+      return rows;
     }, [list, statusFilter, searchQuery]);
-
-    useEffect(() => {
-      resetPage();
-    }, [searchQuery, statusFilter, selectedUnitId, resetPage]);
 
     const handleView = (row) => navigate(`/purchase-requisition/view/${row.id}`);
     const handleEdit = (row) => navigate(`/purchase-requisition/edit/${row.id}`, { state: row });
@@ -377,7 +357,12 @@ import {
             <DataGridColumnHeader title="PR CODE" column={column} className="my-2 text-xs" />
           ),
           cell: ({ row }) => (
-            <CodeCell code={row.original.prCode} maxWidth="max-w-full" className="text-xs" />
+            <CodeCell
+              code={row.original.prCode}
+              maxWidth="max-w-full"
+              className="text-xs"
+              onClick={() => handleView(row.original)}
+            />
           ),
           enableSorting: false,
           size: 195,
@@ -389,7 +374,7 @@ import {
             <DataGridColumnHeader title="DATE" column={column} className="my-2 text-xs" />
           ),
           cell: ({ row }) => <span className="text-gray-800 font-medium whitespace-nowrap text-xs">{row.original.date || '—'}</span>,
-          enableSorting: false,
+          enableSorting: true,
           size: 85,
         },
         {
@@ -401,7 +386,7 @@ import {
           cell: ({ row }) => (
             <span className="text-gray-800 font-medium whitespace-nowrap text-xs">{row.original.requiredDate || '—'}</span>
           ),
-          enableSorting: false,
+          enableSorting: true,
           size: 85,
         },
         {
@@ -413,16 +398,6 @@ import {
           cell: ({ row }) => <TruncatedCell value={row.original.outlet} widthClass="max-w-full" />,
           enableSorting: false,
           size: 120,
-        },
-        {
-          id: 'subOutletName',
-          accessorFn: (row) => row.subOutletName,
-          header: ({ column }) => (
-            <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />
-          ),
-          cell: ({ row }) => <TruncatedCell value={row.original.subOutletName || '—'} widthClass="max-w-full" />,
-          enableSorting: false,
-          size: 100,
         },
         {
           id: 'raisedBy',
@@ -510,10 +485,12 @@ import {
     const table = useReactTable({
       data: filteredRows,
       columns,
-      state: { pagination },
+      state: { pagination, sorting },
       manualPagination: true,
+      manualSorting: true,
       pageCount,
       onPaginationChange: setPagination,
+      onSortingChange,
       getCoreRowModel: getCoreRowModel(),
       getPaginationRowModel: getPaginationRowModel(),
     });

@@ -179,7 +179,8 @@ axiosInstance.interceptors.response.use(
         (data.msg && data.msg !== 'FAILED' && data.msg !== 'ERROR' ? data.msg : null) ||
         "Operation failed.";
       if (!skipToast) {
-        toast.error(errMsg);
+        const toastId = typeof errMsg === "string" ? `error-${errMsg}` : undefined;
+        toast.error(errMsg, toastId ? { id: toastId } : undefined);
       }
       const customError = new Error(errMsg);
       customError.response = response;
@@ -230,6 +231,7 @@ axiosInstance.interceptors.response.use(
 
         const toastId = isNetworkError ? "network-error" : (typeof msg === "string" ? `error-${msg}` : undefined);
         toast.error(msg, toastId ? { id: toastId } : undefined);
+        error.isHandled = true;
       }
     }
 
