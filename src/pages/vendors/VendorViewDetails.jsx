@@ -16,9 +16,10 @@ import {
   Layers,
   FileText,
   Eye,
+  Download,
 } from "lucide-react";
 import { getVendorById } from "@/services/apiServices";
-import { getKycTypeLabel } from "./vendorHelper";
+import { downloadKycFile, extractKycDocFiles, getKycTypeLabel } from "./vendorHelper";
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 
@@ -220,7 +221,7 @@ const VendorViewDetails = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={vendor.fullName}
-          description="Complete vendor profile, department, and business details."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               <button
@@ -598,18 +599,13 @@ const VendorViewDetails = () => {
         {(vendor.kycDetails || vendor.kycDocuments || vendor.documents || vendor.attachments || vendor.images)?.length > 0 && (
           <SectionCard icon={FileText} title="KYC & Document Attachments">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(vendor.kycDetails || vendor.kycDocuments || vendor.documents || vendor.attachments || vendor.images).map((doc, idx) => {
-                const filePath = doc.path || doc.filePath || doc.url || (Array.isArray(doc.files) && doc.files[0]?.path);
-                const fileName =
-                  (Array.isArray(doc.fileNames) && doc.fileNames[0]) ||
-                  doc.fileName ||
-                  doc.name ||
-                  (filePath ? filePath.split('/').pop() : `Document ${idx + 1}`);
+              {(vendor.kycDetails || vendor.kycDocuments || vendor.documents || vendor.attachments || vendor.images).flatMap((doc, idx) => {
                 const docType = getKycTypeLabel(doc.kycType || doc.documentType || doc.moduleName || doc.type);
+                const docFiles = extractKycDocFiles(doc, idx);
 
-                return (
+                return docFiles.map((file, fIdx) => (
                   <div
-                    key={doc.id || idx}
+                    key={`${doc.id || idx}-${file.id || fIdx}`}
                     className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-100 bg-gray-50"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -617,8 +613,8 @@ const VendorViewDetails = () => {
                         <FileText className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-gray-800 truncate" title={fileName}>
-                          {fileName}
+                        <p className="text-sm font-semibold text-gray-800 truncate" title={file.fileName}>
+                          {file.fileName}
                         </p>
                         <p className="text-xs text-gray-400 truncate">
                           {docType}
@@ -627,19 +623,29 @@ const VendorViewDetails = () => {
                         </p>
                       </div>
                     </div>
-                    {filePath && (
-                      <a
-                        href={filePath}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-8 h-8 rounded-lg border border-gray-200 bg-white flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition shrink-0"
-                        title="View document"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </a>
+                    {file.url && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={file.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-8 h-8 rounded-lg border border-gray-200 bg-white flex items-center justify-center text-gray-600 hover:text-[#084E92] hover:border-[#084E92] transition"
+                          title="View document"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => downloadKycFile(file.url, file.fileName)}
+                          className="w-8 h-8 rounded-lg bg-[#084E92] text-white flex items-center justify-center hover:bg-[#073e77] transition cursor-pointer border-0"
+                          title="Download document"
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
-                );
+                ));
               })}
             </div>
           </SectionCard>

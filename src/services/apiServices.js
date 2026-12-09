@@ -1067,12 +1067,17 @@ export const getVendorById = (id) => {
 };
 
 export const saveVendor = (payload) => {
-  return POST('/vendor/save', payload);
+  return POST('/vendor/save', payload, { skipGlobalToast: true });
 };
 
 export const updateVendor = (payload, vendorId) => {
   const id = vendorId ?? (payload instanceof FormData ? undefined : payload?.id);
-  return PUT('/vendor/update', payload, id != null ? { id } : undefined);
+  return PUT(
+    '/vendor/update',
+    payload,
+    id != null ? { id } : undefined,
+    { skipGlobalToast: true }
+  );
 };
 
 export const deleteVendorById = (id) => {

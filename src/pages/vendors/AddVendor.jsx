@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ClipboardList,
+  Download,
   Eye,
   FileText,
   Landmark,
@@ -41,10 +42,12 @@ import {
 import {
   buildVendorFormData,
   DEFAULT_FORM,
+  downloadKycFile,
   extractList,
   KYC_DOCUMENT_TYPES,
   makeBank,
   mapVendorToForm,
+  resolveKycFileUrl,
 } from './vendorHelper';
 import {
   validateRequired,
@@ -983,7 +986,22 @@ const VendorRegistration = () => {
       window.open(objectUrl, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } else if (doc.url) {
-      window.open(doc.url, '_blank', 'noopener,noreferrer');
+      window.open(resolveKycFileUrl(doc.url), '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleDownloadDocument = (doc) => {
+    if (doc.file instanceof File) {
+      const objectUrl = URL.createObjectURL(doc.file);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = doc.fileName || doc.file.name || 'document';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+    } else if (doc.url) {
+      downloadKycFile(doc.url, doc.fileName);
     }
   };
 
@@ -1268,9 +1286,6 @@ const VendorRegistration = () => {
     const vendorNameErr = validateRequired(form.vendorName, 'Vendor Name');
     if (vendorNameErr) formErrors.vendorName = vendorNameErr;
 
-    const usernameErr = validateRequired(form.username, 'Username');
-    if (usernameErr) formErrors.username = usernameErr;
-
     const emailErr = validateEmail(form.email);
     if (emailErr) formErrors.email = emailErr;
 
@@ -1445,7 +1460,6 @@ const VendorRegistration = () => {
 
   const personalSectionHasError = [
     'vendorName',
-    'username',
     'email',
     'mobile',
     'password',
@@ -1501,7 +1515,9 @@ const VendorRegistration = () => {
 
         {openSections[SECTIONS.PERSONAL] && (
           <div className="px-6 py-6 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div
+              className={`grid grid-cols-1 ${isEditMode ? 'sm:grid-cols-2' : ''} gap-4`}
+            >
               <div>
                 <Label required>Vendor Name</Label>
                 <input
@@ -1512,25 +1528,20 @@ const VendorRegistration = () => {
                 />
                 <ErrorText error={errors.vendorName} />
               </div>
-              <div>
-                <Label required>Username</Label>
-                <input
-                  value={form.username}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setField('username', val);
-                    setErrorFor('username', validateRequired(val, 'Username'));
-                  }}
-                  placeholder="Login username"
-                  className={`${inputCls} ${errors.username ? errorInputCls : ''}`}
-                />
-                <ErrorText error={errors.username} />
-              </div>
+
+              {isEditMode && (
+                <div>
+                  <Label>Vendor Code (Auto Generated)</Label>
+                  <input
+                    value={form.vendorCode}
+                    disabled
+                    className={inputCls}
+                  />
+                </div>
+              )}
             </div>
 
-            <div
-              className={`grid grid-cols-1 ${isEditMode ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}
-            >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <Label>Contact Person Name</Label>
                 <input
@@ -1555,17 +1566,6 @@ const VendorRegistration = () => {
                   className={inputCls}
                 />
               </div>
-
-              {isEditMode && (
-                <div>
-                  <Label>Vendor Code (Auto Generated)</Label>
-                  <input
-                    value={form.vendorCode}
-                    disabled
-                    className={inputCls}
-                  />
-                </div>
-              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2465,21 +2465,31 @@ const VendorRegistration = () => {
 
                         <div className="flex items-center gap-2 shrink-0">
                           {(doc.file instanceof File || doc.url) && (
-                            <button
-                              type="button"
-                              onClick={() => handleViewDocument(doc)}
-                              title="View document"
-                              className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleViewDocument(doc)}
+                                title="View document"
+                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadDocument(doc)}
+                                title="Download document"
+                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                              >
+                                <Download className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
 
                           <button
                             type="button"
                             onClick={() => removeDocument(doc.uid)}
-                            title="Remove document"
-                            className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-400 hover:text-red-600 hover:border-red-200 transition cursor-pointer bg-white"
+                            title="Delete document"
+                            className="w-8 h-8 rounded-lg border border-red-200 flex items-center justify-center text-red-500 hover:bg-red-50 hover:text-red-600 transition cursor-pointer bg-white"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
