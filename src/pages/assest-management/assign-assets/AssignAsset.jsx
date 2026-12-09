@@ -1117,7 +1117,14 @@ const AssignAssets = () => {
         />
       ),
       cell: ({ row }) => (
-        <span className="text-xs text-gray-800 font-medium py-1 truncate max-w-18.75 block">{row.original.assetCode}</span>
+        <button
+          type="button"
+          onClick={() => setPreviewAssignment(row.original)}
+          title={row.original.assetCode}
+          className="text-xs text-[#084E92] font-semibold py-1 truncate max-w-18.75 block hover:underline cursor-pointer text-left"
+        >
+          {row.original.assetCode}
+        </button>
       ),
       enableSorting: true,
       size: 75,

@@ -324,10 +324,17 @@ const ApproveInvoice = () => {
             return false;
         }
 
-        const invalidRate = items.some((item) => toNumber(item.rate) < 0);
+        const invalidRate = items.some(
+            (item) =>
+                item.rate === '' ||
+                item.rate === undefined ||
+                item.rate === null ||
+                isNaN(Number(item.rate)) ||
+                toNumber(item.rate) <= 0
+        );
 
         if (invalidRate) {
-            toast.error('Unit price cannot be negative.');
+            toast.error('Rate is mandatory and must be greater than 0 for all items.');
             return false;
         }
 
@@ -552,7 +559,7 @@ const ApproveInvoice = () => {
                                         Qty
                                     </th>
                                     <th className="px-4 py-3 text-right font-semibold text-gray-600">
-                                        Rate
+                                        Rate <span className="text-red-500">*</span>
                                     </th>
 
                                     {!isInterState ? (
@@ -657,12 +664,21 @@ const ApproveInvoice = () => {
                                                     <input
                                                         type="number"
                                                         min="0"
+                                                        step="0.01"
                                                         value={row.rate}
                                                         onChange={(e) =>
                                                             updateItem(index, 'rate', e.target.value)
                                                         }
                                                         onWheel={(e) => e.currentTarget.blur()}
-                                                        className="w-28 rounded-md border border-gray-200 px-2 py-1.5 text-right text-sm outline-none focus:border-[#084E92]"
+                                                        className={`w-28 rounded-md border px-2 py-1.5 text-right text-sm outline-none focus:border-[#084E92] ${
+                                                            row.rate === '' ||
+                                                            row.rate === undefined ||
+                                                            row.rate === null ||
+                                                            isNaN(Number(row.rate)) ||
+                                                            Number(row.rate) <= 0
+                                                                ? 'border-red-400 bg-red-50/40'
+                                                                : 'border-gray-200'
+                                                        }`}
                                                     />
                                                 </td>
 

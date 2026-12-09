@@ -37,11 +37,11 @@ const extractArray = (res) => {
 };
 
 const InfoCard = ({ label, value }) => (
-  <div className="bg-gray-50 border border-gray-100 rounded-xl p-4">
-    <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">
+  <div className="bg-gray-50 border border-gray-100 rounded-xl p-3">
+    <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">
       {label}
     </p>
-    <p className="text-sm font-semibold text-gray-800 mt-1 wrap-break-word">
+    <p className="text-xs font-semibold text-gray-800 mt-0.5 wrap-break-word">
       {value || "—"}
     </p>
   </div>
@@ -49,17 +49,17 @@ const InfoCard = ({ label, value }) => (
 
 const SectionCard = ({ title, icon: Icon, children }) => (
   <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
-      <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-        <Icon className="w-5 h-5 text-[#084E92]" />
+    <div className="flex items-center gap-2.5 px-5 py-3 border-b border-gray-100">
+      <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center">
+        <Icon className="w-4 h-4 text-[#084E92]" />
       </div>
 
-      <h2 className="font-bold text-gray-800 text-base">
+      <h2 className="font-bold text-gray-800 text-sm">
         {title}
       </h2>
     </div>
 
-    <div className="px-6 py-5">
+    <div className="px-5 py-4">
       {children}
     </div>
   </div>
@@ -214,46 +214,45 @@ const SubUnitDetails = () => {
      <Container>
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
-        title={<span className="capitalize">{subOutletName}</span>}
-        description="Complete sub unit profile and address information."
+        title={<span className="text-base sm:text-lg capitalize">{subOutletName}</span>}
         actions={
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => navigate("/sub-units")}
-              className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-sm cursor-pointer bg-transparent border-0 p-0"
+              className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-xs cursor-pointer bg-transparent border-0 p-0"
             >
-              <ArrowLeft className="w-4 h-4" /> Back to Sub Units
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Sub Units
             </button>
             <button
               type="button"
               onClick={handleEdit}
-              className="bg-[#084E92] hover:bg-[#073e77] text-white px-5 py-2.5 rounded-xl flex items-center gap-2 text-sm font-semibold border-0 cursor-pointer transition"
+              className="bg-[#084E92] hover:bg-[#073e77] text-white px-3.5 py-2 rounded-xl flex items-center gap-1.5 text-xs font-semibold border-0 cursor-pointer transition"
             >
-              <SquarePen className="w-4 h-4" /> Edit Sub Unit
+              <SquarePen className="w-3.5 h-3.5" /> Edit Sub Unit
             </button>
           </div>
         }
       />
 
       {/* Profile Banner */}
-      <div className="bg-white rounded-3xl my-6 border border-gray-100 shadow-sm p-6 flex flex-col sm:flex-row items-center sm:items-start gap-5">
-        <div className="w-24 h-24 rounded-full bg-[#084E92]/10 flex items-center justify-center overflow-hidden border border-gray-200 shrink-0">
-          <Store className="w-10 h-10 text-[#084E92]" />
+      <div className="bg-white rounded-2xl my-4 border border-gray-100 shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row items-center sm:items-start gap-4">
+        <div className="w-20 h-20 rounded-full bg-[#084E92]/10 flex items-center justify-center overflow-hidden border border-gray-200 shrink-0">
+          <Store className="w-9 h-9 text-[#084E92]" />
         </div>
 
         <div className="text-center sm:text-left flex-1">
-          <h2 className="text-2xl font-bold text-gray-900 capitalize">
+          <h2 className="text-base sm:text-lg font-bold text-gray-900 capitalize">
             {subOutletName}
           </h2>
 
-          <p className="text-[#084E92] text-sm mt-1.5 font-medium">
+          <p className="text-[#084E92] text-xs mt-1 font-medium">
             {email}
           </p>
 
-          <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-4">
+          <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-2.5">
             <span
-              className={`px-3 py-1 rounded-full text-xs font-semibold ${
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
                 isActive
                   ? "bg-emerald-50 text-emerald-700"
                   : "bg-gray-100 text-gray-500"
@@ -294,16 +293,16 @@ const SubUnitDetails = () => {
 
         {/* Sub Locations Section */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-wrap gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-                <Layers className="w-5 h-5 text-[#084E92]" />
+          <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 flex-wrap gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center">
+                <Layers className="w-4 h-4 text-[#084E92]" />
               </div>
               <div>
-                <h2 className="font-bold text-gray-800 text-base">
+                <h2 className="font-bold text-gray-800 text-sm">
                   Registered Sub Locations
                 </h2>
-                <p className="text-xs text-gray-400 mt-0.5">
+                <p className="text-[11px] text-gray-400 mt-0.5">
                   Stores, kitchens, and sub locations under this sub unit
                 </p>
               </div>
@@ -345,14 +344,14 @@ const SubUnitDetails = () => {
             </div>
           </div>
 
-          <div className="p-6">
+          <div className="p-5">
             {loadingSubLocations ? (
-              <div className="flex items-center justify-center py-8 text-gray-400 text-sm gap-2">
+              <div className="flex items-center justify-center py-8 text-gray-400 text-xs gap-2">
                 <Loader2 size={16} className="animate-spin" />
                 Loading sub locations...
               </div>
             ) : subLocations.length === 0 ? (
-              <div className="text-center py-8 text-gray-400 text-sm">
+              <div className="text-center py-8 text-gray-400 text-xs">
                 <p>No sub locations registered under this sub unit yet.</p>
                 <button
                   type="button"
@@ -366,16 +365,16 @@ const SubUnitDetails = () => {
                       },
                     })
                   }
-                  className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0"
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0"
                 >
-                  <Plus size={15} /> Create First Sub Location
+                  <Plus size={14} /> Create First Sub Location
                 </button>
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
+                <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-gray-100 text-[11px] font-bold text-gray-500 uppercase tracking-wider bg-gray-50/60">
+                    <tr className="border-b border-gray-100 text-[10px] font-bold text-gray-500 uppercase tracking-wider bg-gray-50/60">
                       <th className="py-2.5 px-4 rounded-l-lg">S.No</th>
                       <th className="py-2.5 px-4">Sub Location Name</th>
                       <th className="py-2.5 px-4">Type</th>

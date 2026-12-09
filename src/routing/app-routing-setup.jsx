@@ -99,6 +99,7 @@ import AddAsset from '../pages/assest-management/assest-registry/AddAsset';
 import AssetsManagement from '../pages/assest-management/assest-registry/AssetsManagement';
 import CreateAuditEvent from '../pages/assest-management/asset-audit-event/CreateAuditEvent';
 import ListAssetAuditEvent from '../pages/assest-management/asset-audit-event/ListAssetAuditEvent';
+import ViewAssetAuditEvent from '../pages/assest-management/asset-audit-event/ViewAssetAuditEvent';
 import AssetBrandListing from '../pages/assest-management/asset-brand/AssetBrandListing';
 import AssetLocation from '../pages/assest-management/asset-location/AssetLocation';
 import AddAssetsDisposal from '../pages/assest-management/assets-disposal-log/AddAssetsDisposal';
@@ -221,7 +222,7 @@ import VendorPriceApproval from '../pages/raw-material/raw-material-item-vendor-
 import VendorPriceAssociation from '../pages/raw-material/raw-material-item-vendor-price/VendorPriceAssociation';
 import RawMaterialSubCategory from '../pages/raw-material/raw-material-subcategory/RawMaterialSubCategory';
 import RawMaterialTypeListing from '../pages/raw-material/raw-material-type/RawMaterialTypeListing';
-import RowMaterialUnit from '../pages/raw-material/raw-material-unit-master/RowMaterialUnit';
+import RawMaterialUnit from '../pages/raw-material/raw-material-unit-master/RawMaterialUnit';
 import RowMaterialCategories from '../pages/raw-material/row-material-categories/RowMaterialCategories';
 import Setting from '../pages/settings/Settings';
 import PurchaseListing from '../pages/stock-purchase/PurchaseListing';
@@ -245,6 +246,7 @@ import { UserManagement } from '../pages/UserManagement/UserManagement';
 import UserVendorSelectionPage from '../pages/userVendorSelection/UserVendorSelectionPage';
 import VendorUnitMapping from '../pages/vendor-unit-mapping/VendorUnitMapping';
 import AddVendor from '../pages/vendors/AddVendor';
+import DeducteeTypeMaster from '../pages/vendors/DeducteeTypeMaster';
 import VendorListing from '../pages/vendors/VendorListing';
 import VendorViewDetails from '../pages/vendors/VendorViewDetails';
 import ProposalListing from '../pages/proposal/ProposalListing';
@@ -356,6 +358,10 @@ export function AppRoutingSetup() {
 
           <Route path="/vendors/update-vendor" element={<AddVendor />} />
           <Route
+            path="/vendors/deductee-type"
+            element={<DeducteeTypeMaster />}
+          />
+          <Route
             path="/user-vendor-selection"
             element={<UserVendorSelectionPage />}
           />
@@ -454,7 +460,7 @@ export function AppRoutingSetup() {
             path="/material/items/view/:id"
             element={<ViewRawMaterialItem />}
           />
-          <Route path="/material/unit-master" element={<RowMaterialUnit />} />
+          <Route path="/material/unit-master" element={<RawMaterialUnit />} />
           <Route
             path="/material/brand-master"
             element={<RowMaterialBrandMaster />}
@@ -492,6 +498,7 @@ export function AppRoutingSetup() {
           <Route path="/assets/asset-audit-event" element={<ListAssetAuditEvent />} />
           <Route path="/assets/asset-audit-event/create" element={<CreateAuditEvent />} />
           <Route path="/assets/asset-audit-event/create/:id" element={<CreateAuditEvent />} />
+          <Route path="/assets/asset-audit-event/view/:id" element={<ViewAssetAuditEvent />} />
 
           <Route path="/location/state" element={<StateMaster />} />
           <Route path="/location/city" element={<CityMaster />} />
@@ -506,7 +513,7 @@ export function AppRoutingSetup() {
             element={<RowMaterialCategories />}
           />
           <Route path="/material/items" element={<RowMaterialItemMaster />} />
-          <Route path="/material/unit-master" element={<RowMaterialUnit />} />
+          <Route path="/material/unit-master" element={<RawMaterialUnit />} />
 
           <Route
             path="/menu-item/categories"

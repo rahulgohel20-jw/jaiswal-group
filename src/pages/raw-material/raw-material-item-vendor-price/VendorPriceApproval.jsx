@@ -628,7 +628,7 @@ const VendorPriceApproval = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Vendor Price Approval"
-                    description="Review vendor pricing submitted per outlet and approve or hold each price before it takes effect."
+                    description=""
                     actions={
                         canAdd && (
                             <HeaderActionButton

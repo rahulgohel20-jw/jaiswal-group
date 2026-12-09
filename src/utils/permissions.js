@@ -102,6 +102,10 @@ export const PAGE_ALIASES = {
   'food transfer': ['food transfers', 'food transfer', 'food transfer tracker', 'transfer food'],
   'plate waste': ['plate waste', 'plate waste register', 'plate waste recording', 'plate waste log'],
   'preparation waste': ['preparation waste', 'prep waste', 'kitchen waste'],
+
+  // Vendors Module
+  'deductee type master': ['deductee type master', 'deductee type', 'deductee types'],
+  'deductee type': ['deductee type master', 'deductee type', 'deductee types'],
 };
 
 /**

@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   getCoreRowModel,
   getPaginationRowModel,
-  getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table';
 import {
@@ -44,6 +43,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { CodeCell } from '@/components/common/CodeCell';
+import { useServerSort } from '@/hooks/useServerSort';
 import {
   Select,
   SelectContent,
@@ -59,6 +59,11 @@ const STAGE = {
 
 const AWAITING_PO_GROUP = 'AWAITING_PO';
 const ALL_GROUP = 'ALL';
+
+const PO_COLUMN_TO_SORT_FIELD = {
+  date: 'poDate',
+  expectedDeliveryDate: 'expectedDeliveryDate',
+};
 
 // Reverse of PO_STATUS_GROUP: group key -> array of rawStatus values that
 // belong to it. Built once from the existing status->group map so it never
@@ -252,7 +257,16 @@ const PurchaseOrderRequest = () => {
       return next;
     });
   }, []);
-  const [sorting, setSorting] = useState([]);
+  const {
+    sortBy,
+    direction,
+    sorting,
+    onSortingChange,
+  } = useServerSort({
+    defaultSortBy: 'createdAt',
+    defaultDirection: 'DESC',
+    columnToField: PO_COLUMN_TO_SORT_FIELD,
+  });
   const [rowSelection, setRowSelection] = useState({});
   const [search, setSearch] = useState('');
   const [activeGroup, setActiveGroup] = useState(ALL_GROUP);
@@ -280,7 +294,7 @@ const PurchaseOrderRequest = () => {
 
     if (!isAwaitingPo) {
       const targetStatus = isAll ? undefined : (GROUP_TO_STATUSES[activeGroup]?.[0] || activeGroup);
-      fetchByOutletandStatus(currentUnitId, targetStatus, pageParam, sizeParam, searchParam);
+      fetchByOutletandStatus(currentUnitId, targetStatus, pageParam, sizeParam, searchParam, sortBy, direction);
     }
   }, [
     scopeLoading,
@@ -289,6 +303,8 @@ const PurchaseOrderRequest = () => {
     pagination.pageIndex,
     pagination.pageSize,
     search,
+    sortBy,
+    direction,
     fetchApprovedRequestsByOutlet,
     fetchByOutletandStatus,
   ]);
@@ -299,8 +315,8 @@ const PurchaseOrderRequest = () => {
   }, [loadData, scopeLoading]);
 
   useEffect(() => {
-    setPagination((p) => ({ ...p, pageIndex: 0 }));
-  }, [search, activeGroup, currentUnitId]);
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+  }, [search, activeGroup, currentUnitId, sortBy, direction]);
 
   const handleReject = async (row) => {
     setRejectingId(row.id);
@@ -411,6 +427,7 @@ const PurchaseOrderRequest = () => {
               code={codeVal}
               maxWidth="max-w-full"
               className="text-xs"
+              onClick={() => navigate(`/purchase-requisition/view/${row.original.id}`)}
               subtitle={
                 <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-[9px] whitespace-nowrap font-medium text-gray-500 w-fit">
                   PR AWAITING PO
@@ -418,11 +435,20 @@ const PurchaseOrderRequest = () => {
               }
             />
           ) : (
-            <CodeCell code={codeVal} maxWidth="max-w-full" className="text-xs" />
+            <CodeCell
+              code={codeVal}
+              maxWidth="max-w-full"
+              className="text-xs"
+              onClick={() =>
+                navigate(`/purchase/purchase-order-detail/${row.original.id}`, {
+                  state: row.original,
+                })
+              }
+            />
           );
         },
         enableSorting: false,
-        size: 200,
+        size: 135,
       },
       {
         accessorKey: 'date',
@@ -434,8 +460,8 @@ const PurchaseOrderRequest = () => {
             {row.original.stage === STAGE.PR_NO_PO ? '—' : (row.original.date || '—')}
           </span>
         ),
-        enableSorting: false,
-        size: 85,
+        enableSorting: true,
+        size: 80,
       },
       {
         accessorKey: 'expectedDeliveryDate',
@@ -449,7 +475,7 @@ const PurchaseOrderRequest = () => {
               : (row.original.expectedDeliveryDate || '—')}
           </span>
         ),
-        enableSorting: false,
+        enableSorting: true,
         size: 85,
       },
       {
@@ -459,18 +485,21 @@ const PurchaseOrderRequest = () => {
         ),
         cell: ({ row }) => <TruncatedCell value={row.original.outlet} widthClass="max-w-full" />,
         enableSorting: false,
-        size: 120,
+        size: 105,
       },
       {
-        accessorKey: 'subOutletName',
+        accessorKey: 'vendorName',
         header: ({ column }) => (
-          <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="VENDOR" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => (
-          <TruncatedCell value={row.original.subOutletName || '—'} widthClass="max-w-full" />
+          <TruncatedCell
+            value={row.original.stage === STAGE.PR_NO_PO ? '—' : (row.original.vendorName || '—')}
+            widthClass="max-w-full"
+          />
         ),
         enableSorting: false,
-        size: 100,
+        size: 120,
       },
       {
         accessorKey: 'raisedBy',
@@ -479,10 +508,10 @@ const PurchaseOrderRequest = () => {
         ),
         cell: ({ row }) => {
           const raisedBy = row.original.raisedBy || row.original.createdByName;
-          return <TruncatedCell value={raisedBy || '—'} widthClass="max-w-full" />;
+          return <span className="text-xs text-gray-800 font-medium break-words">{raisedBy || '—'}</span>;
         },
         enableSorting: false,
-        size: 75,
+        size: 130,
       },
       {
         accessorKey: 'displayStatus',
@@ -491,7 +520,7 @@ const PurchaseOrderRequest = () => {
         ),
         cell: ({ row }) => <StatusBadge status={row.original.displayStatus} />,
         enableSorting: false,
-        size: 120,
+        size: 105,
       },
       {
         id: 'actions',
@@ -499,7 +528,7 @@ const PurchaseOrderRequest = () => {
           <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />
         ),
         enableSorting: false,
-        size: 75,
+        size: 65,
         cell: ({ row }) => {
           const original = row.original;
           const isRejecting = rejectingId === original.id;
@@ -607,12 +636,16 @@ const PurchaseOrderRequest = () => {
           (item.createdByName || '').toLowerCase().includes(keyword) ||
           (item.poCode || '').toLowerCase().includes(keyword) ||
           (item.outlet || '').toLowerCase().includes(keyword) ||
+          (item.vendorName || '').toLowerCase().includes(keyword) ||
           (item.subOutletName || '').toLowerCase().includes(keyword)
         );
       });
     }
-    return rows.slice().sort(sortByDateDesc);
-  }, [combinedList, search]);
+    if (isAwaitingPoOnly) {
+      return rows.slice().sort(sortByDateDesc);
+    }
+    return rows;
+  }, [combinedList, search, isAwaitingPoOnly]);
 
   const totalCount = useMemo(() => {
     if (isAwaitingPoOnly) {
@@ -642,14 +675,14 @@ const PurchaseOrderRequest = () => {
     columns,
     state: { pagination, rowSelection, sorting },
     manualPagination: true,
+    manualSorting: true,
     pageCount,
     onPaginationChange: handlePaginationChange,
     onRowSelectionChange: setRowSelection,
-    onSortingChange: setSorting,
+    onSortingChange,
     enableRowSelection: true,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    getSortedRowModel: getSortedRowModel(),
   });
 
   const loading = prLoading || poLoading;

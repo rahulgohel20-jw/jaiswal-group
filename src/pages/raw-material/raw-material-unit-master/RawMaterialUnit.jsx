@@ -47,7 +47,7 @@ import { useNavigate } from 'react-router';
 import { usePagePermissions } from '@/utils/permissions';
 import MasterExportModal from '../../../utils/MasterExportModal';
 
-const RowMaterialUnit = () => {
+const RawMaterialUnit = () => {
   const { canAdd, canEdit, canDelete, canView, canExport } = usePagePermissions('Raw Material Unit Master');
 
   const [units, setUnit] = useState([]);
@@ -427,7 +427,8 @@ const RowMaterialUnit = () => {
     <Container>
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
-          title="Unit of Measurement Master"
+          title="Raw Material Unit Master"
+          description=""  
           actions={
             <div className="flex items-center gap-3">
               {canExport && <HeaderActionButton
@@ -559,4 +560,4 @@ const RowMaterialUnit = () => {
   );
 };
 
-export default RowMaterialUnit;
+export default RawMaterialUnit;

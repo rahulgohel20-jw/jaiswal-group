@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Calendar, Plus, Trash2 } from 'lucide-react';
 import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
@@ -8,14 +8,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useNavigate } from 'react-router';
 import { getAllRawMaterialCategory, getAllRawMaterialItems, saveOpb } from '@/services/apiServices';
 import AddRawMaterialCategoryModal from '../../raw-material/row-material-categories/AddRowMaterialCategoryModel';
-import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
+import {
+    extractRawMaterialPage,
+    mergePaginatedItems,
+    RAW_MATERIAL_PAGE_SIZE,
+    RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { getUserIdFromToken } from '../../../utils/auth';
 
-const mapCategory = (item) => ({
-    value: String(item.id),
-    label: item.nameEnglish || item.categoryName || item.name || item.label,
-});
+const mapCategory = (item) => {
+    const label = item.nameEnglish || item.categoryName || item.name || item.label || '';
+    return {
+        id: String(item.id),
+        value: String(item.id),
+        nameEnglish: label,
+        label,
+    };
+};
 const userId = getUserIdFromToken();
 const normalizeSubUnit = (item) => ({
     id: item.id,
@@ -66,13 +77,22 @@ const OpbStockCreateRequest = () => {
     const [subLocations, setSubLocations] = useState([]);
     const [subUnitsLoading, setSubUnitsLoading] = useState(false);
     const [subLocationsLoading, setSubLocationsLoading] = useState(false);
-    const [category, setCategory] = useState('ALL');
+    const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
     const [categories, setCategories] = useState([]);
     const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
     const [categoriesLoading, setCategoriesLoading] = useState(false);
     const [categoriesError, setCategoriesError] = useState(null);
     const [items, setItems] = useState([]);
     const [itemsLoading, setItemsLoading] = useState(false);
+    const [itemsPage, setItemsPage] = useState(1);
+    const [hasMoreItems, setHasMoreItems] = useState(false);
+    const [loadingMoreItems, setLoadingMoreItems] = useState(false);
+    const [itemsSearch, setItemsSearch] = useState('');
+    const loadingMoreItemsRef = useRef(false);
+    const itemsCategoryKeyRef = useRef('');
+    const itemsSearchRef = useRef('');
+    const itemsSearchTimerRef = useRef(null);
+    const itemsCacheRef = useRef(new Map());
     const [selectedItems, setSelectedItems] = useState([]);
     const [saving, setSaving] = useState(false);
 
@@ -160,15 +180,16 @@ const OpbStockCreateRequest = () => {
             const raw =
                 res?.data?.data?.['Raw Material Category Details'] || [];
 
-            // Define 'mapped' before spreading it
-            const mapped = Array.isArray(raw) ? raw.map(mapCategory) : [];
+            const mapped = Array.isArray(raw)
+                ? raw.filter((c) => c?.id != null && c.isActive !== false).map(mapCategory)
+                : [];
 
-            setCategories([{ value: 'ALL', label: 'All Categories' }, ...mapped]);
+            setCategories(mapped);
         } catch (err) {
             console.error('Failed to load categories:', err);
             setCategoriesError('Failed to load categories');
             notify.error('Failed to load categories');
-            setCategories([{ value: 'ALL', label: 'All Categories' }]);
+            setCategories([]);
         } finally {
             setCategoriesLoading(false);
         }
@@ -182,116 +203,223 @@ const OpbStockCreateRequest = () => {
         await fetchCategories();
 
         if (newCategory?.id != null) {
-            // Pass string ID rather than an object
-            setCategory(String(newCategory.id));
+            const newId = String(newCategory.id);
+            setSelectedCategoryIds((prev) =>
+                prev.includes(newId) ? prev : [...prev, newId]
+            );
         }
     };
 
-    const fetchItems = useCallback(async () => {
-        if (!category) {
+    const mapRawMaterialItem = (item) => ({
+        id: item.id,
+        itemType: 'Raw Material',
+        itemName: item.nameEnglish || item.name || '',
+        nameEnglish: item.nameEnglish || item.name || '',
+        itemCode: item.itemCode || item.code || item.sku || '',
+        code: item.itemCode || item.code || item.sku || '',
+        category: item.rawMaterialCat?.nameEnglish || item.rawMaterialCategoryName || '',
+        unit: item.unit?.nameEnglish || item.unitName || '',
+        unitId: item.unitId ?? item.unit?.id ?? null,
+        allowedUnits: (item.allowedUnits || []).map((u) => ({
+            id: u.id,
+            name: u.nameEnglish,
+        })),
+        opbStock: item.opbStock ?? 0,
+        currentStock: item.currentStock || item.opbStock || 0,
+        minStock: item.minStock ?? 0,
+        price: item.supplierRate ?? item.unitRate ?? item.price ?? 0,
+        supplierRate: item.supplierRate ?? item.unitRate ?? item.price ?? 0,
+        expiryDate: item.expiryDate ?? null,
+        originalData: item,
+    });
+
+    useEffect(() => {
+        let cancelled = false;
+
+        if (selectedCategoryIds.length === 0) {
+            itemsCategoryKeyRef.current = '';
+            loadingMoreItemsRef.current = false;
             setItems([]);
+            setItemsPage(1);
+            setHasMoreItems(false);
+            setItemsLoading(false);
+            setLoadingMoreItems(false);
             return;
         }
 
-        setItemsLoading(true);
+        const categoryKey = selectedCategoryIds.map(String).join(',');
+        const searchTerm = itemsSearch.trim();
+        const requestKey = `${categoryKey}::${searchTerm}`;
+        itemsCategoryKeyRef.current = requestKey;
+        loadingMoreItemsRef.current = false;
+        setItemsPage(1);
+        setHasMoreItems(false);
+        setLoadingMoreItems(false);
 
-        try {
-            const catId = category === 'ALL' ? 0 : Number(category);
-            const res = await getAllRawMaterialItems(catId, 0, '', '');
-            const responseData = res?.data?.data || {};
-            const rawItems = responseData['Raw Material Details'] || [];
+        const fetchItems = async () => {
+            setItemsLoading(true);
+            try {
+                const res = await getAllRawMaterialItems(
+                    selectedCategoryIds,
+                    0,
+                    '',
+                    searchTerm,
+                    1,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
+                const { items: rawItems, hasMore } = extractRawMaterialPage(
+                    res,
+                    1,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
 
-            const mappedItems = rawItems.map((item) => ({
-                id: item.id,
-                itemType: 'Raw Material',
-                itemName: item.nameEnglish || item.name || '',
-                nameEnglish: item.nameEnglish || item.name || '',
-                itemCode: item.itemCode || item.code || item.sku || '',
-                code: item.itemCode || item.code || item.sku || '',
-                category: item.rawMaterialCat?.nameEnglish || item.rawMaterialCategoryName || '',
-                unit: item.unit?.nameEnglish || item.unitName || '',
-                unitId: item.unitId ?? item.unit?.id ?? null,
-                allowedUnits: (item.allowedUnits || []).map((u) => ({
-                    id: u.id,
-                    name: u.nameEnglish,
-                })),
-                opbStock: item.opbStock ?? 0,
-                currentStock: item.currentStock || item.opbStock || 0,
-                minStock: item.minStock ?? 0,
-                price: item.supplierRate ?? item.unitRate ?? item.price ?? 0,
-                supplierRate: item.supplierRate ?? item.unitRate ?? item.price ?? 0,
-                expiryDate: item.expiryDate ?? null,
-                originalData: item,
-            }));
+                if (cancelled || itemsCategoryKeyRef.current !== requestKey) return;
+                const mapped = rawItems.map(mapRawMaterialItem);
+                mapped.forEach((m) => {
+                    if (m?.id != null) {
+                        itemsCacheRef.current.set(String(m.id), m);
+                    }
+                });
+                setItems(mergePaginatedItems([], mapped, 1));
+                setItemsPage(1);
+                setHasMoreItems(hasMore);
+            } catch (err) {
+                console.error('Failed to load items:', err);
+                if (!cancelled) {
+                    setItems([]);
+                    setHasMoreItems(false);
+                    notify.error('Failed to load items');
+                }
+            } finally {
+                if (!cancelled) setItemsLoading(false);
+            }
+        };
 
-            setItems(mappedItems);
-        } catch (err) {
-            console.error('Failed to load items:', err);
-            setItems([]);
-            notify.error('Failed to load items');
-        } finally {
-            setItemsLoading(false);
-        }
-    }, [category]);
+        fetchItems();
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedCategoryIds, itemsSearch]);
 
     useEffect(() => {
-        fetchItems();
-    }, [fetchItems]);
+        return () => {
+            if (itemsSearchTimerRef.current) {
+                clearTimeout(itemsSearchTimerRef.current);
+            }
+        };
+    }, []);
 
-    const itemOptions = useMemo(
-        () =>
-            items.map((item) => {
-                const alreadyAdded = selectedItems.some(
-                    (row) => row.itemId === item.id && row.itemType === item.itemType
-                );
-                return {
-                    value: String(item.id),
-                    label: `${item.itemName}${alreadyAdded ? ' - Added' : ''} ${item.originalData.currentStock ? `- ${item.originalData.currentStock}` : ''}`,
-                    disabled: alreadyAdded,
-                };
-            }),
-        [items, selectedItems]
-    );
+    const handleItemsSearch = useCallback((term) => {
+        const trimmed = (term ?? '').trim();
+        if (itemsSearchTimerRef.current) {
+            clearTimeout(itemsSearchTimerRef.current);
+        }
+        if (trimmed === itemsSearchRef.current) return;
+        itemsSearchTimerRef.current = setTimeout(() => {
+            itemsSearchRef.current = trimmed;
+            setItemsSearch(trimmed);
+        }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+    }, []);
 
-    const handleAddItem = (item) => {
+    const handleLoadMoreItems = useCallback(async () => {
+        if (
+            selectedCategoryIds.length === 0 ||
+            !hasMoreItems ||
+            loadingMoreItemsRef.current ||
+            itemsLoading
+        ) {
+            return;
+        }
+
+        const requestKey = itemsCategoryKeyRef.current;
+        const activeSearch = itemsSearchRef.current;
+        const nextPage = itemsPage + 1;
+        loadingMoreItemsRef.current = true;
+        setLoadingMoreItems(true);
+
+        try {
+            const res = await getAllRawMaterialItems(
+                selectedCategoryIds,
+                0,
+                '',
+                activeSearch,
+                nextPage,
+                RAW_MATERIAL_PAGE_SIZE
+            );
+            if (itemsCategoryKeyRef.current !== requestKey) return;
+
+            const { items: rawItems, hasMore } = extractRawMaterialPage(
+                res,
+                nextPage,
+                RAW_MATERIAL_PAGE_SIZE
+            );
+            const mapped = rawItems.map(mapRawMaterialItem);
+            mapped.forEach((m) => {
+                if (m?.id != null) {
+                    itemsCacheRef.current.set(String(m.id), m);
+                }
+            });
+            setItems((prev) => mergePaginatedItems(prev, mapped, nextPage));
+            setItemsPage(nextPage);
+            setHasMoreItems(hasMore);
+        } catch (err) {
+            console.error('Failed to load more items:', err);
+        } finally {
+            loadingMoreItemsRef.current = false;
+            setLoadingMoreItems(false);
+        }
+    }, [selectedCategoryIds, hasMoreItems, itemsLoading, itemsPage]);
+
+    const buildOpbItemRow = (item) => {
+        const allowedUnits = item.allowedUnits?.length
+            ? item.allowedUnits.map((unit) => ({
+                id: unit.id,
+                name: unit.name,
+            }))
+            : item.unit
+                ? [{ id: item.unitId ?? null, name: item.unit }]
+                : [];
+
+        return {
+            rowId: rowIdCounter++,
+            itemId: item.id,
+            itemType: 'Raw Material',
+            category: item.category || '',
+            itemName: item.itemName || '',
+            allowedUnits: allowedUnits.map((unit) => ({ ...unit })),
+            unit: item.unit || allowedUnits[0]?.name || '',
+            unitId: item.unitId ?? allowedUnits[0]?.id ?? null,
+            opb: item.opbStock != null ? String(item.opbStock) : '',
+            minQty: item.minStock != null ? String(item.minStock) : '1',
+            price: item.price ?? 0,
+            expiryDate: item.expiryDate || '',
+            batchNumber: '',
+        };
+    };
+
+    const handleRawMaterialSelectionChange = (newIds) => {
         if (!hasSelectedUnit) {
             notify.error('Please select unit first for adding raw material');
             return;
         }
 
+        const nextIdSet = new Set((newIds || []).map(String));
         setSelectedItems((prev) => {
-            const alreadyExists = prev.some(
-                (row) => row.itemId === item.id && row.itemType === item.itemType
-            );
+            const retained = prev.filter((row) => nextIdSet.has(String(row.itemId)));
+            const retainedIds = new Set(retained.map((row) => String(row.itemId)));
+            const addedRows = [];
 
-            if (alreadyExists) return prev;
+            (newIds || []).forEach((id) => {
+                const strId = String(id);
+                if (retainedIds.has(strId)) return;
+                const itemObj = items.find((it) => String(it.id) === strId) || itemsCacheRef.current.get(strId);
+                if (itemObj) {
+                    addedRows.push(buildOpbItemRow(itemObj));
+                    retainedIds.add(strId);
+                }
+            });
 
-            const allowedUnits = item.allowedUnits?.length
-                ? item.allowedUnits.map((unit) => ({
-                    id: unit.id,
-                    name: unit.name,
-                }))
-                : item.unit
-                    ? [{ id: item.unitId ?? null, name: item.unit }]
-                    : [];
-
-            const newRow = {
-                rowId: rowIdCounter++,
-                itemId: item.id,
-                itemType: 'Raw Material',
-                category: item.category || '',
-                itemName: item.itemName || '',
-                allowedUnits: allowedUnits.map((unit) => ({ ...unit })),
-                unit: item.unit || allowedUnits[0]?.name || '',
-                unitId: item.unitId ?? allowedUnits[0]?.id ?? null,
-                opb: item.opbStock != null ? String(item.opbStock) : '',
-                minQty: item.minStock != null ? String(item.minStock) : '1',
-                price: item.price ?? 0,
-                expiryDate: item.expiryDate || '',
-                batchNumber: '',
-            };
-
-            return [...prev, newRow];
+            return [...retained, ...addedRows];
         });
     };
 
@@ -504,19 +632,19 @@ const OpbStockCreateRequest = () => {
                                     Select Raw Material Category
                                 </label>
 
-                                <div className="flex items-center gap-2">
-                                    <SearchableSelect
-                                        className="flex-1"
-                                        options={categories}
-                                        value={category}
-                                        onChange={(e) => setCategory(e.target.value)}
-                                        placeholder={
-                                            categoriesLoading
-                                                ? 'Loading...'
-                                                : 'Select Raw Material Category'
-                                        }
-                                    />
-                                </div>
+                                <MultiSelectFilter
+                                    className="mt-1.5"
+                                    options={categories}
+                                    selected={selectedCategoryIds}
+                                    onChange={setSelectedCategoryIds}
+                                    loading={categoriesLoading}
+                                    placeholder="All Categories"
+                                    loadingPlaceholder="Loading categories..."
+                                    allLabel="All"
+                                    allSelectedLabel={`All Categories (${categories.length})`}
+                                    emptyText="No categories found."
+                                    fallbackLabelPrefix="Category"
+                                />
 
                                 {categoriesError && (
                                     <p className="text-xs text-red-500 mt-1">
@@ -525,29 +653,36 @@ const OpbStockCreateRequest = () => {
                                 )}
                             </div>
 
-                            <div className="self-end w-full [&_.max-w-lg]:max-w-full [&_input]:h-10 [&_input]:text-sm">
+                            <div className="self-end w-full">
                                 <label className="text-xs font-medium text-gray-600">
                                     Select Raw Material
                                 </label>
-                                <div className="relative">
-                                    <RawMaterialSearchPicker
-                                        items={hasSelectedUnit ? items : []}
-                                        alreadyAddedIds={selectedItems.map((r) => r.itemId)}
-                                        onSelect={handleAddItem}
-                                        disabled={!hasSelectedUnit || !category || itemsLoading}
+                                <div className="relative mt-1.5">
+                                    <MultiSelectFilter
+                                        options={hasSelectedUnit ? items : []}
+                                        selected={selectedItems.map((r) => String(r.itemId))}
+                                        onChange={handleRawMaterialSelectionChange}
+                                        disabled={!hasSelectedUnit || selectedCategoryIds.length === 0}
                                         loading={itemsLoading}
+                                        hasMore={hasMoreItems}
+                                        loadingMore={loadingMoreItems}
+                                        onLoadMore={handleLoadMoreItems}
+                                        onSearch={handleItemsSearch}
                                         placeholder={
                                             !hasSelectedUnit
                                                 ? 'Please select unit first for adding raw material'
-                                                : !category
-                                                    ? 'Select category first'
-                                                    : itemsLoading
-                                                        ? 'Loading items...'
-                                                        : 'Search Raw Material by name or code...'
+                                                : selectedCategoryIds.length === 0
+                                                    ? 'Select Category first'
+                                                    : 'Select Raw Materials...'
                                         }
-                                        label=""
-                                        className="w-full"
-                                        isSticky={false}
+                                        loadingPlaceholder="Loading items..."
+                                        allLabel="All"
+                                        allSelectedLabel={`All Materials (${items.length})`}
+                                        emptyText="No raw materials found."
+                                        fallbackLabelPrefix="Item"
+                                        resolveFallbackName={(id) =>
+                                            selectedItems.find((r) => String(r.itemId) === String(id))?.itemName || ''
+                                        }
                                     />
                                     {!hasSelectedUnit && (
                                         <div

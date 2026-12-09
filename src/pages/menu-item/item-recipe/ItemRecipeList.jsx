@@ -19,7 +19,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
@@ -33,7 +32,6 @@ import {
 import { useModuleState } from '../../../hooks/useModuleState';
 import { usePagePermissions } from '@/utils/permissions';
 import { useOrgScope } from '@/hooks/useOrgScope';
-import { getOrgIdFromToken } from '@/utils/auth';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 
@@ -625,8 +623,8 @@ const ItemRecipeList = () => {
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title="Item Recipe Listing"
-                    description="View, manage, and calculate kitchen menu item recipes."
+                    title="Item Recipe"
+                    description=""
                     actions={
                         canAdd && (
                             <HeaderActionButton

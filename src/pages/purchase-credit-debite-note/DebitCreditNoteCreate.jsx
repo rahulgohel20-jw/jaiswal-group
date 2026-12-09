@@ -566,10 +566,15 @@ const DebitCreditNoteCreate = () => {
             return;
         }
 
-        // Validation: In a Debit Note for Rate Difference, revisedRate must be less than invoicedRate
+        // Validation: In a Debit Note for Rate Difference, revisedRate must be > 0 and less than invoicedRate
         for (const r of rows) {
             const invRate = Number(r.invoicedRate) || 0;
-            const revRate = Number(r.revisedRate) || 0;
+            const revRate = Number(r.revisedRate);
+
+            if (r.revisedRate === '' || r.revisedRate === null || r.revisedRate === undefined || isNaN(revRate) || revRate <= 0) {
+                toast.error(`Rate is mandatory and must be greater than 0 for "${r.itemName}".`);
+                return;
+            }
 
             if (revRate === invRate) {
                 toast.error(`Please adjust the revised rate for "${r.itemName}"`);
@@ -694,11 +699,7 @@ const DebitCreditNoteCreate = () => {
             <div className="mx-auto pt-2 pb-6 space-y-4 w-full max-w-full overflow-x-hidden">
                 <PageHeader
                     title={isEditMode ? 'Edit Debit Note' : 'Generate Debit Note'}
-                    description={
-                        isEditMode
-                            ? 'Update draft debit note rate differences against the original invoice'
-                            : 'Create a debit note rate difference adjustment against the selected invoice'
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"
@@ -784,7 +785,7 @@ const DebitCreditNoteCreate = () => {
                             <input
                                 value={vendorNoteNumber}
                                 onChange={e => setVendorNoteNumber(e.target.value)}
-                                placeholder="e.g. DN-ACK-2026-001"
+                                placeholder="e.g. CN-2026-001"
                                 className="w-full h-10 px-3 rounded-lg border border-gray-200 text-sm outline-none focus:border-[#084E92] bg-white"
                             />
                         </div>
@@ -807,9 +808,6 @@ const DebitCreditNoteCreate = () => {
                     <div className="px-5 py-3.5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                             <h2 className="font-semibold text-gray-900 text-sm">Adjusted Line Items</h2>
-                            <p className="text-xs text-gray-500 mt-0.5">
-                                Change the revised rate. Lowering the rate reduces payable amounts via Debit Note.
-                            </p>
                         </div>
                         <span className="self-start sm:self-auto text-xs font-semibold text-[#084E92] bg-blue-50 px-3 py-1 rounded-full border border-blue-100">
                             {rows.length} {rows.length === 1 ? 'Item' : 'Items'}
@@ -821,8 +819,8 @@ const DebitCreditNoteCreate = () => {
                             <thead className="bg-[#F8FAFC] border-b border-gray-200 uppercase text-[11px] text-gray-500 font-semibold tracking-wider">
                                 <tr>
                                     <th className="px-4 py-3 min-w-35">Item Description</th>
-                                    <th className="px-2 py-3 text-center w-24">Unit</th>
-                                    <th className="px-3 py-3 text-right w-20">Invoiced Qty</th>
+                                    <th className="px-3 py-3 text-right whitespace-nowrap">Invoiced Qty</th>
+                                    <th className="px-2 py-3 text-center w-24 whitespace-nowrap">Unit</th>
                                     <th className="px-3 py-3 text-right w-24">Inv Rate</th>
                                     <th className="px-3 py-3 text-right w-28 bg-blue-50/40 text-[#084E92]">
                                         Revised Rate *
@@ -879,14 +877,14 @@ const DebitCreditNoteCreate = () => {
                                                 ) : null}
                                             </td>
 
+                                            <td className="px-3 py-3 text-right font-mono font-medium text-gray-700 whitespace-nowrap">
+                                                {row.invoicedQty}
+                                            </td>
+
                                             <td className="px-2 py-3 text-center text-gray-600">
                                                 <span className="bg-gray-100 px-2 py-0.5 rounded text-[11px] font-medium">
                                                     {row.unitName || '—'}
                                                 </span>
-                                            </td>
-
-                                            <td className="px-3 py-3 text-right font-mono font-medium text-gray-700">
-                                                {row.invoicedQty}
                                             </td>
 
                                             <td className="px-3 py-3 text-right font-mono text-gray-700">
@@ -908,7 +906,7 @@ const DebitCreditNoteCreate = () => {
 
                                             <td className="px-3 py-3 text-right font-mono font-semibold">
                                                 <span className={`inline-block px-1.5 py-0.5 rounded text-[11px] ${calc.unitRateDiff < 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'text-gray-500'}`}>
-                                                    {calc.unitRateDiff !== 0 ? `-₹${Math.abs(calc.unitRateDiff).toFixed(2)}` : '₹0.00'}
+                                                    {calc.unitRateDiff !== 0 ? `₹${Math.abs(calc.unitRateDiff).toFixed(2)}` : '₹0.00'}
                                                 </span>
                                             </td>
 
@@ -935,7 +933,7 @@ const DebitCreditNoteCreate = () => {
                                             )}
 
                                             <td className="px-3 py-3 text-right font-bold font-mono text-rose-700">
-                                                -{formatCurrency(calc.lineTotal)}
+                                                {formatCurrency(calc.lineTotal)}
                                             </td>
 
                                            
@@ -1098,10 +1096,10 @@ const DebitCreditNoteCreate = () => {
 
                             <div className="pt-3 border-t border-gray-100 flex justify-between items-center text-sm">
                                 <span className="font-bold text-gray-800">
-                                    Note Total (Debit -):
+                                    Note Total (Debit):
                                 </span>
                                 <span className="font-bold text-base font-mono text-rose-600">
-                                    -{formatCurrency(totals.netAmount)}
+                                    {formatCurrency(totals.netAmount)}
                                 </span>
                             </div>
 
@@ -1161,14 +1159,6 @@ const DebitCreditNoteCreate = () => {
                         </>
                     ) : (
                         <>
-                            <button
-                                type="button"
-                                onClick={() => navigate(-1)}
-                                disabled={isSubmitting}
-                                className="w-full sm:w-auto px-4 py-2.5 rounded-lg border border-gray-200 text-xs font-semibold cursor-pointer text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
-                            >
-                                Discard
-                            </button>
 
                             <button
                                 type="button"

@@ -57,8 +57,9 @@ const TruncatedCell = ({
   value,
   widthClass = 'max-w-full',
   className = 'text-xs text-gray-800 font-medium',
+  onClick,
 }) => (
-  <span title={value} className={`block truncate ${widthClass} ${className}`}>
+  <span title={value} onClick={onClick} className={`block truncate ${widthClass} ${className}`}>
     {value}
   </span>
 );
@@ -281,7 +282,12 @@ const UserManagementList = () => {
         cell: ({ row }) => (
           <TruncatedCell
             value={row.original.code}
-            className="font-semibold text-xs text-[#084E92]"
+            onClick={row.original.code ? () => handleView(row.original) : undefined}
+            className={
+              row.original.code
+                ? 'font-semibold text-xs text-[#084E92] cursor-pointer hover:underline'
+                : 'font-semibold text-xs text-[#084E92]'
+            }
           />
         ),
         size: 150,

@@ -452,8 +452,9 @@ export const MENU_SIDEBAR = [
     icon: UserCog,
 
     children: [
+      { title: 'Deductee Type Master', path: '/vendors/deductee-type' },
       { title: 'Vendors', path: '/vendors' },
-      { title: 'Vendor Unit Mapping', path: '/vendor-unit-mapping' }
+      { title: 'Vendor Unit Mapping', path: '/vendor-unit-mapping' },
     ],
   },
   {
@@ -471,8 +472,8 @@ export const MENU_SIDEBAR = [
       },
       { title: 'Approve Purchase Order', path: '/purchase/approved-order' },
       { title: 'Generate Purchase Invoice', path: '/purchase/purchase-invoice' },
-      { title: 'Purchase Invoice Report', path: '/purchase/invoice-listing' },
-      { title: 'Generate Credit Debit Note', path: '/purchase/create-selection' },
+      { title: 'Purchase Invoice Listing', path: '/purchase/invoice-listing' },
+      { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note Report', path: '/purchase/debit-credit-notes' },
     ],
   },
@@ -649,7 +650,7 @@ export const MENU_SIDEBAR_ADMIN = [
       { title: 'Approve Purchase Order', path: '/purchase/approved-order' },
       { title: 'Generate Purchase Invoice', path: '/purchase/purchase-invoice' },
       { title: 'Purchase Invoice Report', path: '/purchase/invoice-listing' },
-      { title: 'Generate Credit Debit Note', path: '/purchase/create-selection' },
+      { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note Report', path: '/purchase/debit-credit-notes' },
     ],
   },

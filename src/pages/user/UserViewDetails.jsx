@@ -516,7 +516,7 @@ const UserViewDetails = () => {
       <div className="mx-auto pt-2 pb-12 space-y-3.5">
         <PageHeader
           title="User Details"
-          description="Full account, contact, department, and module-level permission rights."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               <button

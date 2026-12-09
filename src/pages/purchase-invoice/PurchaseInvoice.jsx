@@ -115,6 +115,8 @@ const PurchaseInvoice = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isOutletUser,
+        companyId,
         showUnitDropdown,
         units,
         selectedUnitId,
@@ -131,15 +133,22 @@ const PurchaseInvoice = () => {
         return Number(val);
     };
 
-    const resolvedOrgId = useMemo(() => {
+    const resolvedOutletId = useMemo(() => {
         const fromDropdown = cleanId(selectedUnitId);
         if (fromDropdown !== null) return fromDropdown;
 
-        const fromOutlet = cleanId(effectiveOutletId);
-        if (fromOutlet !== null) return fromOutlet;
+        if (isOutletUser) {
+            const fromOutlet = cleanId(effectiveOutletId);
+            if (fromOutlet !== null) return fromOutlet;
+        }
 
         return null;
-    }, [selectedUnitId, effectiveOutletId]);
+    }, [selectedUnitId, isOutletUser, effectiveOutletId]);
+
+    const resolvedCompanyId = useMemo(
+        () => (!isOutletUser ? cleanId(companyId) : null),
+        [isOutletUser, companyId]
+    );
 
     /* ---------------- Fetch vendors ---------------- */
     useEffect(() => {
@@ -161,14 +170,18 @@ const PurchaseInvoice = () => {
 
     /* ---------------- Fetch GRN listing (Default & Filtered) ---------------- */
     const fetchGrns = useCallback(async () => {
+        if (scopeLoading) return;
         setLoading(true);
         setGrnError(null);
         setSelectedGrnIds([]);
 
         try {
             const params = {};
-            if (resolvedOrgId) {
-                params.outletId = resolvedOrgId;
+            if (resolvedOutletId) {
+                params.outletId = resolvedOutletId;
+            }
+            if (resolvedCompanyId) {
+                params.organizationId = resolvedCompanyId;
             }
             if (selectedVendorId) {
                 params.vendorId = Number(selectedVendorId);
@@ -225,7 +238,7 @@ const PurchaseInvoice = () => {
         } finally {
             setLoading(false);
         }
-    }, [resolvedOrgId, selectedVendorId]);
+    }, [scopeLoading, resolvedOutletId, resolvedCompanyId, selectedVendorId]);
 
     useEffect(() => {
         fetchGrns();
@@ -742,7 +755,7 @@ const PurchaseInvoice = () => {
 
     return (
         <Container width="fluid">
-            <div className="w-full pt-2 pb-6 space-y-4">
+            <div className="w-full pt-2 pb-6 space-y-3.5">
                 <PageHeader
                     title="Generate Purchase Invoice"
                 />
@@ -757,7 +770,7 @@ const PurchaseInvoice = () => {
                 )}
 
                 {/* Filter Toolbar: Search Input -> Unit Filter -> Vendor Filter -> Generate Invoice Button */}
-                <div className="my-6">
+                <div>
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                         {/* 1. Search GRN */}
                         <div className="relative flex-1 min-w-[200px]">
