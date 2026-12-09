@@ -129,7 +129,7 @@ const formatDisplayDate = (date) => {
 
 const DebitCreditNoteListing = () => {
     const navigate = useNavigate();
-    const { canView, canEdit } = usePagePermissions(['Debit Note Report', 'Debit Note']);
+    const { canView, canEdit } = usePagePermissions(['Debit Note List', 'Debit Note']);
 
     const [vendors, setVendors] = useState([]);
     const [vendorLoading, setVendorLoading] = useState(false);
@@ -455,14 +455,14 @@ const DebitCreditNoteListing = () => {
     });
 
     if (!canView) {
-        return <AccessDenied pageTitle="Debit Note Report" />;
+        return <AccessDenied pageTitle="Debit Note List" />;
     }
 
     return (
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title="Debit Note Report"
+                    title="Debit Note List"
                 />
 
                 {/* Stat Cards Section */}

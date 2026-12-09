@@ -472,9 +472,9 @@ export const MENU_SIDEBAR = [
       },
       { title: 'Approve Purchase Order', path: '/purchase/approved-order' },
       { title: 'Generate Purchase Invoice', path: '/purchase/purchase-invoice' },
-      { title: 'Purchase Invoice Listing', path: '/purchase/invoice-listing' },
+      { title: 'Purchase Invoice List', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
-      { title: 'Debit Note Report', path: '/purchase/debit-credit-notes' },
+      { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
     ],
   },
   {
@@ -659,7 +659,7 @@ export const MENU_SIDEBAR_ADMIN = [
       { title: 'Generate Purchase Invoice', path: '/purchase/purchase-invoice' },
       { title: 'Purchase Invoice Report', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
-      { title: 'Debit Note Report', path: '/purchase/debit-credit-notes' },
+      { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
     ],
   },
   {

@@ -51,7 +51,7 @@ const formatDisplayDate = (date) => {
 
 const PurchaseInvoiceListing = () => {
     const navigate = useNavigate();
-    const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Purchase Invoice Report');
+    const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Purchase Invoice List');
 
     const [vendors, setVendors] = useState([]);
     const [vendorLoading, setVendorLoading] = useState(false);
@@ -358,14 +358,14 @@ const PurchaseInvoiceListing = () => {
     });
 
     if (!canView) {
-        return <AccessDenied pageTitle="Purchase Invoice Report" />;
+        return <AccessDenied pageTitle="Purchase Invoice List" />;
     }
 
   return (
     <Container width="fluid">
       <div className="pt-2 pb-6 w-full space-y-3.5">
         <PageHeader
-          title="Purchase Invoice Listing"
+          title="Purchase Invoice List"
         />
 
                 {scopeError && (
