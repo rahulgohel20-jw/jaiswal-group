@@ -18,6 +18,7 @@ import {
     X,
     AlertCircle,
     AlertTriangle,
+    AlertTriangle,
     Send,
     CheckSquare,
     Square,
@@ -2720,6 +2721,7 @@ const MenuRecipeCosting = () => {
                                         </div>
                                     ) : (
                                         <table className="w-full text-xs table-fixed min-w-[850px]">
+                                        <table className="w-full text-xs table-fixed min-w-[850px]">
                                             <thead className="sticky top-0 z-10">
                                                 <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
                                                     <th className="py-2.5 px-2.5 text-left w-[10%]">Category</th>
@@ -2731,14 +2733,19 @@ const MenuRecipeCosting = () => {
                                                     </th>
 
                                                     <th className="py-2.5 px-2 text-left w-[9%]">
+                                                    <th className="py-2.5 px-2 text-left w-[9%]">
                                                         Allocated
                                                         <span className="block">Qty</span>
                                                     </th>
                                                     <th className="py-2.5 px-2 text-left w-[9%]">Portion</th>
                                                     <th className="py-2.5 px-2 text-left w-[8%]">
+                                                    <th className="py-2.5 px-2 text-left w-[9%]">Portion</th>
+                                                    <th className="py-2.5 px-2 text-left w-[8%]">
                                                         Cost /
                                                         <span className="block">Portion (₹)</span>
                                                     </th>
+                                                    <th className="py-2.5 px-2 text-left w-[15%]">Rate Source</th>
+                                                    <th className="py-2.5 px-2 text-center w-[12%]">Actions</th>
                                                     <th className="py-2.5 px-2 text-left w-[15%]">Rate Source</th>
                                                     <th className="py-2.5 px-2 text-center w-[12%]">Actions</th>
                                                 </tr>

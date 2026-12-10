@@ -103,6 +103,10 @@ export const PAGE_ALIASES = {
   'plate waste': ['plate waste', 'plate waste register', 'plate waste recording', 'plate waste log'],
   'preparation waste': ['preparation waste', 'prep waste', 'kitchen waste'],
   'rmc costing': ['rmc costing', 'rmc data', 'rmc dashboard', 'rmc'],
+
+  // Vendors Module
+  'deductee type master': ['deductee type master', 'deductee type', 'deductee types'],
+  'deductee type': ['deductee type master', 'deductee type', 'deductee types'],
 };
 
 /**

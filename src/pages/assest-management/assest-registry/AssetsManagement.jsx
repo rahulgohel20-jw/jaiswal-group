@@ -329,9 +329,17 @@ const AssetsManagement = () => {
                 <DataGridColumnHeader title="ASSET ID" column={column} className="my-2 text-xs" />
             ),
             cell: ({ row }) => (
-                <div className="font-semibold text-xs text-[#084E92] leading-5 py-2 truncate max-w-[120px]" title={row.original.assetId}>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setSelectedAsset(row.original);
+                        setShowDetails(true);
+                    }}
+                    className="font-semibold text-xs text-[#084E92] leading-5 py-2 truncate max-w-[120px] hover:underline cursor-pointer text-left block"
+                    title={row.original.assetId}
+                >
                     {row.original.assetId}
-                </div>
+                </button>
             ),
             enableSorting: true,
             size: 100,

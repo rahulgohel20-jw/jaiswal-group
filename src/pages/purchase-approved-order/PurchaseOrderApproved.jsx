@@ -38,7 +38,6 @@ import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
 import {
   getCoreRowModel,
   getPaginationRowModel,
-  getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table';
 import { usePagePermissions } from '@/utils/permissions';
@@ -56,6 +55,7 @@ import {
 } from '@/components/ui/select';
 import { SearchBar } from '@/components/common/SearchBar';
 import { CodeCell } from '@/components/common/CodeCell';
+import { useServerSort } from '@/hooks/useServerSort';
 
 // Statuses visible to an approver, which of those still allow Approve/Reject,
 // and which are editable (approver can still adjust an in-progress PO).
@@ -165,38 +165,9 @@ function StatusDropdown({ value, onChange }) {
   );
 }
 
-const parseDateToTime = (dateStr, createdAt, id) => {
-  if (createdAt) {
-    const match = String(createdAt).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i);
-    if (match) {
-      let [, d, m, y, h = '0', min = '0', ampm] = match;
-      let hour = parseInt(h, 10);
-      if (ampm) {
-        if (ampm.toUpperCase() === 'PM' && hour < 12) hour += 12;
-        if (ampm.toUpperCase() === 'AM' && hour === 12) hour = 0;
-      }
-      return new Date(y, m - 1, d, hour, parseInt(min, 10)).getTime();
-    }
-    const t = new Date(createdAt).getTime();
-    if (!isNaN(t)) return t;
-  }
-  if (dateStr) {
-    const match = String(dateStr).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (match) {
-      const [, d, m, y] = match;
-      return new Date(y, m - 1, d).getTime();
-    }
-    const t = new Date(dateStr).getTime();
-    if (!isNaN(t)) return t;
-  }
-  return Number(id) || 0;
-};
-
-const sortByDateDesc = (a, b) => {
-  const timeA = parseDateToTime(a.date, a.createdAt, a.id);
-  const timeB = parseDateToTime(b.date, b.createdAt, b.id);
-  if (timeB !== timeA) return timeB - timeA;
-  return (Number(b.id) || 0) - (Number(a.id) || 0);
+const PO_COLUMN_TO_SORT_FIELD = {
+  date: 'poDate',
+  expectedDeliveryDate: 'expectedDeliveryDate',
 };
 
 const PAGE_SIZE = 10;
@@ -216,7 +187,16 @@ const PurchaseOrderApproval = () => {
       return next;
     });
   }, []);
-  const [sorting, setSorting] = useState([]);
+  const {
+    sortBy,
+    direction,
+    sorting,
+    onSortingChange,
+  } = useServerSort({
+    defaultSortBy: 'createdAt',
+    defaultDirection: 'DESC',
+    columnToField: PO_COLUMN_TO_SORT_FIELD,
+  });
 
   // Close PO modal state
   const [closeModalOpen, setCloseModalOpen] = useState(false);
@@ -272,7 +252,9 @@ const PurchaseOrderApproval = () => {
       statusParam,
       pageParam,
       sizeParam,
-      query.trim() || undefined
+      query.trim() || undefined,
+      sortBy,
+      direction
     );
   }, [
     scopeLoading,
@@ -282,6 +264,8 @@ const PurchaseOrderApproval = () => {
     pagination.pageIndex,
     pagination.pageSize,
     query,
+    sortBy,
+    direction,
     fetchByOutletandStatus,
   ]);
 
@@ -292,8 +276,8 @@ const PurchaseOrderApproval = () => {
   }, [loadData, scopeLoading, scopeError]);
 
   useEffect(() => {
-    setPagination((p) => ({ ...p, pageIndex: 0 }));
-  }, [query, statusFilter, currentUnitId]);
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+  }, [query, statusFilter, currentUnitId, sortBy, direction]);
 
   // Safety net in case the response ever includes something outside
   // the approver-visible set, filtered by org scope.
@@ -341,12 +325,13 @@ const PurchaseOrderApproval = () => {
         (p) =>
           (p.poCode || '').toLowerCase().includes(q) ||
           (p.outlet || '').toLowerCase().includes(q) ||
+          (p.vendorName || '').toLowerCase().includes(q) ||
           (p.subOutletName || '').toLowerCase().includes(q) ||
           (p.raisedBy || '').toLowerCase().includes(q) ||
           (p.createdByName || '').toLowerCase().includes(q),
       );
     }
-    return rows.slice().sort(sortByDateDesc);
+    return rows;
   }, [approverPos, statusFilter, query]);
 
   // Approve/Reject hand off to the shared create/edit form, tagged with
@@ -488,10 +473,15 @@ const PurchaseOrderApproval = () => {
           <DataGridColumnHeader title="PO CODE" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.poCode} maxWidth="max-w-full" className="text-xs" />
+          <CodeCell
+            code={row.original.poCode}
+            maxWidth="max-w-full"
+            className="text-xs"
+            onClick={() => handleView(row.original)}
+          />
         ),
         enableSorting: false,
-        size: 200,
+        size: 135,
       },
       {
         id: 'date',
@@ -500,8 +490,8 @@ const PurchaseOrderApproval = () => {
           <DataGridColumnHeader title="PO DATE" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => <span className="whitespace-nowrap text-xs text-gray-600 font-medium">{row.original.date || '—'}</span>,
-        enableSorting: false,
-        size: 85,
+        enableSorting: true,
+        size: 80,
       },
       {
         id: 'expectedDeliveryDate',
@@ -512,7 +502,7 @@ const PurchaseOrderApproval = () => {
         cell: ({ row }) => (
           <span className="whitespace-nowrap text-xs text-gray-600 font-medium">{row.original.expectedDeliveryDate || '—'}</span>
         ),
-        enableSorting: false,
+        enableSorting: true,
         size: 85,
       },
       {
@@ -523,19 +513,17 @@ const PurchaseOrderApproval = () => {
         ),
         cell: ({ row }) => <TruncatedCell value={row.original.outlet} widthClass="max-w-full" />,
         enableSorting: false,
-        size: 115,
+        size: 105,
       },
       {
-        id: 'location',
-        accessorFn: (row) => row.subOutletName,
+        id: 'vendorName',
+        accessorFn: (row) => row.vendorName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="VENDOR" column={column} className="my-2 text-xs" />
         ),
-        cell: ({ row }) => (
-          <TruncatedCell value={row.original.subOutletName || '—'} widthClass="max-w-full" />
-        ),
+        cell: ({ row }) => <TruncatedCell value={row.original.vendorName || '—'} widthClass="max-w-full" />,
         enableSorting: false,
-        size: 100,
+        size: 120,
       },
       {
         id: 'raisedBy',
@@ -545,10 +533,10 @@ const PurchaseOrderApproval = () => {
         ),
         cell: ({ row }) => {
           const name = row.original.raisedBy || row.original.createdByName;
-          return <TruncatedCell value={name || '—'} widthClass="max-w-full" />;
+          return <span className="text-xs text-gray-800 font-medium break-words">{name || '—'}</span>;
         },
         enableSorting: false,
-        size: 75,
+        size: 130,
       },
       {
         id: 'status',
@@ -558,7 +546,7 @@ const PurchaseOrderApproval = () => {
         ),
         cell: ({ row }) => <StatusPill status={row.original.rawStatus} />,
         enableSorting: false,
-        size: 120,
+        size: 105,
       },
       {
         id: 'action',
@@ -566,7 +554,7 @@ const PurchaseOrderApproval = () => {
           <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />
         ),
         enableSorting: false,
-        size: 80,
+        size: 75,
         cell: ({ row }) => {
           const po = row.original;
           const actionable = ACTIONABLE_STATUSES.includes(po.rawStatus);
@@ -672,12 +660,12 @@ const PurchaseOrderApproval = () => {
     columns,
     state: { pagination, sorting },
     manualPagination: true,
+    manualSorting: true,
     pageCount,
     onPaginationChange: handlePaginationChange,
-    onSortingChange: setSorting,
+    onSortingChange,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    getSortedRowModel: getSortedRowModel(),
   });
 
   if (!canView) {

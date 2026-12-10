@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Package, Eye, FileSpreadsheet, CalendarRange } from 'lucide-react';
+import { Package, Eye, FileSpreadsheet, CalendarRange, Loader2 } from 'lucide-react';
 import {
   Popover,
   PopoverContent,
@@ -15,6 +15,13 @@ import {
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
+import {
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { Card, CardTable, CardFooter } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
@@ -27,6 +34,7 @@ import { getOrgIdFromToken } from '@/utils/auth';
 import {
   getLedgerList,
   getLedgerListFiltered,
+  getAllRawMaterialCategory,
   getAllRawMaterialItems,
 } from '@/services/apiServices';
 import { OrgTypes } from '@/constants/orgTypes';
@@ -131,7 +139,17 @@ const GeneralStockLedger = () => {
   const [outlets, setOutlets] = useState([]);
   const [subOutlets, setSubOutlets] = useState([]);
   const [subLocations, setSubLocations] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [rawMaterials, setRawMaterials] = useState([]);
+  const [rawMaterialPage, setRawMaterialPage] = useState(1);
+  const [hasMoreRawMaterials, setHasMoreRawMaterials] = useState(false);
+  const [loadingMoreRawMaterials, setLoadingMoreRawMaterials] = useState(false);
+  const [rawMaterialSearch, setRawMaterialSearch] = useState('');
+  const loadingMoreRawMaterialsRef = useRef(false);
+  const rawMaterialsCategoryKeyRef = useRef('');
+  const rawMaterialSearchRef = useRef('');
+  const rawMaterialSearchTimerRef = useRef(null);
+  const rawMaterialCacheRef = useRef(new Map());
 
   // Selected filters
   const [company, setCompany] = useState('');
@@ -139,7 +157,8 @@ const GeneralStockLedger = () => {
   const [subOutlet, setSubOutlet] = useState('');
   const [subLocation, setSubLocation] = useState('');
   const [itemType] = useState('RAW_MATERIAL');
-  const [rawMaterialId, setRawMaterialId] = useState('');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
+  const [selectedRawMaterialIds, setSelectedRawMaterialIds] = useState([]);
   const [appliedDateRange, setAppliedDateRange] = useState({ from: '', to: '' });
   const [tempDateRange, setTempDateRange] = useState({ from: '', to: '' });
   const [dateRangeOpen, setDateRangeOpen] = useState(false);
@@ -151,17 +170,22 @@ const GeneralStockLedger = () => {
   const [loadingOutlets, setLoadingOutlets] = useState(false);
   const [loadingSubOutlets, setLoadingSubOutlets] = useState(false);
   const [loadingSubLocations, setLoadingSubLocations] = useState(false);
+  const [loadingCategories, setLoadingCategories] = useState(false);
   const [loadingRawMaterials, setLoadingRawMaterials] = useState(false);
   const [loadingLedger, setLoadingLedger] = useState(false);
 
-  // Search input & debounced search
+  const ledgerRequestSeqRef = useRef(0);
+  const lastMultiQueryRef = useRef('');
+
+  // Search input
   const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
 
   // Data & Total count
   const [ledgerData, setLedgerData] = useState([]);
   const [currentStockData, setCurrentStockData] = useState(null);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [committedFilters, setCommittedFilters] = useState(null);
+  const [ledgerRequestTrigger, setLedgerRequestTrigger] = useState(0);
 
   // Pagination & Sorting
   const [pagination, setPagination] = useState({
@@ -169,15 +193,6 @@ const GeneralStockLedger = () => {
     pageSize: 10,
   });
   const [sorting, setSorting] = useState([]);
-
-  // Debounce search input
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setSearch(searchInput.trim());
-      setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-    }, 400);
-    return () => clearTimeout(handler);
-  }, [searchInput]);
 
   // Initialize and load companies / outlets based on user scope
   useEffect(() => {
@@ -219,7 +234,6 @@ const GeneralStockLedger = () => {
     setOutlet('');
     setSubOutlet('');
     setSubLocation('');
-    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
 
     if (!newCompanyId) {
       setOutlets([]);
@@ -265,138 +279,417 @@ const GeneralStockLedger = () => {
     setLoadingSubLocations(false);
   }, [subOutlet, getSubLocations]);
 
-  // Fetch Raw Materials (Fetch all raw materials)
-  const fetchRawMaterials = useCallback(async () => {
-    setLoadingRawMaterials(true);
+  // Fetch Categories on mount
+  const fetchCategories = useCallback(async () => {
+    setLoadingCategories(true);
     try {
-      const res = await getAllRawMaterialItems();
-      const responseData = res?.data?.data || res?.data || {};
-      const list =
-        responseData['Raw Material Details'] ||
-        responseData.content ||
-        responseData.list ||
-        (Array.isArray(responseData) ? responseData : []);
-      setRawMaterials(Array.isArray(list) ? list : []);
+      const res = await getAllRawMaterialCategory(0);
+      const raw =
+        res?.data?.data?.['Raw Material Category Details'] ||
+        res?.data?.data ||
+        [];
+      const list = Array.isArray(raw) ? raw.filter((c) => c.isActive !== false) : [];
+      setCategories(list);
     } catch (error) {
-      console.error('Failed to load raw materials:', error);
-      setRawMaterials([]);
+      console.error('Failed to load raw material categories:', error);
+      setCategories([]);
     } finally {
-      setLoadingRawMaterials(false);
+      setLoadingCategories(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchRawMaterials();
-  }, [fetchRawMaterials]);
+    fetchCategories();
+  }, [fetchCategories]);
 
-  // Fetch Stock Ledger List from /api/stock-ledger/list
+  // Fetch Raw Materials only when categories (including "All") are selected, paginated on scroll
+  useEffect(() => {
+    let cancelled = false;
+
+    if (selectedCategoryIds.length === 0) {
+      rawMaterialsCategoryKeyRef.current = '';
+      loadingMoreRawMaterialsRef.current = false;
+      setRawMaterials([]);
+      setRawMaterialPage(1);
+      setHasMoreRawMaterials(false);
+      setLoadingRawMaterials(false);
+      setLoadingMoreRawMaterials(false);
+      setSelectedRawMaterialIds([]);
+      return;
+    }
+
+    const categoryKey = selectedCategoryIds.map(String).join(',');
+    const searchTerm = rawMaterialSearch.trim();
+    const requestKey = `${categoryKey}::${searchTerm}`;
+    rawMaterialsCategoryKeyRef.current = requestKey;
+    loadingMoreRawMaterialsRef.current = false;
+    setRawMaterialPage(1);
+    setHasMoreRawMaterials(false);
+    setLoadingMoreRawMaterials(false);
+
+    const fetchRawMaterials = async () => {
+      setLoadingRawMaterials(true);
+      try {
+        const res = await getAllRawMaterialItems(
+          selectedCategoryIds,
+          0,
+          '',
+          searchTerm,
+          1,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        const { items: list, hasMore } = extractRawMaterialPage(
+          res,
+          1,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+
+        if (cancelled || rawMaterialsCategoryKeyRef.current !== requestKey) return;
+
+        list.forEach((item) => {
+          if (item?.id != null) {
+            rawMaterialCacheRef.current.set(String(item.id), item);
+          }
+        });
+
+        setRawMaterials(mergePaginatedItems([], list, 1));
+        setRawMaterialPage(1);
+        setHasMoreRawMaterials(hasMore);
+
+        const selectedCatSet = new Set(selectedCategoryIds.map(String));
+        setSelectedRawMaterialIds((prev) => {
+          const next = prev.filter((id) => {
+            const cached = rawMaterialCacheRef.current.get(String(id));
+            const catId = cached?.rawMaterialCatId ?? cached?.rawMaterialCat?.id;
+            return catId == null || selectedCatSet.has(String(catId));
+          });
+          return next.length === prev.length ? prev : next;
+        });
+      } catch (error) {
+        console.error('Failed to load raw materials:', error);
+        if (!cancelled) {
+          setRawMaterials([]);
+          setHasMoreRawMaterials(false);
+        }
+      } finally {
+        if (!cancelled) setLoadingRawMaterials(false);
+      }
+    };
+
+    fetchRawMaterials();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCategoryIds, rawMaterialSearch]);
+
+  useEffect(() => {
+    return () => {
+      if (rawMaterialSearchTimerRef.current) {
+        clearTimeout(rawMaterialSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleRawMaterialSearch = useCallback((term) => {
+    const trimmed = (term ?? '').trim();
+    if (rawMaterialSearchTimerRef.current) {
+      clearTimeout(rawMaterialSearchTimerRef.current);
+    }
+    if (trimmed === rawMaterialSearchRef.current) return;
+    rawMaterialSearchTimerRef.current = setTimeout(() => {
+      rawMaterialSearchRef.current = trimmed;
+      setRawMaterialSearch(trimmed);
+    }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  const handleLoadMoreRawMaterials = useCallback(async () => {
+    if (
+      selectedCategoryIds.length === 0 ||
+      !hasMoreRawMaterials ||
+      loadingMoreRawMaterialsRef.current ||
+      loadingRawMaterials
+    ) {
+      return;
+    }
+
+    const requestKey = rawMaterialsCategoryKeyRef.current;
+    const activeSearch = rawMaterialSearchRef.current;
+    const nextPage = rawMaterialPage + 1;
+    loadingMoreRawMaterialsRef.current = true;
+    setLoadingMoreRawMaterials(true);
+
+    try {
+      const res = await getAllRawMaterialItems(
+        selectedCategoryIds,
+        0,
+        '',
+        activeSearch,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      if (rawMaterialsCategoryKeyRef.current !== requestKey) return;
+
+      const { items: list, hasMore } = extractRawMaterialPage(
+        res,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+
+      list.forEach((item) => {
+        if (item?.id != null) {
+          rawMaterialCacheRef.current.set(String(item.id), item);
+        }
+      });
+
+      setRawMaterials((prev) => mergePaginatedItems(prev, list, nextPage));
+      setRawMaterialPage(nextPage);
+      setHasMoreRawMaterials(hasMore);
+    } catch (error) {
+      console.error('Failed to load more raw materials:', error);
+    } finally {
+      loadingMoreRawMaterialsRef.current = false;
+      setLoadingMoreRawMaterials(false);
+    }
+  }, [selectedCategoryIds, hasMoreRawMaterials, loadingRawMaterials, rawMaterialPage]);
+
+  // Clear committed ledger results when required filters are cleared
+  useEffect(() => {
+    if (!outlet || (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0)) {
+      lastMultiQueryRef.current = '';
+      setCommittedFilters(null);
+      setLedgerData([]);
+      setCurrentStockData(null);
+      setTotalRecords(0);
+    }
+  }, [outlet, selectedRawMaterialIds.length, selectedCategoryIds.length]);
+
+  // Trigger ledger fetch only when "Show Ledgers" is clicked (or paging within committed results)
   const fetchStockLedger = useCallback(async () => {
-    if (!outlet || !rawMaterialId) {
+    if (!committedFilters || ledgerRequestTrigger === 0) {
+      lastMultiQueryRef.current = '';
       setLedgerData([]);
       setCurrentStockData(null);
       setTotalRecords(0);
       return;
     }
 
+    const {
+      outlet: activeOutlet,
+      subOutlet: activeSubOutlet,
+      subLocation: activeSubLocation,
+      categoryIds: activeCategoryIds,
+      rawMaterialIds: activeRawMaterialIds,
+      itemType: activeItemType,
+      referenceType: activeReferenceType,
+      transactionType: activeTransactionType,
+      fromDate: activeFromDate,
+      toDate: activeToDate,
+      search: activeSearch,
+    } = committedFilters;
+
+    const hasDateFilter = Boolean(activeFromDate && activeToDate);
+    const buildRequestFilters = (itemIdOrIds, pageNo, pageSize) => {
+      const base = {
+        organizationId: Number(activeOutlet),
+        itemType: activeItemType,
+        pageNo,
+        pageSize,
+      };
+      if (Array.isArray(itemIdOrIds)) {
+        const normalizedIds = itemIdOrIds
+          .map(Number)
+          .filter((id) => !Number.isNaN(id) && id > 0);
+        if (normalizedIds.length > 0) {
+          base.itemId = hasDateFilter ? normalizedIds[0] : normalizedIds;
+        }
+      } else if (itemIdOrIds !== null && itemIdOrIds !== undefined && itemIdOrIds !== '') {
+        base.itemId = Number(itemIdOrIds);
+      }
+      if (activeCategoryIds.length > 0) {
+        base.categoryIds = hasDateFilter
+          ? activeCategoryIds.map(Number)
+          : activeCategoryIds.join(',');
+      }
+      if (hasDateFilter) {
+        base.fromDate = formatToDDMMYYYY(activeFromDate);
+        base.toDate = formatToDDMMYYYY(activeToDate);
+      }
+      if (activeSubOutlet) base.subOutletId = Number(activeSubOutlet);
+      if (activeSubLocation) base.subLocationId = Number(activeSubLocation);
+      if (activeReferenceType) base.referenceType = activeReferenceType;
+      if (activeTransactionType) base.transactionType = activeTransactionType;
+      if (activeSearch) base.search = activeSearch;
+      return base;
+    };
+
+    if (!hasDateFilter || activeRawMaterialIds.length <= 1) {
+      lastMultiQueryRef.current = '';
+      const reqSeq = ++ledgerRequestSeqRef.current;
+      setLoadingLedger(true);
+      try {
+        const filters = buildRequestFilters(
+          activeRawMaterialIds.length > 0 ? activeRawMaterialIds : null,
+          pagination.pageIndex + 1,
+          pagination.pageSize
+        );
+        const res = hasDateFilter
+          ? await getLedgerListFiltered(filters)
+          : await getLedgerList(filters);
+
+        if (reqSeq !== ledgerRequestSeqRef.current) return;
+
+        const resData = res?.data?.data ?? res?.data?.content ?? res?.data?.list ?? [];
+        const list = Array.isArray(resData) ? resData : [];
+        const currentStock =
+          activeRawMaterialIds.length === 1
+            ? Array.isArray(res?.data?.currentStock)
+              ? res?.data?.currentStock[0]
+              : res?.data?.currentStock || null
+            : null;
+
+        setLedgerData(list);
+        setCurrentStockData(currentStock);
+        setTotalRecords(
+          Number(
+            res?.data?.totalElements ??
+              res?.data?.totalRecords ??
+              res?.data?.total ??
+              list.length
+          )
+        );
+      } catch (error) {
+        if (reqSeq !== ledgerRequestSeqRef.current) return;
+        console.error('Failed to load stock ledger:', error);
+        notify.error('Failed to load stock ledger records');
+        setLedgerData([]);
+        setCurrentStockData(null);
+        setTotalRecords(0);
+      } finally {
+        if (reqSeq === ledgerRequestSeqRef.current) setLoadingLedger(false);
+      }
+      return;
+    }
+
+    // Multiple raw materials selected: fetch per item in bounded batches & combine
+    const multiKey = JSON.stringify([
+      ledgerRequestTrigger,
+      activeOutlet,
+      activeSubOutlet,
+      activeSubLocation,
+      activeCategoryIds,
+      activeRawMaterialIds,
+      activeItemType,
+      activeReferenceType,
+      activeTransactionType,
+      activeFromDate,
+      activeToDate,
+      activeSearch,
+    ]);
+    if (lastMultiQueryRef.current === multiKey) {
+      return;
+    }
+
+    const reqSeq = ++ledgerRequestSeqRef.current;
     setLoadingLedger(true);
     try {
-      const hasDateFilter = Boolean(appliedDateRange.from && appliedDateRange.to);
+      const BATCH_SIZE = 8;
+      const mergedMap = new Map();
+      const fallbackRows = [];
 
-      let res;
-      if (hasDateFilter) {
-        const payload = {
-          organizationId: Number(outlet),
-          itemId: Number(rawMaterialId),
-          itemType: itemType,
-          pageNo: pagination.pageIndex + 1,
-          pageSize: pagination.pageSize,
-          fromDate: formatToDDMMYYYY(appliedDateRange.from),
-          toDate: formatToDDMMYYYY(appliedDateRange.to),
-        };
+      for (let i = 0; i < activeRawMaterialIds.length; i += BATCH_SIZE) {
+        if (reqSeq !== ledgerRequestSeqRef.current) return;
+        const batch = activeRawMaterialIds.slice(i, i + BATCH_SIZE);
+        const responses = await Promise.all(
+          batch.map((matId) => {
+            const filters = buildRequestFilters(matId, 1, 200);
+            return (
+              hasDateFilter ? getLedgerListFiltered(filters) : getLedgerList(filters)
+            ).catch((err) => {
+              console.error(`Failed to load ledger for material ${matId}:`, err);
+              return null;
+            });
+          })
+        );
 
-        if (subOutlet) {
-          payload.subOutletId = Number(subOutlet);
-        }
-        if (subLocation) {
-          payload.subLocationId = Number(subLocation);
-        }
-        if (referenceType) {
-          payload.referenceType = referenceType;
-        }
-        if (transactionType) {
-          payload.transactionType = transactionType;
-        }
-        if (search) {
-          payload.search = search;
-        }
+        if (reqSeq !== ledgerRequestSeqRef.current) return;
 
-        res = await getLedgerListFiltered(payload);
-      } else {
-        const params = {
-          organizationId: Number(outlet),
-          itemId: Number(rawMaterialId),
-          itemType: itemType,
-          pageNo: pagination.pageIndex + 1,
-          pageSize: pagination.pageSize,
-        };
-
-        if (subOutlet) {
-          params.subOutletId = Number(subOutlet);
-        }
-        if (subLocation) {
-          params.subLocationId = Number(subLocation);
-        }
-        if (referenceType) {
-          params.referenceType = referenceType;
-        }
-        if (transactionType) {
-          params.transactionType = transactionType;
-        }
-        if (search) {
-          params.search = search;
-        }
-
-        res = await getLedgerList(params);
+        responses.forEach((res) => {
+          if (!res) return;
+          const resData = res?.data?.data ?? res?.data?.content ?? res?.data?.list ?? [];
+          const list = Array.isArray(resData) ? resData : [];
+          list.forEach((row) => {
+            if (row?.id != null) {
+              const key = String(row.id);
+              if (!mergedMap.has(key)) mergedMap.set(key, row);
+            } else {
+              fallbackRows.push(row);
+            }
+          });
+        });
       }
-      const resData = res?.data?.data ?? res?.data?.content ?? res?.data?.list ?? [];
-      const list = Array.isArray(resData) ? resData : [];
-      const currentStock = Array.isArray(res?.data?.currentStock)
-        ? res?.data?.currentStock[0]
-        : (res?.data?.currentStock || null);
 
-      setLedgerData(list);
-      setCurrentStockData(currentStock);
-      setTotalRecords(
-        Number(res?.data?.totalElements ?? res?.data?.totalRecords ?? res?.data?.total ?? list.length)
-      );
+      const combined = [...Array.from(mergedMap.values()), ...fallbackRows].sort((a, b) => {
+        const timeA = a?.transactionDate ? new Date(a.transactionDate).getTime() : 0;
+        const timeB = b?.transactionDate ? new Date(b.transactionDate).getTime() : 0;
+        if (!Number.isNaN(timeB) && !Number.isNaN(timeA) && timeB !== timeA) {
+          return timeB - timeA;
+        }
+        return Number(b?.id || 0) - Number(a?.id || 0);
+      });
+
+      lastMultiQueryRef.current = multiKey;
+      setLedgerData(combined);
+      setCurrentStockData(null);
+      setTotalRecords(combined.length);
     } catch (error) {
+      if (reqSeq !== ledgerRequestSeqRef.current) return;
       console.error('Failed to load stock ledger:', error);
       notify.error('Failed to load stock ledger records');
+      lastMultiQueryRef.current = '';
       setLedgerData([]);
       setCurrentStockData(null);
       setTotalRecords(0);
     } finally {
-      setLoadingLedger(false);
+      if (reqSeq === ledgerRequestSeqRef.current) setLoadingLedger(false);
     }
   }, [
-    outlet,
-    subOutlet,
-    subLocation,
-    rawMaterialId,
-    itemType,
-    referenceType,
-    transactionType,
-    appliedDateRange.from,
-    appliedDateRange.to,
-    search,
+    committedFilters,
+    ledgerRequestTrigger,
     pagination.pageIndex,
     pagination.pageSize,
   ]);
 
-  // Trigger ledger fetch whenever dependencies change
   useEffect(() => {
     fetchStockLedger();
   }, [fetchStockLedger]);
+
+  const handleShowLedgers = () => {
+    if (!outlet) {
+      notify.error('Please select Unit first');
+      return;
+    }
+    if (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0) {
+      notify.error('Please select a Category or Raw Material');
+      return;
+    }
+
+    lastMultiQueryRef.current = '';
+    setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+    setCommittedFilters({
+      outlet,
+      subOutlet,
+      subLocation,
+      categoryIds: [...selectedCategoryIds],
+      rawMaterialIds: [...selectedRawMaterialIds],
+      itemType,
+      referenceType,
+      transactionType,
+      fromDate: appliedDateRange.from,
+      toDate: appliedDateRange.to,
+      search: searchInput.trim(),
+    });
+    setLedgerRequestTrigger((prev) => prev + 1);
+  };
 
   // Handle viewing a ledger record details page
   const handleViewRecord = (record) => {
@@ -451,6 +744,22 @@ const GeneralStockLedger = () => {
     [subLocations]
   );
 
+  const categoryOptions = useMemo(
+    () =>
+      categories
+        .map((c) => {
+          const name = c.nameEnglish || c.categoryName || c.name || '';
+          return {
+            id: String(c.id),
+            value: String(c.id),
+            nameEnglish: name,
+            label: name,
+          };
+        })
+        .filter((opt) => Boolean(opt.label && opt.id)),
+    [categories]
+  );
+
   const rawMaterialOptions = useMemo(
     () =>
       rawMaterials
@@ -464,11 +773,13 @@ const GeneralStockLedger = () => {
             r.raw_material_name ||
             (r.id ? `Item #${r.id}` : '');
           return {
+            id: String(r.id),
             value: String(r.id),
+            nameEnglish: name,
             label: name,
           };
         })
-        .filter((opt) => Boolean(opt.label && opt.value)),
+        .filter((opt) => Boolean(opt.label && opt.id)),
     [rawMaterials]
   );
 
@@ -650,13 +961,24 @@ const GeneralStockLedger = () => {
     []
   );
 
+  const displayedLedgerData = useMemo(() => {
+    const usedClientPagination = Boolean(
+      committedFilters?.fromDate &&
+      committedFilters?.toDate &&
+      committedFilters?.rawMaterialIds?.length > 1
+    );
+    if (!usedClientPagination) return ledgerData;
+    const start = pagination.pageIndex * pagination.pageSize;
+    return ledgerData.slice(start, start + pagination.pageSize);
+  }, [ledgerData, committedFilters, pagination.pageIndex, pagination.pageSize]);
+
   // Server-side page count calculation
   const pageCount = useMemo(() => {
     return Math.max(1, Math.ceil((totalRecords || 0) / pagination.pageSize));
   }, [totalRecords, pagination.pageSize]);
 
   const table = useReactTable({
-    data: ledgerData,
+    data: displayedLedgerData,
     columns,
     pageCount,
     state: { pagination, sorting },
@@ -674,17 +996,17 @@ const GeneralStockLedger = () => {
         {/* Page Header */}
         <PageHeader
           title="General Stock Ledger"
-          description="Track comprehensive stock movement entries, batch movements, valuations, and ledger history."
+          description=""
         />
 
-        {/* Filter Panel (Company, Outlet, Sub-Outlet, Sub-Location, Raw Material) */}
+        {/* Filter Panel (Company, Outlet, Sub-Outlet, Sub-Location, Category, Raw Material, Show Ledgers) */}
         <div
           className={`grid gap-4 items-end ${
             isGroupUser
-              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5'
+              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
               : !isOutletUser
-              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-4'
-              : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
+              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]'
+              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]'
           }`}
         >
           {/* 1. Company Selection (Hidden for Company & Outlet users, visible ONLY for Group user) */}
@@ -721,7 +1043,6 @@ const GeneralStockLedger = () => {
                   setOutlet(e.target.value);
                   setSubOutlet('');
                   setSubLocation('');
-                  setPagination((prev) => ({ ...prev, pageIndex: 0 }));
                 }}
                 disabled={(isGroupUser && !company) || loadingOutlets}
                 placeholder={
@@ -738,7 +1059,7 @@ const GeneralStockLedger = () => {
           {/* 3. Sub-Unit Selection (Optional) */}
           <div>
             <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Sub-Unit <span className="text-gray-400 font-normal">(Optional)</span>
+              Sub-Unit
             </label>
             <SearchableSelect
               options={subOutletOptions}
@@ -746,7 +1067,6 @@ const GeneralStockLedger = () => {
               onChange={(e) => {
                 setSubOutlet(e.target.value);
                 setSubLocation('');
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
               }}
               disabled={!outlet || loadingSubOutlets}
               placeholder={
@@ -762,14 +1082,13 @@ const GeneralStockLedger = () => {
           {/* 4. Sub-Location Selection (Optional) */}
           <div>
             <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Sub-Location <span className="text-gray-400 font-normal">(Optional)</span>
+              Sub-Location
             </label>
             <SearchableSelect
               options={subLocationOptions}
               value={subLocation}
               onChange={(e) => {
                 setSubLocation(e.target.value);
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
               }}
               disabled={!subOutlet || loadingSubLocations}
               placeholder={
@@ -782,26 +1101,70 @@ const GeneralStockLedger = () => {
             />
           </div>
 
-          {/* 5. Raw Material Selection (Compulsory) */}
+          {/* 5. Category Filter (Optional Multi-select) */}
+          <div>
+            <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
+              Category
+            </label>
+            <MultiSelectFilter
+              options={categoryOptions}
+              selected={selectedCategoryIds}
+              onChange={(newIds) => {
+                setSelectedCategoryIds(newIds);
+              }}
+              loading={loadingCategories}
+              placeholder="All Categories"
+              loadingPlaceholder="Loading categories..."
+              allLabel="All"
+              allSelectedLabel={`All Categories (${categoryOptions.length})`}
+              emptyText="No categories found."
+              fallbackLabelPrefix="Category"
+            />
+          </div>
+
+          {/* 6. Raw Material Selection (Compulsory Multi-select) */}
           <div>
             <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
               Raw Material <span className="text-red-500">*</span>
             </label>
-            <SearchableSelect
+            <MultiSelectFilter
               options={rawMaterialOptions}
-              value={rawMaterialId}
-              onChange={(e) => {
-                setRawMaterialId(e.target.value);
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+              selected={selectedRawMaterialIds}
+              onChange={(newIds) => {
+                setSelectedRawMaterialIds(newIds);
               }}
-              disabled={loadingRawMaterials}
+              disabled={selectedCategoryIds.length === 0}
+              loading={loadingRawMaterials}
+              hasMore={hasMoreRawMaterials}
+              loadingMore={loadingMoreRawMaterials}
+              onLoadMore={handleLoadMoreRawMaterials}
+              onSearch={handleRawMaterialSearch}
               placeholder={
-                loadingRawMaterials
-                  ? 'Loading raw materials...'
-                  : 'Select Raw Material'
+                selectedCategoryIds.length === 0
+                  ? 'Select Category first'
+                  : 'Select Raw Materials...'
               }
+              loadingPlaceholder="Loading raw materials..."
+              allLabel="All"
+              allSelectedLabel={`All Materials (${rawMaterialOptions.length})`}
+              emptyText="No raw materials found."
+              fallbackLabelPrefix="Item"
+              resolveFallbackName={(id) => {
+                const cached = rawMaterialCacheRef.current.get(String(id));
+                return cached?.nameEnglish || cached?.name || '';
+              }}
             />
           </div>
+
+          <button
+            type="button"
+            onClick={handleShowLedgers}
+            disabled={loadingLedger}
+            className="h-10 w-full lg:w-auto flex items-center justify-center gap-2 bg-[#084E92] hover:bg-[#063d73] text-white px-4 text-xs font-semibold rounded-xl shadow-xs whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+          >
+            {loadingLedger && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Show Ledgers
+          </button>
         </div>
 
         {/* Current Stock Summary Cards (When Raw Material and Outlet are loaded) */}
@@ -875,7 +1238,6 @@ const GeneralStockLedger = () => {
               value={referenceType}
               onChange={(e) => {
                 setReferenceType(e.target.value);
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
               }}
               placeholder="All Reference Types"
             />
@@ -887,7 +1249,6 @@ const GeneralStockLedger = () => {
               value={transactionType}
               onChange={(e) => {
                 setTransactionType(e.target.value);
-                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
               }}
               placeholder="All Transaction Types"
             />
@@ -945,7 +1306,6 @@ const GeneralStockLedger = () => {
                     setTempDateRange({ from: '', to: '' });
                     setAppliedDateRange({ from: '', to: '' });
                     setDateRangeOpen(false);
-                    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
                   }}
                   className="text-xs text-gray-500 hover:text-gray-700 cursor-pointer"
                 >
@@ -964,7 +1324,6 @@ const GeneralStockLedger = () => {
                     }
                     setAppliedDateRange({ from: tempDateRange.from, to: tempDateRange.to });
                     setDateRangeOpen(false);
-                    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
                   }}
                   className="bg-[#084E92] text-white text-xs font-medium px-3.5 py-1.5 rounded-lg hover:bg-[#063d73] cursor-pointer"
                 >
@@ -977,16 +1336,20 @@ const GeneralStockLedger = () => {
 
         {/* DataGrid Table Card */}
         <div className="w-full border border-[#E2E8F0] rounded-2xl overflow-hidden bg-white shadow-2xs">
-          {!outlet || !rawMaterialId ? (
+          {!outlet || (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0) ? (
             <div className="p-14 text-center flex flex-col items-center justify-center gap-2.5 text-gray-400">
               <Package size={38} className="text-gray-300 stroke-1" />
               <p className="text-sm font-semibold text-gray-700">
                 {!outlet
-                  ? 'Please select an Outlet and Raw Material to load the Stock Ledger'
-                  : 'Please select a Raw Material to load the Stock Ledger'}
+                  ? 'Select an Unit and Category or Raw Material to load the Stock Ledger'
+                  : 'Select a Category or Raw Material to load the Stock Ledger'}
               </p>
-              <p className="text-xs text-gray-400 max-w-md">
-                Select an outlet and raw material item to view stock movements, current stock valuation, batches, and ledger history.
+            </div>
+          ) : !committedFilters ? (
+            <div className="p-14 text-center flex flex-col items-center justify-center gap-2.5 text-gray-400">
+              <Package size={38} className="text-gray-300 stroke-1" />
+              <p className="text-sm font-semibold text-gray-700">
+                Click &quot;Show Ledgers&quot; to load the Stock Ledger
               </p>
             </div>
           ) : loadingLedger ? (

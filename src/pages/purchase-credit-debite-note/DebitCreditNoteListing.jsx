@@ -9,15 +9,13 @@ import {
 import {
     Eye,
     Loader2,
-    RotateCcw,
     Search,
-    Pen,
-    Plus,
     FileText,
     FileEdit,
     CheckCircle2,
     XCircle,
     SquarePen,
+    Download,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -34,9 +32,9 @@ import { toast } from 'sonner';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { useExportReport } from '@/hooks/useExportReport';
 
 const STATUS_OPTIONS = ['All Status', 'APPROVED', 'DRAFT', 'CANCELLED'];
-const NOTE_TYPE_OPTIONS = ['All Types', 'DEBIT_NOTE', 'CREDIT_NOTE'];
 const PAGE_SIZE = 10;
 
 const STATUS_TEXT_COLORS = {
@@ -89,8 +87,8 @@ const NoteTypeBadge = ({ noteType }) => {
     const colorClass = isDebit
         ? 'text-sky-700 bg-sky-50 border-sky-200'
         : isCredit
-        ? 'text-purple-700 bg-purple-50 border-purple-200'
-        : 'text-gray-700 bg-gray-50 border-gray-200';
+            ? 'text-purple-700 bg-purple-50 border-purple-200'
+            : 'text-gray-700 bg-gray-50 border-gray-200';
 
     return (
         <span className={`text-[11px] font-semibold whitespace-nowrap`}>
@@ -127,7 +125,7 @@ const formatDisplayDate = (date) => {
 
 const DebitCreditNoteListing = () => {
     const navigate = useNavigate();
-    const { canView, canEdit } = usePagePermissions(['Debit Note Report', 'Debit Note']);
+    const { canView, canEdit } = usePagePermissions(['Debit Note List', 'Debit Note']);
 
     const [vendors, setVendors] = useState([]);
     const [vendorLoading, setVendorLoading] = useState(false);
@@ -143,6 +141,8 @@ const DebitCreditNoteListing = () => {
     const [pageInfo, setPageInfo] = useState({ totalPages: 0, totalElements: 0 });
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
     const [sorting, setSorting] = useState([]);
+    const [exportingNoteId, setExportingNoteId] = useState(null);
+    const { exporting, exportReport } = useExportReport();
 
     // Status counts for StatCards
     const [statusCounts, setStatusCounts] = useState({
@@ -274,6 +274,29 @@ const DebitCreditNoteListing = () => {
         navigate(`/purchase/debit-credit-notes/edit/${note.id}`);
     }, [navigate]);
 
+    const handleExportNote = useCallback(async (note) => {
+        if (!note?.id) {
+            toast.error('Debit Note ID not found.');
+            return;
+        }
+        setExportingNoteId(note.id);
+        try {
+            await exportReport(
+                {
+                    id: Number(note.id),
+                    type: 'DEBIT_CREDIT_NOTE_1',
+                },
+                {
+                    fileName: `Debit_Note_${note.noteCode || note.id}.pdf`,
+                    successMessage: 'Debit Note exported successfully.',
+                    errorMessage: 'Failed to export Debit Note.',
+                }
+            );
+        } finally {
+            setExportingNoteId(null);
+        }
+    }, [exportReport]);
+
     const columns = useMemo(() => [
         {
             id: 'sno',
@@ -365,7 +388,9 @@ const DebitCreditNoteListing = () => {
             header: () => <span className="text-xs font-semibold text-gray-500 uppercase">Action</span>,
             cell: ({ row }) => {
                 const note = row.original;
-                const isDraft = String(note.status).toUpperCase() === 'DRAFT';
+                const statusUpper = String(note.status || '').toUpperCase();
+                const isDraft = statusUpper === 'DRAFT';
+                const isApproved = statusUpper === 'APPROVED';
 
                 return (
                     <div className="flex items-center gap-2">
@@ -388,13 +413,29 @@ const DebitCreditNoteListing = () => {
                                 <SquarePen size={16} />
                             </button>
                         )}
+
+                        {isApproved && (
+                            <button
+                                type="button"
+                                title="Export Debit Note"
+                                disabled={exporting}
+                                onClick={() => handleExportNote(note)}
+                                className="text-gray-500 hover:text-[#084E92] cursor-pointer disabled:opacity-50"
+                            >
+                                {exporting && exportingNoteId === note.id ? (
+                                    <Loader2 size={16} className="animate-spin text-[#084E92]" />
+                                ) : (
+                                    <Download size={16} />
+                                )}
+                            </button>
+                        )}
                     </div>
                 );
             },
             enableSorting: false,
             size: 90,
         },
-    ], [handleEdit, handleView, canEdit]);
+    ], [handleEdit, handleView, handleExportNote, canView, canEdit, exporting, exportingNoteId]);
 
     const table = useReactTable({
         data: notes,
@@ -410,14 +451,14 @@ const DebitCreditNoteListing = () => {
     });
 
     if (!canView) {
-        return <AccessDenied pageTitle="Debit Note Report" />;
+        return <AccessDenied pageTitle="Debit Note List" />;
     }
 
     return (
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title="Debit Note Report"
+                    title="Debit Note List"
                 />
 
                 {/* Stat Cards Section */}

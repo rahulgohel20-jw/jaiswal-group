@@ -18,7 +18,7 @@ import {
   Plus,
   Search,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { Container } from '@/components/common/container';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
@@ -145,6 +145,7 @@ const formatDateShort = (val) => {
 const PAGE_SIZE = 10;
 
 const GRNListing = () => {
+  const navigate = useNavigate();
   const { canAdd, canEdit, canDelete, canView } = usePagePermissions('GRN List');
   const { canAdd: canGenerateGrn } = usePagePermissions('Generate GRN');
 
@@ -537,28 +538,47 @@ const GRNListing = () => {
         ),
         cell: ({ row }) => {
           const poCodes = row.original.poCodes || (row.original.poCode && row.original.poCode !== '—' ? [row.original.poCode] : []);
+          const poIds = row.original.purchaseOrderIds || (row.original.purchaseOrderId ? [row.original.purchaseOrderId] : []);
           if (poCodes.length === 0 || row.original.poCode === '—') {
             return <span className="text-gray-400 text-xs">—</span>;
           }
           if (poCodes.length === 1) {
+            const poId = poIds[0];
             return (
               <TruncatedCell
                 value={poCodes[0]}
                 widthClass="max-w-full"
-                className="font-semibold text-gray-800 text-xs"
+                onClick={poId ? () => navigate(`/purchase/purchase-order-detail/${poId}`) : undefined}
+                className={
+                  poId
+                    ? 'font-semibold text-[#084E92] text-xs cursor-pointer hover:underline'
+                    : 'font-semibold text-gray-800 text-xs'
+                }
               />
             );
           }
           return (
             <div className="flex flex-wrap gap-1 max-w-full" title={poCodes.join(', ')}>
-              {poCodes.map((code, idx) => (
-                <span
-                  key={idx}
-                  className="inline-block font-mono text-[10px] font-semibold text-gray-800 bg-gray-100 border border-gray-200 px-1 py-0.5 rounded"
-                >
-                  {code}
-                </span>
-              ))}
+              {poCodes.map((code, idx) => {
+                const poId = poIds[idx];
+                return poId ? (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => navigate(`/purchase/purchase-order-detail/${poId}`)}
+                    className="inline-block font-mono text-[10px] font-semibold text-[#084E92] bg-blue-50 border border-blue-200 hover:underline px-1 py-0.5 rounded cursor-pointer"
+                  >
+                    {code}
+                  </button>
+                ) : (
+                  <span
+                    key={idx}
+                    className="inline-block font-mono text-[10px] font-semibold text-gray-800 bg-gray-100 border border-gray-200 px-1 py-0.5 rounded"
+                  >
+                    {code}
+                  </span>
+                );
+              })}
             </div>
           );
         },
@@ -669,7 +689,7 @@ const GRNListing = () => {
       <div className="pt-2 pb-6 space-y-3.5">
         <PageHeader
           title="GRN List"
-          description="View and track all Goods Received Notes across outlets."
+          description=""
           actions={
             (canGenerateGrn || canAdd) && (
               <HeaderActionButton to="/inventory/generate-grn">

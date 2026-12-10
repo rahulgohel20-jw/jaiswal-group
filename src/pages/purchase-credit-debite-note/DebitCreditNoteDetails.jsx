@@ -12,13 +12,16 @@ import {
     TrendingDown,
     TrendingUp,
     FileText,
+    Download,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { getDebitCreditNoteById } from '../../services/apiServices';
 import { Container } from '@/components/common/container';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { useExportReport } from '@/hooks/useExportReport';
 import { numberToWords } from '@/pages/purchase-order-requests/utils/taxUtils';
 
 const formatDisplayDate = (dateStr) => {
@@ -108,6 +111,26 @@ const DebitCreditNoteDetails = () => {
 
     const [note, setNote] = useState(null);
     const [loading, setLoading] = useState(true);
+    const { exporting, exportReport } = useExportReport();
+
+    const handleExportReport = () => {
+        if (!note?.id) {
+            toast.error('Debit Note ID not found.');
+            return;
+        }
+
+        exportReport(
+            {
+                id: Number(note.id),
+                type: 'DEBIT_CREDIT_NOTE_1',
+            },
+            {
+                fileName: `Debit_Note_${note.noteCode || note.id}.pdf`,
+                successMessage: 'Debit Note report downloaded successfully.',
+                errorMessage: 'Failed to export Debit Note report.',
+            }
+        );
+    };
 
     const loadNote = async () => {
         try {
@@ -338,6 +361,26 @@ const DebitCreditNoteDetails = () => {
 
                     <div className="flex flex-wrap items-center gap-2.5">
                         <StatusBadge status={note.status} />
+                        {String(note.status || '').toUpperCase() === 'APPROVED' && (
+                            <button
+                                type="button"
+                                disabled={exporting}
+                                onClick={handleExportReport}
+                                className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-white/95 px-4 py-2.5 text-sm font-semibold text-[#084E92] shadow-sm transition hover:bg-white disabled:opacity-60"
+                            >
+                                {exporting ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                        <span>Exporting...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Download className="h-4 w-4" />
+                                        <span>Export Debit Note</span>
+                                    </>
+                                )}
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -411,8 +454,8 @@ const DebitCreditNoteDetails = () => {
                                 <thead className="bg-[#F8FAFC] border-b border-gray-200 uppercase text-[11px] text-gray-500 font-semibold tracking-wider">
                                     <tr>
                                         <th className="px-4 py-3 min-w-40 text-left">Item Description</th>
-                                        <th className="px-2 py-3 text-center w-20">Unit</th>
-                                        <th className="px-3 py-3 text-right w-20">QTY</th>
+                                        <th className="px-3 py-3 text-right whitespace-nowrap">Invoiced Qty</th>
+                                        <th className="px-2 py-3 text-center w-20 whitespace-nowrap">Unit</th>
                                         
                                         <th className="px-3 py-3 text-right w-28">Inv Rate</th>
                                         {isRateDiff && (
@@ -452,14 +495,14 @@ const DebitCreditNoteDetails = () => {
                                                     )}
                                                 </td>
 
+                                                <td className="px-3 py-3 text-right font-mono text-gray-600 font-medium whitespace-nowrap">
+                                                    {item.origQty}
+                                                </td>
+
                                                 <td className="px-2 py-3 text-center text-gray-600">
                                                     <span className="bg-gray-100 px-2 py-0.5 rounded text-[11px] font-medium">
                                                         {item.unitName || 'Units'}
                                                     </span>
-                                                </td>
-
-                                                <td className="px-3 py-3 text-right font-mono text-gray-600 font-medium">
-                                                    {item.origQty}
                                                 </td>
 
                                               

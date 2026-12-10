@@ -771,7 +771,7 @@ const CreatePurchaseOrder = () => {
       }));
       setPriceMap((prev) => ({
         ...prev,
-        [rawMaterialId]: matched?.price != null ? matched.price : 0,
+        [rawMaterialId]: matched?.price != null && Number(matched.price) > 0 ? matched.price : '',
       }));
     } catch (err) {
       console.error('Failed to fetch vendor price for raw material', err);
@@ -781,7 +781,7 @@ const CreatePurchaseOrder = () => {
       }));
       setPriceMap((prev) => ({
         ...prev,
-        [rawMaterialId]: 0,
+        [rawMaterialId]: '',
       }));
     }
   };
@@ -936,7 +936,8 @@ const CreatePurchaseOrder = () => {
       const next = { ...prev };
       purchaseItems.forEach((item) => {
         if (item?.rawMaterialId) {
-          next[item.rawMaterialId] = priceLookup[Number(item.rawMaterialId)] != null ? priceLookup[Number(item.rawMaterialId)] : 0;
+          const p = priceLookup[Number(item.rawMaterialId)];
+          next[item.rawMaterialId] = p != null && Number(p) > 0 ? p : '';
         }
       });
       return next;
@@ -1037,7 +1038,8 @@ const CreatePurchaseOrder = () => {
       const next = { ...prev };
       targetRows.forEach((item) => {
         if (item?.rawMaterialId) {
-          next[item.rawMaterialId] = priceLookup[Number(item.rawMaterialId)] != null ? priceLookup[Number(item.rawMaterialId)] : 0;
+          const p = priceLookup[Number(item.rawMaterialId)];
+          next[item.rawMaterialId] = p != null && Number(p) > 0 ? p : '';
         }
       });
       return next;
@@ -1072,7 +1074,8 @@ const CreatePurchaseOrder = () => {
       : (commonVendorId || '');
 
     let vendorAssigned = targetVendor;
-    let initialPrice = item.supplierRate ?? '';
+    let initialPrice =
+      item.supplierRate != null && Number(item.supplierRate) > 0 ? item.supplierRate : '';
 
     if (targetVendor) {
       try {
@@ -1080,10 +1083,11 @@ const CreatePurchaseOrder = () => {
         const raw = res?.data?.data ?? res?.data ?? res ?? [];
         const configs = Array.isArray(raw) ? raw : [];
         const matched = configs.find((c) => Number(c.rawMaterialId) === Number(item.id));
-        initialPrice = matched?.price != null ? matched.price : (item.supplierRate ?? 0);
+        initialPrice =
+          matched?.price != null && Number(matched.price) > 0 ? matched.price : initialPrice;
       } catch (err) {
         console.error('Failed to verify vendor config for added item', err);
-        initialPrice = 0;
+        initialPrice = '';
       }
     }
 
@@ -1778,58 +1782,53 @@ const CreatePurchaseOrder = () => {
   };
 
   const validateForm = () => {
+    const failValidation = (message) => {
+      setSubmitError('');
+      toast.error(message);
+      return false;
+    };
+
     const activeOutletId = Number(selectedOutletId) || pr?.outletId || poRecord?.outletId || state?.outletId;
     if (!activeOutletId) {
-      setSubmitError('Please select an outlet.');
-      return false;
+      return failValidation('Please select an outlet.');
     }
     if (!poDate) {
-      setSubmitError('PO Date is required.');
-      return false;
+      return failValidation('PO Date is required.');
     }
     if (!expectedDeliveryDate) {
-      setSubmitError('Expected Delivery Date is required.');
-      return false;
+      return failValidation('Expected Delivery Date is required.');
     }
     if (poDate && expectedDeliveryDate && expectedDeliveryDate < poDate) {
-      setSubmitError('Expected Delivery Date cannot be less than PO Date.');
-      return false;
+      return failValidation('Expected Delivery Date cannot be less than PO Date.');
     }
     if (includedItems.length === 0) {
-      setSubmitError('Please include at least one item with a valid quantity.');
-      return false;
+      return failValidation('Please include at least one item with a valid quantity.');
     }
     for (const item of includedItems) {
       const qty = Number(poQtyMap[item.rawMaterialId]);
       if (qty === undefined || qty === null || qty <= 0 || isNaN(qty)) {
-        setSubmitError(`Please enter a valid quantity greater than 0 for "${item.itemName}".`);
-        return false;
+        return failValidation(`Please enter a valid quantity greater than 0 for "${item.itemName}".`);
       }
       const vendorId = vendorMap[item.rawMaterialId] || (isSingleVendorPo ? commonVendorId : '');
       if (!vendorId) {
-        setSubmitError(`Please select a valid vendor for "${item.itemName}".`);
-        return false;
+        return failValidation(`Please select a valid vendor for "${item.itemName}".`);
       }
       const price = priceMap[item.rawMaterialId];
-      if (price === '' || price === undefined || isNaN(Number(price)) || Number(price) < 0) {
-        setSubmitError(`Please enter a valid price for "${item.itemName}".`);
-        return false;
+      if (price === '' || price === undefined || price === null || isNaN(Number(price)) || Number(price) <= 0) {
+        return failValidation(`Rate is mandatory and must be greater than 0 for "${item.itemName}".`);
       }
       const discount = discountMap[item.rawMaterialId];
       if (discount !== '' && discount !== undefined && (isNaN(Number(discount)) || Number(discount) < 0 || Number(discount) > 100)) {
-        setSubmitError(`Please enter a valid discount percentage (0-100) for "${item.itemName}".`);
-        return false;
+        return failValidation(`Please enter a valid discount percentage (0-100) for "${item.itemName}".`);
       }
       if (!isGeneratePo && isGstApplicable) {
         const gst = gstMap[item.rawMaterialId];
         if (gst !== '' && gst !== undefined && (isNaN(Number(gst)) || Number(gst) < 0 || Number(gst) > 100)) {
-          setSubmitError(`Please enter a valid GST percentage (0-100) for "${item.itemName}".`);
-          return false;
+          return failValidation(`Please enter a valid GST percentage (0-100) for "${item.itemName}".`);
         }
         const cess = cessMap[item.rawMaterialId];
         if (cess !== '' && cess !== undefined && (isNaN(Number(cess)) || Number(cess) < 0 || Number(cess) > 100)) {
-          setSubmitError(`Please enter a valid CESS percentage (0-100) for "${item.itemName}".`);
-          return false;
+          return failValidation(`Please enter a valid CESS percentage (0-100) for "${item.itemName}".`);
         }
       }
     }
@@ -2000,15 +1999,7 @@ const CreatePurchaseOrder = () => {
                   ? 'Edit Purchase Order'
                   : 'Create Purchase Order'
           }
-          description={
-            isRejectMode
-              ? 'Review the purchase order details and provide rejection remarks.'
-              : isReviewMode && !isExistingInProgress
-                ? 'Review the purchase order details before submitting your decision.'
-                : isEditingExistingPo
-                  ? 'Update purchase order line items, pricing, vendor assignment, and details.'
-                  : 'Review requisition details and finalize the purchase order for vendor submission.'
-          }
+          description=''
           actions={
             <button
               type="button"
@@ -2552,7 +2543,7 @@ const CreatePurchaseOrder = () => {
                   <th className="py-2.5 px-1 text-left w-32 min-w-[125px]">Unit</th>
                   <th className="py-2.5 px-1 text-left w-48 min-w-[180px]">Vendor Name</th>
                   <th className="py-2.5 px-1 text-center w-14">Qty</th>
-                  <th className="py-2.5 px-1 text-right w-16">Rate (₹)</th>
+                  <th className="py-2.5 px-1 text-right w-16">Rate (₹) <span className="text-red-500">*</span></th>
                   <th className="py-2.5 px-1 text-right w-14">Disc (%)</th>
                   {!isGeneratePo && isGstApplicable && (
                     <>
@@ -2791,7 +2782,16 @@ const CreatePurchaseOrder = () => {
                               e.currentTarget.blur();
                             }}
                             placeholder="0.00"
-                            className="w-14 h-7.5 border border-[#E2E8F0] rounded-lg text-right px-1 font-medium text-xs outline-none focus:border-[#084E92] disabled:bg-[#F8FAFC]"
+                            className={`w-14 h-7.5 border rounded-lg text-right px-1 font-medium text-xs outline-none focus:border-[#084E92] disabled:bg-[#F8FAFC] ${
+                              !isReadOnly &&
+                              (priceMap[item.rawMaterialId] === '' ||
+                                priceMap[item.rawMaterialId] === undefined ||
+                                priceMap[item.rawMaterialId] === null ||
+                                isNaN(Number(priceMap[item.rawMaterialId])) ||
+                                Number(priceMap[item.rawMaterialId]) <= 0)
+                                ? 'border-red-400 bg-red-50/40'
+                                : 'border-[#E2E8F0]'
+                            }`}
                           />
                         </td>
                         <td className="py-2 px-1 text-right align-top pt-1.5 w-14">

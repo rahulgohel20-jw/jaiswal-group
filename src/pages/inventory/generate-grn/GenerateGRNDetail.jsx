@@ -16,6 +16,8 @@ import {
   X,
   Copy,
   Trash2,
+  FileText,
+  Eye,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -33,6 +35,7 @@ import { getTodayInputDate } from '@/utils/GetCurrentToday';
 import { notify } from '@/utils/toast';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { formatBytes } from '@/hooks/use-file-upload';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -148,7 +151,7 @@ const GenerateGRNDetail = () => {
 
   const [grnDate, setGrnDate] = useState(getTodayInputDate());
   const [remarks, setRemarks] = useState('');
-  const [invoiceFile, setInvoiceFile] = useState(null);
+  const [invoiceFiles, setInvoiceFiles] = useState([]);
   const [items, setItems] = useState([]);
   const [openRemarksMap, setOpenRemarksMap] = useState({});
 
@@ -365,6 +368,7 @@ const GenerateGRNDetail = () => {
           uomName: d.uomName || d.unitName || d.uom || 'Unit',
           orderedQty: orderedQty,
           receivedQuantity: alreadyReceivedQty,
+          unitPrice: d.unitPrice ?? d.rate ?? null,
           recQty: initialApproved,
           returnQty: initialReturn,
           returnReplacementStatus: lineStatus,
@@ -586,6 +590,33 @@ const GenerateGRNDetail = () => {
     setItems((prev) => prev.filter((i) => i.id !== itemId));
   };
 
+  const handleInvoiceFilesChange = (e) => {
+    const selected = Array.from(e.target.files || []);
+    if (selected.length === 0) return;
+
+    setInvoiceFiles((prev) => {
+      const existingKeys = new Set(prev.map((f) => `${f.name}_${f.size}_${f.lastModified}`));
+      const uniqueNew = selected.filter((f) => !existingKeys.has(`${f.name}_${f.size}_${f.lastModified}`));
+      if (uniqueNew.length < selected.length) {
+        notify.info('Duplicate file(s) skipped.');
+      }
+      return [...prev, ...uniqueNew];
+    });
+
+    e.target.value = '';
+  };
+
+  const handleRemoveInvoiceFile = (indexToRemove) => {
+    setInvoiceFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  const handlePreviewInvoiceFile = (file) => {
+    if (!(file instanceof File)) return;
+    const url = URL.createObjectURL(file);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
   const handleGenerateGRN = async () => {
     if (!po) {
       notify.error('Purchase order details not loaded.');
@@ -603,8 +634,8 @@ const GenerateGRNDetail = () => {
       return;
     }
 
-    if (!invoiceFile) {
-      notify.error('Please upload an invoice file.');
+    if (!invoiceFiles || invoiceFiles.length === 0) {
+      notify.error('Please upload at least one invoice / document file.');
       return;
     }
 
@@ -644,6 +675,21 @@ const GenerateGRNDetail = () => {
     if (activeItems.length === 0) {
       notify.error('No pending items with quantities to generate GRN.');
       return;
+    }
+
+    // Block GRN generation for PO items with 0 or invalid rate when unitPrice is present
+    for (const item of activeItems) {
+      if (
+        Number(item.approvedQty) > 0 &&
+        item.unitPrice !== null &&
+        item.unitPrice !== undefined &&
+        (isNaN(Number(item.unitPrice)) || Number(item.unitPrice) <= 0)
+      ) {
+        notify.error(
+          `Rate is mandatory and must be greater than 0 for "${item.itemName}". Update the Purchase Order rate first.`
+        );
+        return;
+      }
     }
 
     // Validate mandatory Best Before date for active items receiving approved quantity
@@ -746,9 +792,11 @@ const GenerateGRNDetail = () => {
     const formData = new FormData();
 
     // 1. Append File (array[file] in Swagger)
-    if (invoiceFile instanceof File) {
-      formData.append('File', invoiceFile);
-    }
+    invoiceFiles.forEach((file) => {
+      if (file instanceof File) {
+        formData.append('File', file);
+      }
+    });
 
     // 2. Append request body part as application/json Blob
     formData.append(
@@ -950,38 +998,86 @@ const GenerateGRNDetail = () => {
 
             <div className="min-w-0">
               <label className="text-xs font-medium text-gray-600 mb-1 block">
-                Invoice Upload <span className="text-red-500">*</span>
+                Documents / Invoice Upload <span className="text-red-500">*</span>
               </label>
               <div className="relative min-w-0">
-                <label className="w-full h-8.5 border border-dashed border-gray-300 rounded-lg px-2.5 flex items-center justify-between bg-white cursor-pointer hover:bg-gray-50 transition">
-                  <span className={`text-xs sm:text-sm truncate pr-6 ${invoiceFile ? 'font-semibold text-[#084E92]' : 'text-gray-400'}`}>
-                    {invoiceFile ? invoiceFile.name : 'Upload invoice (PDF, Excel, Doc)...'}
+                <label className="w-full h-8.5 border border-dashed border-gray-300 rounded-lg px-2.5 flex items-center justify-between bg-white cursor-pointer hover:bg-gray-50 hover:border-[#084E92]/60 transition">
+                  <span className={`text-xs sm:text-sm truncate pr-2 ${invoiceFiles.length > 0 ? 'font-semibold text-[#084E92]' : 'text-gray-400'}`}>
+                    {invoiceFiles.length > 0
+                      ? `Add more documents (${invoiceFiles.length} selected)`
+                      : 'Upload documents (PDF, Excel, Doc, Image)...'}
                   </span>
                   <Upload size={14} className="text-[#084E92] shrink-0" />
                   <input
                     type="file"
+                    multiple
                     accept=".pdf,.xlsx,.xls,.csv,.doc,.docx,.png,.jpg,.jpeg,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*"
                     className="hidden"
-                    onChange={(e) => setInvoiceFile(e.target.files?.[0] || null)}
+                    onChange={handleInvoiceFilesChange}
                   />
                 </label>
-                {invoiceFile && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setInvoiceFile(null);
-                    }}
-                    title="Remove file"
-                    className="absolute right-7 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-gray-100 hover:bg-red-50 hover:text-red-500 text-gray-500 flex items-center justify-center transition cursor-pointer"
-                  >
-                    <X size={10} />
-                  </button>
-                )}
               </div>
             </div>
           </div>
+
+          {invoiceFiles.length > 0 && (
+            <div className="mb-3 rounded-lg border border-gray-200 bg-[#F8FAFC] p-2.5">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold text-gray-600">
+                  Attached Documents ({invoiceFiles.length})
+                </span>
+                {invoiceFiles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceFiles([])}
+                    className="text-[11px] font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    Remove all
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {invoiceFiles.map((file, idx) => (
+                  <div
+                    key={`${file.name}_${file.size}_${file.lastModified}_${idx}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-6 h-6 rounded-md bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                        <FileText size={13} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-gray-800 truncate" title={file.name}>
+                          {file.name}
+                        </p>
+                        <p className="text-[10px] text-gray-400">
+                          {formatBytes(file.size)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewInvoiceFile(file)}
+                        title="Preview document"
+                        className="w-6 h-6 rounded-md border border-gray-200 bg-white text-gray-500 hover:text-[#084E92] hover:border-[#084E92] flex items-center justify-center transition cursor-pointer"
+                      >
+                        <Eye size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveInvoiceFile(idx)}
+                        title="Remove document"
+                        className="w-6 h-6 rounded-md border border-gray-200 bg-white text-gray-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 flex items-center justify-center transition cursor-pointer"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Row 4: Remarks / Notes */}
           <div className="grid grid-cols-1 mb-3">
@@ -1136,6 +1232,17 @@ const GenerateGRNDetail = () => {
                             {item.isCopied ? (
                               <span className="text-[9px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-1 py-0.2 rounded shrink-0">
                                 Copied
+                              </span>
+                            ) : null}
+                            {!item.isCompleted &&
+                            item.unitPrice !== null &&
+                            item.unitPrice !== undefined &&
+                            Number(item.unitPrice) <= 0 ? (
+                              <span
+                                className="text-[9px] font-semibold text-red-700 bg-red-50 border border-red-200 px-1 py-0.2 rounded shrink-0"
+                                title="PO item rate is 0; update the Purchase Order before generating GRN or invoice."
+                              >
+                                Rate ₹0
                               </span>
                             ) : null}
                             <button

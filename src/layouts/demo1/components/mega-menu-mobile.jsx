@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MENU_MEGA_MOBILE } from '@/config/menu.config';
 import { cn } from '@/lib/utils';
@@ -33,6 +33,13 @@ export function MegaMenuMobile() {
       (pathname.includes('/proposal') && search.includes('mode=approval'))
     ) {
       return '/proposals-approval';
+    }
+    if (
+      pathname.startsWith('/material/vendor-price-approval') ||
+      pathname.startsWith('/material/vendor-price-association/approve') ||
+      pathname.startsWith('/material/vendor-price-association/view')
+    ) {
+      return '/material/vendor-price-approval';
     }
     return pathname;
   }, [pathname, search]);
@@ -69,6 +76,20 @@ export function MegaMenuMobile() {
           return true;
         }
         if (path === '/proposal' || path === '/proposals') {
+          return false;
+        }
+      }
+
+      const isVendorPriceApproval =
+        pathname.startsWith('/material/vendor-price-approval') ||
+        pathname.startsWith('/material/vendor-price-association/approve') ||
+        pathname.startsWith('/material/vendor-price-association/view');
+
+      if (isVendorPriceApproval) {
+        if (path === '/material/vendor-price-approval') {
+          return true;
+        }
+        if (path === '/material/vendor-price-association') {
           return false;
         }
       }

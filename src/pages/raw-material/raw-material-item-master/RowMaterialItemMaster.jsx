@@ -1,5 +1,5 @@
 import { CircleCheck, CircleX, ClipboardList, Download, Eye, SquarePen, Trash2 } from 'lucide-react'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SearchBar } from '@/components/common/SearchBar';
 import { getCoreRowModel, getPaginationRowModel, useReactTable, getSortedRowModel } from '@tanstack/react-table';
 import { DataGrid } from "@/components/ui/data-grid";
@@ -40,6 +40,8 @@ const RowMaterialItemMaster = () => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [searchTerm, setSearchTerm] = useState("");
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+    const debouncedSearchRef = useRef("");
     const [statusFilter, setStatusFilter] = useState("All Status");
     const [categoryList, setCategoryList] = useState([]);
     const [typeFilter, setTypeFilter] = useState("");
@@ -102,6 +104,17 @@ const RowMaterialItemMaster = () => {
         fetchCategories();
     }, [fetchCategories]);
 
+    useEffect(() => {
+        const trimmed = searchTerm.trim();
+        if (trimmed === debouncedSearchRef.current) return;
+        const timer = setTimeout(() => {
+            debouncedSearchRef.current = trimmed;
+            setDebouncedSearch(trimmed);
+            setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+        }, 500);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
+
     const fetchRawMaterialList = useCallback(async () => {
         try {
             setLoading(true);
@@ -119,7 +132,7 @@ const RowMaterialItemMaster = () => {
                 typeFilter || 0,
                 0,
                 isActive,
-                searchTerm.trim(),
+                debouncedSearch,
                 pagination.pageIndex + 1,
                 pagination.pageSize
             );
@@ -182,7 +195,7 @@ const RowMaterialItemMaster = () => {
             setLoading(false);
         }
     }, [
-        searchTerm,
+        debouncedSearch,
         statusFilter,
         typeFilter,
         pagination.pageIndex,
@@ -500,7 +513,7 @@ const RowMaterialItemMaster = () => {
         <Container>
             <div className='pt-2 pb-6 mx-auto space-y-4'>
                 <PageHeader
-                    title="Raw Material Items Master"
+                    title="Raw Material Items"
                     actions={
                         <div className="flex items-center gap-3">
                             {canExport && <HeaderActionButton

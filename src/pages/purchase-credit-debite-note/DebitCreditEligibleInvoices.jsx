@@ -76,6 +76,8 @@ const DebitCreditEligibleInvoices = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isOutletUser,
+        companyId,
         showUnitDropdown,
         units,
         selectedUnitId,
@@ -91,20 +93,31 @@ const DebitCreditEligibleInvoices = () => {
         return Number(val);
     };
 
-   const resolvedOrgId = useMemo(() => {
-        const fromDropdown = cleanId(selectedUnitId);
-        if (fromDropdown !== null) return fromDropdown;
+    const resolvedOutletId = useMemo(() => {
+        if (isOutletUser) {
+            const fromOutlet = cleanId(effectiveOutletId);
+            if (fromOutlet !== null) return fromOutlet;
 
-        const fromOutlet = cleanId(effectiveOutletId);
-        if (fromOutlet !== null) return fromOutlet;
+            const fromDropdown = cleanId(selectedUnitId);
+            if (fromDropdown !== null) return fromDropdown;
 
-        if (!showUnitDropdown && Array.isArray(units) && units.length === 1) {
-            const singleUnitId = cleanId(units[0]?.id);
-            if (singleUnitId !== null) return singleUnitId;
+            if (Array.isArray(units) && units.length === 1) {
+                return cleanId(units[0]?.id);
+            }
+
+            return null;
         }
 
-        return null;
-    }, [selectedUnitId, effectiveOutletId, showUnitDropdown, units]);
+        return cleanId(selectedUnitId);
+    }, [isOutletUser, effectiveOutletId, selectedUnitId, units]);
+
+    const resolvedOrgId = useMemo(() => {
+        if (isOutletUser) {
+            return resolvedOutletId;
+        }
+
+        return cleanId(companyId);
+    }, [isOutletUser, resolvedOutletId, companyId]);
 
     /* Load Vendors */
     useEffect(() => {
@@ -126,7 +139,9 @@ const DebitCreditEligibleInvoices = () => {
 
     /* Load Eligible Invoices */
     const fetchInvoices = useCallback(async () => {
-        if (!resolvedOrgId) {
+        if (scopeLoading) return;
+
+        if (!resolvedOrgId || (isOutletUser && !resolvedOutletId)) {
             setList([]);
             return;
         }
@@ -137,8 +152,10 @@ const DebitCreditEligibleInvoices = () => {
         try {
             const params = {
                 organizationId: resolvedOrgId,
-                outletId: resolvedOrgId,
             };
+            if (isOutletUser || resolvedOutletId !== null) {
+                params.outletId = resolvedOutletId;
+            }
             if (selectedVendorId) {
                 params.vendorId = Number(selectedVendorId);
             }
@@ -161,7 +178,7 @@ const DebitCreditEligibleInvoices = () => {
         } finally {
             setLoading(false);
         }
-    }, [resolvedOrgId, selectedVendorId]);
+    }, [scopeLoading, isOutletUser, resolvedOrgId, resolvedOutletId, selectedVendorId]);
 
     useEffect(() => {
         fetchInvoices();
@@ -350,7 +367,7 @@ const DebitCreditEligibleInvoices = () => {
 
     return (
         <Container>
-            <div className="mx-auto pt-2 pb-6 space-y-4">
+            <div className="mx-auto pt-2 pb-6 space-y-3.5">
                 <PageHeader title="Generate Debit Note" />
 
                 {scopeError && (
@@ -362,7 +379,7 @@ const DebitCreditEligibleInvoices = () => {
                     </div>
                 )}
 
-                <div className="my-6">
+                <div>
                     <div className={`grid grid-cols-1 sm:grid-cols-2 ${showUnitDropdown ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3 items-center`}>
                         <div className="relative sm:col-span-3 lg:col-span-3">
                             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3]" />
@@ -384,7 +401,7 @@ const DebitCreditEligibleInvoices = () => {
                                         setSelectedUnitId(raw ? String(raw) : '');
                                     }}
                                     options={outletOptions}
-                                    placeholder={scopeLoading ? 'Loading units...' : 'Select Unit *'}
+                                    placeholder={scopeLoading ? 'Loading units...' : 'All Units'}
                                     disabled={scopeLoading || outletOptions.length === 0}
                                 />
                             </div>
@@ -422,7 +439,7 @@ const DebitCreditEligibleInvoices = () => {
                 )}
 
                 <div className="bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden">
-                    {loading ? (
+                    {loading || scopeLoading ? (
                         <div className="flex items-center justify-center gap-2 py-16 text-[#98A2B3] text-sm">
                             <Loader2 size={16} className="animate-spin" />
                             Loading eligible invoices…
