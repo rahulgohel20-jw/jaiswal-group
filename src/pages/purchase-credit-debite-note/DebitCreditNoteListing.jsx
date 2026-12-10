@@ -9,10 +9,7 @@ import {
 import {
     Eye,
     Loader2,
-    RotateCcw,
     Search,
-    Pen,
-    Plus,
     FileText,
     FileEdit,
     CheckCircle2,
@@ -38,7 +35,6 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { useExportReport } from '@/hooks/useExportReport';
 
 const STATUS_OPTIONS = ['All Status', 'APPROVED', 'DRAFT', 'CANCELLED'];
-const NOTE_TYPE_OPTIONS = ['All Types', 'DEBIT_NOTE', 'CREDIT_NOTE'];
 const PAGE_SIZE = 10;
 
 const STATUS_TEXT_COLORS = {
@@ -91,8 +87,8 @@ const NoteTypeBadge = ({ noteType }) => {
     const colorClass = isDebit
         ? 'text-sky-700 bg-sky-50 border-sky-200'
         : isCredit
-        ? 'text-purple-700 bg-purple-50 border-purple-200'
-        : 'text-gray-700 bg-gray-50 border-gray-200';
+            ? 'text-purple-700 bg-purple-50 border-purple-200'
+            : 'text-gray-700 bg-gray-50 border-gray-200';
 
     return (
         <span className={`text-[11px] font-semibold whitespace-nowrap`}>

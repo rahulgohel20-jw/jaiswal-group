@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import {
+    getAllRecipesByFilter,
     createKitchenMenuItemRecipe,
     updateKitchenMenuItemRecipe,
     getKitchenMenuItemRecipe,
@@ -256,6 +257,17 @@ const CreateItemRecipe = () => {
         return "";
     });
 
+    const [menuItems, setMenuItems] = useState([]);
+    const [menuItemsLoading, setMenuItemsLoading] = useState(false);
+    const [menuItemPage, setMenuItemPage] = useState(1);
+    const [hasMoreMenuItems, setHasMoreMenuItems] = useState(true);
+    const [loadingMoreMenuItems, setLoadingMoreMenuItems] = useState(false);
+    const menuItemSearchRef = useRef("");
+    const menuItemSearchTimerRef = useRef(null);
+    const menuItemRequestSeqRef = useRef(0);
+    const menuItemCacheRef = useRef(new Map());
+    const selectedMenuItemRef = useRef(selectedMenuItem ? String(selectedMenuItem) : "");
+
     const [selectedMenuItemName, setSelectedMenuItemName] = useState(() => {
         return location.state?.menuItemName || location.state?.itemLabel || "";
     });
@@ -394,15 +406,183 @@ const CreateItemRecipe = () => {
         return all;
     }, [units, isOutletUser, ownOutletId]);
 
+    // Load Kitchen Menu Items for dropdown using getAllRecipesByFilter (pageSize: 20)
+    const fetchMenuItemsCatalog = useCallback(async (pageToFetch = 1, searchTerm = "") => {
+        const trimmedSearch = (searchTerm ?? "").trim();
+        const reqSeq = ++menuItemRequestSeqRef.current;
+
+        try {
+            if (pageToFetch === 1) {
+                setMenuItemsLoading(true);
+            } else {
+                setLoadingMoreMenuItems(true);
+            }
+
+            const params = {
+                page: pageToFetch,
+                size: 20,
+            };
+
+            if (trimmedSearch) {
+                params.itemName = trimmedSearch;
+            }
+
+            const res = await getAllRecipesByFilter(params);
+
+            if (reqSeq !== menuItemRequestSeqRef.current) return [];
+
+            const payload = res?.data?.data ?? res?.data ?? {};
+            const rawList = Array.isArray(payload.headers)
+                ? payload.headers
+                : Array.isArray(payload.items)
+                    ? payload.items
+                    : Array.isArray(payload.content)
+                        ? payload.content
+                        : Array.isArray(payload.data)
+                            ? payload.data
+                            : Array.isArray(payload)
+                                ? payload
+                                : [];
+
+            const mappedData = [];
+            const seenPageIds = new Set();
+
+            rawList.forEach((item) => {
+                if (item?.isActive === false) return;
+                const resolvedId = item?.menuItemId ?? item?.id;
+                if (resolvedId == null) return;
+                const idKey = String(resolvedId);
+                if (seenPageIds.has(idKey)) return;
+                seenPageIds.add(idKey);
+
+                const resolvedName =
+                    item.menuItemName ||
+                    item.itemName ||
+                    item.nameEnglish ||
+                    item.name ||
+                    `Item #${resolvedId}`;
+
+                const mappedItem = {
+                    ...item,
+                    id: resolvedId,
+                    name: resolvedName,
+                    nameEnglish: resolvedName,
+                };
+                mappedData.push(mappedItem);
+                menuItemCacheRef.current.set(idKey, mappedItem);
+            });
+
+            if (pageToFetch === 1) {
+                if (trimmedSearch) {
+                    setMenuItems(mappedData);
+                } else {
+                    const selId = selectedMenuItemRef.current ? String(selectedMenuItemRef.current) : "";
+                    const cachedSel = selId ? menuItemCacheRef.current.get(selId) : null;
+                    setMenuItems(
+                        cachedSel && !mappedData.some((m) => String(m.id) === selId)
+                            ? [cachedSel, ...mappedData]
+                            : mappedData
+                    );
+                }
+            } else {
+                setMenuItems((prev) => {
+                    const existingIds = new Set(prev.map((m) => String(m.id)));
+                    const newItems = mappedData.filter((m) => !existingIds.has(String(m.id)));
+                    return [...prev, ...newItems];
+                });
+            }
+
+            setMenuItemPage(pageToFetch);
+
+            const totalCount =
+                payload?.total ??
+                payload?.totalElements ??
+                payload?.totalCount ??
+                payload?.totalRecords ??
+                null;
+            const hasMore =
+                totalCount != null && Number.isFinite(Number(totalCount))
+                    ? pageToFetch * 20 < Number(totalCount)
+                    : rawList.length >= 20;
+            setHasMoreMenuItems(hasMore);
+
+            return mappedData;
+        } catch (err) {
+            if (reqSeq !== menuItemRequestSeqRef.current) return [];
+            console.error("Failed to load menu items for dropdown:", err);
+            if (pageToFetch === 1) {
+                setMenuItems([]);
+                notify.error("Failed to load menu items");
+            }
+            setHasMoreMenuItems(false);
+            return [];
+        } finally {
+            if (reqSeq === menuItemRequestSeqRef.current) {
+                setMenuItemsLoading(false);
+                setLoadingMoreMenuItems(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        selectedMenuItemRef.current = selectedMenuItem ? String(selectedMenuItem) : "";
+    }, [selectedMenuItem]);
+
+    useEffect(() => {
+        fetchMenuItemsCatalog(1, "");
+    }, [fetchMenuItemsCatalog]);
+
+    useEffect(() => {
+        return () => {
+            if (menuItemSearchTimerRef.current) {
+                clearTimeout(menuItemSearchTimerRef.current);
+            }
+        };
+    }, []);
+
+    const handleMenuItemSearch = useCallback(
+        (term) => {
+            const trimmed = (term ?? "").trim();
+            if (menuItemSearchTimerRef.current) {
+                clearTimeout(menuItemSearchTimerRef.current);
+            }
+            if (trimmed === menuItemSearchRef.current) return;
+            menuItemSearchTimerRef.current = setTimeout(() => {
+                menuItemSearchRef.current = trimmed;
+                fetchMenuItemsCatalog(1, trimmed);
+            }, 400);
+        },
+        [fetchMenuItemsCatalog]
+    );
+
+    const handleLoadMoreMenuItems = useCallback(() => {
+        if (loadingMoreMenuItems || menuItemsLoading || !hasMoreMenuItems) return;
+        fetchMenuItemsCatalog(menuItemPage + 1, menuItemSearchRef.current);
+    }, [loadingMoreMenuItems, menuItemsLoading, hasMoreMenuItems, menuItemPage, fetchMenuItemsCatalog]);
+
     const menuItemOptions = useMemo(() => {
-        if (!selectedMenuItem) return [];
-        return [
-            {
+        const mapped = menuItems.map((item) => ({
+            value: String(item.id),
+            label: item.nameEnglish || item.itemName || item.name || `Item #${item.id}`,
+        }));
+
+        if (
+            selectedMenuItem &&
+            !mapped.some((opt) => opt.value === String(selectedMenuItem))
+        ) {
+            mapped.unshift({
                 value: String(selectedMenuItem),
                 label: selectedMenuItemName || `Item #${selectedMenuItem}`,
-            },
-        ];
-    }, [selectedMenuItem, selectedMenuItemName]);
+            });
+        }
+
+        return mapped;
+    }, [menuItems, selectedMenuItem, selectedMenuItemName]);
+
+    const selectedMenuItemObj = useMemo(
+        () => menuItems.find((item) => String(item.id) === String(selectedMenuItem)),
+        [menuItems, selectedMenuItem]
+    );
 
     const resetRecipeState = useCallback(() => {
         setIsExistingRecipe(false);
@@ -2608,7 +2788,12 @@ const CreateItemRecipe = () => {
                     },
                 ],
                 menuItemId: Number(selectedMenuItem),
-                name: selectedMenuItemName || `Item #${selectedMenuItem}`,
+                name:
+                    selectedMenuItemName ||
+                    selectedMenuItemObj?.nameEnglish ||
+                    selectedMenuItemObj?.itemName ||
+                    selectedMenuItemObj?.name ||
+                    `Item #${selectedMenuItem}`,
                 orgId: selectedOutletId,
                 rate: resolvedTotalCost,
                 recipeRate: resolvedTotalCost,
@@ -2657,13 +2842,7 @@ const CreateItemRecipe = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title={pageTitle}
-                    description={
-                        isViewMode
-                            ? "View recipe breakdown, raw materials, and captain recipes."
-                            : isUpdateAction
-                                ? "Update existing recipe breakdown, raw materials, and captain recipes."
-                                : "Pick a menu item and its outlet to build the recipe, raw materials, and captain recipes."
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"
@@ -2695,12 +2874,31 @@ const CreateItemRecipe = () => {
                                         value={selectedMenuItem ? String(selectedMenuItem) : ""}
                                         isClearable={!isViewMode && !isEditMode}
                                         clearable={!isViewMode && !isEditMode}
+                                        loading={menuItemsLoading}
                                         disabled={isViewMode || isEditMode}
+                                        hasMore={hasMoreMenuItems}
+                                        loadingMore={loadingMoreMenuItems}
+                                        onLoadMore={handleLoadMoreMenuItems}
+                                        onSearch={handleMenuItemSearch}
                                         onChange={(e) => {
                                             const value = e?.target?.value ?? e?.value ?? "";
-                                            setSelectedMenuItem(value ? String(value) : "");
+                                            const strVal = value ? String(value) : "";
+                                            selectedMenuItemRef.current = strVal;
+                                            setSelectedMenuItem(strVal);
+                                            const matched =
+                                                menuItems.find((item) => String(item.id) === strVal) ||
+                                                menuItemCacheRef.current.get(strVal);
+                                            setSelectedMenuItemName(
+                                                matched
+                                                    ? matched.nameEnglish || matched.itemName || matched.name || ""
+                                                    : ""
+                                            );
                                         }}
-                                        placeholder="Select Menu Item"
+                                        placeholder={
+                                            menuItemsLoading && menuItems.length === 0
+                                                ? "Loading menu items..."
+                                                : "Select Menu Item"
+                                        }
                                     />
                                 </div>
 

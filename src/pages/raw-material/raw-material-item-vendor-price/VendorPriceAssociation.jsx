@@ -27,7 +27,6 @@ import {
     getAllRawMaterialCategory,
     getAllSubCategoryByCategoryId,
     getRawMaterialById,
-    getVendorPricesByRawMaterialId,
     saveBulkVendorPrice,
     approveVendorPricing,
     rejectVendorPricing,
@@ -173,77 +172,79 @@ const TableOutletMultiSelect = ({
                 <div
                     role="button"
                     tabIndex={disabled ? -1 : 0}
-                    className={`min-h-9.5 w-full min-w-55 border rounded-lg px-2.5 py-1 flex flex-wrap items-center gap-1.5 transition-all ${disabled
+                    className={`min-h-9.5 w-full min-w-55 border rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 transition-all ${disabled
                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none'
                         : 'bg-white cursor-pointer hover:border-[#00376C] focus-within:border-[#00376C]'
                         } ${error ? 'border-red-500! bg-red-50/20' : 'border-[#C3C6D1]'}`}
                 >
-                    {selected.length > 3 ? (
-                        <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-semibold px-2 py-0.5 rounded-md">
-                            {isAllSelected
-                                ? `All Units (${options.length})`
-                                : `Selected Units (${selected.length})`}
-                            {!disabled && (
-                                <X
-                                    size={11}
-                                    className="cursor-pointer hover:text-red-500 ml-1"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onChange([]);
-                                    }}
-                                />
-                            )}
-                        </span>
-                    ) : (
-                        selected.map((selectedId) => {
-                            const unitObj = options.find((o) => String(o.id) === String(selectedId));
-                            const unitName = unitObj?.name || `Unit #${selectedId}`;
+                    <div className="flex flex-1 flex-wrap items-center gap-1.5 min-w-0">
+                        {selected.length > 3 ? (
+                            <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-semibold px-2 py-0.5 rounded-md">
+                                {isAllSelected
+                                    ? `All Units (${options.length})`
+                                    : `Selected Units (${selected.length})`}
+                                {!disabled && (
+                                    <X
+                                        size={11}
+                                        className="cursor-pointer hover:text-red-500 ml-1"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onChange([]);
+                                        }}
+                                    />
+                                )}
+                            </span>
+                        ) : (
+                            selected.map((selectedId) => {
+                                const unitObj = options.find((o) => String(o.id) === String(selectedId));
+                                const unitName = unitObj?.name || `Unit #${selectedId}`;
 
-                            return (
-                                <span
-                                    key={selectedId}
-                                    className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-medium px-2 py-0.5 rounded-md"
-                                >
-                                    <span className="truncate max-w-30">{unitName}</span>
-                                    {!disabled && (
-                                        <X
-                                            size={11}
-                                            className="cursor-pointer hover:text-red-500 shrink-0"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                onChange(selected.filter((s) => s !== String(selectedId)));
-                                            }}
-                                        />
-                                    )}
-                                </span>
-                            );
-                        })
-                    )}
+                                return (
+                                    <span
+                                        key={selectedId}
+                                        className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-medium px-2 py-0.5 rounded-md max-w-full"
+                                    >
+                                        <span className="truncate max-w-44" title={unitName}>{unitName}</span>
+                                        {!disabled && (
+                                            <X
+                                                size={11}
+                                                className="cursor-pointer hover:text-red-500 shrink-0"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onChange(selected.filter((s) => s !== String(selectedId)));
+                                                }}
+                                            />
+                                        )}
+                                    </span>
+                                );
+                            })
+                        )}
 
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        value={query}
-                        disabled={disabled}
-                        placeholder={
-                            options.length === 0
-                                ? 'No mapped unit'
-                                : selected.length === 0
-                                    ? 'Select or search unit...'
-                                    : ''
-                        }
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            if (!open) setOpen(true);
-                        }}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            if (!open) setOpen(true);
-                        }}
-                        className="flex-1 min-w-17.5 bg-transparent text-xs text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
-                    />
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            value={query}
+                            disabled={disabled}
+                            placeholder={
+                                options.length === 0
+                                    ? 'No mapped unit'
+                                    : selected.length === 0
+                                        ? 'Select or search unit...'
+                                        : ''
+                            }
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (!open) setOpen(true);
+                            }}
+                            onChange={(e) => {
+                                setQuery(e.target.value);
+                                if (!open) setOpen(true);
+                            }}
+                            className="flex-1 min-w-20 bg-transparent text-xs text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
+                        />
+                    </div>
 
-                    <div className="flex items-center gap-1 ml-auto shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                         {selected.length > 0 && !disabled && (
                             <X
                                 size={13}
@@ -993,6 +994,35 @@ const VendorPriceAssociation = () => {
                         }
                     });
                     allRows = deduplicated;
+                } else if (!isApprovalMode && !isViewOnly) {
+                    // Group multiple unit entries for the same (rawMaterialId, supplierId) into 1 parent row
+                    const groupedMap = new Map();
+                    allRows.forEach((r) => {
+                        const groupKey = `${r.rawMaterialId}__${r.supplierId}`;
+                        if (!groupedMap.has(groupKey)) {
+                            groupedMap.set(groupKey, {
+                                ...r,
+                                outletIds: [...(r.outletIds || [])],
+                                outletNames: [...(r.outletNames || [])],
+                                outletPricing: { ...(r.outletPricing || {}) },
+                            });
+                            return;
+                        }
+                        const existing = groupedMap.get(groupKey);
+                        if (!existing.id && r.id) existing.id = r.id;
+                        (r.outletIds || []).forEach((oid, idx) => {
+                            const oidStr = String(oid);
+                            if (!existing.outletIds.includes(oidStr)) {
+                                existing.outletIds.push(oidStr);
+                                const name = r.outletNames?.[idx];
+                                if (name) existing.outletNames.push(name);
+                            }
+                            if (r.outletPricing?.[oidStr]) {
+                                existing.outletPricing[oidStr] = { ...r.outletPricing[oidStr] };
+                            }
+                        });
+                    });
+                    allRows = Array.from(groupedMap.values());
                 }
 
                 setSupplierRows(allRows);
@@ -1163,15 +1193,22 @@ const VendorPriceAssociation = () => {
                     }
                 }
 
+                const hadNoOutlets = (row.outletIds || []).length === 0;
+                const seedFrom = row.bulkFrom || (hadNoOutlets ? row.from : '') || '';
+                const seedTo = row.bulkTo || (hadNoOutlets ? row.to : '') || '';
+                const seedPrice = row.bulkPrice !== '' && row.bulkPrice != null
+                    ? row.bulkPrice
+                    : (hadNoOutlets ? (row.price ?? '') : '');
+
                 const nextOutletPricing = {};
                 normalizedIds.forEach((oid) => {
                     nextOutletPricing[oid] = currentOutletPricing[oid]
                         ? { ...currentOutletPricing[oid] }
                         : {
                             outletPriceId: 0,
-                            from: row.bulkFrom || '',
-                            to: row.bulkTo || '',
-                            price: row.bulkPrice || '',
+                            from: seedFrom,
+                            to: seedTo,
+                            price: seedPrice,
                             status: 'PENDING',
                             remarks: '',
                         };
@@ -1192,6 +1229,8 @@ const VendorPriceAssociation = () => {
                         from: singleEntry.from ?? '',
                         to: singleEntry.to ?? '',
                         price: singleEntry.price ?? '',
+                        status: singleEntry.status || row.status || 'PENDING',
+                        remarks: singleEntry.remarks || '',
                         bulkFrom: '',
                         bulkTo: '',
                         bulkPrice: '',
@@ -1203,64 +1242,102 @@ const VendorPriceAssociation = () => {
                     outletIds: normalizedIds,
                     outletNames: names,
                     outletPricing: nextOutletPricing,
-                    ...(normalizedIds.length === 0 ? { bulkFrom: '', bulkTo: '', bulkPrice: '' } : {}),
+                    ...(normalizedIds.length === 0
+                        ? {
+                            outletPriceId: 0,
+                            from: '',
+                            to: '',
+                            price: '',
+                            status: 'PENDING',
+                            remarks: '',
+                            bulkFrom: '',
+                            bulkTo: '',
+                            bulkPrice: '',
+                        }
+                        : {}),
                 };
             })
         );
     };
 
-    const splitRowIntoUnitRows = (rowId) => {
-        if (isOutletUser || isViewOnly || isApprovalMode) return;
+    const updateUnitPricingField = (rowId, outletId, field, value) => {
+        if (field === 'price') {
+            setSupplierErrors((prevErr) => {
+                const next = { ...prevErr };
+                delete next[rowId];
+                delete next[`${rowId}_price`];
+                delete next[`${rowId}_${outletId}_price`];
+                return next;
+            });
+        }
 
-        setSupplierRows((prev) => {
-            const targetIdx = prev.findIndex((r) => r.rowId === rowId);
-            if (targetIdx === -1) return prev;
-            const row = prev[targetIdx];
-            const oids = (row.outletIds || []).map(String);
-            if (oids.length <= 1) return prev;
-
-            const expandedRows = oids.map((oid, idx) => {
-                const unitObj = outletList.find((o) => String(o.id) === oid);
-                const unitName = unitObj?.name || `Outlet #${oid}`;
-                const existingEntry = row.outletPricing?.[oid];
-                const fromVal = existingEntry?.from ?? (idx === 0 ? row.from : '') ?? '';
-                const toVal = existingEntry?.to ?? (idx === 0 ? row.to : '') ?? '';
-                const priceVal = existingEntry?.price ?? (idx === 0 ? row.price : '') ?? '';
-                const opId = existingEntry?.outletPriceId ?? (idx === 0 ? row.outletPriceId : 0) ?? 0;
-                const statusVal = existingEntry?.status || row.status || 'PENDING';
-                const remarksVal = existingEntry?.remarks || row.remarks || '';
+        setSupplierRows((prev) =>
+            prev.map((row) => {
+                if (row.rowId !== rowId) return row;
+                const oid = String(outletId);
+                const prevMap = row.outletPricing || {};
+                const existing = prevMap[oid] || {
+                    outletPriceId: 0,
+                    from: '',
+                    to: '',
+                    price: '',
+                    status: 'PENDING',
+                    remarks: '',
+                };
 
                 return {
                     ...row,
-                    id: idx === 0 ? row.id : 0,
-                    outletPriceId: opId,
-                    rowId: idx === 0 ? row.rowId : generateRowId(`${row.rawMaterialId}-${row.supplierId}-${oid}`),
-                    outletIds: [oid],
-                    outletNames: [unitName],
                     outletPricing: {
+                        ...prevMap,
                         [oid]: {
-                            outletPriceId: opId,
-                            from: fromVal,
-                            to: toVal,
-                            price: priceVal,
-                            status: statusVal,
-                            remarks: remarksVal,
+                            ...existing,
+                            [field]: value,
                         },
                     },
-                    from: fromVal,
-                    to: toVal,
-                    price: priceVal,
-                    bulkFrom: '',
-                    bulkTo: '',
-                    bulkPrice: '',
-                    isExistingMapping: idx === 0 ? row.isExistingMapping : false,
                 };
-            });
+            })
+        );
+    };
 
-            const next = [...prev];
-            next.splice(targetIdx, 1, ...expandedRows);
-            return next;
-        });
+    const updateBulkOutletField = (rowId, pricingField, value) => {
+        const bulkKey =
+            pricingField === 'from'
+                ? 'bulkFrom'
+                : pricingField === 'to'
+                    ? 'bulkTo'
+                    : 'bulkPrice';
+
+        if (pricingField === 'price') {
+            clearRowErrors(rowId);
+        }
+
+        setSupplierRows((prev) =>
+            prev.map((row) => {
+                if (row.rowId !== rowId) return row;
+                const nextPricing = { ...(row.outletPricing || {}) };
+                (row.outletIds || []).forEach((oid) => {
+                    const key = String(oid);
+                    const existing = nextPricing[key] || {
+                        outletPriceId: 0,
+                        from: '',
+                        to: '',
+                        price: '',
+                        status: 'PENDING',
+                        remarks: '',
+                    };
+                    nextPricing[key] = {
+                        ...existing,
+                        [pricingField]: value,
+                    };
+                });
+
+                return {
+                    ...row,
+                    [bulkKey]: value,
+                    outletPricing: nextPricing,
+                };
+            })
+        );
     };
 
     const updateSupplierRow = (rowId, field, value) => {
@@ -1766,39 +1843,40 @@ const VendorPriceAssociation = () => {
                     </div>
                 </div>
 
-                <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
-                    <h3 className="font-semibold text-[#00376C] mb-4">Vendor Association</h3>
 
-                    <div className="rounded-xl overflow-hidden">
-                        {supplierRows.length > 0 ? (
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-sm">
-                                    <thead className="bg-[#EEF4FF] text-[#00376C]">
-                                        <tr>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] whitespace-nowrap">Raw Material</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[140px] whitespace-nowrap">Vendor Name</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[180px] whitespace-nowrap">Units</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">From</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">To</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[120px] w-[120px] whitespace-nowrap">Price</th>
-                                            <th className="text-left px-4 py-2.5 font-medium min-w-[110px] whitespace-nowrap">Status</th>
-                                            {!isViewOnly && !isApprovalMode && <th className="px-4 py-2.5 w-12" />}
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {supplierRows.map((row) => {
-                                            const isPending = isRowPending(row);
-                                            const isRejectedSelected = String(row.status).toUpperCase() === 'REJECTED';
-                                            const isRejectedRow = String(row.initialStatus || row.status).toUpperCase() === 'REJECTED';
 
-                                            const visibleOutletIds = userAccessibleOutletIds
-                                                ? (row.outletIds || []).filter((oid) => userAccessibleOutletIds.has(String(oid)))
-                                                : (row.outletIds || []);
+                <div className="rounded-xl overflow-hidden">
+                    {supplierRows.length > 0 ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead className="bg-[#EEF4FF] text-[#00376C]">
+                                    <tr>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] whitespace-nowrap">Raw Material</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[140px] whitespace-nowrap">Vendor Name</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[180px] whitespace-nowrap">Units</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">From</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">To</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[120px] w-[120px] whitespace-nowrap">Price</th>
+                                        <th className="text-left px-4 py-2.5 font-medium min-w-[110px] whitespace-nowrap">Status</th>
+                                        {!isViewOnly && !isApprovalMode && <th className="px-4 py-2.5 w-12" />}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {supplierRows.map((row) => {
+                                        const isPending = isRowPending(row);
+                                        const isRejectedSelected = String(row.status).toUpperCase() === 'REJECTED';
+                                        const isRejectedRow = String(row.initialStatus || row.status).toUpperCase() === 'REJECTED';
 
-                                            const rowUnitOptions = getOutletOptionsForRow(row);
+                                        const visibleOutletIds = userAccessibleOutletIds
+                                            ? (row.outletIds || []).filter((oid) => userAccessibleOutletIds.has(String(oid)))
+                                            : (row.outletIds || []);
 
-                                            return (
-                                                <tr key={row.rowId} className={`border-t border-gray-100 ${isRejectedRow ? 'bg-red-50/20 hover:bg-red-50/30' : 'hover:bg-gray-50/50'}`}>
+                                        const rowUnitOptions = getOutletOptionsForRow(row);
+                                        const hasMultiUnits = !isOutletUser && !isViewOnly && !isApprovalMode && visibleOutletIds.length > 1;
+
+                                        return (
+                                            <React.Fragment key={row.rowId}>
+                                                <tr className={`border-t border-gray-100 ${isRejectedRow && !hasMultiUnits ? 'bg-red-50/20 hover:bg-red-50/30' : 'hover:bg-gray-50/50'}`}>
                                                     <td className="px-4 py-2.5 font-medium text-gray-800">
                                                         <div className="flex flex-col">
                                                             <span className="font-semibold text-[#00376C]">
@@ -1834,7 +1912,6 @@ const VendorPriceAssociation = () => {
                                                                 options={rowUnitOptions}
                                                                 selected={visibleOutletIds}
                                                                 onChange={(newOutlets) => updateSupplierOutlets(row.rowId, newOutlets)}
-                                                                onClose={() => splitRowIntoUnitRows(row.rowId)}
                                                                 disabled={outletsLoading}
                                                                 error={Boolean(supplierErrors[row.rowId])}
                                                             />
@@ -1846,90 +1923,136 @@ const VendorPriceAssociation = () => {
                                                         )}
                                                     </td>
                                                     <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
-                                                        <input
-                                                            type="date"
-                                                            disabled={isViewOnly || isApprovalMode}
-                                                            value={row.from}
-                                                            onChange={(e) => updateSupplierRow(row.rowId, 'from', e.target.value)}
-                                                            className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
-                                                        />
+                                                        {hasMultiUnits ? (
+                                                            <input
+                                                                type="date"
+                                                                title="Apply From date to all selected units"
+                                                                value={row.bulkFrom || ''}
+                                                                onChange={(e) => updateBulkOutletField(row.rowId, 'from', e.target.value)}
+                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-2 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
+                                                            />
+                                                        ) : (
+                                                            <input
+                                                                type="date"
+                                                                disabled={isViewOnly || isApprovalMode}
+                                                                value={row.from}
+                                                                onChange={(e) => updateSupplierRow(row.rowId, 'from', e.target.value)}
+                                                                className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                            />
+                                                        )}
                                                     </td>
                                                     <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
-                                                        <input
-                                                            type="date"
-                                                            disabled={isViewOnly || isApprovalMode}
-                                                            value={row.to}
-                                                            onChange={(e) => updateSupplierRow(row.rowId, 'to', e.target.value)}
-                                                            className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
-                                                        />
+                                                        {hasMultiUnits ? (
+                                                            <input
+                                                                type="date"
+                                                                title="Apply To date to all selected units"
+                                                                value={row.bulkTo || ''}
+                                                                onChange={(e) => updateBulkOutletField(row.rowId, 'to', e.target.value)}
+                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-2 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
+                                                            />
+                                                        ) : (
+                                                            <input
+                                                                type="date"
+                                                                disabled={isViewOnly || isApprovalMode}
+                                                                value={row.to}
+                                                                onChange={(e) => updateSupplierRow(row.rowId, 'to', e.target.value)}
+                                                                className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                            />
+                                                        )}
                                                     </td>
                                                     <td className="px-4 py-2.5 min-w-[120px] w-[120px]">
-                                                        <div className="relative w-full">
-                                                            <input
-                                                                type="number"
-                                                                min="0"
-                                                                step="any"
-                                                                disabled={isViewOnly || isApprovalMode}
-                                                                value={row.price}
-                                                                onWheel={blurOnWheel}
-                                                                onChange={(e) => updateSupplierRow(row.rowId, 'price', e.target.value)}
-                                                                placeholder="0.00"
-                                                                className={`w-full border rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
-                                                                    ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
-                                                                    : 'border-[#C3C6D1]'
-                                                                    }`}
-                                                            />
-                                                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
-                                                                ₹
-                                                            </span>
-                                                        </div>
-                                                        {supplierErrors[`${row.rowId}_price`] && (
-                                                            <p className="text-[10px] text-red-500 font-medium mt-0.5">
-                                                                {supplierErrors[`${row.rowId}_price`]}
-                                                            </p>
+                                                        {hasMultiUnits ? (
+                                                            <div className="relative w-full" title="Apply Price to all selected units">
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="any"
+                                                                    value={row.bulkPrice ?? ''}
+                                                                    onWheel={blurOnWheel}
+                                                                    onChange={(e) => updateBulkOutletField(row.rowId, 'price', e.target.value)}
+                                                                    placeholder="All units"
+                                                                    className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold focus:border-[#00376C] focus:bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                                />
+                                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                    ₹
+                                                                </span>
+                                                            </div>
+                                                        ) : (
+                                                            <>
+                                                                <div className="relative w-full">
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        step="any"
+                                                                        disabled={isViewOnly || isApprovalMode}
+                                                                        value={row.price}
+                                                                        onWheel={blurOnWheel}
+                                                                        onChange={(e) => updateSupplierRow(row.rowId, 'price', e.target.value)}
+                                                                        placeholder="0.00"
+                                                                        className={`w-full border rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
+                                                                            ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
+                                                                            : 'border-[#C3C6D1]'
+                                                                            }`}
+                                                                    />
+                                                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                        ₹
+                                                                    </span>
+                                                                </div>
+                                                                {supplierErrors[`${row.rowId}_price`] && (
+                                                                    <p className="text-[10px] text-red-500 font-medium mt-0.5">
+                                                                        {supplierErrors[`${row.rowId}_price`]}
+                                                                    </p>
+                                                                )}
+                                                            </>
                                                         )}
                                                     </td>
 
                                                     <td className={`px-4 py-2.5 ${isApprovalMode && isPending && isRejectedSelected ? 'min-w-64' : 'min-w-[110px]'}`}>
-                                                        <div className={`flex flex-col ${isApprovalMode && isPending && isRejectedSelected && 'flex-row'} gap-1.5 items-start`}>
-                                                            {isApprovalMode && isPending ? (
-                                                                <StatusSelect
-                                                                    status={row.status}
-                                                                    onChange={(value) => updateSupplierRow(row.rowId, 'status', value)}
-                                                                />
-                                                            ) : (
-                                                                <StatusBadge status={row.status} />
-                                                            )}
-
-                                                            {/* Input box when Reject is selected in approval mode */}
-                                                            {isApprovalMode && isPending && isRejectedSelected && (
-                                                                <div className="w-full flex flex-col gap-1">
-                                                                    <input
-                                                                        type="text"
-                                                                        value={row.rejectReason || ''}
-                                                                        onChange={(e) => updateSupplierRow(row.rowId, 'rejectReason', e.target.value)}
-                                                                        onBlur={() => updateSupplierRow(row.rowId, 'rejectReason', formatRemarks(row.rejectReason || ''))}
-                                                                        placeholder="Enter reason..."
-                                                                        className="w-full text-xs border py-1.5 px-2.5 border-red-400 rounded-md outline-none bg-white placeholder:text-gray-400"
+                                                        {hasMultiUnits ? (
+                                                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF4FF] text-[#084E92] whitespace-nowrap">
+                                                                {visibleOutletIds.length} Units
+                                                            </span>
+                                                        ) : (
+                                                            <div className={`flex flex-col ${isApprovalMode && isPending && isRejectedSelected && 'flex-row'} gap-1.5 items-start`}>
+                                                                {isApprovalMode && isPending ? (
+                                                                    <StatusSelect
+                                                                        status={row.status}
+                                                                        onChange={(value) => updateSupplierRow(row.rowId, 'status', value)}
                                                                     />
-                                                                    {supplierErrors[`${row.rowId}_reason`] && (
-                                                                        <span className="text-[10px] text-red-500 font-medium">
-                                                                            {supplierErrors[`${row.rowId}_reason`]}
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                            )}
+                                                                ) : (
+                                                                    <StatusBadge status={row.status} />
+                                                                )}
 
-                                                            {/* Display reason when already rejected */}
-                                                            {(!isApprovalMode || !isPending) && (isRejectedRow || isRejectedSelected) && (
-                                                                <span
-                                                                    className="text-[11px] text-gray-600 max-w-40 truncate"
-                                                                    title={row.remarks || row.rejectReason || 'No reason provided'}
-                                                                >
-                                                                    - {row.remarks?.trim() || row.rejectReason?.trim() || 'No reason provided'}
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                                                {/* Input box when Reject is selected in approval mode */}
+                                                                {isApprovalMode && isPending && isRejectedSelected && (
+                                                                    <div className="w-full flex flex-col gap-1">
+                                                                        <input
+                                                                            type="text"
+                                                                            value={row.rejectReason || ''}
+                                                                            onChange={(e) => updateSupplierRow(row.rowId, 'rejectReason', e.target.value)}
+                                                                            onBlur={() => updateSupplierRow(row.rowId, 'rejectReason', formatRemarks(row.rejectReason || ''))}
+                                                                            placeholder="Enter reason..."
+                                                                            className="w-full text-xs border py-1.5 px-2.5 border-red-400 rounded-md outline-none bg-white placeholder:text-gray-400"
+                                                                        />
+                                                                        {supplierErrors[`${row.rowId}_reason`] && (
+                                                                            <span className="text-[10px] text-red-500 font-medium">
+                                                                                {supplierErrors[`${row.rowId}_reason`]}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Display reason when already rejected */}
+                                                                {(!isApprovalMode || !isPending) && (isRejectedRow || isRejectedSelected) && (
+                                                                    <span
+                                                                        className="text-[11px] text-gray-600 max-w-40 truncate"
+                                                                        title={row.remarks || row.rejectReason || 'No reason provided'}
+                                                                    >
+                                                                        - {row.remarks?.trim() || row.rejectReason?.trim() || 'No reason provided'}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </td>
 
                                                     {!isViewOnly && !isApprovalMode && (
@@ -1945,18 +2068,114 @@ const VendorPriceAssociation = () => {
                                                         </td>
                                                     )}
                                                 </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        ) : (
-                            <div className="h-36 rounded-xl bg-[#F8FAFC] flex flex-col justify-center items-center p-4">
-                                <h4 className="font-semibold text-[#00376C]">No records found</h4>
-                            </div>
-                        )}
-                    </div>
+
+                                                {hasMultiUnits && visibleOutletIds.map((oid) => {
+                                                    const unitIdStr = String(oid);
+                                                    const unitObj = outletList.find((o) => String(o.id) === unitIdStr);
+                                                    const unitName = unitObj?.name || `Unit #${unitIdStr}`;
+                                                    const unitEntry = row.outletPricing?.[unitIdStr] || {};
+                                                    const unitStatus = String(unitEntry.status || row.status || 'PENDING').toUpperCase();
+                                                    const unitRemarks = unitEntry.remarks || '';
+                                                    const unitPriceErr = supplierErrors[`${row.rowId}_${unitIdStr}_price`];
+
+                                                    return (
+                                                        <tr
+                                                            key={`${row.rowId}-unit-${unitIdStr}`}
+                                                            className={`border-t border-gray-100/80 ${unitStatus === 'REJECTED' ? 'bg-red-50/20' : 'bg-[#F8FAFC]/80'} hover:bg-[#EFF4FF]/40`}
+                                                        >
+                                                            <td colSpan={2} className="px-4 py-2" />
+                                                            <td className="px-4 py-2">
+                                                                <div className="flex items-center gap-2 pl-2 border-l-2 border-[#084E92]/35">
+                                                                    <span className="text-xs font-medium text-[#1E293B] truncate" title={unitName}>
+                                                                        {unitName}
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-4 py-2 min-w-[130px] w-[130px]">
+                                                                <input
+                                                                    type="date"
+                                                                    value={unitEntry.from ?? ''}
+                                                                    onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'from', e.target.value)}
+                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-2 py-1.5 outline-none text-xs"
+                                                                />
+                                                            </td>
+                                                            <td className="px-4 py-2 min-w-[130px] w-[130px]">
+                                                                <input
+                                                                    type="date"
+                                                                    value={unitEntry.to ?? ''}
+                                                                    onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'to', e.target.value)}
+                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-2 py-1.5 outline-none text-xs"
+                                                                />
+                                                            </td>
+                                                            <td className="px-4 py-2 min-w-[120px] w-[120px]">
+                                                                <div className="relative w-full">
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        step="any"
+                                                                        value={unitEntry.price ?? ''}
+                                                                        onWheel={blurOnWheel}
+                                                                        onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'price', e.target.value)}
+                                                                        placeholder="0.00"
+                                                                        className={`w-full border bg-white rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${unitPriceErr
+                                                                            ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
+                                                                            : 'border-[#C3C6D1]'
+                                                                            }`}
+                                                                    />
+                                                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                        ₹
+                                                                    </span>
+                                                                </div>
+                                                                {unitPriceErr && (
+                                                                    <p className="text-[10px] text-red-500 font-medium mt-0.5">
+                                                                        {unitPriceErr}
+                                                                    </p>
+                                                                )}
+                                                            </td>
+                                                            <td className="px-4 py-2 min-w-[110px]">
+                                                                <div className="flex flex-col gap-1 items-start">
+                                                                    <StatusBadge status={unitStatus} />
+                                                                    {unitStatus === 'REJECTED' && (
+                                                                        <span
+                                                                            className="text-[11px] text-gray-600 max-w-40 truncate"
+                                                                            title={unitRemarks || 'No reason provided'}
+                                                                        >
+                                                                            - {unitRemarks.trim() || 'No reason provided'}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-4 py-2 text-right">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        updateSupplierOutlets(
+                                                                            row.rowId,
+                                                                            visibleOutletIds.filter((id) => String(id) !== unitIdStr)
+                                                                        )
+                                                                    }
+                                                                    className="text-gray-400 hover:text-red-500 cursor-pointer p-1 rounded hover:bg-red-50 transition-colors"
+                                                                    title={`Remove ${unitName}`}
+                                                                >
+                                                                    <X size={14} />
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </React.Fragment>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="h-36 rounded-xl bg-[#F8FAFC] flex flex-col justify-center items-center p-4">
+                            <h4 className="font-semibold text-[#00376C]">No records found</h4>
+                        </div>
+                    )}
                 </div>
+
 
                 <div className="border-t p-4 flex justify-end gap-3 border-[#C3C6D1]">
                     <HeaderActionButton
