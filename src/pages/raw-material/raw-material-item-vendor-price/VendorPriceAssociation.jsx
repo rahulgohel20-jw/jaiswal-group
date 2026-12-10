@@ -172,13 +172,13 @@ const TableOutletMultiSelect = ({
                 <div
                     role="button"
                     tabIndex={disabled ? -1 : 0}
-                    className={`min-h-9.5 w-full min-w-55 border rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 transition-all ${disabled
+                    className={`min-h-9 w-full min-w-0 border rounded-lg px-2 py-1 flex items-center justify-between gap-1.5 transition-all ${disabled
                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none'
                         : 'bg-white cursor-pointer hover:border-[#00376C] focus-within:border-[#00376C]'
                         } ${error ? 'border-red-500! bg-red-50/20' : 'border-[#C3C6D1]'}`}
                 >
-                    <div className="flex flex-1 flex-wrap items-center gap-1.5 min-w-0">
-                        {selected.length > 3 ? (
+                    <div className="flex flex-1 flex-wrap items-center gap-1 min-w-0">
+                        {selected.length > 2 ? (
                             <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-semibold px-2 py-0.5 rounded-md">
                                 {isAllSelected
                                     ? `All Units (${options.length})`
@@ -202,9 +202,9 @@ const TableOutletMultiSelect = ({
                                 return (
                                     <span
                                         key={selectedId}
-                                        className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-medium px-2 py-0.5 rounded-md max-w-full"
+                                        className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-[11px] font-medium px-1.5 py-0.5 rounded-md max-w-full"
                                     >
-                                        <span className="truncate max-w-44" title={unitName}>{unitName}</span>
+                                        <span className="truncate max-w-36" title={unitName}>{unitName}</span>
                                         {!disabled && (
                                             <X
                                                 size={11}
@@ -240,7 +240,7 @@ const TableOutletMultiSelect = ({
                                 setQuery(e.target.value);
                                 if (!open) setOpen(true);
                             }}
-                            className="flex-1 min-w-20 bg-transparent text-xs text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
+                            className={`flex-1 bg-transparent text-xs text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text ${selected.length === 0 ? 'min-w-20' : 'min-w-4'}`}
                         />
                     </div>
 
@@ -1847,18 +1847,18 @@ const VendorPriceAssociation = () => {
 
                 <div className="rounded-xl overflow-hidden">
                     {supplierRows.length > 0 ? (
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
+                        <div className="w-full">
+                            <table className="w-full table-fixed text-[13px]">
                                 <thead className="bg-[#EEF4FF] text-[#00376C]">
                                     <tr>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] whitespace-nowrap">Raw Material</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[140px] whitespace-nowrap">Vendor Name</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[180px] whitespace-nowrap">Units</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">From</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">To</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[120px] w-[120px] whitespace-nowrap">Price</th>
-                                        <th className="text-left px-4 py-2.5 font-medium min-w-[110px] whitespace-nowrap">Status</th>
-                                        {!isViewOnly && !isApprovalMode && <th className="px-4 py-2.5 w-12" />}
+                                        <th className="text-left px-2.5 py-2.5 font-medium w-[19%] whitespace-nowrap">Raw Material</th>
+                                        <th className="text-left px-2.5 py-2.5 font-medium w-[13%] whitespace-nowrap">Vendor Name</th>
+                                        <th className="text-left px-2.5 py-2.5 font-medium whitespace-nowrap">Units</th>
+                                        <th className="text-left px-1.5 py-2.5 font-medium w-[124px] whitespace-nowrap">From</th>
+                                        <th className="text-left px-1.5 py-2.5 font-medium w-[124px] whitespace-nowrap">To</th>
+                                        <th className="text-left px-1.5 py-2.5 font-medium w-[104px] whitespace-nowrap">Price</th>
+                                        <th className={`text-left px-2 py-2.5 font-medium whitespace-nowrap ${isApprovalMode ? 'w-[180px]' : 'w-[74px]'}`}>Status</th>
+                                        {!isViewOnly && !isApprovalMode && <th className="px-2 py-2.5 w-[38px]" />}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1877,23 +1877,31 @@ const VendorPriceAssociation = () => {
                                         return (
                                             <React.Fragment key={row.rowId}>
                                                 <tr className={`border-t border-gray-100 ${isRejectedRow && !hasMultiUnits ? 'bg-red-50/20 hover:bg-red-50/30' : 'hover:bg-gray-50/50'}`}>
-                                                    <td className="px-4 py-2.5 font-medium text-gray-800">
-                                                        <div className="flex flex-col">
-                                                            <span className="font-semibold text-[#00376C]">
-                                                                {row.rawMaterialName}
-                                                            </span>
-                                                        </div>
+                                                    <td className="px-2.5 py-2 font-medium text-gray-800 min-w-0">
+                                                        <span
+                                                            className="block font-semibold text-[#00376C] whitespace-nowrap truncate"
+                                                            title={row.rawMaterialName}
+                                                        >
+                                                            {row.rawMaterialName}
+                                                        </span>
                                                     </td>
 
-                                                    <td className="px-4 py-2.5 font-medium">{row.name}</td>
-                                                    <td className="px-4 py-2.5 min-w-55">
+                                                    <td className="px-2.5 py-2 font-medium min-w-0">
+                                                        <span
+                                                            className="block whitespace-nowrap truncate"
+                                                            title={row.name}
+                                                        >
+                                                            {row.name}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-2.5 py-2 min-w-0">
                                                         {isOutletUser && row.isNotMappedForUser ? (
                                                             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 text-red-700 text-xs font-medium border border-red-200">
                                                                 <AlertCircle size={14} className="shrink-0 text-red-500" />
                                                                 <span>Not Mapped with this Outlet</span>
                                                             </div>
                                                         ) : isOutletUser || isViewOnly || isApprovalMode ? (
-                                                            <div className="w-full border rounded-md px-3 py-1.5 bg-gray-100 text-gray-600 text-xs">
+                                                            <div className="w-full border rounded-md px-2.5 py-1.5 bg-gray-100 text-gray-600 text-xs">
                                                                 {visibleOutletIds.length > 0 ? (
                                                                     visibleOutletIds
                                                                         .map((oid) => {
@@ -1922,14 +1930,14 @@ const VendorPriceAssociation = () => {
                                                             </p>
                                                         )}
                                                     </td>
-                                                    <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
+                                                    <td className="px-1.5 py-2">
                                                         {hasMultiUnits ? (
                                                             <input
                                                                 type="date"
                                                                 title="Apply From date to all selected units"
                                                                 value={row.bulkFrom || ''}
                                                                 onChange={(e) => updateBulkOutletField(row.rowId, 'from', e.target.value)}
-                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-2 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
+                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-1.5 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
                                                             />
                                                         ) : (
                                                             <input
@@ -1937,18 +1945,18 @@ const VendorPriceAssociation = () => {
                                                                 disabled={isViewOnly || isApprovalMode}
                                                                 value={row.from}
                                                                 onChange={(e) => updateSupplierRow(row.rowId, 'from', e.target.value)}
-                                                                className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                                className="w-full border border-[#C3C6D1] rounded-md px-1.5 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
                                                             />
                                                         )}
                                                     </td>
-                                                    <td className="px-4 py-2.5 min-w-[130px] w-[130px]">
+                                                    <td className="px-1.5 py-2">
                                                         {hasMultiUnits ? (
                                                             <input
                                                                 type="date"
                                                                 title="Apply To date to all selected units"
                                                                 value={row.bulkTo || ''}
                                                                 onChange={(e) => updateBulkOutletField(row.rowId, 'to', e.target.value)}
-                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-2 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
+                                                                className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md px-1.5 py-1.5 outline-none text-xs focus:border-[#00376C] focus:bg-white"
                                                             />
                                                         ) : (
                                                             <input
@@ -1956,11 +1964,11 @@ const VendorPriceAssociation = () => {
                                                                 disabled={isViewOnly || isApprovalMode}
                                                                 value={row.to}
                                                                 onChange={(e) => updateSupplierRow(row.rowId, 'to', e.target.value)}
-                                                                className="w-full border border-[#C3C6D1] rounded-md px-2 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
+                                                                className="w-full border border-[#C3C6D1] rounded-md px-1.5 py-1.5 outline-none text-xs disabled:bg-gray-100 disabled:text-gray-800"
                                                             />
                                                         )}
                                                     </td>
-                                                    <td className="px-4 py-2.5 min-w-[120px] w-[120px]">
+                                                    <td className="px-1.5 py-2">
                                                         {hasMultiUnits ? (
                                                             <div className="relative w-full" title="Apply Price to all selected units">
                                                                 <input
@@ -1971,9 +1979,9 @@ const VendorPriceAssociation = () => {
                                                                     onWheel={blurOnWheel}
                                                                     onChange={(e) => updateBulkOutletField(row.rowId, 'price', e.target.value)}
                                                                     placeholder="All units"
-                                                                    className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold focus:border-[#00376C] focus:bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                                    className="w-full border border-dashed border-[#084E92]/40 bg-[#F8FAFC] rounded-md pl-5 pr-1.5 py-1.5 outline-none text-xs font-semibold focus:border-[#00376C] focus:bg-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                                 />
-                                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
                                                                     ₹
                                                                 </span>
                                                             </div>
@@ -1989,12 +1997,12 @@ const VendorPriceAssociation = () => {
                                                                         onWheel={blurOnWheel}
                                                                         onChange={(e) => updateSupplierRow(row.rowId, 'price', e.target.value)}
                                                                         placeholder="0.00"
-                                                                        className={`w-full border rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
+                                                                        className={`w-full border rounded-md pl-5 pr-1.5 py-1.5 outline-none text-xs font-semibold disabled:bg-gray-100 disabled:text-gray-800 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${supplierErrors[`${row.rowId}_price`]
                                                                             ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
                                                                             : 'border-[#C3C6D1]'
                                                                             }`}
                                                                     />
-                                                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
                                                                         ₹
                                                                     </span>
                                                                 </div>
@@ -2007,9 +2015,9 @@ const VendorPriceAssociation = () => {
                                                         )}
                                                     </td>
 
-                                                    <td className={`px-4 py-2.5 ${isApprovalMode && isPending && isRejectedSelected ? 'min-w-64' : 'min-w-[110px]'}`}>
+                                                    <td className="px-2 py-2 min-w-0">
                                                         {hasMultiUnits ? (
-                                                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF4FF] text-[#084E92] whitespace-nowrap">
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#EEF4FF] text-[#084E92] whitespace-nowrap">
                                                                 {visibleOutletIds.length} Units
                                                             </span>
                                                         ) : (
@@ -2056,7 +2064,7 @@ const VendorPriceAssociation = () => {
                                                     </td>
 
                                                     {!isViewOnly && !isApprovalMode && (
-                                                        <td className="px-4 py-2.5 text-right">
+                                                        <td className="px-2 py-2 text-center">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => removeSupplierRow(row.rowId)}
@@ -2083,31 +2091,31 @@ const VendorPriceAssociation = () => {
                                                             key={`${row.rowId}-unit-${unitIdStr}`}
                                                             className={`border-t border-gray-100/80 ${unitStatus === 'REJECTED' ? 'bg-red-50/20' : 'bg-[#F8FAFC]/80'} hover:bg-[#EFF4FF]/40`}
                                                         >
-                                                            <td colSpan={2} className="px-4 py-2" />
-                                                            <td className="px-4 py-2">
-                                                                <div className="flex items-center gap-2 pl-2 border-l-2 border-[#084E92]/35">
-                                                                    <span className="text-xs font-medium text-[#1E293B] truncate" title={unitName}>
+                                                            <td colSpan={2} className="px-2.5 py-2" />
+                                                            <td className="px-2.5 py-2 min-w-0">
+                                                                <div className="flex items-center gap-2 pl-2 border-l-2 border-[#084E92]/35 min-w-0 overflow-hidden">
+                                                                    <span className="block text-xs font-medium text-[#1E293B] truncate" title={unitName}>
                                                                         {unitName}
                                                                     </span>
                                                                 </div>
                                                             </td>
-                                                            <td className="px-4 py-2 min-w-[130px] w-[130px]">
+                                                            <td className="px-1.5 py-2">
                                                                 <input
                                                                     type="date"
                                                                     value={unitEntry.from ?? ''}
                                                                     onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'from', e.target.value)}
-                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-2 py-1.5 outline-none text-xs"
+                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-1.5 py-1.5 outline-none text-xs"
                                                                 />
                                                             </td>
-                                                            <td className="px-4 py-2 min-w-[130px] w-[130px]">
+                                                            <td className="px-1.5 py-2">
                                                                 <input
                                                                     type="date"
                                                                     value={unitEntry.to ?? ''}
                                                                     onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'to', e.target.value)}
-                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-2 py-1.5 outline-none text-xs"
+                                                                    className="w-full border border-[#C3C6D1] bg-white rounded-md px-1.5 py-1.5 outline-none text-xs"
                                                                 />
                                                             </td>
-                                                            <td className="px-4 py-2 min-w-[120px] w-[120px]">
+                                                            <td className="px-1.5 py-2">
                                                                 <div className="relative w-full">
                                                                     <input
                                                                         type="number"
@@ -2117,12 +2125,12 @@ const VendorPriceAssociation = () => {
                                                                         onWheel={blurOnWheel}
                                                                         onChange={(e) => updateUnitPricingField(row.rowId, unitIdStr, 'price', e.target.value)}
                                                                         placeholder="0.00"
-                                                                        className={`w-full border bg-white rounded-md pl-6 pr-2 py-1.5 outline-none text-xs font-semibold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${unitPriceErr
+                                                                        className={`w-full border bg-white rounded-md pl-5 pr-1.5 py-1.5 outline-none text-xs font-semibold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${unitPriceErr
                                                                             ? 'border-red-500! bg-red-50/20 ring-1 ring-red-400'
                                                                             : 'border-[#C3C6D1]'
                                                                             }`}
                                                                     />
-                                                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
+                                                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none font-medium">
                                                                         ₹
                                                                     </span>
                                                                 </div>
@@ -2132,12 +2140,12 @@ const VendorPriceAssociation = () => {
                                                                     </p>
                                                                 )}
                                                             </td>
-                                                            <td className="px-4 py-2 min-w-[110px]">
+                                                            <td className="px-2 py-2">
                                                                 <div className="flex flex-col gap-1 items-start">
                                                                     <StatusBadge status={unitStatus} />
                                                                     {unitStatus === 'REJECTED' && (
                                                                         <span
-                                                                            className="text-[11px] text-gray-600 max-w-40 truncate"
+                                                                            className="text-[11px] text-gray-600 max-w-32 truncate"
                                                                             title={unitRemarks || 'No reason provided'}
                                                                         >
                                                                             - {unitRemarks.trim() || 'No reason provided'}
@@ -2145,7 +2153,7 @@ const VendorPriceAssociation = () => {
                                                                     )}
                                                                 </div>
                                                             </td>
-                                                            <td className="px-4 py-2 text-right">
+                                                            <td className="px-2 py-2 text-center">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() =>
