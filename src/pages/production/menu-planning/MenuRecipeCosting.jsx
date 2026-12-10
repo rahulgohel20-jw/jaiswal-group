@@ -2672,7 +2672,7 @@ const MenuRecipeCosting = () => {
                                         <div>
                                             <div className="flex items-center gap-2 flex-wrap">
                                                 <h3 className="text-sm font-bold text-slate-900">
-                                                    {activeDay?.dayOfWeekName || 'Day'} – {activeShift?.mealTypeName || 'Shift'} Recipes
+                                                    {activeDay?.dayOfWeekName || 'Day'} – {activeShift?.mealTypeName || 'Shift'} Meal Items
                                                 </h3>
                                                 {activeShiftStatusLabel && (
                                                     <span
@@ -2696,16 +2696,7 @@ const MenuRecipeCosting = () => {
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center gap-2 self-start sm:self-auto">
-                                        <button
-                                            type="button"
-                                            onClick={() => { }}
-                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-                                        >
-                                            <Sparkles size={14} className="text-[#084E92]" />
-                                            AI Recipe
-                                        </button>
-                                    </div>
+                                    
                                 </div>
 
                                 {/* Day / Shift Rejection Reason Banner if Rejected */}
@@ -2732,7 +2723,7 @@ const MenuRecipeCosting = () => {
                                             <thead className="sticky top-0 z-10">
                                                 <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
                                                     <th className="py-2.5 px-2.5 text-left w-[10%]">Category</th>
-                                                    <th className="py-2.5 px-2.5 text-left w-[18%]">Kitchen Menu Item</th>
+                                                    <th className="py-2.5 px-2.5 text-left w-[18%]">Meal Items</th>
                                                     <th className="py-2.5 px-2 text-left w-[8%]">Actual<span className="block">Pax</span></th>
                                                     <th className="py-2.5 px-2 text-left w-[11%]">
                                                         Total Planned
@@ -3056,8 +3047,8 @@ const MenuRecipeCosting = () => {
                                                                                                 <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium flex-wrap">
                                                                                                     <span
                                                                                                         className={`px-2 py-0.5 rounded-md bg-white border ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                            ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                            : 'border-slate-200'
+                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
+                                                                                                                : 'border-slate-200'
                                                                                                             }`}
                                                                                                     >
                                                                                                         PAX:{' '}
@@ -3073,8 +3064,8 @@ const MenuRecipeCosting = () => {
                                                                                                         / {itemTotalPax || 0}
                                                                                                         <span
                                                                                                             className={`ml-1 font-semibold ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                ? 'text-rose-600 font-bold'
-                                                                                                                : 'text-[#084E92]'
+                                                                                                                    ? 'text-rose-600 font-bold'
+                                                                                                                    : 'text-[#084E92]'
                                                                                                                 }`}
                                                                                                         >
                                                                                                             (Rem: {remainingPax})
@@ -3082,8 +3073,8 @@ const MenuRecipeCosting = () => {
                                                                                                     </span>
                                                                                                     <span
                                                                                                         className={`px-2 py-0.5 rounded-md bg-white border ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                            ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                            : 'border-slate-200'
+                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
+                                                                                                                : 'border-slate-200'
                                                                                                             }`}
                                                                                                     >
                                                                                                         Qty:{' '}
@@ -3101,8 +3092,8 @@ const MenuRecipeCosting = () => {
                                                                                                         / {itemTotalQty || 0} {itemQtyUnit}
                                                                                                         <span
                                                                                                             className={`ml-1 font-semibold ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                ? 'text-rose-600 font-bold'
-                                                                                                                : 'text-[#084E92]'
+                                                                                                                    ? 'text-rose-600 font-bold'
+                                                                                                                    : 'text-[#084E92]'
                                                                                                                 }`}
                                                                                                         >
                                                                                                             (Rem: {remainingQty} {itemQtyUnit})

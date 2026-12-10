@@ -1,6 +1,129 @@
 import React, { useState, useEffect } from 'react';
-import { X, UtensilsCrossed, Loader2, Package } from 'lucide-react';
+import { X, UtensilsCrossed, Loader2, Package, AlertCircle } from 'lucide-react';
 import { getRawMaterialUsage } from '@/services/apiServices';
+
+export const extractUsageList = (data) => {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== 'object') return [];
+  const candidateKeys = [
+    'usages',
+    'recipeUsages',
+    'rawMaterialUsages',
+    'recipeBreakdown',
+    'recipeBreakdowns',
+    'recipes',
+    'breakdown',
+    'items',
+    'details',
+    'content',
+  ];
+  for (const key of candidateKeys) {
+    if (Array.isArray(data[key])) return data[key];
+  }
+  const looksLikeSingleItem =
+    data.recipeName ||
+    data.kitchenMenuItemName ||
+    data.captainRecipeName ||
+    data.menuItemName ||
+    data.itemName ||
+    data.quantity !== undefined ||
+    data.requiredQty !== undefined ||
+    data.totalRequiredQty !== undefined ||
+    data.usedQty !== undefined ||
+    data.totalQty !== undefined;
+  return looksLikeSingleItem ? [data] : [];
+};
+
+export const normalizeUsageItems = (list = [], ingredient = null) => {
+  const totalReq = list.reduce(
+    (sum, u) =>
+      sum +
+      Number(
+        u.quantity ??
+        u.requiredQty ??
+        u.totalRequiredQty ??
+        u.usedQty ??
+        u.totalQty ??
+        0
+      ),
+    0
+  );
+  const parentIssueQty = Number(ingredient?.issueQty ?? 0);
+  let remainingIssue = parentIssueQty;
+
+  return list.map((u, idx) => {
+    const recipe =
+      u.recipeName ||
+      u.kitchenMenuItemName ||
+      u.captainRecipeName ||
+      u.menuItemName ||
+      u.itemName ||
+      u.name ||
+      `Recipe ${idx + 1}`;
+    const qtyVal = Number(
+      u.quantity ??
+      u.requiredQty ??
+      u.totalRequiredQty ??
+      u.usedQty ??
+      u.totalQty ??
+      0
+    );
+    const unit =
+      u.uomSymbol ||
+      u.unitSymbol ||
+      u.uomName ||
+      u.unitName ||
+      u.canonicalUomSymbol ||
+      u.unit ||
+      ingredient?.baseUom ||
+      'KG';
+    const rateVal = Number(
+      u.unitRate ?? u.rate ?? u.estimatedUnitRate ?? ingredient?.rate ?? 0
+    );
+    const costVal = Number(
+      u.totalMaterialCost ??
+      u.estimatedCost ??
+      u.totalCost ??
+      u.cost ??
+      (qtyVal > 0 && rateVal > 0 ? qtyVal * rateVal : 0)
+    );
+
+    let defaultIssueQty = 0;
+    if (u.issueQty !== undefined && u.issueQty !== null) {
+      defaultIssueQty = Number(u.issueQty);
+    } else if (u.allocatedIssueQty !== undefined && u.allocatedIssueQty !== null) {
+      defaultIssueQty = Number(u.allocatedIssueQty);
+    } else if (list.length === 1) {
+      defaultIssueQty = parentIssueQty;
+    } else if (idx === list.length - 1) {
+      defaultIssueQty = Math.max(0, Number(remainingIssue.toFixed(3)));
+    } else if (totalReq > 0 && parentIssueQty > 0) {
+      defaultIssueQty = Number(((qtyVal / totalReq) * parentIssueQty).toFixed(3));
+      remainingIssue = Math.max(0, remainingIssue - defaultIssueQty);
+    }
+
+    return {
+      usageKey:
+        u.usageKey ||
+        `${u.id || u.productionPlanItemRawMaterialId || ''}-${u.productionPlanItemId || ''}-${u.kitchenMenuItemId || ''}-${u.captainRecipeId || ''}-${idx}`,
+      id: Number(u.id || u.productionPlanItemRawMaterialId || 0),
+      productionPlanItemId: Number(u.productionPlanItemId || 0),
+      kitchenMenuItemId: Number(u.kitchenMenuItemId || 0),
+      captainRecipeId: Number(u.captainRecipeId || 0),
+      recipe,
+      shift: u.shiftName || u.mealTypeName || '',
+      source:
+        u.source ||
+        u.type ||
+        (u.captainRecipeName ? 'Captain Sub-Recipe' : 'Direct Recipe'),
+      quantity: Number(qtyVal.toFixed(3)),
+      issueQty: Number(defaultIssueQty.toFixed(3)),
+      unit,
+      rate: rateVal,
+      cost: Number(costVal.toFixed(2)),
+    };
+  });
+};
 
 export const IngredientDetailsModal = ({
   isOpen,
@@ -8,8 +131,12 @@ export const IngredientDetailsModal = ({
   ingredient,
   ingredientName = 'Paneer',
   productionPlanId = 0,
+  initialUsages = null,
+  onUpdateUsageIssueQty,
+  onUsagesLoaded,
 }) => {
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [usageList, setUsageList] = useState([]);
 
   const resolvedName =
@@ -17,7 +144,7 @@ export const IngredientDetailsModal = ({
     ingredient?.rawMaterialName ||
     ingredient?.name ||
     ingredientName ||
-    'Paneer';
+    'Raw Material';
 
   const rawMaterialId = Number(
     ingredient?.rawMaterialId ||
@@ -28,88 +155,81 @@ export const IngredientDetailsModal = ({
   useEffect(() => {
     if (!isOpen) {
       setUsageList([]);
+      setError(null);
       setLoading(false);
       return;
     }
 
+    if (Array.isArray(initialUsages)) {
+      setUsageList(initialUsages);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let isMounted = true;
     const fetchUsage = async () => {
       setLoading(true);
+      setError(null);
       try {
         const res = await getRawMaterialUsage({
           productionPlanId: Number(productionPlanId || 0),
           rawMaterialId: Number(rawMaterialId || 0),
         });
 
+        if (!isMounted) return;
+
         const data = res?.data?.data ?? res?.data ?? [];
-        const list = Array.isArray(data)
-          ? data
-          : data?.usages ||
-            data?.items ||
-            data?.rawMaterialUsages ||
-            (data && typeof data === 'object' && Object.keys(data).length > 0 ? [data] : []);
-
-        if (Array.isArray(list) && list.length > 0) {
-          const mapped = list.map((u, idx) => {
-            const recipe =
-              u.recipeName ||
-              u.kitchenMenuItemName ||
-              u.captainRecipeName ||
-              u.itemName ||
-              u.name ||
-              `Recipe ${idx + 1}`;
-            const qtyVal = Number(u.quantity ?? u.requiredQty ?? u.totalQty ?? 0);
-            const unit = u.uomSymbol || u.unitName || ingredient?.baseUom || 'g';
-            const rateVal = Number(u.unitRate ?? u.rate ?? ingredient?.rate ?? 120);
-            const costVal = Number(
-              u.totalMaterialCost ??
-                u.estimatedCost ??
-                (qtyVal > 0 && rateVal > 0 ? qtyVal * rateVal : 0)
-            );
-
-            return {
-              recipe,
-              requiredQty: `${qtyVal} ${unit}`,
-              rate: rateVal,
-              cost: costVal,
-            };
-          });
-          setUsageList(mapped);
-        } else {
-          // Fallback to sample recipe allocations matching the specification if server returned empty
-          const fallbackAllocations = [
-            { recipe: 'Paneer Butter Masala', requiredQty: '250 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 25 },
-            { recipe: 'Paneer Tikka', requiredQty: '200 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 20 },
-            { recipe: 'Paneer Kadhai', requiredQty: '150 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 15 },
-            { recipe: 'Paneer Bhurji', requiredQty: '100 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 10 },
-            { recipe: 'Veg Pulav', requiredQty: '80 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 8 },
-            { recipe: 'Paneer Wrap', requiredQty: '70 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 7 },
-            { recipe: 'Paneer Sandwich', requiredQty: '50 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 5 },
-            { recipe: 'Special Thali', requiredQty: '40 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 4 },
-          ];
-          setUsageList(fallbackAllocations);
-        }
+        const list = extractUsageList(data);
+        const mapped = normalizeUsageItems(list, ingredient);
+        setUsageList(mapped);
+        onUsagesLoaded?.(mapped);
       } catch (err) {
         console.warn('Failed to load raw material usage:', err);
-        const fallbackAllocations = [
-          { recipe: `${resolvedName} Butter Masala`, requiredQty: '250 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 25 },
-          { recipe: `${resolvedName} Tikka`, requiredQty: '200 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 20 },
-          { recipe: `${resolvedName} Kadhai`, requiredQty: '150 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 15 },
-          { recipe: 'Special Thali', requiredQty: '40 g', rate: Number(ingredient?.rate) || 120, cost: (Number(ingredient?.rate) || 120) * 4 },
-        ];
-        setUsageList(fallbackAllocations);
+        if (isMounted) {
+          setUsageList([]);
+          setError(
+            err?.response?.data?.message ||
+            err?.response?.data?.msg ||
+            err?.message ||
+            'Failed to load raw material usage details.'
+          );
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
     };
 
     fetchUsage();
-  }, [isOpen, rawMaterialId, productionPlanId, ingredient?.rate, resolvedName, ingredient?.baseUom]);
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, rawMaterialId, productionPlanId, initialUsages]);
+
+  const handleIssueQtyEdit = (usageKey, valueStr) => {
+    const rawVal = valueStr === '' ? '' : valueStr;
+    setUsageList((prev) =>
+      prev.map((row) =>
+        row.usageKey === usageKey
+          ? {
+            ...row,
+            issueQty: rawVal,
+          }
+          : row
+      )
+    );
+    onUpdateUsageIssueQty?.(usageKey, valueStr);
+  };
+
+  const totalIssueSum = Number(
+    usageList.reduce((sum, r) => sum + (Number(r.issueQty) || 0), 0).toFixed(3)
+  );
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl border border-[#E7EAF0] overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl border border-[#E7EAF0] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-gray-100">
           <div className="flex items-center gap-3">
@@ -145,6 +265,12 @@ export const IngredientDetailsModal = ({
               <Loader2 size={24} className="animate-spin text-[#084E92]" />
               <span>Fetching raw material usage across recipes...</span>
             </div>
+          ) : error ? (
+            <div className="py-8 text-center text-rose-600 space-y-1.5">
+              <AlertCircle size={28} className="mx-auto text-rose-400" />
+              <p className="text-xs font-semibold">Unable to Load Recipe Usages</p>
+              <p className="text-[11px] text-rose-500">{error}</p>
+            </div>
           ) : usageList.length === 0 ? (
             <div className="py-8 text-center text-gray-500 space-y-1">
               <Package size={28} className="mx-auto text-gray-300" />
@@ -156,22 +282,45 @@ export const IngredientDetailsModal = ({
           ) : (
             <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-gray-200 text-left text-[10px] font-bold uppercase text-gray-400">
-                  <th className="pb-2">Recipe/Item Name</th>
-                  <th className="pb-2 text-right">Required Quantity</th>
-                  <th className="pb-2 text-right">Rate (₹)</th>
-                  <th className="pb-2 text-right">Estimated Cost (₹)</th>
+                <tr className="border-b border-gray-200 text-left text-[10px] font-bold uppercase text-gray-400 tracking-wide whitespace-nowrap">
+                  <th className="pb-2.5 pr-3">Recipe / Item</th>
+                  <th className="pb-2.5 px-3 text-right">Req. Qty</th>
+                  <th className="pb-2.5 px-3 text-center">Issue Qty</th>
+                  <th className="pb-2.5 px-3 text-right">Rate (₹)</th>
+                  <th className="pb-2.5 pl-3 text-right">Est. Cost (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {usageList.map((alloc, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/50">
-                    <td className="py-2.5 font-medium text-gray-800">{alloc.recipe}</td>
-                    <td className="py-2.5 text-right text-gray-600 font-semibold">
-                      {alloc.requiredQty}
+                  <tr key={alloc.usageKey || idx} className="hover:bg-slate-50/50">
+                    <td className="py-2.5 pr-3 font-medium text-gray-800">
+                      <span>{alloc.recipe}</span>
+                      {alloc.shift && (
+                        <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
+                          {alloc.shift}
+                        </span>
+                      )}
                     </td>
-                    <td className="py-2.5 text-right text-gray-500">₹ {alloc.rate}</td>
-                    <td className="py-2.5 text-right font-bold text-gray-900">
+                    <td className="py-2.5 px-3 text-right text-gray-700 font-semibold whitespace-nowrap">
+                      {alloc.quantity} {alloc.unit}
+                    </td>
+                    <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={alloc.issueQty ?? ''}
+                          onChange={(e) => handleIssueQtyEdit(alloc.usageKey, e.target.value)}
+                          className="h-7 w-20 px-2 rounded-lg border border-[#C3C6D1] bg-white text-xs font-semibold text-center text-gray-800 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]"
+                        />
+                        <span className="text-[11px] text-gray-500">{alloc.unit}</span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-gray-500 whitespace-nowrap">
+                      ₹ {alloc.rate}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-bold text-gray-900 whitespace-nowrap">
                       ₹ {Number(alloc.cost || 0).toLocaleString('en-IN')}
                     </td>
                   </tr>
@@ -182,10 +331,17 @@ export const IngredientDetailsModal = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-gray-50/80 border-t border-gray-100 flex items-center justify-between">
-          <span className="text-xs text-gray-500">
-            Showing all {usageList.length} allocations for {resolvedName}
-          </span>
+        <div className="p-4 bg-gray-50/80 border-t border-gray-100 flex items-center justify-between gap-3 flex-wrap">
+          <div className="text-xs text-gray-500 flex items-center gap-3 flex-wrap">
+            <span>
+              Showing all {usageList.length} recipe usages for {resolvedName}
+            </span>
+            {usageList.length > 0 && (
+              <span className="font-bold text-[#084E92]">
+                Total Issue Qty: {totalIssueSum} {ingredient?.baseUom || ''}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}

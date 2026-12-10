@@ -102,10 +102,14 @@ export const PAGE_ALIASES = {
   'food transfer': ['food transfers', 'food transfer', 'food transfer tracker', 'transfer food'],
   'plate waste': ['plate waste', 'plate waste register', 'plate waste recording', 'plate waste log'],
   'preparation waste': ['preparation waste', 'prep waste', 'kitchen waste'],
+  'rmc costing': ['rmc costing', 'rmc data', 'rmc dashboard', 'rmc'],
 
   // Vendors Module
   'deductee type master': ['deductee type master', 'deductee type', 'deductee types'],
   'deductee type': ['deductee type master', 'deductee type', 'deductee types'],
+  'vendor approval': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
+  'vendor approval list': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
+  'approve vendor': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
 };
 
 /**

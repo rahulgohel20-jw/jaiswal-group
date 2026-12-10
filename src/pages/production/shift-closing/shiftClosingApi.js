@@ -5,18 +5,20 @@ import {
   getAllShiftClosings,
 } from '@/services/apiServices';
 
-export const fetchShiftClosing = (context) => {
+export const fetchShiftClosing = (context = {}) => {
   return getShiftClosing({
-    productionPlanId: Number(context.productionPlanId),
-    mealTypeId: Number(context.mealTypeId),
-    organizationId: Number(context.organizationId),
+    id: Number(context.id || 0),
+    mealTypeId: Number(context.mealTypeId || 0),
+    organizationId: Number(context.organizationId || 0),
+    productionPlanId: Number(context.productionPlanId || 0),
+    shiftClosingId: Number(context.shiftClosingId || 0),
     subOutletId:
       context.subOutletId !== undefined &&
       context.subOutletId !== null &&
       context.subOutletId !== '' &&
       Number(context.subOutletId) > 0
         ? Number(context.subOutletId)
-        : null,
+        : 0,
   });
 };
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation, useParams } from 'react-router';
 import {
   Save,
@@ -12,17 +12,12 @@ import {
   ChevronUp,
   UtensilsCrossed,
   Package,
-  Layers,
   Sparkles,
-  Info,
-  CheckCircle2,
-  AlertCircle,
   Loader2,
   Filter,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PlanStepper } from './components/PlanStepper';
 import RightDrawerRecipeSnapshot from '@/pages/production/menu-planning/RightDrawerRecipeSnapshot';
 import SearchableSelect from '@/utils/SearchableSelect';
@@ -35,6 +30,7 @@ import {
 } from '@/components/ui/select';
 import {
   saveProductionPlan,
+  getProductionPlanById,
   generateProductionPlanStoreIndent,
   GetAllStoreByOrg,
   getAllRawMaterial,
@@ -44,16 +40,190 @@ import {
   getRawMaterialByCategory,
   getRawMaterialByType,
   getAllMealTypes,
+  getAllRawMaterialUnits,
+  getRecipeCosting,
+  calculatePortion,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 
 const RATE_SOURCES = [
   { value: 'LAST_PURCHASE', label: 'Last Purchase' },
   { value: 'WEIGHTED_AVERAGE', label: 'Weighted Average' },
-  { value: 'CURRENT_STOCK', label: 'Current Stock' },
   { value: 'HIGHEST_PRICE', label: 'Highest Price' },
   { value: 'LOWEST_PRICE', label: 'Lowest Price' },
 ];
+
+const UNIT_SHORT_FORMS = {
+  kilogram: 'kg',
+  kilograms: 'kg',
+  kg: 'kg',
+  gram: 'g',
+  grams: 'g',
+  g: 'g',
+  milligram: 'mg',
+  milligrams: 'mg',
+  mg: 'mg',
+  liter: 'L',
+  litre: 'L',
+  liters: 'L',
+  litres: 'L',
+  l: 'L',
+  milliliter: 'ml',
+  millilitre: 'ml',
+  milliliters: 'ml',
+  millilitres: 'ml',
+  ml: 'ml',
+  numbers: 'nos',
+  number: 'nos',
+  nos: 'nos',
+  pieces: 'pcs',
+  piece: 'pcs',
+  pcs: 'pcs',
+  packet: 'pkt',
+  packets: 'pkt',
+  pkt: 'pkt',
+};
+
+const getShortUnit = (unit) => {
+  if (!unit) return '';
+  const cleaned = String(unit).trim().toLowerCase();
+  return UNIT_SHORT_FORMS[cleaned] || unit;
+};
+
+const normalizeAdditionalMaterial = (m) => {
+  const parsedId = Number(m.id || m.productionPlanAdditionalMaterialId || 0);
+  const parsedUomId = Number(m.uomId || m.unitId || m.displayUomId || m.canonicalUomId || 0);
+  const qty = Number(m.requiredQty || m.quantity || 0);
+  const name = m.materialName || m.rawMaterialName || m.itemName || m.name || '';
+  const unit = m.unitName || m.uomSymbol || m.uomName || '';
+  return {
+    ...m,
+    id: parsedId > 0 ? parsedId : (typeof m.id === 'number' ? m.id : 0),
+    rawId: parsedId > 0 ? parsedId : 0,
+    materialName: name,
+    rawMaterialName: m.rawMaterialName || name,
+    unitName: unit,
+    uomId: parsedUomId,
+    unitId: parsedUomId,
+    requiredQty: qty,
+    quantity: qty,
+    unitRate: Number(m.unitRate || m.rate || 0),
+    totalMaterialCost: Number(m.totalMaterialCost || 0),
+  };
+};
+
+const extractPortionUnitId = (obj) => {
+  if (!obj) return null;
+  const candidate =
+    obj.perPersonConsumptionUnitId ??
+    obj.perPersonPortionUnitId ??
+    obj.portionUnitId ??
+    obj.consumptionUnitId ??
+    obj.uomId ??
+    obj.baseRecipeUnitId ??
+    obj.recipeCostingData?.perPersonConsumptionUnitId ??
+    obj.recipeCostingData?.perPersonPortionUnitId ??
+    obj.recipeCostingData?.portionUnitId ??
+    obj.recipeCostingData?.uomId ??
+    obj.recipeCostingData?.baseRecipeUnitId ??
+    null;
+
+  return candidate !== null && candidate !== undefined && !isNaN(Number(candidate)) && Number(candidate) > 0
+    ? Number(candidate)
+    : null;
+};
+
+const extractWeightUnitSymbol = (obj) => {
+  if (!obj) return 'kg';
+  const raw =
+    obj.recipeCostingData?.scaledWeightUnitSymbol ||
+    obj.recipeCostingData?.displayScaledWeightUnitSymbol ||
+    obj.recipeCostingData?.uomSymbol ||
+    obj.recipeCostingData?.baseRecipeUnitSymbol ||
+    obj.recipeCostingData?.unitSymbol ||
+    obj.recipeCostingData?.unitName ||
+    obj.scaledWeightUnitSymbol ||
+    obj.displayScaledWeightUnitSymbol ||
+    obj.uomSymbol ||
+    obj.unitSymbol ||
+    obj.unitName ||
+    obj.baseRecipeUnitSymbol ||
+    'kg';
+  return getShortUnit(raw) || 'kg';
+};
+
+const extractWeightUnitId = (obj) => {
+  if (!obj) return null;
+  const candidate =
+    obj.displayScaledWeightUnitId ??
+    obj.scaledWeightUnitId ??
+    obj.plannedQtyUnitId ??
+    obj.qtyUnitId ??
+    obj.unitId ??
+    obj.uomId ??
+    obj.baseRecipeUnitId ??
+    obj.unit?.id ??
+    obj.recipeCostingData?.displayScaledWeightUnitId ??
+    obj.recipeCostingData?.scaledWeightUnitId ??
+    obj.recipeCostingData?.plannedQtyUnitId ??
+    obj.recipeCostingData?.qtyUnitId ??
+    obj.recipeCostingData?.uomId ??
+    obj.recipeCostingData?.baseRecipeUnitId ??
+    obj.recipeCostingData?.unitId ??
+    obj.recipeCostingData?.unit?.id ??
+    null;
+  return candidate !== null && !isNaN(Number(candidate)) && Number(candidate) > 0
+    ? Number(candidate)
+    : null;
+};
+
+const collectSlotRecipes = (...sources) => {
+  const list = [];
+  sources.forEach((src) => {
+    if (!src || typeof src !== 'object') return;
+    const shiftsArr = [];
+    if (src.shift && typeof src.shift === 'object') shiftsArr.push(src.shift);
+    if (Array.isArray(src.shifts)) shiftsArr.push(...src.shifts);
+    if (Array.isArray(src.slots)) shiftsArr.push({ slots: src.slots });
+
+    shiftsArr.forEach((sh) => {
+      if (!Array.isArray(sh?.slots)) return;
+      sh.slots.forEach((slot) => {
+        if (Array.isArray(slot?.recipes)) {
+          list.push(...slot.recipes);
+        }
+      });
+    });
+  });
+  return list;
+};
+
+const findMatchingSlotRecipe = (item, slotRecipes = []) => {
+  if (!item || !Array.isArray(slotRecipes) || slotRecipes.length === 0) return null;
+  if (item.menuPlanDayItemId) {
+    const byDayItem = slotRecipes.find(
+      (r) => Number(r.id) === Number(item.menuPlanDayItemId)
+    );
+    if (byDayItem) return byDayItem;
+  }
+  if (item.kitchenMenuItemId) {
+    const byKitchenAndShift = slotRecipes.find(
+      (r) =>
+        Number(r.kitchenMenuItemId) === Number(item.kitchenMenuItemId) &&
+        (!item.mealTypeId || Number(r.mealTypeId) === Number(item.mealTypeId)) &&
+        (!item.mealStructureDetailId ||
+          Number(r.mealStructureDetailId) === Number(item.mealStructureDetailId))
+    );
+    if (byKitchenAndShift) return byKitchenAndShift;
+
+    return (
+      slotRecipes.find(
+        (r) => Number(r.kitchenMenuItemId) === Number(item.kitchenMenuItemId)
+      ) || null
+    );
+  }
+  return null;
+};
 
 export const RecipeAllocation = () => {
   const navigate = useNavigate();
@@ -64,11 +234,17 @@ export const RecipeAllocation = () => {
   const prefillData = state.prefillData || {};
 
   const incomingPlanId = Number(
-    state.productionPlanId ||
-    state.savedPlan?.id ||
-    prefillData?.id ||
-    prefillData?.productionPlanId ||
-    (planId !== '1' ? planId : 0) ||
+    (state.isEdit && (
+      state.productionPlanId ||
+      state.planId ||
+      state.id ||
+      state.savedPlan?.id ||
+      state.fullPlan?.id ||
+      prefillData?.id ||
+      prefillData?.productionPlanId ||
+      (planId && !isNaN(Number(planId)) ? planId : 0)
+    )) ||
+    (!state.isEdit && planId && planId !== '1' && planId !== 'create' && !isNaN(Number(planId)) && Number(planId) > 0 ? planId : 0) ||
     0
   );
   const [activePlanId, setActivePlanId] = useState(incomingPlanId);
@@ -184,16 +360,19 @@ export const RecipeAllocation = () => {
     40
   );
 
+  const isSubUnitStoreSelected = matchedStore ? Boolean(matchedStore.isSubUnit) : isSubOutletMenuPlan;
+
   let stockInSubOutletId = 0;
   let stockInLocationId = 0;
 
-  if (isSubOutletMenuPlan) {
-    // Menu plan at subunit level: store will be at stockInLocationId for the sub unit
+  if (isSubUnitStoreSelected) {
+    // Store of subunit -> storeSubLocationIds / stockInLocationId
     stockInLocationId = Number(
-      state.stockInLocationId ||
-      prefillData.stockInLocationId ||
       matchedStore?.subLocationId ||
       (matchedStore?.isSubUnit ? (matchedStore?.storeId || matchedStore?.id) : 0) ||
+      state.stockInLocationId ||
+      prefillData.stockInLocationId ||
+      prefillData.rawMaterialIssueLocationId ||
       state.issueStoreId ||
       state.storeSubLocationIds?.[0] ||
       matchedStore?.id ||
@@ -201,12 +380,13 @@ export const RecipeAllocation = () => {
     );
     stockInSubOutletId = 0;
   } else {
-    // Menu plan at unit level: pass stockInSubOutletId when menu plan is at unit level, so we get stock of store of unit
+    // Store of unit -> storeSubOutletIds / stockInSubOutletId
     stockInSubOutletId = Number(
-      state.stockInSubOutletId ||
-      prefillData.stockInSubOutletId ||
       matchedStore?.subOutletId ||
       (!matchedStore?.isSubUnit ? (matchedStore?.storeId || matchedStore?.id) : 0) ||
+      state.stockInSubOutletId ||
+      prefillData.stockInSubOutletId ||
+      prefillData.rawMaterialIssueSubOutletId ||
       state.issueStoreId ||
       state.storeSubOutletIds?.[0] ||
       matchedStore?.id ||
@@ -218,61 +398,96 @@ export const RecipeAllocation = () => {
   // Initial Recipe Items from Prefill Response
   const initialItems = useMemo(() => {
     const rawItems = state.items || prefillData.items || [];
+    const slotRecipes = collectSlotRecipes(prefillData, state.selectedPlan, state.dayPlan, state);
     if (rawItems.length > 0) {
-      return rawItems.map((item, idx) => ({
-        id: item.id || `item-${idx + 1}`,
-        menuPlanDayItemId: item.menuPlanDayItemId || idx + 1,
-        kitchenMenuItemId: item.kitchenMenuItemId || idx + 1,
-        recipeName: item.recipeName || `Recipe ${idx + 1}`,
-        recipeCategoryName: item.recipeCategoryName || 'Main Course',
-        mealTypeId: item.mealTypeId || 1,
-        mealTypeName: item.mealTypeName || 'Breakfast',
-        mealStructureId: item.mealStructureId || null,
-        mealStructureName: item.mealStructureName || item.shiftName || item.mealTypeName || 'Breakfast',
-        shiftId: item.shiftId || item.menuPlanDayShiftId || null,
-        shiftName: item.shiftName || item.mealStructureName || item.mealTypeName || 'Breakfast',
-        actualPax: Number(item.plannedPax ?? item.menuPlanPax ?? 300),
-        totalPlannedQty: Number(item.totalQty ?? item.expectedQty ?? item.menuPlanQty ?? 30.0),
-        unitName: item.portionUnitName || item.unitName || 'kg',
-        portionSize: Number(item.portionSize ?? 0.1),
-        portionUnitName: item.portionUnitName || 'kg',
-        costPerPortion: Number(item.costPerPortion ?? 10.0),
-        rateSource: item.rateSource || 'LAST_PURCHASE',
-        status: item.status || 'PLANNED',
-        remarks: item.remarks || '',
-        rawMaterials: Array.isArray(item.rawMaterials) ? item.rawMaterials : [],
-        allocations: Array.isArray(item.allocations) && item.allocations.length > 0
-          ? item.allocations.map((a, aIdx) => ({
-            id: a.id || `alloc-${idx}-${aIdx}`,
-            destinationOrganizationId: a.destinationOrganizationId || organizationId,
-            destinationOrganizationName: a.destinationOrganizationName || organizationName,
-            destinationSubOutletId: a.destinationSubOutletId || null,
-            destinationSubOutletName: a.destinationSubOutletName || null,
-            destinationLocationId: a.destinationLocationId || null,
-            destinationLocationName: a.destinationLocationName || 'Main Kitchen',
-            allocatedPax: Number(a.allocatedPax ?? 32),
-            allocatedQty: Number(a.allocatedQty ?? 3.2),
-            portionSize: Number(a.portionSize ?? item.portionSize ?? 0.1),
-            portionUnitName: a.portionUnitName || 'kg',
-            requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
-            remarks: a.remarks || '',
-          }))
-          : (state.destinations || []).map((d, dIdx) => ({
-            id: `alloc-${idx}-${dIdx}`,
-            destinationOrganizationId: d.destinationOrganizationId || organizationId,
-            destinationOrganizationName: d.outlet || organizationName,
-            destinationSubOutletId: d.destinationSubOutletId || null,
-            destinationSubOutletName: null,
-            destinationLocationId: d.destinationLocationId || null,
-            destinationLocationName: d.subLocation || 'Main Kitchen',
-            allocatedPax: 32,
-            allocatedQty: 3.2,
-            portionSize: Number(item.portionSize ?? 0.1),
-            portionUnitName: 'kg',
-            requiresTransfer: d.transferRequired !== undefined ? d.transferRequired : true,
-            remarks: d.notes || '',
-          })),
-      }));
+      return rawItems.map((item, idx) => {
+        const parsedItemId = Number(item.id || item.productionPlanItemId || 0);
+        const resolvedId = parsedItemId > 0 ? parsedItemId : (item.id || `item-${idx + 1}`);
+        const matchedSlotRecipe = findMatchingSlotRecipe(item, slotRecipes);
+        const resolvedCostPerPortion = Number(
+          item.costPerPortion ??
+          matchedSlotRecipe?.costPerPortion ??
+          (item.totalItemCost != null && Number(item.plannedPax || item.menuPlanPax) > 0
+            ? Number(item.totalItemCost) / Number(item.plannedPax || item.menuPlanPax)
+            : 0)
+        );
+        return {
+          id: resolvedId,
+          rawId: parsedItemId > 0 ? parsedItemId : (typeof item.id === 'number' ? item.id : 0),
+          productionPlanItemId: parsedItemId > 0 ? parsedItemId : 0,
+          menuPlanDayItemId: item.menuPlanDayItemId || idx + 1,
+          kitchenMenuItemId: item.kitchenMenuItemId || idx + 1,
+          mealSlotId: Number(item.mealSlotId || 0),
+          mealStructureDetailId: Number(item.mealStructureDetailId || 0),
+          recipeName: item.recipeName || `Recipe ${idx + 1}`,
+          recipeCategoryName: item.recipeCategoryName || 'Main Course',
+          mealTypeId: item.mealTypeId || 1,
+          mealTypeName: item.mealTypeName || 'Breakfast',
+          mealStructureId: item.mealStructureId || null,
+          mealStructureName: item.mealStructureName || item.shiftName || item.mealTypeName || 'Breakfast',
+          shiftId: item.shiftId || item.menuPlanDayShiftId || null,
+          shiftName: item.shiftName || item.mealStructureName || item.mealTypeName || 'Breakfast',
+          actualPax: Number(item.plannedPax ?? item.menuPlanPax ?? 300),
+          plannedPax: Number(item.plannedPax ?? item.menuPlanPax ?? 300),
+          totalPlannedQty: Number(item.totalQty ?? item.expectedQty ?? item.menuPlanQty ?? 30.0),
+          plannedQty: Number(item.plannedQty ?? item.totalQty ?? item.expectedQty ?? item.menuPlanQty ?? 30.0),
+          expectedQty: Number(item.expectedQty ?? item.totalQty ?? item.menuPlanQty ?? 30.0),
+          unitName: item.unitName || item.portionUnitName || 'kg',
+          portionSize: Number(item.portionSize ?? 0.1),
+          portionUnitId: Number(item.portionUnitId || item.unitId || 0),
+          unitId: Number(item.unitId || item.portionUnitId || 0),
+          portionUnitName: item.portionUnitName || 'kg',
+          costPerPortion: resolvedCostPerPortion,
+          rateSource: item.rateSource || matchedSlotRecipe?.rateSource || 'LAST_PURCHASE',
+          status: item.status || 'PLANNED',
+          remarks: item.remarks || '',
+          captainRecipes: Array.isArray(item.captainRecipes) ? item.captainRecipes : [],
+          rawMaterials: Array.isArray(item.rawMaterials) ? item.rawMaterials : [],
+          allocations: Array.isArray(item.allocations) && item.allocations.length > 0
+            ? item.allocations.map((a, aIdx) => {
+              const parsedAllocId = Number(a.id || a.productionPlanItemAllocationId || 0);
+              const resolvedAllocId = parsedAllocId > 0 ? parsedAllocId : (a.id || `alloc-${idx}-${aIdx}`);
+              return {
+                id: resolvedAllocId,
+                rawId: parsedAllocId > 0 ? parsedAllocId : (typeof a.id === 'number' ? a.id : 0),
+                destinationOrganizationId: a.destinationOrganizationId || organizationId,
+                destinationOrganizationName: a.destinationOrganizationName || organizationName,
+                destinationSubOutletId: a.destinationSubOutletId || null,
+                destinationSubOutletName: a.destinationSubOutletName || null,
+                destinationLocationId: a.destinationLocationId || null,
+                destinationLocationName: a.destinationLocationName || 'Main Kitchen',
+                allocatedPax: Number(a.allocatedPax ?? 32),
+                allocatedQty: Number(a.allocatedQty ?? 3.2),
+                portionSize: Number(a.portionSize ?? item.portionSize ?? 0.1),
+                portionUnitId: Number(a.portionUnitId || item.portionUnitId || 0),
+                unitId: Number(a.unitId || item.unitId || 0),
+                portionUnitName: a.portionUnitName || 'kg',
+                isSelfProduced: a.isSelfProduced !== undefined ? Boolean(a.isSelfProduced) : true,
+                requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
+                remarks: a.remarks || '',
+              };
+            })
+            : (state.destinations || []).map((d, dIdx) => ({
+              id: `alloc-${idx}-${dIdx}`,
+              rawId: 0,
+              destinationOrganizationId: d.destinationOrganizationId || organizationId,
+              destinationOrganizationName: d.outlet || organizationName,
+              destinationSubOutletId: d.destinationSubOutletId || null,
+              destinationSubOutletName: null,
+              destinationLocationId: d.destinationLocationId || null,
+              destinationLocationName: d.subLocation || 'Main Kitchen',
+              allocatedPax: 32,
+              allocatedQty: 3.2,
+              portionSize: Number(item.portionSize ?? 0.1),
+              portionUnitId: Number(item.portionUnitId || item.unitId || 0),
+              unitId: Number(item.unitId || item.portionUnitId || 0),
+              portionUnitName: 'kg',
+              isSelfProduced: true,
+              requiresTransfer: d.transferRequired !== undefined ? d.transferRequired : true,
+              remarks: d.notes || '',
+            })),
+        };
+      });
     }
 
     // Default sample if no items passed
@@ -317,6 +532,18 @@ export const RecipeAllocation = () => {
 
   const [recipes, setRecipes] = useState(initialItems);
   const [expandedRecipeId, setExpandedRecipeId] = useState(initialItems[0]?.id || null);
+
+  const recipesRef = useRef(recipes);
+  recipesRef.current = recipes;
+  const recipeCostingTimersRef = useRef({});
+  const allocPortionTimersRef = useRef({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(recipeCostingTimersRef.current).forEach((t) => clearTimeout(t));
+      Object.values(allocPortionTimersRef.current).forEach((t) => clearTimeout(t));
+    };
+  }, []);
 
   // Meal Structure / Shift filtering state
   const [selectedMealStructure, setSelectedMealStructure] = useState('ALL');
@@ -491,14 +718,186 @@ export const RecipeAllocation = () => {
   const [materialsByType, setMaterialsByType] = useState({});
   const [loadingMaterials, setLoadingMaterials] = useState(false);
 
+  // Unit master list for UOM resolution
+  const [allUnits, setAllUnits] = useState([]);
+  const allUnitsRef = useRef([]);
+  allUnitsRef.current = allUnits;
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchUnits = async () => {
+      try {
+        const res = await getAllRawMaterialUnits();
+        const data = res?.data?.data ?? res?.data ?? [];
+        const list = Array.isArray(data) ? data : data?.['Unit Details'] || data?.items || [];
+        if (isMounted && list.length > 0) {
+          setAllUnits(list);
+        }
+      } catch (e) {
+        console.warn('getAllRawMaterialUnits note:', e);
+      }
+    };
+    fetchUnits();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const getUnitIdByNameOrSymbol = useCallback((nameOrSymbol) => {
+    if (!nameOrSymbol) return 0;
+    const target = String(nameOrSymbol).trim().toLowerCase();
+    const shortTarget = getShortUnit(target).toLowerCase();
+    const found = (allUnitsRef.current || []).find((u) => {
+      const n = String(u.nameEnglish || u.name || u.unitName || '').trim().toLowerCase();
+      const s = String(u.symbolEnglish || u.symbol || u.uomSymbol || u.unitSymbol || '').trim().toLowerCase();
+      return (
+        n === target ||
+        s === target ||
+        getShortUnit(n).toLowerCase() === shortTarget ||
+        getShortUnit(s).toLowerCase() === shortTarget
+      );
+    });
+    return Number(found?.id || found?.unitId || found?.uomId || 0);
+  }, []);
+
+  // If editing an existing plan, fetch latest plan from backend to ensure all IDs (items, allocations, rawMaterials, additionalMaterials, uomId) are populated
+  useEffect(() => {
+    let isMounted = true;
+    if (activePlanId > 0) {
+      const fetchPlan = async () => {
+        try {
+          const res = await getProductionPlanById(activePlanId);
+          const data = res?.data?.data ?? res?.data;
+          if (isMounted && data) {
+            if (Array.isArray(data.items) && data.items.length > 0) {
+              const fetchedSlotRecipes = collectSlotRecipes(data, prefillData, state.selectedPlan, state.dayPlan);
+              setRecipes((prev) => {
+                return data.items.map((it, idx) => {
+                  const existing = prev.find(
+                    (p) =>
+                      (p.kitchenMenuItemId && p.kitchenMenuItemId === it.kitchenMenuItemId) ||
+                      (p.menuPlanDayItemId && p.menuPlanDayItemId === it.menuPlanDayItemId) ||
+                      String(p.id) === String(it.id)
+                  ) || prev[idx];
+
+                  const itemId = Number(it.id || it.productionPlanItemId || existing?.rawId || 0);
+                  const matchedSlotRecipe = findMatchingSlotRecipe(it, fetchedSlotRecipes);
+                  const resolvedCostPerPortion = Number(
+                    existing?.costPerPortion ??
+                    it.costPerPortion ??
+                    matchedSlotRecipe?.costPerPortion ??
+                    0
+                  );
+
+                  return {
+                    ...(existing || {}),
+                    id: itemId > 0 ? itemId : (existing?.id || `item-${idx + 1}`),
+                    rawId: itemId,
+                    productionPlanItemId: itemId,
+                    kitchenMenuItemId: it.kitchenMenuItemId || existing?.kitchenMenuItemId,
+                    menuPlanDayItemId: it.menuPlanDayItemId || existing?.menuPlanDayItemId,
+                    recipeName: it.recipeName || existing?.recipeName,
+                    recipeCategoryName: it.recipeCategoryName || existing?.recipeCategoryName,
+                    mealTypeId: it.mealTypeId || existing?.mealTypeId,
+                    mealTypeName: it.mealTypeName || existing?.mealTypeName,
+                    mealStructureId: it.mealStructureId || existing?.mealStructureId,
+                    mealStructureName: it.mealStructureName || existing?.mealStructureName,
+                    mealSlotId: Number(it.mealSlotId || existing?.mealSlotId || 0),
+                    mealStructureDetailId: Number(it.mealStructureDetailId || existing?.mealStructureDetailId || 0),
+                    actualPax: Number(existing?.actualPax ?? it.plannedPax ?? it.menuPlanPax ?? 300),
+                    plannedPax: Number(existing?.plannedPax ?? it.plannedPax ?? it.menuPlanPax ?? 300),
+                    totalPlannedQty: Number(existing?.totalPlannedQty ?? it.totalQty ?? it.expectedQty ?? 30.0),
+                    plannedQty: Number(existing?.plannedQty ?? it.plannedQty ?? it.totalQty ?? 30.0),
+                    expectedQty: Number(existing?.expectedQty ?? it.expectedQty ?? it.totalQty ?? 30.0),
+                    unitName: it.unitName || it.portionUnitName || existing?.unitName || 'kg',
+                    portionSize: Number(existing?.portionSize ?? it.portionSize ?? 0.1),
+                    portionUnitId: Number(it.portionUnitId || existing?.portionUnitId || 0),
+                    unitId: Number(it.unitId || existing?.unitId || 0),
+                    portionUnitName: it.portionUnitName || existing?.portionUnitName || 'kg',
+                    costPerPortion: resolvedCostPerPortion,
+                    rateSource: existing?.rateSource || it.rateSource || matchedSlotRecipe?.rateSource || 'LAST_PURCHASE',
+                    status: existing?.status || it.status || 'PLANNED',
+                    remarks: existing?.remarks ?? it.remarks ?? '',
+                    rawMaterials: Array.isArray(existing?.rawMaterials) && existing.rawMaterials.length > 0
+                      ? existing.rawMaterials
+                      : (Array.isArray(it.rawMaterials) ? it.rawMaterials : []),
+                    captainRecipes: Array.isArray(it.captainRecipes) && it.captainRecipes.length > 0
+                      ? it.captainRecipes
+                      : (existing?.captainRecipes || []),
+                    allocations: Array.isArray(it.allocations) && it.allocations.length > 0
+                      ? it.allocations.map((a, aIdx) => {
+                          const existAlloc = existing?.allocations?.[aIdx];
+                          const allocId = Number(a.id || a.productionPlanItemAllocationId || existAlloc?.rawId || 0);
+                          return {
+                            ...(existAlloc || {}),
+                            id: allocId > 0 ? allocId : (existAlloc?.id || `alloc-${idx}-${aIdx}`),
+                            rawId: allocId,
+                            destinationOrganizationId: a.destinationOrganizationId || existAlloc?.destinationOrganizationId,
+                            destinationOrganizationName: a.destinationOrganizationName || existAlloc?.destinationOrganizationName,
+                            destinationSubOutletId: a.destinationSubOutletId ?? existAlloc?.destinationSubOutletId,
+                            destinationLocationId: a.destinationLocationId ?? existAlloc?.destinationLocationId,
+                            allocatedPax: Number(existAlloc?.allocatedPax ?? a.allocatedPax ?? 0),
+                            allocatedQty: Number(existAlloc?.allocatedQty ?? a.allocatedQty ?? 0),
+                            portionSize: Number(existAlloc?.portionSize ?? a.portionSize ?? it.portionSize ?? 0.1),
+                            portionUnitId: Number(a.portionUnitId || existAlloc?.portionUnitId || 0),
+                            unitId: Number(a.unitId || existAlloc?.unitId || 0),
+                            portionUnitName: a.portionUnitName || existAlloc?.portionUnitName || 'kg',
+                            requiresTransfer: existAlloc?.requiresTransfer ?? a.requiresTransfer ?? true,
+                            isSelfProduced: existAlloc?.isSelfProduced ?? a.isSelfProduced ?? true,
+                            remarks: existAlloc?.remarks ?? a.remarks ?? '',
+                          };
+                        })
+                      : (existing?.allocations || []),
+                  };
+                });
+              });
+            }
+            if (Array.isArray(data.additionalMaterials) && data.additionalMaterials.length > 0) {
+              setAdditionalMaterials((prev) => {
+                if (prev.length === 0) {
+                  return data.additionalMaterials.map(normalizeAdditionalMaterial);
+                }
+                return prev.map((m, idx) => {
+                  const saved = data.additionalMaterials.find((sm) => sm.rawMaterialId === m.rawMaterialId) || data.additionalMaterials[idx];
+                  const savedId = Number(saved?.id || saved?.productionPlanAdditionalMaterialId || m.rawId || 0);
+                  const savedUomId = Number(m.uomId || saved?.uomId || saved?.unitId || 0);
+                  const name = m.materialName || m.rawMaterialName || saved?.rawMaterialName || saved?.materialName || saved?.itemName || saved?.name || '';
+                  const unit = m.unitName || m.uomSymbol || m.uomName || saved?.unitName || saved?.uomSymbol || saved?.uomName || '';
+                  return {
+                    ...m,
+                    id: savedId > 0 ? savedId : m.id,
+                    rawId: savedId > 0 ? savedId : 0,
+                    materialName: name,
+                    rawMaterialName: m.rawMaterialName || name,
+                    unitName: unit,
+                    uomId: savedUomId,
+                    unitId: savedUomId,
+                  };
+                });
+              });
+            }
+          }
+        } catch (e) {
+          console.warn('getProductionPlanById note in RecipeAllocation:', e);
+        }
+      };
+      fetchPlan();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [activePlanId]);
+
   // Single Unified Additional Materials Section (Buffer RM, Consumables, Capital Goods)
-  const [additionalMaterials, setAdditionalMaterials] = useState(
-    Array.isArray(state.additionalMaterials) && state.additionalMaterials.length > 0
-      ? state.additionalMaterials
-      : Array.isArray(prefillData.additionalMaterials)
-        ? prefillData.additionalMaterials
-        : []
-  );
+  const [additionalMaterials, setAdditionalMaterials] = useState(() => {
+    const rawMats =
+      Array.isArray(state.additionalMaterials) && state.additionalMaterials.length > 0
+        ? state.additionalMaterials
+        : Array.isArray(prefillData.additionalMaterials)
+          ? prefillData.additionalMaterials
+          : [];
+    return rawMats.map(normalizeAdditionalMaterial);
+  });
   const [newMatId, setNewMatId] = useState(0);
   const [newMatCatId, setNewMatCatId] = useState(0);
   const [newMatRate, setNewMatRate] = useState(0);
@@ -733,7 +1132,8 @@ export const RecipeAllocation = () => {
   const handleMaterialTypeChange = async (typeName) => {
     setNewMatType(typeName);
     setNewMatName('');
-    setNewMatId(null);
+    setNewMatId(0);
+    setNewMatUnitId(0);
     const matchedType = categoryTypes.find((t) => (t.name || t.nameEnglish || '').toLowerCase() === typeName.toLowerCase());
     const typeId = matchedType?.id;
     if (typeId && !materialsByType[typeName] && !materialsByType[typeId]) {
@@ -741,17 +1141,46 @@ export const RecipeAllocation = () => {
         const res = await getRawMaterialByType(typeId);
         const items = extractRawMaterials(res);
         if (Array.isArray(items) && items.length > 0) {
-          const formatted = items.map((it) => ({
-            id: it.id || it.rawMaterialId,
-            rawMaterialId: it.rawMaterialId || it.id,
-            name: it.nameEnglish || it.rawMaterialName || it.name || it.materialName || 'Item',
-            rawMaterialName: it.nameEnglish || it.rawMaterialName || it.name || it.materialName || 'Item',
-            categoryName: it.categoryName || it.category?.nameEnglish || it.category?.name || typeName,
-            typeName,
-            uomName: it.unit?.nameEnglish || it.unit?.name || it.uomName || it.unitName || it.baseUom || 'kg',
-            unitName: it.unit?.nameEnglish || it.unit?.name || it.uomName || it.unitName || it.baseUom || 'kg',
-            rate: it.supplierRate ?? it.rate ?? it.lastPurchaseRate ?? 0,
-          }));
+          const formatted = items.map((it) => {
+            const itId = it.id || it.rawMaterialId;
+            const itName = it.nameEnglish || it.rawMaterialName || it.name || it.materialName || 'Item';
+            const itCatId = it.rawMaterialCat?.id || it.rawMaterialCatId || it.category?.id || it.catId || 0;
+            const itCatName =
+              it.rawMaterialCat?.nameEnglish ||
+              it.rawMaterialCat?.name ||
+              it.rawMaterialCategoryName ||
+              it.categoryName ||
+              it.category?.nameEnglish ||
+              it.category?.name ||
+              typeName;
+            const itUomId = it.unit?.id || it.unitId || it.uomId || it.displayUomId || it.canonicalUomId || 0;
+            const itUomName =
+              it.unit?.nameEnglish ||
+              it.unit?.name ||
+              it.unit?.symbolEnglish ||
+              it.uomName ||
+              it.unitName ||
+              it.baseUom ||
+              'kg';
+            const itRate = it.supplierRate ?? it.rate ?? it.lastPurchaseRate ?? 0;
+            return {
+              id: itId,
+              rawMaterialId: itId,
+              name: itName,
+              rawMaterialName: itName,
+              categoryName: itCatName,
+              catId: itCatId,
+              rawMaterialCatId: itCatId,
+              typeName,
+              typeId,
+              rawMaterialCatTypeId: typeId,
+              uomId: itUomId,
+              unitId: itUomId,
+              uomName: itUomName,
+              unitName: itUomName,
+              rate: itRate,
+            };
+          });
           setMaterialsByType((prev) => ({
             ...prev,
             [typeName]: formatted,
@@ -898,13 +1327,33 @@ export const RecipeAllocation = () => {
   const handleMaterialNameChange = (val) => {
     setNewMatName(val);
     const matched = currentAvailableItems.find(
-      (m) => (m.rawMaterialName || m.name || m.materialName)?.toLowerCase() === val.toLowerCase()
+      (m) =>
+        String(m.id) === String(val) ||
+        String(m.rawMaterialId) === String(val) ||
+        (m.rawMaterialName || m.name || m.materialName)?.toLowerCase() === String(val).toLowerCase()
     );
     if (matched) {
       setNewMatId(matched.id || matched.rawMaterialId || 0);
       setNewMatCatId(matched.rawMaterialCatId || matched.catId || matched.category?.id || 0);
       setNewMatRate(matched.rate || matched.supplierRate || matched.lastPurchaseRate || 0);
-      setNewMatUnitId(matched.uomId || matched.unitId || matched.unit?.id || 0);
+
+      let resolvedUomId = Number(matched.uomId || matched.unitId || matched.unit?.id || 0);
+      if (!resolvedUomId) {
+        const foundFallback =
+          allRawMaterials.find(
+            (rm) => rm.rawMaterialId === (matched.id || matched.rawMaterialId) || rm.id === (matched.id || matched.rawMaterialId)
+          ) ||
+          backendCategoryItems.find(
+            (rm) => rm.rawMaterialId === (matched.id || matched.rawMaterialId) || rm.id === (matched.id || matched.rawMaterialId)
+          );
+        if (foundFallback) {
+          resolvedUomId = Number(foundFallback.uomId || foundFallback.unitId || 0);
+        }
+      }
+      if (!resolvedUomId && (matched.uomName || matched.unitName || matched.baseUom)) {
+        resolvedUomId = getUnitIdByNameOrSymbol(matched.uomName || matched.unitName || matched.baseUom);
+      }
+      setNewMatUnitId(resolvedUomId);
       if (matched.uomName || matched.unitName || matched.baseUom) {
         setNewMatUom(matched.uomName || matched.unitName || matched.baseUom);
       }
@@ -925,10 +1374,25 @@ export const RecipeAllocation = () => {
     const qty = Number(newMatQty) || 0;
     const rate = Number(newMatRate) || 0;
 
+    let finalUomId = Number(newMatUnitId) || 0;
+    if (!finalUomId && newMatId) {
+      const foundFallback =
+        allRawMaterials.find((rm) => rm.rawMaterialId === Number(newMatId) || rm.id === Number(newMatId)) ||
+        backendCategoryItems.find((rm) => rm.rawMaterialId === Number(newMatId) || rm.id === Number(newMatId)) ||
+        currentAvailableItems.find((rm) => rm.rawMaterialId === Number(newMatId) || rm.id === Number(newMatId));
+      if (foundFallback) {
+        finalUomId = Number(foundFallback.uomId || foundFallback.unitId || 0);
+      }
+    }
+    if (!finalUomId && newMatUom) {
+      finalUomId = getUnitIdByNameOrSymbol(newMatUom);
+    }
+
     // All outside additional raw materials / consumables / disposables (dish, glass, packaging, etc.)
     // are tagged with materialSource "DISPOSABLE" as required by the backend API schema
     const newEntry = {
       id: 0,
+      rawId: 0,
       captainRecipeId: 0,
       productionPlanItemId: 0,
       rawMaterialId: Number(newMatId) || 0,
@@ -940,7 +1404,8 @@ export const RecipeAllocation = () => {
       requiredQty: qty,
       quantity: qty,
       quantityPerPortion: 0,
-      uomId: Number(newMatUnitId) || 0,
+      uomId: finalUomId,
+      unitId: finalUomId,
       unitName: newMatUom || 'Pcs',
       unitRate: rate,
       rateSource: 'LAST_PURCHASE',
@@ -959,34 +1424,466 @@ export const RecipeAllocation = () => {
     notify.success(`${newMatName} added to additional materials.`);
   };
 
-  const handleRemoveMaterialItem = (id) => {
-    setAdditionalMaterials((prev) => prev.filter((m) => m.id !== id));
+  const handleRemoveMaterialItem = (id, index) => {
+    setAdditionalMaterials((prev) =>
+      prev.filter((m, idx) => (id > 0 ? m.id !== id : idx !== index))
+    );
   };
 
   const toggleExpand = (id) => {
     setExpandedRecipeId((prev) => (prev === id ? null : id));
   };
 
+  const mapRawMaterialsFromCosting = useCallback(
+    (ingredients, rateSource, targetPax, existingRawMaterials = [], recipeItem = {}) => {
+      if (!Array.isArray(ingredients)) return existingRawMaterials;
+      const pax = Number(targetPax) || 1;
+      const existingByRmId = new Map(
+        (existingRawMaterials || []).map((rm) => [String(rm.rawMaterialId || rm.id), rm])
+      );
+      const preservedAdditionals = (existingRawMaterials || []).filter(
+        (rm) => rm.materialSource === 'ADDITIONAL_RM'
+      );
+
+      const mappedIngredients = ingredients.map((ing) => {
+        const rmId = Number(ing.rawMaterialId || ing.id) || 0;
+        const prevRm = existingByRmId.get(String(rmId));
+        const requiredQty =
+          Number(ing.convertedIngredientWeight ?? ing.baseIngredientWeight ?? ing.displayQty ?? 0) || 0;
+        const unitRate =
+          Number(ing.baseUomRate ?? ing.unitRate ?? ing.displayUnitRate ?? ing.stockUnitRate ?? 0) || 0;
+        const totalMaterialCost =
+          Number(ing.amount ?? ing.totalIngredientCost ?? requiredQty * unitRate) || 0;
+        const uomId =
+          Number(ing.uomId ?? ing.baseUomId ?? ing.displayUomId ?? prevRm?.uomId ?? 0) ||
+          getUnitIdByNameOrSymbol(ing.uomSymbol || ing.displayUomSymbol || ing.uomName);
+
+        return {
+          ...(prevRm || {}),
+          id: Number(prevRm?.id || ing.id || 0),
+          captainRecipeId: Number(ing.captainRecipeId || prevRm?.captainRecipeId || 0),
+          productionPlanItemId: Number(
+            prevRm?.productionPlanItemId || recipeItem?.productionPlanItemId || recipeItem?.rawId || 0
+          ),
+          materialSource: prevRm?.materialSource === 'ADDITIONAL_RM' ? 'ADDITIONAL_RM' : 'RECIPE',
+          mealTypeId: Number(prevRm?.mealTypeId || recipeItem?.mealTypeId || 0),
+          rawMaterialCatId: Number(
+            ing.rawMaterialCatId || ing.catId || ing.categoryId || prevRm?.rawMaterialCatId || 0
+          ),
+          rawMaterialId: rmId,
+          rawMaterialName: ing.rawMaterialName || ing.name || prevRm?.rawMaterialName || '',
+          uomId,
+          uomSymbol: ing.uomSymbol || ing.displayUomSymbol || ing.uomName || prevRm?.uomSymbol || '',
+          quantityPerPortion:
+            Number(ing.perPersonConsumptionQuantity ?? ing.quantityPerPortion) ||
+            (pax > 0 ? requiredQty / pax : 0),
+          requiredQty,
+          unitRate,
+          totalMaterialCost,
+          rateSource: ing.rateSource || rateSource || 'LAST_PURCHASE',
+          remarks: ing.remarks || prevRm?.remarks || '',
+        };
+      });
+
+      const returnedIds = new Set(mappedIngredients.map((m) => String(m.rawMaterialId)));
+      const unreturnedAdditionals = preservedAdditionals.filter(
+        (p) => !returnedIds.has(String(p.rawMaterialId || p.id))
+      );
+
+      return [...mappedIngredients, ...unreturnedAdditionals];
+    },
+    [getUnitIdByNameOrSymbol]
+  );
+
+  const mapCaptainRecipesFromCosting = useCallback(
+    (captainRecipes, rateSource, targetPax, existingCaptainRecipes = [], recipeItem = {}) => {
+      if (!Array.isArray(captainRecipes)) return existingCaptainRecipes;
+      const pax = Number(targetPax) || 1;
+      const existingByCrId = new Map(
+        (existingCaptainRecipes || []).map((cr) => [String(cr.captainRecipeId || cr.recipeId || cr.id), cr])
+      );
+
+      return captainRecipes.map((cr, crIdx) => {
+        const crId = Number(cr.captainRecipeId || cr.recipeId || cr.id) || 0;
+        const prevCr = existingByCrId.get(String(crId));
+        const crScaledWeight =
+          Number(cr.scaledWeight ?? cr.displayQty ?? cr.baseWeight ?? 0) || 0;
+        const crRate =
+          Number(cr.currentStockCostPerUnit ?? cr.baseUomRate ?? cr.displayUnitRate ?? cr.costPerUnit ?? 0) || 0;
+        const crTotalCost =
+          Number(cr.totalCost ?? cr.currentStockBatchCost ?? 0) || 0;
+        const crRateSource = cr.rateSource || rateSource || 'LAST_PURCHASE';
+        const crUomId =
+          Number(cr.uomId ?? cr.displayUomId ?? cr.unitId ?? prevCr?.unitId ?? 0) ||
+          getUnitIdByNameOrSymbol(cr.uomSymbol || cr.displayUomSymbol);
+
+        return {
+          ...(prevCr || {}),
+          id: Number(prevCr?.id || cr.id) || 0,
+          captainRecipeId: crId,
+          captainRecipeName: cr.captainRecipeName || cr.name || prevCr?.captainRecipeName || '',
+          unitId: crUomId,
+          uomId: crUomId,
+          uomSymbol: cr.uomSymbol || cr.displayUomSymbol || prevCr?.uomSymbol || '',
+          plannedPax: pax,
+          plannedQty: crScaledWeight,
+          scaledWeight: crScaledWeight,
+          portionSize: Number(cr.portionQuantity || cr.displayQty || cr.baseWeight || prevCr?.portionSize || 0),
+          portionUnitId: Number(cr.portionUnitId || cr.displayUomId || cr.uomId || prevCr?.portionUnitId || 0),
+          costPerUnit: crRate,
+          unitRate: crRate,
+          costPerPortion: crRate,
+          totalCost: crTotalCost,
+          rateSource: crRateSource,
+          rawMaterials: mapRawMaterialsFromCosting(
+            cr.ingredients || cr.rawMaterials,
+            crRateSource,
+            pax,
+            prevCr?.rawMaterials || [],
+            recipeItem
+          ),
+          remarks: cr.remarks || prevCr?.remarks || '',
+          sequenceOrder: crIdx + 1,
+        };
+      });
+    },
+    [getUnitIdByNameOrSymbol, mapRawMaterialsFromCosting]
+  );
+
+  // Trigger getRecipeCosting when Actual PAX or Total Planned Qty is updated
+  const fetchRecipeCostingScaling = useCallback(
+    async (recipeId, { source, value }) => {
+      const num = Number(value);
+      if (!num || num <= 0) return;
+
+      const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+      if (!currentRecipe || !currentRecipe.kitchenMenuItemId) return;
+
+      setRecipes((prev) =>
+        prev.map((r) => (r.id === recipeId ? { ...r, loadingCosting: true } : r))
+      );
+
+      try {
+        const pricingBasisParam = currentRecipe.rateSource || 'LAST_PURCHASE';
+        const portionVal = Number(currentRecipe.portionSize) || 0;
+        const unitIdParam =
+          extractPortionUnitId(currentRecipe) ||
+          getUnitIdByNameOrSymbol(currentRecipe.portionUnitName) ||
+          null;
+        const weightUnitId =
+          extractWeightUnitId(currentRecipe) ||
+          getUnitIdByNameOrSymbol(currentRecipe.unitName) ||
+          null;
+
+        const queryParams = {
+          isLpgRequired: false,
+          isOtherCostRequired: false,
+          isPerPersonConsumptionBasedCalculate: true,
+          materialCenterOrgId: Number(organizationId),
+          organizationId: Number(organizationId),
+          pricingBasis: pricingBasisParam,
+          ...(portionVal > 0
+            ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
+            : {}),
+          ...(unitIdParam ? { perPersonPortionUnitId: Number(unitIdParam) } : {}),
+          ...(source === 'pax'
+            ? { targetPax: num }
+            : {
+                targetWeight: num,
+                ...(weightUnitId ? { targetWeightUnitId: Number(weightUnitId) } : {}),
+              }),
+          ...(subOutletId && Number(subOutletId) > 0
+            ? {
+                subOutletId: Number(subOutletId),
+                materialCenterSubOutletId: Number(subOutletId),
+              }
+            : {}),
+        };
+
+        const res = await getRecipeCosting(currentRecipe.kitchenMenuItemId, queryParams);
+        const cData = res?.data?.data ?? res?.data;
+        if (!cData) {
+          setRecipes((prev) =>
+            prev.map((r) => (r.id === recipeId ? { ...r, loadingCosting: false } : r))
+          );
+          return;
+        }
+
+        const updatedWeightUnitId =
+          extractWeightUnitId(cData) || extractWeightUnitId(currentRecipe);
+        const updatedWeightSymbol = getShortUnit(
+          cData.scaledWeightUnitSymbol ||
+            cData.displayScaledWeightUnitSymbol ||
+            cData.uomSymbol ||
+            currentRecipe.uomSymbol ||
+            currentRecipe.unitName
+        );
+        const resolvedPax =
+          source === 'weight' && cData.scaledPax != null
+            ? Number(cData.scaledPax)
+            : Number(currentRecipe.actualPax) || 1;
+
+        setRecipes((prev) =>
+          prev.map((r) => {
+            if (r.id !== recipeId) return r;
+
+            const patch = {
+              loadingCosting: false,
+              recipeCostingData: cData,
+              ...(updatedWeightUnitId
+                ? { scaledWeightUnitId: updatedWeightUnitId, unitId: updatedWeightUnitId }
+                : {}),
+              ...(updatedWeightSymbol
+                ? { uomSymbol: updatedWeightSymbol, unitName: updatedWeightSymbol }
+                : {}),
+            };
+
+            if (cData.costPerPerson !== undefined && cData.costPerPerson !== null) {
+              patch.costPerPortion = Number(cData.costPerPerson) || 0;
+            }
+
+            // Do not overwrite the field the user is typing in
+            if (source === 'pax' && cData.scaledWeight != null) {
+              patch.totalPlannedQty = String(cData.scaledWeight);
+              patch.plannedQty = Number(cData.scaledWeight) || 0;
+              patch.expectedQty = Number(cData.scaledWeight) || 0;
+            }
+            if (source === 'weight' && cData.scaledPax != null) {
+              patch.actualPax = String(cData.scaledPax);
+              patch.plannedPax = Number(cData.scaledPax) || 0;
+            }
+
+            if (Array.isArray(cData.ingredients)) {
+              patch.rawMaterials = mapRawMaterialsFromCosting(
+                cData.ingredients,
+                pricingBasisParam,
+                resolvedPax,
+                r.rawMaterials,
+                r
+              );
+            }
+
+            const rawCaptainRecipes = cData.captainRecipes || cData.captainReceipes;
+            if (Array.isArray(rawCaptainRecipes)) {
+              patch.captainRecipes = mapCaptainRecipesFromCosting(
+                rawCaptainRecipes,
+                pricingBasisParam,
+                resolvedPax,
+                r.captainRecipes,
+                r
+              );
+            }
+
+            return { ...r, ...patch };
+          })
+        );
+      } catch (err) {
+        console.error('Failed to scale recipe costing:', err);
+        setRecipes((prev) =>
+          prev.map((r) => (r.id === recipeId ? { ...r, loadingCosting: false } : r))
+        );
+      }
+    },
+    [
+      organizationId,
+      subOutletId,
+      getUnitIdByNameOrSymbol,
+      mapRawMaterialsFromCosting,
+      mapCaptainRecipesFromCosting,
+    ]
+  );
+
+  // Trigger calculatePortion when destination Planned PAX or Planned Qty is updated
+  const fetchAllocationPortion = useCallback(
+    async (recipeId, allocId, source, value) => {
+      const num = Number(value) || 0;
+      if (num <= 0) return;
+
+      const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+      const currentAlloc = (currentRecipe?.allocations || []).find((a) => a.id === allocId);
+      if (!currentRecipe || !currentAlloc || !currentRecipe.kitchenMenuItemId) return;
+
+      const destOrgId = Number(currentAlloc.destinationOrganizationId || organizationId);
+      if (!destOrgId) return;
+
+      const weightUnitId =
+        extractWeightUnitId(currentRecipe) ||
+        getUnitIdByNameOrSymbol(currentRecipe.unitName) ||
+        null;
+      const weightUnitSymbol = extractWeightUnitSymbol(currentRecipe);
+      const portionQty =
+        Number(currentRecipe.portionSize) || Number(currentAlloc.portionSize) || 0;
+      const portionUnitId =
+        extractPortionUnitId(currentRecipe) ||
+        Number(currentAlloc.portionUnitId) ||
+        getUnitIdByNameOrSymbol(currentRecipe.portionUnitName || currentAlloc.portionUnitName) ||
+        null;
+      const portionUnitSymbol = getShortUnit(
+        currentRecipe.portionUnitName || currentAlloc.portionUnitName || 'g'
+      );
+
+      const payload = {
+        kitchenMenuItemId: Number(currentRecipe.kitchenMenuItemId),
+        organizationId: destOrgId,
+        ...(currentAlloc.destinationSubOutletId && Number(currentAlloc.destinationSubOutletId) > 0
+          ? { subOutletId: Number(currentAlloc.destinationSubOutletId) }
+          : {}),
+        ...(portionQty > 0
+          ? {
+              portionQuantity: portionQty,
+              ...(portionUnitId ? { portionUnitId } : {}),
+              portionUnitSymbol,
+            }
+          : {}),
+        ...(source === 'plannedQty'
+          ? {
+              totalWeight: num,
+              ...(weightUnitId
+                ? { totalWeightUnitId: weightUnitId, targetWeightUnitId: weightUnitId }
+                : {}),
+              totalWeightUnitSymbol: weightUnitSymbol,
+              targetWeightUnitSymbol: weightUnitSymbol,
+            }
+          : { pax: num }),
+      };
+
+      const patchAlloc = (updater) =>
+        setRecipes((prev) =>
+          prev.map((r) => {
+            if (r.id !== recipeId) return r;
+            return {
+              ...r,
+              allocations: (r.allocations || []).map((a) => {
+                if (a.id !== allocId) return a;
+                const patch = typeof updater === 'function' ? updater(r, a) : updater;
+                return { ...a, ...patch };
+              }),
+            };
+          })
+        );
+
+      patchAlloc({ loadingCost: true });
+      try {
+        const res = await calculatePortion(payload);
+        const rData = res?.data?.data ?? res?.data;
+        if (!rData) return patchAlloc({ loadingCost: false });
+
+        const respPax = rData.pax;
+        const respQty = rData.totalWeight?.quantity;
+
+        patchAlloc((latestRecipe) => {
+          const patch = { loadingCost: false };
+
+          if (source === 'plannedQty' && respPax != null) {
+            const itemTotalPax =
+              Number(latestRecipe.actualPax) || Number(latestRecipe.plannedPax) || 0;
+            const otherPaxSum = (latestRecipe.allocations || [])
+              .filter((a) => a.id !== allocId)
+              .reduce((sum, a) => sum + (Number(a.allocatedPax) || 0), 0);
+            const maxAllowedPax =
+              itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
+            const finalPax =
+              maxAllowedPax != null && Number(respPax) > maxAllowedPax
+                ? maxAllowedPax
+                : Number(respPax);
+            patch.allocatedPax = String(finalPax);
+          }
+
+          if (source !== 'plannedQty' && respQty != null) {
+            const itemTotalQty =
+              Number(latestRecipe.totalPlannedQty) || Number(latestRecipe.plannedQty) || 0;
+            const otherQtySum = (latestRecipe.allocations || [])
+              .filter((a) => a.id !== allocId)
+              .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
+            const maxAllowedQty =
+              itemTotalQty > 0
+                ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)))
+                : null;
+            const finalQty =
+              maxAllowedQty != null && Number(respQty) > maxAllowedQty
+                ? maxAllowedQty
+                : Number(respQty);
+            patch.allocatedQty = String(finalQty);
+          }
+
+          return patch;
+        });
+      } catch (err) {
+        console.error('Failed to calculate portion:', err);
+        patchAlloc({ loadingCost: false });
+      }
+    },
+    [organizationId, getUnitIdByNameOrSymbol]
+  );
+
   // Recipe attribute updates
   const handlePaxChange = (recipeId, val) => {
+    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
+
     const num = Number(val) || 0;
-    setRecipes((prev) =>
-      prev.map((r) => {
-        if (r.id !== recipeId) return r;
-        const autoQty = Number((num * (Number(r.portionSize) || 0.1)).toFixed(3));
-        return {
-          ...r,
-          actualPax: val,
-          totalPlannedQty: autoQty,
-        };
-      })
+    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+    const currentAllocPaxSum = (currentRecipe?.allocations || []).reduce(
+      (sum, a) => sum + (Number(a.allocatedPax) || 0),
+      0
     );
+
+    if (num > 0 && currentAllocPaxSum > num) {
+      notify.error(
+        `Actual PAX (${val}) is less than total planned PAX in destinations (${currentAllocPaxSum}).`
+      );
+    }
+
+    setRecipes((prev) =>
+      prev.map((r) =>
+        r.id === recipeId
+          ? {
+              ...r,
+              actualPax: val,
+              plannedPax: val !== '' ? Number(val) : 0,
+            }
+          : r
+      )
+    );
+
+    const paxKey = `${recipeId}-pax`;
+    const qtyKey = `${recipeId}-qty`;
+    if (recipeCostingTimersRef.current[paxKey]) clearTimeout(recipeCostingTimersRef.current[paxKey]);
+    if (recipeCostingTimersRef.current[qtyKey]) clearTimeout(recipeCostingTimersRef.current[qtyKey]);
+
+    if (val !== '' && num > 0) {
+      recipeCostingTimersRef.current[paxKey] = setTimeout(() => {
+        fetchRecipeCostingScaling(recipeId, { source: 'pax', value: val });
+      }, 500);
+    }
   };
 
   const handleTotalQtyChange = (recipeId, val) => {
+    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
+
+    const num = Number(val) || 0;
     setRecipes((prev) =>
-      prev.map((r) => (r.id === recipeId ? { ...r, totalPlannedQty: val } : r))
+      prev.map((r) =>
+        r.id === recipeId
+          ? {
+              ...r,
+              totalPlannedQty: val,
+              plannedQty: val !== '' ? Number(val) : 0,
+              expectedQty: val !== '' ? Number(val) : 0,
+            }
+          : r
+      )
     );
+
+    const paxKey = `${recipeId}-pax`;
+    const qtyKey = `${recipeId}-qty`;
+    if (recipeCostingTimersRef.current[qtyKey]) clearTimeout(recipeCostingTimersRef.current[qtyKey]);
+    if (recipeCostingTimersRef.current[paxKey]) clearTimeout(recipeCostingTimersRef.current[paxKey]);
+
+    if (val !== '' && num > 0) {
+      recipeCostingTimersRef.current[qtyKey] = setTimeout(() => {
+        fetchRecipeCostingScaling(recipeId, { source: 'weight', value: val });
+      }, 500);
+    }
   };
 
   const handlePortionChange = (recipeId, val) => {
@@ -1017,25 +1914,102 @@ export const RecipeAllocation = () => {
 
   // Allocation updates for a specific recipe
   const handleAllocPaxChange = (recipeId, allocId, val) => {
-    const num = Number(val) || 0;
+    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
+
+    const valNum = Number(val) || 0;
+    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+    const currentAllocs = currentRecipe?.allocations || [];
+
+    if (val !== '' && valNum > 0) {
+      const itemTotalPax =
+        Number(currentRecipe?.actualPax) || Number(currentRecipe?.plannedPax) || 0;
+
+      if (itemTotalPax <= 0) {
+        notify.error('Please enter Actual PAX for the recipe before allocating destination PAX.');
+        return;
+      }
+
+      const otherPaxSum = currentAllocs
+        .filter((a) => a.id !== allocId)
+        .reduce((sum, a) => sum + (Number(a.allocatedPax) || 0), 0);
+
+      const maxAllowedPax = Math.max(0, itemTotalPax - otherPaxSum);
+
+      if (valNum > maxAllowedPax) {
+        if (otherPaxSum > 0) {
+          notify.error(
+            `Remaining PAX is ${maxAllowedPax}. ${val} is not valid (Actual PAX: ${itemTotalPax}).`
+          );
+        } else {
+          notify.error(
+            `Entered destination PAX (${val}) exceeds Actual PAX (${itemTotalPax}). Remaining PAX is ${maxAllowedPax}.`
+          );
+        }
+        return;
+      }
+    }
+
     setRecipes((prev) =>
       prev.map((r) => {
         if (r.id !== recipeId) return r;
-        const updatedAllocs = r.allocations.map((a) => {
-          if (a.id !== allocId) return a;
-          const autoQty = Number((num * (Number(a.portionSize) || Number(r.portionSize) || 0.1)).toFixed(3));
-          return {
-            ...a,
-            allocatedPax: val,
-            allocatedQty: autoQty,
-          };
-        });
+        const updatedAllocs = r.allocations.map((a) =>
+          a.id === allocId ? { ...a, allocatedPax: val } : a
+        );
         return { ...r, allocations: updatedAllocs };
       })
     );
+
+    const timerKey = `${recipeId}-${allocId}`;
+    if (allocPortionTimersRef.current[timerKey]) {
+      clearTimeout(allocPortionTimersRef.current[timerKey]);
+    }
+
+    if (val !== '' && valNum > 0) {
+      allocPortionTimersRef.current[timerKey] = setTimeout(() => {
+        fetchAllocationPortion(recipeId, allocId, 'plannedPax', val);
+      }, 500);
+    }
   };
 
   const handleAllocQtyChange = (recipeId, allocId, val) => {
+    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
+
+    const valNum = Number(val) || 0;
+    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+    const currentAllocs = currentRecipe?.allocations || [];
+
+    if (val !== '' && valNum > 0) {
+      const itemTotalQty =
+        Number(currentRecipe?.totalPlannedQty) || Number(currentRecipe?.plannedQty) || 0;
+      const qtyUnit = extractWeightUnitSymbol(currentRecipe);
+
+      if (itemTotalQty <= 0) {
+        notify.error(
+          'Please enter Total Planned Quantity for the recipe before allocating destination quantity.'
+        );
+        return;
+      }
+
+      const otherQtySum = currentAllocs
+        .filter((a) => a.id !== allocId)
+        .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
+
+      const maxAllowedQty = Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)));
+
+      if (valNum > maxAllowedQty) {
+        if (otherQtySum > 0) {
+          notify.error(
+            `Remaining quantity is ${maxAllowedQty} ${qtyUnit}. ${val} is not valid (Total Planned Quantity: ${itemTotalQty} ${qtyUnit}).`
+          );
+        } else {
+          notify.error(
+            `Entered destination quantity (${val} ${qtyUnit}) exceeds Total Planned Quantity (${itemTotalQty} ${qtyUnit}). Remaining quantity is ${maxAllowedQty} ${qtyUnit}.`
+          );
+        }
+        return;
+      }
+    }
+
     setRecipes((prev) =>
       prev.map((r) => {
         if (r.id !== recipeId) return r;
@@ -1045,6 +2019,17 @@ export const RecipeAllocation = () => {
         return { ...r, allocations: updatedAllocs };
       })
     );
+
+    const timerKey = `${recipeId}-${allocId}`;
+    if (allocPortionTimersRef.current[timerKey]) {
+      clearTimeout(allocPortionTimersRef.current[timerKey]);
+    }
+
+    if (val !== '' && valNum > 0) {
+      allocPortionTimersRef.current[timerKey] = setTimeout(() => {
+        fetchAllocationPortion(recipeId, allocId, 'plannedQty', val);
+      }, 500);
+    }
   };
 
   const toggleAllocTransfer = (recipeId, allocId) => {
@@ -1059,6 +2044,79 @@ export const RecipeAllocation = () => {
     );
   };
 
+  // Helper to sync updated IDs from backend response into state
+  const syncSavedPlanIds = (savedData) => {
+    if (!savedData) return;
+    if (savedData.id) {
+      setActivePlanId(Number(savedData.id));
+    }
+
+    if (Array.isArray(savedData.items) && savedData.items.length > 0) {
+      setRecipes((prev) =>
+        prev.map((r, idx) => {
+          const savedItem = savedData.items.find(
+            (si) =>
+              (si.kitchenMenuItemId && si.kitchenMenuItemId === r.kitchenMenuItemId) ||
+              (si.menuPlanDayItemId && si.menuPlanDayItemId === r.menuPlanDayItemId) ||
+              String(si.id) === String(r.id) ||
+              String(si.id) === String(r.rawId)
+          ) || savedData.items[idx];
+
+          if (!savedItem) return r;
+          const savedItemId = Number(savedItem.id || savedItem.productionPlanItemId || r.rawId || 0);
+
+          return {
+            ...r,
+            id: savedItemId > 0 ? savedItemId : r.id,
+            rawId: savedItemId,
+            productionPlanItemId: savedItemId,
+            captainRecipes: Array.isArray(savedItem.captainRecipes) && savedItem.captainRecipes.length > 0
+              ? savedItem.captainRecipes
+              : r.captainRecipes,
+            rawMaterials: Array.isArray(savedItem.rawMaterials) && savedItem.rawMaterials.length > 0
+              ? savedItem.rawMaterials
+              : r.rawMaterials,
+            allocations: Array.isArray(savedItem.allocations) && savedItem.allocations.length > 0
+              ? r.allocations.map((a, aIdx) => {
+                  const savedAlloc = savedItem.allocations[aIdx];
+                  const allocId = Number(savedAlloc?.id || savedAlloc?.productionPlanItemAllocationId || a.rawId || 0);
+                  return savedAlloc
+                    ? {
+                        ...a,
+                        id: allocId > 0 ? allocId : a.id,
+                        rawId: allocId,
+                      }
+                    : a;
+                })
+              : r.allocations,
+          };
+        })
+      );
+    }
+
+    if (Array.isArray(savedData.additionalMaterials) && savedData.additionalMaterials.length > 0) {
+      setAdditionalMaterials((prev) =>
+        prev.map((m, idx) => {
+          const savedMat = savedData.additionalMaterials.find(
+            (sm) => sm.rawMaterialId === m.rawMaterialId
+          ) || savedData.additionalMaterials[idx];
+
+          if (!savedMat) return m;
+          const matId = Number(savedMat.id || savedMat.productionPlanAdditionalMaterialId || m.rawId || 0);
+          const matUomId = Number(savedMat.uomId || savedMat.unitId || m.uomId || 0);
+
+          return {
+            ...m,
+            id: matId > 0 ? matId : m.id,
+            rawId: matId,
+            uomId: matUomId > 0 ? matUomId : m.uomId,
+            unitId: matUomId > 0 ? matUomId : m.unitId,
+          };
+        })
+      );
+    }
+  };
+
   // Build Payload & Save (conforms to saveProductionPlan API schema)
   const buildSavePayload = (status = 'DRAFT') => {
     const primaryMealTypeId = Number(prefillData?.mealTypeId || recipes[0]?.mealTypeId || 0);
@@ -1066,57 +2124,113 @@ export const RecipeAllocation = () => {
     const formattedItems = recipes.map((r) => {
       const itemMealTypeId = Number(r.mealTypeId || primaryMealTypeId || 0);
       const itemPortionSize = Number(r.portionSize || 0.1);
-      const itemPortionUnitId = Number(r.portionUnitId || 0);
-      const itemUnitId = Number(r.unitId || 0);
+      const itemPortionUnitId = Number(r.portionUnitId || r.unitId || 0);
+      const itemUnitId = Number(r.unitId || r.portionUnitId || 0);
+      const itemId = Number(r.rawId || (typeof r.id === 'number' ? r.id : 0) || r.productionPlanItemId || 0) || 0;
 
       const itemRawMaterials = Array.isArray(r.rawMaterials) && r.rawMaterials.length > 0
-        ? r.rawMaterials.map((rm) => ({
-          captainRecipeId: Number(rm.captainRecipeId || 0),
-          id: typeof rm.id === 'number' ? rm.id : 0,
-          materialSource: rm.materialSource || 'RECIPE',
-          mealTypeId: Number(rm.mealTypeId || itemMealTypeId || 0),
-          productionPlanItemId: Number(rm.productionPlanItemId || (typeof r.id === 'number' ? r.id : 0)),
-          quantityPerPortion: Number(rm.quantityPerPortion || 0),
-          rateSource: rm.rateSource || r.rateSource || 'LAST_PURCHASE',
-          rawMaterialCatId: Number(rm.rawMaterialCatId || 0),
-          rawMaterialId: Number(rm.rawMaterialId || 0),
-          remarks: rm.remarks || '',
-          requiredQty: Number(rm.requiredQty || 0),
-          totalMaterialCost: Number(rm.totalMaterialCost || 0),
-          unitRate: Number(rm.unitRate || 0),
-          uomId: Number(rm.uomId || 0),
+        ? r.rawMaterials.map((rm) => {
+          let rmUomId = Number(rm.uomId || rm.unitId || rm.displayUomId || 0);
+          if (!rmUomId) {
+            const foundRm = allRawMaterials.find(
+              (m) => m.rawMaterialId === rm.rawMaterialId || m.id === rm.rawMaterialId
+            );
+            if (foundRm) rmUomId = Number(foundRm.uomId || foundRm.unitId || 0);
+          }
+          if (!rmUomId && (rm.uomSymbol || rm.uomName || rm.unitName)) {
+            rmUomId = getUnitIdByNameOrSymbol(rm.uomSymbol || rm.uomName || rm.unitName);
+          }
+
+          return {
+            captainRecipeId: Number(rm.captainRecipeId || 0),
+            id: Number(rm.id || rm.productionPlanItemRawMaterialId || 0) || 0,
+            materialSource: rm.materialSource || 'RECIPE',
+            mealTypeId: Number(rm.mealTypeId || itemMealTypeId || 0),
+            productionPlanItemId: Number(rm.productionPlanItemId || itemId || 0),
+            quantityPerPortion: Number(rm.quantityPerPortion || 0),
+            rateSource: rm.rateSource || r.rateSource || 'LAST_PURCHASE',
+            rawMaterialCatId: Number(rm.rawMaterialCatId || rm.rawMaterialCategoryId || 0),
+            rawMaterialId: Number(rm.rawMaterialId || 0),
+            remarks: rm.remarks || '',
+            requiredQty: Number(rm.requiredQty || 0),
+            totalMaterialCost: Number(rm.totalMaterialCost || 0),
+            unitRate: Number(rm.unitRate || 0),
+            uomId: rmUomId,
+          };
+        })
+        : [];
+
+      const itemCaptainRecipes = Array.isArray(r.captainRecipes) && r.captainRecipes.length > 0
+        ? r.captainRecipes.map((cr) => ({
+          captainRecipeId: Number(cr.captainRecipeId || cr.recipeId || 0),
+          costPerUnit: Number(cr.costPerUnit || cr.unitCost || 0),
+          id: Number(cr.id || 0) || 0,
+          rateSource: cr.rateSource || r.rateSource || 'LAST_PURCHASE',
+          remarks: cr.remarks || '',
+          scaledWeight: Number(cr.scaledWeight || 0),
+          totalCost: Number(cr.totalCost || 0),
+          unitId: Number(cr.unitId || cr.uomId || 0),
+          rawMaterials: Array.isArray(cr.rawMaterials)
+            ? cr.rawMaterials.map((crm) => {
+              let crmUomId = Number(crm.uomId || crm.unitId || 0);
+              if (!crmUomId && (crm.uomSymbol || crm.uomName || crm.unitName)) {
+                crmUomId = getUnitIdByNameOrSymbol(crm.uomSymbol || crm.uomName || crm.unitName);
+              }
+              return {
+                captainRecipeId: Number(crm.captainRecipeId || cr.captainRecipeId || 0),
+                id: Number(crm.id || 0) || 0,
+                materialSource: crm.materialSource || 'RECIPE',
+                mealTypeId: Number(crm.mealTypeId || itemMealTypeId || 0),
+                productionPlanItemId: Number(crm.productionPlanItemId || itemId || 0),
+                quantityPerPortion: Number(crm.quantityPerPortion || 0),
+                rateSource: crm.rateSource || cr.rateSource || r.rateSource || 'LAST_PURCHASE',
+                rawMaterialCatId: Number(crm.rawMaterialCatId || crm.rawMaterialCategoryId || 0),
+                rawMaterialId: Number(crm.rawMaterialId || 0),
+                remarks: crm.remarks || '',
+                requiredQty: Number(crm.requiredQty || 0),
+                totalMaterialCost: Number(crm.totalMaterialCost || 0),
+                unitRate: Number(crm.unitRate || 0),
+                uomId: crmUomId,
+              };
+            })
+            : [],
         }))
         : [];
 
       return {
-        id: typeof r.id === 'number' ? r.id : 0,
+        allocations: (r.allocations || []).map((a) => ({
+          allocatedPax: Number(a.allocatedPax || 0),
+          allocatedQty: Number(a.allocatedQty || 0),
+          destinationLocationId: Number(a.destinationLocationId || 0),
+          destinationOrganizationId: Number(a.destinationOrganizationId || organizationId || 0),
+          destinationSubOutletId: Number(a.destinationSubOutletId || 0),
+          id: Number(a.rawId || (typeof a.id === 'number' ? a.id : 0) || a.productionPlanItemAllocationId || 0) || 0,
+          isSelfProduced: a.isSelfProduced !== undefined ? Boolean(a.isSelfProduced) : true,
+          portionSize: Number(a.portionSize || itemPortionSize),
+          portionUnitId: Number(a.portionUnitId || itemPortionUnitId),
+          remarks: a.remarks || '',
+          requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
+          unitId: Number(a.unitId || itemUnitId),
+        })),
+        captainRecipes: itemCaptainRecipes,
+        expectedQty: Number(r.expectedQty || r.totalPlannedQty || 0),
+        id: itemId,
         kitchenMenuItemId: Number(r.kitchenMenuItemId || 0),
-        menuPlanDayItemId: Number(r.menuPlanDayItemId || 0),
+        mealSlotId: Number(r.mealSlotId || 0),
+        mealStructureDetailId: Number(r.mealStructureDetailId || 0),
+        mealStructureId: Number(r.mealStructureId || 0),
         mealTypeId: itemMealTypeId,
+        menuPlanDayItemId: Number(r.menuPlanDayItemId || 0),
         menuPlanPax: Number(r.menuPlanPax || r.actualPax || 0),
         menuPlanQty: Number(r.menuPlanQty || r.totalPlannedQty || 0),
         plannedPax: Number(r.actualPax || r.plannedPax || 0),
-        expectedQty: Number(r.expectedQty || r.totalPlannedQty || 0),
-        totalQty: Number(r.totalPlannedQty || r.totalQty || 0),
+        plannedQty: Number(r.totalPlannedQty || r.plannedQty || 0),
         portionSize: itemPortionSize,
         portionUnitId: itemPortionUnitId,
-        unitId: itemUnitId,
-        remarks: r.remarks || '',
         rawMaterials: itemRawMaterials,
-        allocations: (r.allocations || []).map((a) => ({
-          id: typeof a.id === 'number' ? a.id : 0,
-          destinationOrganizationId: Number(a.destinationOrganizationId || organizationId || 0),
-          destinationSubOutletId: Number(a.destinationSubOutletId || 0),
-          destinationLocationId: Number(a.destinationLocationId || 0),
-          allocatedPax: Number(a.allocatedPax || 0),
-          allocatedQty: Number(a.allocatedQty || 0),
-          portionSize: Number(a.portionSize || itemPortionSize),
-          portionUnitId: Number(a.portionUnitId || itemPortionUnitId),
-          unitId: Number(a.unitId || itemUnitId),
-          requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
-          isSelfProduced: a.isSelfProduced !== undefined ? Boolean(a.isSelfProduced) : true,
-          remarks: a.remarks || '',
-        })),
+        remarks: r.remarks || '',
+        totalQty: Number(r.totalPlannedQty || r.totalQty || 0),
+        unitId: itemUnitId,
       };
     });
 
@@ -1127,21 +2241,34 @@ export const RecipeAllocation = () => {
       const matMealType = Number(m.mealTypeId || primaryMealTypeId || 0);
       const source = m.materialSource || 'DISPOSABLE';
 
+      let resolvedUomId = Number(m.uomId || m.unitId || m.displayUomId || m.canonicalUomId || 0);
+      if (!resolvedUomId) {
+        const found =
+          allRawMaterials.find((rm) => rm.rawMaterialId === m.rawMaterialId || rm.id === m.rawMaterialId) ||
+          backendCategoryItems.find((rm) => rm.rawMaterialId === m.rawMaterialId || rm.id === m.rawMaterialId);
+        if (found) {
+          resolvedUomId = Number(found.uomId || found.unitId || 0);
+        }
+      }
+      if (!resolvedUomId && (m.unitName || m.uomName || m.uomSymbol)) {
+        resolvedUomId = getUnitIdByNameOrSymbol(m.unitName || m.uomName || m.uomSymbol);
+      }
+
       return {
-        id: typeof m.id === 'number' ? m.id : 0,
         captainRecipeId: Number(m.captainRecipeId || 0),
-        productionPlanItemId: Number(m.productionPlanItemId || 0),
-        rawMaterialId: Number(m.rawMaterialId || 0),
-        rawMaterialCatId: Number(m.rawMaterialCatId || m.rawMaterialCategoryId || 0),
-        mealTypeId: matMealType,
+        id: Number(m.rawId || (typeof m.id === 'number' ? m.id : 0) || m.productionPlanAdditionalMaterialId || 0) || 0,
         materialSource: source,
-        requiredQty: reqQty,
+        mealTypeId: matMealType,
+        productionPlanItemId: Number(m.productionPlanItemId || 0),
         quantityPerPortion: Number(m.quantityPerPortion || 0),
-        uomId: Number(m.uomId || m.unitId || 0),
-        unitRate: rate,
         rateSource: m.rateSource || 'LAST_PURCHASE',
-        totalMaterialCost: cost,
+        rawMaterialCatId: Number(m.rawMaterialCatId || m.rawMaterialCategoryId || 0),
+        rawMaterialId: Number(m.rawMaterialId || 0),
         remarks: m.remarks || '',
+        requiredQty: reqQty,
+        totalMaterialCost: cost,
+        unitRate: rate,
+        uomId: resolvedUomId,
       };
     });
 
@@ -1151,82 +2278,120 @@ export const RecipeAllocation = () => {
         ? prefillData.storeIndents
         : [];
 
-    const formattedStoreIndents = rawIndents.map((si) => ({
-      id: typeof si.id === 'number' ? si.id : 0,
-      rawMaterialId: Number(si.rawMaterialId || 0),
-      canonicalUomId: Number(si.canonicalUomId || si.uomId || si.unitId || 0),
-      recipeRequiredQty: Number(si.recipeRequiredQty || 0),
-      additionalRequiredQty: Number(si.additionalRequiredQty || 0),
-      disposableRequiredQty: Number(si.disposableRequiredQty || 0),
-      totalRequiredQty: Number(si.totalRequiredQty || si.requiredQty || 0),
-      totalAvailableQty: Number(si.totalAvailableQty || si.availableStore || si.availableQty || 0),
-      totalAllocatedIssueQty: Number(si.totalAllocatedIssueQty || si.issueQty || 0),
-      shortfallQty: Number(si.shortfallQty || si.shortfall || 0),
-      isShortfall: si.isShortfall !== undefined ? Boolean(si.isShortfall) : Number(si.shortfallQty || si.shortfall || 0) > 0,
-      mealTypeId: Number(si.mealTypeId || primaryMealTypeId || 0),
-      estimatedUnitRate: Number(si.estimatedUnitRate || si.unitRate || si.rate || 0),
-      estimatedTotalCost: Number(si.estimatedTotalCost || si.estimatedCost || 0),
-      estimatedShortfallCost: Number(si.estimatedShortfallCost || 0),
-      remarks: si.remarks || '',
-      storeAllocations: Array.isArray(si.storeAllocations)
-        ? si.storeAllocations.map((sa) => ({
-          id: typeof sa.id === 'number' ? sa.id : 0,
-          storeOrganizationId: Number(sa.storeOrganizationId || organizationId || 0),
-          storeSubOutletId: Number(sa.storeSubOutletId || subOutletId || 0),
-          storeSubLocationId: Number(sa.storeSubLocationId || 0),
-          storeType: sa.storeType || 'STORE',
-          availableQtySnapshot: Number(sa.availableQtySnapshot || sa.availableQty || 0),
-          allocatedIssueQty: Number(sa.allocatedIssueQty || sa.issueQty || 0),
-          remarks: sa.remarks || '',
-        }))
-        : [],
-    }));
+    const formattedStoreIndents = rawIndents.map((si) => {
+      let indentUomId = Number(si.canonicalUomId || si.uomId || si.unitId || 0);
+      if (!indentUomId && (si.uomSymbol || si.uomName || si.unitName)) {
+        indentUomId = getUnitIdByNameOrSymbol(si.uomSymbol || si.uomName || si.unitName);
+      }
 
-    const resolvedPlanId = Number(activePlanId || prefillData?.id || state.productionPlanId || 0);
+      return {
+        additionalRequiredQty: Number(si.additionalRequiredQty || 0),
+        canonicalUomId: indentUomId,
+        disposableRequiredQty: Number(si.disposableRequiredQty || 0),
+        estimatedShortfallCost: Number(si.estimatedShortfallCost || 0),
+        estimatedTotalCost: Number(si.estimatedTotalCost || si.estimatedCost || 0),
+        estimatedUnitRate: Number(si.estimatedUnitRate || si.unitRate || si.rate || 0),
+        id: Number(si.id || si.productionPlanStoreIndentId || 0) || 0,
+        isShortfall: si.isShortfall !== undefined ? Boolean(si.isShortfall) : Number(si.shortfallQty || si.shortfall || 0) > 0,
+        mealTypeId: Number(si.mealTypeId || primaryMealTypeId || 0),
+        rawMaterialId: Number(si.rawMaterialId || 0),
+        recipeRequiredQty: Number(si.recipeRequiredQty || 0),
+        remarks: si.remarks || '',
+        shortfallQty: Number(si.shortfallQty || si.shortfall || 0),
+        storeAllocations: Array.isArray(si.storeAllocations)
+          ? si.storeAllocations.map((sa) => ({
+            allocatedIssueQty: Number(sa.allocatedIssueQty || sa.issueQty || 0),
+            availableQtySnapshot: Number(sa.availableQtySnapshot || sa.availableQty || 0),
+            id: Number(sa.id || sa.productionPlanStoreAllocationId || 0) || 0,
+            remarks: sa.remarks || '',
+            storeOrganizationId: Number(sa.storeOrganizationId || organizationId || 0),
+            storeSubLocationId: Number(sa.storeSubLocationId || 0),
+            storeSubOutletId: Number(sa.storeSubOutletId || subOutletId || 0),
+            storeType: sa.storeType || 'STORE',
+          }))
+          : [],
+        totalAllocatedIssueQty: Number(si.totalAllocatedIssueQty || si.issueQty || 0),
+        totalAvailableQty: Number(si.totalAvailableQty || si.availableStore || si.availableQty || 0),
+        totalRequiredQty: Number(si.totalRequiredQty || si.requiredQty || 0),
+      };
+    });
+
+    const resolvedPlanId = Number(
+      activePlanId ||
+      (state.isEdit && (
+        state.productionPlanId ||
+        state.planId ||
+        state.id ||
+        state.savedPlan?.id ||
+        state.fullPlan?.id ||
+        prefillData?.id ||
+        prefillData?.productionPlanId ||
+        (planId && !isNaN(Number(planId)) ? Number(planId) : 0)
+      )) ||
+      (!state.isEdit && planId && planId !== '1' && planId !== 'create' && !isNaN(Number(planId)) && Number(planId) > 0 ? Number(planId) : 0) ||
+      0
+    );
 
     return {
-      id: resolvedPlanId,
-      organizationId: Number(organizationId || prefillData?.organizationId || 0),
-      subOutletId: Number(subOutletId || prefillData?.subOutletId || 0),
-      productionLocationId: Number(productionLocationId || 0),
-      productionsuboutletId: Number(productionsuboutletId || 0),
-      stockInOrganizationId: Number(stockInOrganizationId || 0),
-      stockInSubOutletId: Number(stockInSubOutletId || 0),
-      stockInLocationId: Number(stockInLocationId || 0),
-      menuPlanId: Number(prefillData?.menuPlanId || state.selectedPlan?.menuPlanId || 0),
-      menuPlanDayId: Number(prefillData?.menuPlanDayId || state.selectedPlan?.menuPlanDayId || 0),
-      menuPlanDayShiftId: Number(prefillData?.menuPlanDayShiftId || 0),
+      additionalMaterials: formattedAdditionalMaterials,
+      ...(resolvedPlanId > 0 ? { id: resolvedPlanId } : {}),
+      items: formattedItems,
+      mealStructureId: Number(recipes[0]?.mealStructureId || prefillData?.mealStructureId || state.mealStructureId || 0),
       mealTypeId: primaryMealTypeId,
+      menuPlanDayId: Number(prefillData?.menuPlanDayId || state.selectedPlan?.menuPlanDayId || state.dayPlan?.id || 0),
+      menuPlanDayShiftId: Number(prefillData?.menuPlanDayShiftId || recipes[0]?.shiftId || 0),
+      menuPlanId: Number(prefillData?.menuPlanId || state.selectedPlan?.menuPlanId || 0),
+      organizationId: Number(organizationId || prefillData?.organizationId || 0),
       priority: state.priority || prefillData?.priority || 'High',
       producingKitchenId: Number(rawKitchenId || 0),
-      productionKitchenId: Number(rawKitchenId || 0),
-      productionStartTime: state.startTime || prefillData?.startTime || prefillData?.productionStartTime || '08:00',
       productionCompletionTime: state.expectedCompletion || prefillData?.expectedCompletion || prefillData?.productionCompletionTime || '14:00',
+      productionDate: productionDate || prefillData?.productionDate || new Date().toISOString().split('T')[0],
+      productionKitchenId: Number(rawKitchenId || 0),
+      productionLocationId: Number(productionLocationId || 0),
       productionNotes: state.notes || prefillData?.productionNotes || prefillData?.notes || '',
+      productionStartTime: state.startTime || prefillData?.startTime || prefillData?.productionStartTime || '08:00',
+      productionsuboutletId: Number(productionsuboutletId || 0),
+      rawMaterialIssueLocationId: Number(stockInLocationId || 0),
       rawMaterialIssueStoreId: Number(state.issueStoreId || stockInSubOutletId || stockInLocationId || 0),
       rawMaterialIssueStoreName: issueStore || '',
       rawMaterialIssueSubOutletId: Number(stockInSubOutletId || 0),
-      rawMaterialIssueLocationId: Number(stockInLocationId || 0),
-      supervisorId: Number(state.supervisorId || prefillData?.supervisorId || 0),
-      productionDate: productionDate || prefillData?.productionDate || new Date().toISOString().split('T')[0],
+      remarks: state.notes || prefillData?.remarks || '',
       servingDate: productionDate || prefillData?.servingDate || new Date().toISOString().split('T')[0],
       status: status,
-      remarks: state.notes || prefillData?.remarks || '',
-      userId: Number(prefillData?.userId || 0),
-      items: formattedItems,
-      additionalMaterials: formattedAdditionalMaterials,
+      stockInLocationId: Number(stockInLocationId || 0),
+      stockInOrganizationId: Number(stockInOrganizationId || 0),
+      stockInSubOutletId: Number(stockInSubOutletId || 0),
       storeIndents: formattedStoreIndents,
+      subOutletId: Number(subOutletId || prefillData?.subOutletId || 0),
+      supervisorId: Number(state.supervisorId || prefillData?.supervisorId || 0),
+      supervisorName: state.supervisorName || prefillData?.supervisorName || state.supervisor || '',
+      userId: Number(prefillData?.userId || 0),
     };
   };
 
   const handleSaveDraft = async () => {
+    // Validation: Destination planned PAX sum cannot exceed Actual PAX
+    for (const r of recipes) {
+      const actualPaxNum = Number(r.actualPax) || 0;
+      const allocPaxSum = (r.allocations || []).reduce(
+        (sum, a) => sum + (Number(a.allocatedPax) || 0),
+        0
+      );
+      if (actualPaxNum > 0 && allocPaxSum > actualPaxNum) {
+        notify.error(
+          `Cannot save: For "${r.recipeName}", Actual PAX (${actualPaxNum}) is less than total planned PAX in destinations (${allocPaxSum}).`
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const payload = buildSavePayload('DRAFT');
       const res = await saveProductionPlan(payload);
       const savedData = res?.data?.data ?? res?.data;
-      if (savedData?.id) {
-        setActivePlanId(Number(savedData.id));
+      if (savedData) {
+        syncSavedPlanIds(savedData);
       }
       notify.success('Production plan recipe allocations saved as draft.');
     } catch (err) {
@@ -1243,14 +2408,29 @@ export const RecipeAllocation = () => {
       return;
     }
 
+    // Validation: Destination planned PAX sum cannot exceed Actual PAX
+    for (const r of recipes) {
+      const actualPaxNum = Number(r.actualPax) || 0;
+      const allocPaxSum = (r.allocations || []).reduce(
+        (sum, a) => sum + (Number(a.allocatedPax) || 0),
+        0
+      );
+      if (actualPaxNum > 0 && allocPaxSum > actualPaxNum) {
+        notify.error(
+          `Cannot proceed: For "${r.recipeName}", Actual PAX (${actualPaxNum}) is less than total planned PAX in destinations (${allocPaxSum}).`
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const payload = buildSavePayload('DRAFT');
       const res = await saveProductionPlan(payload);
       const savedData = res?.data?.data ?? res?.data ?? payload;
       const resolvedPlanId = savedData?.id || activePlanId || payload.id || planId;
-      if (savedData?.id) {
-        setActivePlanId(Number(savedData.id));
+      if (savedData) {
+        syncSavedPlanIds(savedData);
       }
       const mealTypeId = recipes[0]?.mealTypeId || 1;
 
@@ -1261,34 +2441,62 @@ export const RecipeAllocation = () => {
         savedData?.indents ||
         null;
 
-      // 2. Otherwise call api generateProductionPlanStoreIndent with production plan Id and meal type id
-      if (!storeIndentsData || (Array.isArray(storeIndentsData) && storeIndentsData.length === 0)) {
-        try {
-          const indentPayload = {
-            mealTypeId: Number(mealTypeId),
-            productionPlanId: Number(resolvedPlanId || 0),
-            storeSubLocationIds:
-              stockInLocationId > 0
-                ? [stockInLocationId]
-                : (Array.isArray(state.storeSubLocationIds) && state.storeSubLocationIds.length > 0
-                  ? state.storeSubLocationIds
-                  : [0]),
-            storeSubOutletIds:
-              stockInSubOutletId > 0
-                ? [stockInSubOutletId]
-                : (Array.isArray(state.storeSubOutletIds) && state.storeSubOutletIds.length > 0
-                  ? state.storeSubOutletIds
-                  : [Number(subOutletId || organizationId || 0)]),
-          };
-          const indentRes = await generateProductionPlanStoreIndent(indentPayload);
-          const indentResult = indentRes?.data?.data ?? indentRes?.data;
-          storeIndentsData = Array.isArray(indentResult)
-            ? indentResult
-            : indentResult?.items || indentResult?.indents || indentResult?.storeIndents || null;
-        } catch (indentErr) {
-          console.warn('generateProductionPlanStoreIndent note:', indentErr);
+      let indentSelectedStores = [];
+      // Always call GenerateStoreIndent API on Save & Continue with strict schema
+      try {
+        const unitStoreId =
+          stockInSubOutletId > 0
+            ? stockInSubOutletId
+            : !isSubUnitStoreSelected && Array.isArray(state.storeSubOutletIds) && Number(state.storeSubOutletIds[0]) > 0
+              ? Number(state.storeSubOutletIds[0])
+              : !isSubUnitStoreSelected
+                ? Number(matchedStore?.subOutletId || matchedStore?.storeId || matchedStore?.id || 0)
+                : 0;
+        const subUnitStoreId =
+          stockInLocationId > 0
+            ? stockInLocationId
+            : isSubUnitStoreSelected && Array.isArray(state.storeSubLocationIds) && Number(state.storeSubLocationIds[0]) > 0
+              ? Number(state.storeSubLocationIds[0])
+              : isSubUnitStoreSelected
+                ? Number(matchedStore?.subLocationId || matchedStore?.storeId || matchedStore?.id || 0)
+                : 0;
+
+        const indentPayload = {
+          includePipelineStock: false,
+          includePriorCommitments: true,
+          mealTypeId: Number(mealTypeId || 0),
+          productionPlanId: Number(resolvedPlanId || 0),
+          storeSubLocationIds: subUnitStoreId > 0 ? [subUnitStoreId] : [0],
+          storeSubOutletIds: unitStoreId > 0 ? [unitStoreId] : [0],
+        };
+        const indentRes = await generateProductionPlanStoreIndent(indentPayload);
+        const indentResult = indentRes?.data?.data ?? indentRes?.data;
+        if (Array.isArray(indentResult?.selectedStores)) {
+          indentSelectedStores = indentResult.selectedStores;
         }
+        const extractedIndents = Array.isArray(indentResult)
+          ? indentResult
+          : indentResult?.storeIndents ||
+            indentResult?.items ||
+            indentResult?.indents ||
+            indentResult?.data ||
+            null;
+        if (Array.isArray(extractedIndents)) {
+          storeIndentsData = extractedIndents;
+        }
+      } catch (indentErr) {
+        console.warn('generateProductionPlanStoreIndent note:', indentErr);
       }
+
+      const enrichedAdditionalMaterials = (additionalMaterials || []).map((am, idx) => ({
+        ...am,
+        ...(payload.additionalMaterials?.[idx] || {}),
+        rawMaterialName: am.rawMaterialName || am.materialName || am.itemName || am.name || '',
+        materialName: am.materialName || am.rawMaterialName || am.itemName || am.name || '',
+        categoryName: am.categoryName || am.rawMaterialCategoryName || am.materialType || '',
+        uomSymbol: am.uomSymbol || am.uomName || am.unitName || '',
+        unitName: am.unitName || am.uomSymbol || am.uomName || '',
+      }));
 
       notify.success('Step 2 saved. Moving to Material Sourcing & Store Indent.');
       navigate(`/production/plans/${resolvedPlanId || 1}/sourcing`, {
@@ -1307,8 +2515,13 @@ export const RecipeAllocation = () => {
           storeOptions,
           storeSubLocationIds: stockInLocationId > 0 ? [stockInLocationId] : [0],
           storeSubOutletIds: stockInSubOutletId > 0 ? [stockInSubOutletId] : [0],
+          productionPlanId: resolvedPlanId,
+          planId: resolvedPlanId,
+          id: resolvedPlanId,
+          isEdit: true,
           savedPlan: {
             ...savedData,
+            id: resolvedPlanId,
             planCode,
             productionDate,
             producingKitchen,
@@ -1321,13 +2534,28 @@ export const RecipeAllocation = () => {
             issueStoreId: isSubOutletMenuPlan ? stockInLocationId : stockInSubOutletId,
             organizationId,
             subOutletId,
-            items: recipes,
-            additionalMaterials,
+            items:
+              Array.isArray(savedData?.items) && savedData.items.length > 0
+                ? savedData.items
+                : payload.items,
+            additionalMaterials:
+              Array.isArray(savedData?.additionalMaterials) &&
+              savedData.additionalMaterials.length > 0 &&
+              savedData.additionalMaterials.some((m) => m.rawMaterialName || m.materialName)
+                ? savedData.additionalMaterials
+                : enrichedAdditionalMaterials,
+            storeIndents:
+              Array.isArray(storeIndentsData) && storeIndentsData.length > 0
+                ? storeIndentsData
+                : Array.isArray(savedData?.storeIndents)
+                  ? savedData.storeIndents
+                  : [],
           },
           recipes,
           mealTypeId,
-          additionalMaterials,
+          additionalMaterials: enrichedAdditionalMaterials,
           storeIndents: storeIndentsData,
+          selectedStores: indentSelectedStores,
         },
       });
     } catch (err) {
@@ -1371,16 +2599,27 @@ export const RecipeAllocation = () => {
         {/* Page Header */}
         <PageHeader
           title="Recipe and Outlet Allocation"
-          description="Distribute planned recipes across production destinations using portion-based quantities."
-          backTo="/production/plans/create"
+          description=""
           actions={
-            <HeaderActionButton
-              onClick={handleSaveDraft}
-              icon={Save}
-              label={saving ? 'Saving...' : 'Save Draft'}
-              variant="outline"
-              disabled={saving}
-            />
+            <button
+              type="button"
+              onClick={() => {
+                const pId = Number(
+                  activePlanId || prefillData?.id || state.productionPlanId || (planId !== '1' ? planId : 0) || 0
+                );
+                if (pId > 0) {
+                  navigate(`/production/plans/edit/${pId}`, {
+                    state: { ...state, planId: pId, isEdit: true },
+                  });
+                } else {
+                  navigate('/production/plans/create', { state });
+                }
+              }}
+              className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back
+            </button>
           }
         />
 
@@ -1409,7 +2648,7 @@ export const RecipeAllocation = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-extrabold text-gray-900">
-                  {new Date(productionDate).toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()} – {activeMealType} Recipes
+                  {new Date(productionDate).toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()} – {activeMealType} Meal Items
                 </h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
                   DRAFT
@@ -1424,10 +2663,6 @@ export const RecipeAllocation = () => {
           <div className="flex flex-wrap items-center gap-3">
             {/* Meal Structure / Shift Filter Dropdown */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-700 whitespace-nowrap flex items-center gap-1">
-                <Filter size={13} className="text-slate-400" />
-                Shift / Meal Structure:
-              </span>
               <Select
                 value={selectedMealStructure}
                 onValueChange={(val) => {
@@ -1456,16 +2691,6 @@ export const RecipeAllocation = () => {
                 </SelectContent>
               </Select>
             </div>
-
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#084E92] text-xs font-semibold text-[#084E92] bg-white hover:bg-blue-50 transition cursor-pointer shrink-0"
-            >
-              {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-              <span>Save Shift (Draft)</span>
-            </button>
           </div>
         </div>
 
@@ -1476,7 +2701,7 @@ export const RecipeAllocation = () => {
               <thead>
                 <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
                   <th className="py-3 px-3 text-left">Category</th>
-                  <th className="py-3 px-3 text-left">Kitchen Menu Item</th>
+                  <th className="py-3 px-3 text-left">Meal Items</th>
                   <th className="py-3 px-3 text-center">Actual Pax</th>
                   <th className="py-3 px-3 text-center">Total Planned Qty</th>
                   <th className="py-3 px-3 text-center">Allocated Qty</th>
@@ -1500,6 +2725,12 @@ export const RecipeAllocation = () => {
                       (sum, a) => sum + (Number(a.allocatedQty) || 0),
                       0
                     );
+                    const allocPaxSum = (recipe.allocations || []).reduce(
+                      (sum, a) => sum + (Number(a.allocatedPax) || 0),
+                      0
+                    );
+                    const actualPaxNum = Number(recipe.actualPax) || 0;
+                    const isPaxExceeded = actualPaxNum > 0 && allocPaxSum > actualPaxNum;
 
                     return (
                       <React.Fragment key={recipe.id}>
@@ -1536,10 +2767,20 @@ export const RecipeAllocation = () => {
                           {/* Actual Pax */}
                           <td className="py-3.5 px-3 text-center">
                             <input
-                              type="number"
-                              value={recipe.actualPax}
+                              type="text"
+                              inputMode="decimal"
+                              value={recipe.actualPax ?? ''}
                               onChange={(e) => handlePaxChange(recipe.id, e.target.value)}
-                              className="w-16 h-7 px-2 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                              placeholder="0"
+                              className={`w-16 h-7 px-2 text-xs font-semibold text-center bg-white rounded-lg border focus:outline-none ${isPaxExceeded
+                                  ? 'border-rose-400 text-rose-600 focus:border-rose-500 ring-1 ring-rose-300'
+                                  : 'border-slate-200 text-slate-800 focus:border-[#084E92]'
+                                }`}
+                              title={
+                                isPaxExceeded
+                                  ? `Actual PAX (${actualPaxNum}) is less than total destination PAX (${allocPaxSum})`
+                                  : ''
+                              }
                             />
                           </td>
 
@@ -1547,15 +2788,19 @@ export const RecipeAllocation = () => {
                           <td className="py-3.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1">
                               <input
-                                type="number"
-                                step="0.01"
-                                value={recipe.totalPlannedQty}
+                                type="text"
+                                inputMode="decimal"
+                                value={recipe.totalPlannedQty ?? ''}
                                 onChange={(e) => handleTotalQtyChange(recipe.id, e.target.value)}
+                                placeholder="0"
                                 className="w-16 h-7 px-2 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
                               />
                               <span className="text-[11px] font-medium text-slate-500">
                                 {recipe.unitName}
                               </span>
+                              {recipe.loadingCosting && (
+                                <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
+                              )}
                             </div>
                           </td>
 
@@ -1630,23 +2875,39 @@ export const RecipeAllocation = () => {
 
                         {/* Expandable Per-Outlet Splits Table (Destination Allocations Only) */}
                         {isExpanded && (
-                          <tr className="bg-blue-50/20">
-                            <td colSpan={9} className="p-4 border-b border-blue-100">
-                              <div className="bg-white rounded-xl border border-blue-200 p-4 shadow-2xs space-y-3">
-                                <div className="flex items-center justify-between text-xs font-bold text-[#084E92]">
+                          <tr className="bg-slate-50/50">
+                            <td colSpan={9} className="px-4 py-3.5 border-b border-gray-100">
+                              <div className="space-y-2.5">
+                                <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
                                   <span className="flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-[#084E92]" />
                                     Destination Splits for {recipe.recipeName}
                                   </span>
-                                  <span className="text-[11px] text-gray-500 font-normal">
-                                    Total Split Quantity:{' '}
-                                    <strong className="text-gray-800">
-                                      {allocatedQtySum.toFixed(2)} {recipe.unitName}
-                                    </strong>
-                                  </span>
+                                  <div className="flex items-center gap-3 text-[11px]">
+                                    <span className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-500 font-normal'}>
+                                      Total Planned PAX:{' '}
+                                      <strong className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-800'}>
+                                        {allocPaxSum} / {actualPaxNum}
+                                      </strong>
+                                    </span>
+                                    <span className="text-gray-500 font-normal">
+                                      Total Split Quantity:{' '}
+                                      <strong className="text-gray-800">
+                                        {allocatedQtySum.toFixed(2)} {recipe.unitName}
+                                      </strong>
+                                    </span>
+                                  </div>
                                 </div>
 
-                                <div className="border border-gray-100 rounded-lg overflow-hidden">
+                                {isPaxExceeded && (
+                                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex items-center justify-between">
+                                    <span>
+                                      ⚠️ Actual PAX ({actualPaxNum}) is less than total planned PAX in destinations ({allocPaxSum}).
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
                                   <table className="w-full text-xs">
                                     <thead>
                                       <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
@@ -1654,7 +2915,6 @@ export const RecipeAllocation = () => {
                                         <th className="py-2 px-3 text-left">Sub-Location</th>
                                         <th className="py-2 px-3 text-center">Planned PAX</th>
                                         <th className="py-2 px-3 text-center">Planned Quantity</th>
-                                        <th className="py-2 px-3 text-center">Portion Size</th>
                                         <th className="py-2 px-3 text-center">Transfer Required</th>
                                       </tr>
                                     </thead>
@@ -1669,30 +2929,36 @@ export const RecipeAllocation = () => {
                                           </td>
                                           <td className="py-2.5 px-3 text-center">
                                             <input
-                                              type="number"
-                                              value={alloc.allocatedPax}
+                                              type="text"
+                                              inputMode="numeric"
+                                              value={alloc.allocatedPax ?? ''}
                                               onChange={(e) =>
                                                 handleAllocPaxChange(recipe.id, alloc.id, e.target.value)
                                               }
-                                              className="w-16 h-6 px-1 text-center border border-slate-200 rounded text-xs font-semibold focus:border-[#084E92] focus:outline-none"
+                                              placeholder="0"
+                                              className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none ${isPaxExceeded
+                                                  ? 'border-rose-300 text-rose-600 focus:border-rose-500'
+                                                  : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
+                                                }`}
                                             />
                                           </td>
                                           <td className="py-2.5 px-3 text-center font-bold text-gray-900">
                                             <div className="flex items-center justify-center gap-1">
                                               <input
-                                                type="number"
-                                                step="0.01"
-                                                value={alloc.allocatedQty}
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={alloc.allocatedQty ?? ''}
                                                 onChange={(e) =>
                                                   handleAllocQtyChange(recipe.id, alloc.id, e.target.value)
                                                 }
+                                                placeholder="0"
                                                 className="w-16 h-6 px-1 text-center border border-slate-200 rounded text-xs font-semibold focus:border-[#084E92] focus:outline-none"
                                               />
                                               <span className="text-[10px] text-gray-500">{alloc.portionUnitName}</span>
+                                              {alloc.loadingCost && (
+                                                <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
+                                              )}
                                             </div>
-                                          </td>
-                                          <td className="py-2.5 px-3 text-center text-gray-600">
-                                            {alloc.portionSize} {alloc.portionUnitName}
                                           </td>
                                           <td className="py-2.5 px-3 text-center">
                                             <label className="relative inline-flex items-center cursor-pointer">
@@ -1893,35 +3159,69 @@ export const RecipeAllocation = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {additionalMaterials.map((mat) => (
-                    <tr key={mat.id} className="hover:bg-slate-50/50">
-                      <td className="py-2.5 px-3 font-semibold text-gray-900">{mat.materialName}</td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${mat.materialSource === 'CONSUMABLE'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : mat.materialSource === 'CAPITAL_GOODS'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-blue-50 text-[#084E92] border-blue-200'
-                            }`}
-                        >
-                          {mat.materialType || (mat.materialSource === 'CONSUMABLE' ? 'Consumable' : 'Raw Material')}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-bold text-gray-900">{mat.quantity}</td>
-                      <td className="py-2.5 px-3 text-gray-500">{mat.unitName}</td>
-                      <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMaterialItem(mat.id)}
-                          className="p-1 text-gray-400 hover:text-rose-500 transition cursor-pointer"
-                          title="Remove Material"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {additionalMaterials.map((mat, idx) => {
+                    const matchedRm =
+                      Number(mat.rawMaterialId || 0) > 0
+                        ? allRawMaterials.find(
+                            (rm) => Number(rm.rawMaterialId || rm.id) === Number(mat.rawMaterialId)
+                          )
+                        : null;
+                    const resolvedName =
+                      mat.materialName ||
+                      mat.rawMaterialName ||
+                      mat.itemName ||
+                      mat.name ||
+                      matchedRm?.rawMaterialName ||
+                      matchedRm?.name ||
+                      '—';
+                    const resolvedUomId = Number(mat.uomId || mat.unitId || 0);
+                    const matchedUnit =
+                      resolvedUomId > 0
+                        ? allUnits.find(
+                            (u) => Number(u.id || u.unitId || u.uomId) === resolvedUomId
+                          )
+                        : null;
+                    const resolvedUnit =
+                      mat.unitName ||
+                      mat.uomSymbol ||
+                      mat.uomName ||
+                      matchedUnit?.symbolEnglish ||
+                      matchedUnit?.nameEnglish ||
+                      matchedUnit?.name ||
+                      matchedRm?.uomName ||
+                      matchedRm?.unitName ||
+                      '—';
+
+                    return (
+                      <tr key={mat.id > 0 ? mat.id : `new-${idx}`} className="hover:bg-slate-50/50">
+                        <td className="py-2.5 px-3 font-semibold text-gray-900">{resolvedName}</td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${mat.materialSource === 'CONSUMABLE'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : mat.materialSource === 'CAPITAL_GOODS'
+                                ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                : 'bg-blue-50 text-[#084E92] border-blue-200'
+                              }`}
+                          >
+                            {mat.materialType || (mat.materialSource === 'CONSUMABLE' ? 'Consumable' : 'Raw Material')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-bold text-gray-900">{mat.quantity}</td>
+                        <td className="py-2.5 px-3 text-gray-500">{resolvedUnit}</td>
+                        <td className="py-2.5 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMaterialItem(mat.id, idx)}
+                            className="p-1 text-gray-400 hover:text-rose-500 transition cursor-pointer"
+                            title="Remove Material"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1961,7 +3261,7 @@ export const RecipeAllocation = () => {
               disabled={saving}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
             >
-              {saving ? 'Saving...' : 'Continue to Material Sourcing'}
+              {saving ? 'Saving...' : 'Save Production Plan & Continue'}
               <ArrowRight size={14} />
             </button>
           </div>

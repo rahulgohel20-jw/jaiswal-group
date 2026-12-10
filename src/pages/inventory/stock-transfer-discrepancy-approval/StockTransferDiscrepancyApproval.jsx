@@ -37,6 +37,12 @@ import { useServerPagination } from '@/hooks/useServerPagination';
 import {
   getTransferList,
 } from '@/services/apiServices';
+import {
+  ItemTypeDropdown,
+  ItemTypeCell,
+  extractTransferItemTypes,
+  matchesItemTypeFilter,
+} from '../stock-transfer/itemTypeUtils';
 
 /* -------------------------------------------------------------------------
  * Status Styling Tokens
@@ -174,6 +180,7 @@ const StockTransferDiscrepancyApproval = () => {
 
   // Filters
   const [search, setSearch] = useState('');
+  const [itemTypeFilter, setItemTypeFilter] = useState('ALL');
   const [selectedOutletId, setSelectedOutletId] = useState('');
 
   // Fetch Discrepancy Transfers (status: PENDING_DISCREPANCY_APPROVAL)
@@ -187,6 +194,10 @@ const StockTransferDiscrepancyApproval = () => {
 
       if (search.trim()) {
         params.search = search.trim();
+      }
+
+      if (itemTypeFilter !== 'ALL') {
+        params.itemType = itemTypeFilter;
       }
 
       if (isOutletUser && effectiveOutletId) {
@@ -267,6 +278,8 @@ const StockTransferDiscrepancyApproval = () => {
           (toSubLocationId ? subLocationMap[String(toSubLocationId)] : '') ||
           '';
 
+        const { itemTypes, primaryItemType } = extractTransferItemTypes(t, items);
+
         return {
           id: t.id,
           index: idx + 1,
@@ -294,6 +307,8 @@ const StockTransferDiscrepancyApproval = () => {
           remarks: t.remarks || '—',
           discrepancyReason,
           status: t.status || 'PENDING_DISCREPANCY_APPROVAL',
+          primaryItemType,
+          itemTypes,
           itemCount: items.length,
           discrepancyCount: discrepancyItems.length || items.length,
           totalShortQty,
@@ -318,6 +333,7 @@ const StockTransferDiscrepancyApproval = () => {
     selectedCompanyId,
     pagination.pageIndex,
     pagination.pageSize,
+    itemTypeFilter,
     search,
     subOutletMap,
     subLocationMap,
@@ -326,7 +342,7 @@ const StockTransferDiscrepancyApproval = () => {
 
   useEffect(() => {
     resetPage();
-  }, [search, selectedOutletId, resetPage]);
+  }, [search, itemTypeFilter, selectedOutletId, resetPage]);
 
   useEffect(() => {
     if (!scopeLoading && !scopeError) {
@@ -353,6 +369,10 @@ const StockTransferDiscrepancyApproval = () => {
       );
     }
 
+    if (itemTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesItemTypeFilter(r, itemTypeFilter));
+    }
+
     if (search.trim()) {
       const q = search.toLowerCase();
       rows = rows.filter(
@@ -371,6 +391,7 @@ const StockTransferDiscrepancyApproval = () => {
     isOutletUser,
     effectiveOutletId,
     selectedOutletId,
+    itemTypeFilter,
     search,
   ]);
 
@@ -461,6 +482,21 @@ const StockTransferDiscrepancyApproval = () => {
         ),
         enableSorting: false,
         size: 125,
+      },
+      {
+        id: 'itemType',
+        accessorFn: (row) => row.primaryItemType,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ITEM TYPE" column={column} className="text-[#43474F] font-bold uppercase text-xs" />
+        ),
+        cell: ({ row }) => (
+          <ItemTypeCell
+            primaryItemType={row.original.primaryItemType}
+            itemTypes={row.original.itemTypes}
+          />
+        ),
+        enableSorting: false,
+        size: 120,
       },
       {
         id: 'discrepancySummary',
@@ -595,6 +631,10 @@ const StockTransferDiscrepancyApproval = () => {
               onClear={() => setSearch('')}
               placeholder="Search transfer code, unit, vehicle, driver..."
             />
+          </div>
+
+          <div className="w-full sm:w-48 shrink-0">
+            <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
           </div>
 
           {/* Single Unit Filter - Only visible for Company and Group users, hidden for Unit users */}

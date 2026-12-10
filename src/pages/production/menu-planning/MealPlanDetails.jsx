@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import {
   Select,
   SelectContent,
@@ -83,6 +84,8 @@ const RATE_SOURCE_LABELS = {
   LOWEST_PRICE: 'Lowest Price',
   CURRENT_STOCK_LAST_PURCHASE: 'Current Stock (Last Purchase)',
   CURRENT_STOCK: 'Current Stock',
+  ORGANIZATION_STOCK_LEDGER_LAST_PURCHASE: 'Org Stock (Last Purchase)',
+  ORGANIZATION_STOCK_LEDGER: 'Org Stock Ledger',
   UNRESOLVED: 'Unresolved',
 };
 
@@ -91,27 +94,40 @@ const formatRateSource = (src) => {
   const map = {
     CURRENT_STOCK_LAST_PURCHASE: 'Stock (Last Purchase)',
     CURRENT_STOCK: 'Current Stock',
+    ORGANIZATION_STOCK_LEDGER_LAST_PURCHASE: 'Org Stock (Last Purchase)',
+    ORGANIZATION_STOCK_LEDGER: 'Org Stock Ledger',
     LAST_PURCHASE: 'Last Purchase',
     WEIGHTED_AVERAGE: 'Weighted Avg',
     HIGHEST_PRICE: 'Highest Price',
     LOWEST_PRICE: 'Lowest Price',
     UNRESOLVED: 'Unresolved',
   };
-  return map[src] || RATE_SOURCE_LABELS[src] || src;
+  return (
+    map[src] ||
+    RATE_SOURCE_LABELS[src] ||
+    String(src)
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+  );
 };
 
-const getRateSourceBadgeClass = (src) => {
+const getRateSourceTextClass = (src) => {
   switch (src) {
     case 'CURRENT_STOCK':
     case 'CURRENT_STOCK_LAST_PURCHASE':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'ORGANIZATION_STOCK_LEDGER':
+    case 'ORGANIZATION_STOCK_LEDGER_LAST_PURCHASE':
+      return 'text-emerald-700';
     case 'LAST_PURCHASE':
     case 'WEIGHTED_AVERAGE':
-      return 'bg-blue-50 text-[#084E92] border-blue-200';
+    case 'HIGHEST_PRICE':
+    case 'LOWEST_PRICE':
+      return 'text-[#084E92]';
     case 'UNRESOLVED':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'text-rose-600';
     default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
+      return 'text-slate-600';
   }
 };
 
@@ -460,35 +476,31 @@ const MenuPlanDetails = () => {
         {/* Page Header */}
         <PageHeader
           title="Menu Plan Details"
-          description="View schedule timeline, shift allocations, demand targets, and recipe portions."
+          description=""
           actions={
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(
-                    fromApproval ? '/production/approve-menu-plan' : '/production/menu-planning'
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer bg-white shadow-2xs"
-              >
-                <ArrowLeft size={14} className="text-slate-500" />
-                {fromApproval ? 'Back to Approvals' : 'Back to Listing'}
-              </button>
-
+            <div className="flex items-center gap-3">
               {canEditPlan && (
-                <button
-                  type="button"
+                <HeaderActionButton
                   onClick={() =>
                     navigate('/production/menu-planning/create', {
                       state: { planId },
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#084E92] hover:bg-[#063d73] text-white text-xs font-bold transition shadow-2xs cursor-pointer"
-                >
-                  Edit Plan
-                </button>
+                  icon={null}
+                  label="Edit Plan"
+                />
               )}
+
+              <HeaderActionButton
+                variant="ghost"
+                icon={ArrowLeft}
+                label={fromApproval ? 'Back to Approvals' : 'Back to List'}
+                onClick={() =>
+                  navigate(
+                    fromApproval ? '/production/approve-menu-plan' : '/production/menu-planning'
+                  )
+                }
+              />
             </div>
           }
         />
@@ -910,7 +922,7 @@ const MenuPlanDetails = () => {
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
                           <th className="py-3 px-3 text-left w-[12%]">Category</th>
-                          <th className="py-3 px-3 text-left w-[25%]">Kitchen Menu Item</th>
+                          <th className="py-3 px-3 text-left w-[25%]">Meal Items</th>
                           <th className="py-3 px-2.5 text-left w-[13%]">
                             Total Planned
                             <span className="block">Quantity</span>
@@ -1090,9 +1102,10 @@ const MenuPlanDetails = () => {
                                   </td>
 
                                   <td className="py-3 px-3">
-                                    <div className="flex flex-col gap-1 items-start">
+                                    <div className="flex flex-col gap-1 items-start min-w-0">
                                       <span
-                                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md max-w-full truncate border ${getRateSourceBadgeClass(
+                                        title={formatRateSource(rateSourceKey)}
+                                        className={`inline-flex items-center gap-1 text-[11px] font-semibold max-w-full truncate ${getRateSourceTextClass(
                                           rateSourceKey
                                         )}`}
                                       >
@@ -1355,8 +1368,8 @@ const MenuPlanDetails = () => {
                                                       );
                                                       const rateSrc =
                                                         rm.rateSource || 'UNRESOLVED';
-                                                      const badgeClass =
-                                                        getRateSourceBadgeClass(rateSrc);
+                                                      const textClass =
+                                                        getRateSourceTextClass(rateSrc);
                                                       const label = formatRateSource(rateSrc);
 
                                                       return (
@@ -1385,7 +1398,8 @@ const MenuPlanDetails = () => {
                                                           </td>
                                                           <td className="py-2.5 px-3 text-center">
                                                             <span
-                                                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeClass}`}
+                                                              title={label}
+                                                              className={`block truncate max-w-full text-[11px] font-semibold ${textClass}`}
                                                             >
                                                               {label}
                                                             </span>
@@ -1462,8 +1476,8 @@ const MenuPlanDetails = () => {
                                                   : EMPTY_ARRAY;
                                                 const crRateSrc =
                                                   cr.rateSource || 'CURRENT_STOCK';
-                                                const badgeClass =
-                                                  getRateSourceBadgeClass(crRateSrc);
+                                                const crTextClass =
+                                                  getRateSourceTextClass(crRateSrc);
                                                 const crLabel = formatRateSource(crRateSrc);
 
                                                 return (
@@ -1496,7 +1510,8 @@ const MenuPlanDetails = () => {
 
                                                       <div className="flex items-center gap-3 text-xs flex-wrap">
                                                         <span
-                                                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeClass}`}
+                                                          title={crLabel}
+                                                          className={`text-[11px] font-semibold ${crTextClass}`}
                                                         >
                                                           {crLabel}
                                                         </span>
@@ -1579,8 +1594,8 @@ const MenuPlanDetails = () => {
                                                                 );
                                                                 const ingRateSrc =
                                                                   ing.rateSource || 'UNRESOLVED';
-                                                                const ingBadgeClass =
-                                                                  getRateSourceBadgeClass(
+                                                                const ingTextClass =
+                                                                  getRateSourceTextClass(
                                                                     ingRateSrc
                                                                   );
                                                                 const ingLabel =
@@ -1605,7 +1620,8 @@ const MenuPlanDetails = () => {
                                                                     </td>
                                                                     <td className="py-2 px-3 text-center">
                                                                       <span
-                                                                        className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold border ${ingBadgeClass}`}
+                                                                        title={ingLabel}
+                                                                        className={`block truncate max-w-full text-[11px] font-semibold ${ingTextClass}`}
                                                                       >
                                                                         {ingLabel}
                                                                       </span>

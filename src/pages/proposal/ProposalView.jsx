@@ -34,6 +34,7 @@ import {
 
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { usePagePermissions } from '@/utils/permissions';
 import {
@@ -515,45 +516,46 @@ export const ProposalView = () => {
       <div className="no-print w-full min-w-0">
         <PageHeader
           title="Proposal Overview"
-          description={`Read-only commercial breakdown and operational specifications for ${p.proposalNumber || `Proposal #${p.id}`}`}
-          onBack={() => navigate(-1)}
           badge={
             <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${statusBadge.badgeClass}`}>
               {statusBadge.label}
             </span>
           }
           actions={
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              <button
-                type="button"
-                onClick={toggleAllSections}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer"
-                title={allSectionsOpen ? 'Collapse All Sections' : 'Expand All Sections'}
-              >
-                <ChevronsUpDown size={14} />
-                <span>{allSectionsOpen ? 'Collapse All' : 'Expand All'}</span>
-              </button>
+            <div className="flex items-center gap-3 flex-wrap shrink-0">
+              <HeaderActionButton
+                variant="ghost"
+                icon={ArrowLeft}
+                onClick={() => navigate(-1)}
+                label={isApprovalMode ? 'Back to Approvals' : 'Back to Proposals'}
+              />
 
-              <button
-                type="button"
+              <HeaderActionButton
+                variant="outline"
+                icon={ChevronsUpDown}
+                onClick={toggleAllSections}
+                className="bg-white"
+                title={allSectionsOpen ? 'Collapse All Sections' : 'Expand All Sections'}
+                label={allSectionsOpen ? 'Collapse All' : 'Expand All'}
+              />
+
+              <HeaderActionButton
+                variant="outline"
+                icon={Printer}
                 onClick={handlePrint}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer"
+                className="bg-white"
                 title="Print Proposal"
-              >
-                <Printer size={14} />
-                <span>Print</span>
-              </button>
+                label="Print"
+              />
 
               {canEdit && !isApproved && (
-                <button
-                  type="button"
+                <HeaderActionButton
+                  variant="primary"
+                  icon={Pencil}
                   onClick={handleEdit}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#084E92] text-white text-xs font-semibold hover:bg-[#073e77] transition shadow-xs cursor-pointer"
                   title="Edit Proposal"
-                >
-                  <Pencil size={14} />
-                  <span>Edit Proposal</span>
-                </button>
+                  label="Edit Proposal"
+                />
               )}
             </div>
           }

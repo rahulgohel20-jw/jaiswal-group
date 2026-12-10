@@ -17,19 +17,20 @@ import {
   Building2,
   Loader2,
   AlertCircle,
+  Utensils,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PlanStepper } from './components/PlanStepper';
-import { MOCK_MENU_PLANS, MOCK_DESTINATION_OUTLETS } from '../mockData/productionMockData';
 import {
   GetAllMenuPlanByDay,
   prefillProductionPlanFromMenu,
   GetAllStoreByOrg,
   getProductionPlanById,
   saveProductionPlan,
+  getHrmsUsersPaginated,
 } from '@/services/apiServices';
+import SearchableSelect from '@/utils/SearchableSelect';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { AddDestinationModal } from './components/AddDestinationModal';
@@ -79,20 +80,28 @@ export const CreateProductionPlan = () => {
     navState.dayPlan || (navState.menuPlanId || navState.dayId ? navState : null);
 
   // Planning Source
+  const initialPrefillData = navState.prefillData || null;
   const [selectedPlanObj, setSelectedPlanObj] = useState(incomingPlan || null);
   const [prefillLoading, setPrefillLoading] = useState(false);
   const [prefillError, setPrefillError] = useState(null);
-  const [rawPrefillData, setRawPrefillData] = useState(null);
+  const [rawPrefillData, setRawPrefillData] = useState(initialPrefillData);
 
   // Menu Plan Summary state
   const [summaryData, setSummaryData] = useState({
-    outlet: incomingPlan?.organizationName || incomingPlan?.outlet || '—',
-    duration: incomingPlan?.planDate ? formatDateDot(incomingPlan.planDate) : '—',
-    totalMenuItems: Number(incomingPlan?.totalItems ?? 0),
+    outlet:
+      initialPrefillData?.organizationName ||
+      initialPrefillData?.outlet ||
+      incomingPlan?.organizationName ||
+      incomingPlan?.outlet ||
+      '—',
+    duration: initialPrefillData?.duration || (incomingPlan?.planDate ? formatDateDot(incomingPlan.planDate) : '—'),
+    totalMenuItems: Number(initialPrefillData?.items?.length ?? incomingPlan?.totalItems ?? 0),
     plannedDemand:
-      incomingPlan?.plannedDemand ||
-      (incomingPlan?.plannedPax ? `${incomingPlan.plannedPax} Pax` : '—'),
-    status: incomingPlan?.status || incomingPlan?.planStatus || 'Approved',
+      initialPrefillData?.totalPlannedPax != null
+        ? `${initialPrefillData.totalPlannedPax} Pax`
+        : incomingPlan?.plannedDemand ||
+        (incomingPlan?.plannedPax ? `${incomingPlan.plannedPax} Pax` : '—'),
+    status: initialPrefillData?.status || incomingPlan?.status || incomingPlan?.planStatus || 'Approved',
   });
 
   // Production Details
@@ -104,12 +113,20 @@ export const CreateProductionPlan = () => {
       ? String(incomingPlan.planDate).split('T')[0]
       : new Date().toISOString().split('T')[0]
   );
-  const [startTime, setStartTime] = useState('08:00');
-  const [expectedCompletion, setExpectedCompletion] = useState('14:00');
-  const [supervisor, setSupervisor] = useState('Rahul Sharma');
-  const [priority, setPriority] = useState('High');
-  const [issueStore, setIssueStore] = useState('Main Store');
-  const [producingKitchen, setProducingKitchen] = useState('Maruti Main Kitchen');
+  const [startTime, setStartTime] = useState('');
+  const [expectedCompletion, setExpectedCompletion] = useState('');
+  const [supervisor, setSupervisor] = useState(
+    incomingPlan?.supervisorName || incomingPlan?.supervisor || initialPrefillData?.supervisorName || initialPrefillData?.supervisor || ''
+  );
+  const [supervisorId, setSupervisorId] = useState(
+    incomingPlan?.supervisorId || initialPrefillData?.supervisorId || ''
+  );
+  const [supervisorName, setSupervisorName] = useState(
+    incomingPlan?.supervisorName || incomingPlan?.supervisor || initialPrefillData?.supervisorName || initialPrefillData?.supervisor || ''
+  );
+  const [priority, setPriority] = useState('');
+  const [issueStore, setIssueStore] = useState('');
+  const [producingKitchen, setProducingKitchen] = useState('');
   const [productionLocationId, setProductionLocationId] = useState(
     incomingPlan?.productionLocationId || incomingPlan?.kitchenId || 0
   );
@@ -121,15 +138,161 @@ export const CreateProductionPlan = () => {
   const [kitchenOptions, setKitchenOptions] = useState([]);
   const [loadingKitchens, setLoadingKitchens] = useState(false);
 
+  // Supervisors from getHrmsUsersPaginated
+  const [hrmsUsers, setHrmsUsers] = useState([]);
+  const [loadingSupervisors, setLoadingSupervisors] = useState(false);
+
   // Destination Outlets List
-  const [destinations, setDestinations] = useState(MOCK_DESTINATION_OUTLETS);
+  const [destinations, setDestinations] = useState([]);
 
   // Org Scope for Add Destination Modal
   const {
     units: scopeUnits,
     outlets: scopeOutlets,
     subOutlets: scopeSubOutlets,
+    effectiveOutletId,
+    companyId,
   } = useOrgScope();
+
+  // Derive day shifts & PAX planned breakdown from prefill OR saved plan response
+  const dayShifts = useMemo(() => {
+    const src = rawPrefillData || selectedPlanObj || {};
+    const planItems = Array.isArray(src.items) ? src.items : [];
+
+    const buildFromShiftObj = (sObj, idx) => {
+      const slotRecipes = Array.isArray(sObj.slots)
+        ? sObj.slots.flatMap((sl) =>
+          (sl.recipes || []).map((rec) => ({
+            ...rec,
+            mealSlotName: rec.mealSlotName || sl.mealSlotName,
+          }))
+        )
+        : [];
+      const matchingItems = planItems.filter(
+        (it) =>
+          (sObj.mealTypeId && Number(it.mealTypeId) === Number(sObj.mealTypeId)) ||
+          (sObj.mealTypeName && it.mealTypeName === sObj.mealTypeName)
+      );
+      const shiftRecipes = slotRecipes.length > 0 ? slotRecipes : matchingItems;
+      const maxItemPlannedPax =
+        shiftRecipes.length > 0
+          ? Math.max(...shiftRecipes.map((r) => Number(r.plannedPax || r.menuPlanPax || 0)))
+          : 0;
+      const totalRecipePlannedPax = shiftRecipes.reduce(
+        (sum, r) => sum + Number(r.plannedPax || 0),
+        0
+      );
+      const totalQty = shiftRecipes.reduce(
+        (sum, r) => sum + Number(r.totalQty ?? r.expectedQty ?? r.plannedQty ?? 0),
+        0
+      );
+
+      return {
+        key: sObj.id ?? sObj.mealTypeId ?? idx,
+        mealTypeId: sObj.mealTypeId ?? src.mealTypeId ?? null,
+        mealTypeCode: sObj.mealTypeCode || '',
+        mealTypeName: sObj.mealTypeName || src.mealTypeName || 'Meal Shift',
+        mealStructureName: sObj.mealStructureName || src.mealStructureName || '—',
+        expectedPax:
+          sObj.expectedPax ??
+          src.expectedPax ??
+          (shiftRecipes.length > 0
+            ? Math.max(...shiftRecipes.map((r) => Number(r.menuPlanPax || 0)))
+            : 0),
+        plannedPax: sObj.plannedPax ?? maxItemPlannedPax ?? src.totalPlannedPax ?? 0,
+        totalPlannedPaxSum:
+          totalRecipePlannedPax > 0 ? totalRecipePlannedPax : (src.totalPlannedPax ?? sObj.plannedPax ?? 0),
+        bufferPercentage: sObj.bufferPercentage ?? src.bufferPercentage ?? 0,
+        status: sObj.status || src.status || 'PLANNED',
+        totalQty: Number(totalQty.toFixed(3)),
+        recipes: shiftRecipes,
+      };
+    };
+
+    if (Array.isArray(src.shifts) && src.shifts.length > 0) {
+      return src.shifts.map(buildFromShiftObj);
+    }
+
+    if (src.shift && typeof src.shift === 'object') {
+      const primary = buildFromShiftObj(src.shift, 0);
+      if (Array.isArray(src.mealStructures) && src.mealStructures.length > 1) {
+        const extras = src.mealStructures
+          .filter((ms) => Number(ms.mealTypeId) !== Number(primary.mealTypeId))
+          .map(buildFromShiftObj);
+        return [primary, ...extras];
+      }
+      return [primary];
+    }
+
+    if (Array.isArray(src.mealStructures) && src.mealStructures.length > 0) {
+      return src.mealStructures.map(buildFromShiftObj);
+    }
+
+    if (planItems.length > 0) {
+      const groupsMap = new Map();
+      planItems.forEach((it) => {
+        const key = String(it.mealTypeId ?? it.mealTypeName ?? src.mealTypeId ?? 'default');
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, []);
+        }
+        groupsMap.get(key).push(it);
+      });
+
+      const list = [];
+      let gIdx = 0;
+      groupsMap.forEach((groupItems, key) => {
+        const first = groupItems[0] || {};
+        const maxExpected = Math.max(
+          ...groupItems.map((r) => Number(r.menuPlanPax ?? r.plannedPax ?? 0)),
+          0
+        );
+        const maxPlanned = Math.max(
+          ...groupItems.map((r) => Number(r.plannedPax ?? r.menuPlanPax ?? 0)),
+          0
+        );
+        const sumPlanned = groupItems.reduce((s, r) => s + Number(r.plannedPax || 0), 0);
+        const totalQty = groupItems.reduce(
+          (s, r) => s + Number(r.totalQty ?? r.expectedQty ?? r.plannedQty ?? 0),
+          0
+        );
+        list.push({
+          key,
+          mealTypeId: first.mealTypeId ?? src.mealTypeId ?? null,
+          mealTypeCode: first.mealTypeCode || '',
+          mealTypeName: first.mealTypeName || src.mealTypeName || `Shift ${gIdx + 1}`,
+          mealStructureName: first.mealStructureName || src.mealStructureName || '—',
+          expectedPax: src.expectedPax ?? maxExpected,
+          plannedPax: maxPlanned,
+          totalPlannedPaxSum: sumPlanned > 0 ? sumPlanned : (src.totalPlannedPax ?? maxPlanned),
+          bufferPercentage: src.bufferPercentage ?? 0,
+          status: src.status || first.status || 'PLANNED',
+          totalQty: Number(totalQty.toFixed(3)),
+          recipes: groupItems,
+        });
+        gIdx += 1;
+      });
+      return list;
+    }
+
+    if (src.mealTypeName || src.mealStructureName) {
+      return [
+        buildFromShiftObj(
+          {
+            mealTypeId: src.mealTypeId,
+            mealTypeName: src.mealTypeName,
+            mealStructureName: src.mealStructureName,
+            expectedPax: src.expectedPax,
+            plannedPax: src.totalPlannedPax ?? src.expectedPax,
+            bufferPercentage: src.bufferPercentage,
+            status: src.status,
+          },
+          0
+        ),
+      ];
+    }
+
+    return [];
+  }, [rawPrefillData, selectedPlanObj]);
 
   const modalUnits = useMemo(() => {
     return scopeOutlets && scopeOutlets.length > 0 ? scopeOutlets : scopeUnits || [];
@@ -221,8 +384,9 @@ export const CreateProductionPlan = () => {
 
       if (mergedList.length > 0) {
         setIssueStore((prev) => {
+          if (!prev) return '';
           const exists = mergedList.some((s) => s.name === prev || String(s.id) === String(prev));
-          return exists ? prev : mergedList[0].name;
+          return exists ? prev : '';
         });
       }
     } catch (err) {
@@ -323,6 +487,124 @@ export const CreateProductionPlan = () => {
     }
   }, []);
 
+  // Fetch supervisors from HRMS Users based on Menu Plan company, unit, subunit, and sublocation
+  const fetchSupervisorsForPlan = useCallback(
+    async (orgId, subOutletId, subLocationId, compId) => {
+      setLoadingSupervisors(true);
+      try {
+        const params = {
+          page: 0,
+          size: 100,
+          pageSize: 100,
+        };
+
+        const resolvedCompId = compId || companyId || scopeUnits?.[0]?.companyId || 0;
+        if (resolvedCompId && Number(resolvedCompId) > 0) {
+          params.companyId = Number(resolvedCompId);
+        }
+        if (orgId && Number(orgId) > 0) {
+          params.organizationId = Number(orgId);
+          params.outletId = Number(orgId);
+        }
+        if (subOutletId && Number(subOutletId) > 0) {
+          params.subOutletId = Number(subOutletId);
+        }
+        if (subLocationId && Number(subLocationId) > 0) {
+          params.subLocationId = Number(subLocationId);
+        }
+
+        let res = await getHrmsUsersPaginated(params);
+        let raw = res?.data?.data ?? res?.data;
+        let content = Array.isArray(raw?.content)
+          ? raw.content
+          : Array.isArray(raw)
+            ? raw
+            : Array.isArray(res?.data?.content)
+              ? res.data.content
+              : [];
+
+        // If no users returned with specific subLocationId filter, retry without subLocationId filter
+        if (content.length === 0 && params.subLocationId) {
+          const fallbackParams = { ...params };
+          delete fallbackParams.subLocationId;
+          const fallbackRes = await getHrmsUsersPaginated(fallbackParams).catch(() => null);
+          const fallbackRaw = fallbackRes?.data?.data ?? fallbackRes?.data;
+          const fallbackContent = Array.isArray(fallbackRaw?.content)
+            ? fallbackRaw.content
+            : Array.isArray(fallbackRaw)
+              ? fallbackRaw
+              : Array.isArray(fallbackRes?.data?.content)
+                ? fallbackRes.data.content
+                : [];
+          if (fallbackContent.length > 0) {
+            content = fallbackContent;
+          }
+        }
+
+        setHrmsUsers(content);
+      } catch (err) {
+        console.error('Failed to load HRMS supervisors for plan:', err);
+        setHrmsUsers([]);
+      } finally {
+        setLoadingSupervisors(false);
+      }
+    },
+    [companyId, scopeUnits]
+  );
+
+  // Supervisor dropdown options mapped from HRMS users
+  const supervisorOptions = useMemo(() => {
+    const list = (hrmsUsers || []).map((u) => {
+      const name =
+        u.empname ||
+        u.empName ||
+        u.fullName ||
+        [u.firstName, u.lastName].filter(Boolean).join(' ') ||
+        u.name ||
+        u.userName ||
+        u.username ||
+        u.email ||
+        `User #${u.id}`;
+      const code = u.empcode || u.empCode || u.employeeCode || u.code || '';
+      const designation = u.designationName || u.designation || u.departmentName || '';
+      const nameWithCode = code ? `${name} (${code})` : name;
+      return {
+        value: String(u.id),
+        label: designation ? `${nameWithCode} - ${designation}` : nameWithCode,
+        rawName: name,
+        user: u,
+      };
+    });
+
+    if (supervisorId && !list.some((o) => String(o.value) === String(supervisorId))) {
+      return [
+        {
+          value: String(supervisorId),
+          label: supervisorName || `Supervisor #${supervisorId}`,
+          rawName: supervisorName || `Supervisor #${supervisorId}`,
+        },
+        ...list,
+      ];
+    }
+
+    return list;
+  }, [hrmsUsers, supervisorId, supervisorName]);
+
+  const handleSupervisorChange = (e) => {
+    const val = e?.target?.value ?? e?.value ?? '';
+    if (!val) {
+      setSupervisorId('');
+      setSupervisorName('');
+      setSupervisor('');
+      return;
+    }
+    const matched = supervisorOptions.find((opt) => String(opt.value) === String(val));
+    setSupervisorId(val);
+    const chosenName = matched?.rawName || matched?.label || '';
+    setSupervisorName(chosenName);
+    setSupervisor(chosenName);
+  };
+
   // Prefill executor function
   const executePrefill = useCallback(
     async (targetPlan) => {
@@ -332,11 +614,19 @@ export const CreateProductionPlan = () => {
 
       const targetOrgId = Number(targetPlan.organizationId || targetPlan.orgId || 0);
       const targetSubOutletId = Number(targetPlan.subOutletId || 0);
+      const targetSubLocationId = Number(
+        targetPlan.subLocationId ||
+        targetPlan.productionLocationId ||
+        targetPlan.kitchenId ||
+        0
+      );
+      const targetCompanyId = Number(targetPlan.companyId || companyId || 0);
 
-      // Trigger store (type STORE) and kitchen (type KITCHEN) fetch in parallel
+      // Trigger store (type STORE), kitchen (type KITCHEN), and supervisors fetch in parallel
       if (targetOrgId > 0) {
         fetchStoresForPlan(targetOrgId, targetSubOutletId);
         fetchKitchensForPlan(targetOrgId, targetSubOutletId);
+        fetchSupervisorsForPlan(targetOrgId, targetSubOutletId, targetSubLocationId, targetCompanyId);
       }
 
       const payload = {
@@ -379,9 +669,17 @@ export const CreateProductionPlan = () => {
 
         const resOrgId = data.organizationId || targetOrgId;
         const resSubOutletId = data.subOutletId || targetSubOutletId;
+        const resSubLocationId =
+          data.subLocationId ||
+          data.productionLocationId ||
+          targetSubLocationId ||
+          0;
+        const resCompanyId = Number(data.companyId || targetCompanyId || 0);
+
         if (resOrgId && (resOrgId !== targetOrgId || resSubOutletId !== targetSubOutletId)) {
           fetchStoresForPlan(resOrgId, resSubOutletId);
           fetchKitchensForPlan(resOrgId, resSubOutletId);
+          fetchSupervisorsForPlan(resOrgId, resSubOutletId, resSubLocationId, resCompanyId);
         }
 
         // 1. Menu Plan Summary
@@ -446,8 +744,12 @@ export const CreateProductionPlan = () => {
             data.expectedCompletion || data.expectedCompletionTime
           );
         }
+        if (data.supervisorId) {
+          setSupervisorId(data.supervisorId);
+        }
         if (data.supervisor || data.supervisorName) {
-          setSupervisor(data.supervisor || data.supervisorName);
+          setSupervisorName(data.supervisorName || data.supervisor);
+          setSupervisor(data.supervisorName || data.supervisor);
         }
         if (data.priority) {
           setPriority(data.priority);
@@ -583,7 +885,7 @@ export const CreateProductionPlan = () => {
         setPrefillLoading(false);
       }
     },
-    [productionDate, fetchStoresForPlan, fetchKitchensForPlan]
+    [productionDate, fetchStoresForPlan, fetchKitchensForPlan, fetchSupervisorsForPlan]
   );
 
   // Populate state from full Production Plan (for Edit mode)
@@ -593,10 +895,13 @@ export const CreateProductionPlan = () => {
       setRawPrefillData(plan);
       const targetOrgId = Number(plan.organizationId || plan.orgId || 0);
       const targetSubOutletId = Number(plan.subOutletId || 0);
+      const targetSubLocationId = Number(plan.subLocationId || plan.productionLocationId || 0);
+      const targetCompanyId = Number(plan.companyId || companyId || 0);
 
       if (targetOrgId > 0) {
         fetchStoresForPlan(targetOrgId, targetSubOutletId);
         fetchKitchensForPlan(targetOrgId, targetSubOutletId);
+        fetchSupervisorsForPlan(targetOrgId, targetSubOutletId, targetSubLocationId, targetCompanyId);
       }
 
       // 1. Menu Plan Summary
@@ -619,11 +924,13 @@ export const CreateProductionPlan = () => {
           0
         ),
         plannedDemand:
-          plan.plannedPax != null
-            ? `${plan.plannedPax} Pax`
-            : plan.items?.[0]?.plannedPax != null
-              ? `${plan.items[0].plannedPax} Pax`
-              : plan.plannedDemand || '—',
+          plan.totalPlannedPax != null
+            ? `${plan.totalPlannedPax} Pax`
+            : plan.plannedPax != null
+              ? `${plan.plannedPax} Pax`
+              : plan.items?.[0]?.plannedPax != null
+                ? `${plan.items[0].plannedPax} Pax`
+                : plan.plannedDemand || '—',
         status: plan.status || 'DRAFT',
       });
 
@@ -640,7 +947,11 @@ export const CreateProductionPlan = () => {
       if (plan.productionCompletionTime || plan.expectedCompletion) {
         setExpectedCompletion(plan.productionCompletionTime || plan.expectedCompletion);
       }
+      if (plan.supervisorId) {
+        setSupervisorId(plan.supervisorId);
+      }
       if (plan.supervisorName || plan.supervisor) {
+        setSupervisorName(plan.supervisorName || plan.supervisor);
         setSupervisor(plan.supervisorName || plan.supervisor);
       }
       if (plan.priority) {
@@ -724,9 +1035,22 @@ export const CreateProductionPlan = () => {
             notes: d.notes || d.remarks || '',
           }))
         );
+      } else if (Array.isArray(initialPrefillData?.destinationOutlets) && initialPrefillData.destinationOutlets.length > 0) {
+        setDestinations(
+          initialPrefillData.destinationOutlets.map((d, idx) => ({
+            id: d.id ?? idx + 1,
+            destinationOrganizationId: d.destinationOrganizationId || d.organizationId || plan.organizationId || 0,
+            destinationSubOutletId: d.destinationSubOutletId || 0,
+            destinationLocationId: d.destinationLocationId || 0,
+            outlet: d.outlet || d.destinationOutletName || d.outletName || 'Outlet',
+            subLocation: d.subLocation || d.subLocationName || 'Main Kitchen',
+            transferRequired: d.transferRequired !== undefined ? Boolean(d.transferRequired) : true,
+            notes: d.notes || d.remarks || '',
+          }))
+        );
       }
     },
-    [fetchStoresForPlan, fetchKitchensForPlan]
+    [fetchStoresForPlan, fetchKitchensForPlan, fetchSupervisorsForPlan, initialPrefillData]
   );
 
   // Load Plan on mount: If editing an existing plan, call /production-plan/get/{id}
@@ -741,8 +1065,15 @@ export const CreateProductionPlan = () => {
           const planData = res?.data?.data ?? res?.data;
           if (planData && (planData.id || planData.planCode)) {
             if (!isMounted) return;
-            setSelectedPlanObj(planData);
-            populateFromPlan(planData);
+            const combinedPlan = {
+              ...planData,
+              items: Array.isArray(planData.items) ? planData.items : [],
+              additionalMaterials: Array.isArray(planData.additionalMaterials) ? planData.additionalMaterials : [],
+              storeIndents: Array.isArray(planData.storeIndents) ? planData.storeIndents : [],
+            };
+            setSelectedPlanObj(combinedPlan);
+            populateFromPlan(combinedPlan);
+
             notify.success(`Loaded Production Plan ${planData.planCode || editPlanId}`);
             return;
           }
@@ -784,7 +1115,7 @@ export const CreateProductionPlan = () => {
 
         if (!isMounted) return;
 
-        const target = list[0] || MOCK_MENU_PLANS[0];
+        const target = list[0];
         if (target) {
           setSelectedPlanObj(target);
           executePrefill(target);
@@ -792,9 +1123,6 @@ export const CreateProductionPlan = () => {
       } catch (err) {
         console.error('Failed to load day plan:', err);
         if (!isMounted) return;
-        const target = MOCK_MENU_PLANS[0];
-        setSelectedPlanObj(target);
-        executePrefill(target);
       }
     };
 
@@ -802,7 +1130,7 @@ export const CreateProductionPlan = () => {
     return () => {
       isMounted = false;
     };
-  }, [editPlanId, incomingPlan, executePrefill, populateFromPlan]);
+  }, [editPlanId, incomingPlan, initialPrefillData, executePrefill, populateFromPlan]);
 
   const toggleTransferRequired = (id) => {
     setDestinations((prev) =>
@@ -863,6 +1191,8 @@ export const CreateProductionPlan = () => {
           rawMaterialIssueStoreId: Number(matchedStore?.id || matchedStore?.storeId || rawPrefillData?.rawMaterialIssueStoreId || 0),
           producingKitchenId: Number(matchedKitchen?.id || productionLocationId || 0),
           productionLocationName: producingKitchen,
+          supervisorId: supervisorId ? Number(supervisorId) : (rawPrefillData?.supervisorId || null),
+          supervisorName: supervisorName || supervisor || rawPrefillData?.supervisorName || '',
         };
         await saveProductionPlan(draftPayload);
         notify.success(`Production plan ${planCode} saved as draft.`);
@@ -878,6 +1208,10 @@ export const CreateProductionPlan = () => {
   const handleContinue = () => {
     if (destinations.length === 0) {
       notify.error('Please configure at least one destination outlet.');
+      return;
+    }
+    if (!supervisorId && !supervisorName && !supervisor) {
+      notify.error('Please select a Production Supervisor.');
       return;
     }
 
@@ -919,10 +1253,17 @@ export const CreateProductionPlan = () => {
     let resolvedStockInSubOutletId = 0;
     let resolvedStockInLocationId = 0;
     const resolvedStockInOrganizationId = Number(
-      rawPrefillData?.organizationId || selectedPlanObj?.organizationId || organizationId || 40
+      rawPrefillData?.organizationId ||
+      selectedPlanObj?.organizationId ||
+      effectiveOutletId ||
+      scopeOutlets?.[0]?.id ||
+      scopeUnits?.[0]?.id ||
+      40
     );
 
-    if (isSubOutletMenuPlan) {
+    const isSubUnitStore = matchedStore ? Boolean(matchedStore.isSubUnit) : isSubOutletMenuPlan;
+
+    if (isSubUnitStore) {
       resolvedStockInLocationId = Number(
         matchedStore?.subLocationId ||
         (matchedStore?.isSubUnit ? (matchedStore?.storeId || matchedStore?.id) : 0) ||
@@ -948,7 +1289,9 @@ export const CreateProductionPlan = () => {
         productionDate,
         startTime,
         expectedCompletion,
-        supervisor,
+        supervisor: supervisorName || supervisor,
+        supervisorId: supervisorId ? Number(supervisorId) : null,
+        supervisorName: supervisorName || supervisor || '',
         priority,
         issueStore,
         issueStoreId: Number(matchedStore?.id || matchedStore?.storeId || rawPrefillData?.rawMaterialIssueStoreId || 0),
@@ -966,10 +1309,14 @@ export const CreateProductionPlan = () => {
         destinations,
         selectedPlan: selectedPlanObj,
         productionPlanId: activePlanId,
+        planId: activePlanId,
+        id: activePlanId,
         isEdit: Boolean(activePlanId),
         savedPlan: {
           ...rawPrefillData,
           id: activePlanId,
+          supervisorId: supervisorId ? Number(supervisorId) : null,
+          supervisorName: supervisorName || supervisor || '',
         },
         prefillData: {
           ...rawPrefillData,
@@ -982,6 +1329,8 @@ export const CreateProductionPlan = () => {
           stockInLocationId: resolvedStockInLocationId,
           issueStoreName: issueStore,
           issueStoreId: Number(matchedStore?.id || matchedStore?.storeId || rawPrefillData?.rawMaterialIssueStoreId || 0),
+          supervisorId: supervisorId ? Number(supervisorId) : null,
+          supervisorName: supervisorName || supervisor || '',
         },
         organizationId: rawPrefillData?.organizationId || selectedPlanObj?.organizationId || 40,
         subOutletId: rawPrefillData?.subOutletId || selectedPlanObj?.subOutletId || 0,
@@ -995,22 +1344,19 @@ export const CreateProductionPlan = () => {
   return (
     <Container>
       <div className="space-y-6 pb-16 pt-2">
-        {/* Standardized PageHeader with HeaderActionButton */}
+        {/* Standardized PageHeader */}
         <PageHeader
           title={isEditMode ? `Edit Production Plan: ${planCode}` : 'Create Production Plan'}
-          description={
-            isEditMode
-              ? 'Update production plan details, recipes, allocations, and material sourcing.'
-              : 'Set production scope, recipes, destinations and operational preferences.'
-          }
-          backTo="/production/plans"
+          description=''
           actions={
-            <HeaderActionButton
-              onClick={handleSaveDraft}
-              icon={Save}
-              label="Save Draft"
-              variant="outline"
-            />
+            <button
+              type="button"
+              onClick={() => navigate('/production/plans')}
+              className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to List
+            </button>
           }
         />
 
@@ -1027,6 +1373,8 @@ export const CreateProductionPlan = () => {
                   prefillData: rawPrefillData,
                   items: rawPrefillData?.items || [],
                   productionPlanId: activePlanId,
+                  planId: activePlanId,
+                  id: activePlanId,
                   isEdit: Boolean(activePlanId),
                 },
               });
@@ -1056,8 +1404,8 @@ export const CreateProductionPlan = () => {
         )}
 
         {/* Section 1: Planning Source (Read-only Approved Menu Plan) */}
-        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
                 <FileText size={18} />
@@ -1066,89 +1414,70 @@ export const CreateProductionPlan = () => {
                 <h3 className="text-sm font-bold text-gray-900">
                   Planning Source
                 </h3>
-                <p className="text-xs text-gray-500">
-                  Sourced automatically from day-wise approved menu plan schedule.
-                </p>
               </div>
             </div>
 
-            {prefillLoading && (
-              <div className="flex items-center gap-1.5 text-xs text-[#084E92] font-semibold">
-                <Loader2 size={14} className="animate-spin" />
-                <span>Prefilling data...</span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
-            <div>
-              <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                Approved Menu Plan
-              </label>
-              <div className="w-full h-11 px-3.5 rounded-xl border border-gray-200 bg-gray-50 flex items-center justify-between text-xs font-semibold text-gray-800 cursor-not-allowed">
-                <span className="truncate">
-                  {selectedPlanObj ? getPlanLabel(selectedPlanObj) : 'Approved Day Plan'}
-                </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md ml-2 shrink-0">
-                  Approved
-                </span>
-              </div>
-            </div>
-
-            {/* Read-only Menu Plan Summary Card */}
-            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-100 flex flex-col justify-between">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                  <FileText size={14} className="text-[#084E92]" />
-                  Menu Plan Summary
-                </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <CheckCircle2 size={11} />
-                  {summaryData.status}
-                </span>
-              </div>
-
-              {prefillLoading ? (
-                <div className="flex items-center justify-center py-4 text-xs text-[#084E92] gap-2">
+            <div className="flex items-center gap-2">
+              {prefillLoading && (
+                <div className="flex items-center gap-1.5 text-xs text-[#084E92] font-semibold">
                   <Loader2 size={14} className="animate-spin" />
                   <span>Loading summary...</span>
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                      Outlet
-                    </span>
-                    <span className="font-semibold text-gray-800">
-                      {summaryData.outlet}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                      Duration
-                    </span>
-                    <span className="font-semibold text-gray-800">
-                      {summaryData.duration}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                      Menu Items
-                    </span>
-                    <span className="font-semibold text-gray-800">
-                      {summaryData.totalMenuItems} Items
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                      Planned Demand
-                    </span>
-                    <span className="font-semibold text-[#084E92]">
-                      {summaryData.plannedDemand}
-                    </span>
-                  </div>
-                </div>
               )}
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <CheckCircle2 size={12} />
+                Approved Menu Plan
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Menu Plan
+              </span>
+              <span className="text-xs font-bold text-[#084E92] mt-0.5 block truncate">
+                {rawPrefillData?.menuPlanCode ||
+                  selectedPlanObj?.menuPlanCode ||
+                  selectedPlanObj?.planCode ||
+                  (rawPrefillData?.menuPlanId ? `MPL-#${rawPrefillData.menuPlanId}` : 'Approved Day Plan')}
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Outlet / Unit
+              </span>
+              <span className="text-xs font-bold text-gray-800 mt-0.5 block truncate">
+                {summaryData.outlet}
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Plan Date
+              </span>
+              <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                {summaryData.duration}
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Menu Items
+              </span>
+              <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                {summaryData.totalMenuItems} Items
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Planned Demand
+              </span>
+              <span className="text-xs font-bold text-[#084E92] mt-0.5 block">
+                {summaryData.plannedDemand}
+              </span>
             </div>
           </div>
         </div>
@@ -1184,7 +1513,7 @@ export const CreateProductionPlan = () => {
 
             <div>
               <label className="text-xs font-semibold text-gray-700 block mb-1">
-                Production Start Time <span className="text-rose-500">*</span>
+                Production Start Time
               </label>
               <input
                 type="time"
@@ -1196,7 +1525,7 @@ export const CreateProductionPlan = () => {
 
             <div>
               <label className="text-xs font-semibold text-gray-700 block mb-1">
-                Expected Completion <span className="text-rose-500">*</span>
+                Expected Completion
               </label>
               <input
                 type="time"
@@ -1210,24 +1539,27 @@ export const CreateProductionPlan = () => {
               <label className="text-xs font-semibold text-gray-700 block mb-1">
                 Production Supervisor <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="text"
-                value={supervisor}
-                placeholder="Enter supervisor name"
-                onChange={(e) => setSupervisor(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none"
+              <SearchableSelect
+                name="supervisor"
+                value={supervisorId ? String(supervisorId) : ''}
+                placeholder={loadingSupervisors ? 'Loading supervisors...' : 'Select supervisor'}
+                options={supervisorOptions}
+                onChange={handleSupervisorChange}
+                disabled={loadingSupervisors}
+                isClearable={true}
               />
             </div>
 
             <div>
               <label className="text-xs font-semibold text-gray-700 block mb-1">
-                Priority <span className="text-rose-500">*</span>
+                Priority
               </label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none"
               >
+                <option value="">Select priority</option>
                 <option value="High">High</option>
                 <option value="Medium">Medium</option>
                 <option value="Low">Low</option>
@@ -1236,7 +1568,7 @@ export const CreateProductionPlan = () => {
 
             <div>
               <label className="text-xs font-semibold text-gray-700 block mb-1">
-                Raw Material Issue Store <span className="text-rose-500">*</span>
+                Raw Material Issue Store
               </label>
               <select
                 value={issueStore}
@@ -1244,7 +1576,7 @@ export const CreateProductionPlan = () => {
                 disabled={loadingStores}
                 className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-gray-100"
               >
-                {loadingStores && <option value="">Loading stores...</option>}
+                <option value="">{loadingStores ? 'Loading stores...' : 'Select issue store'}</option>
                 {storeOptions.length > 0 ? (
                   storeOptions.map((st) => (
                     <option key={`issue-${st.id}`} value={st.name}>
@@ -1260,45 +1592,11 @@ export const CreateProductionPlan = () => {
                 )}
               </select>
             </div>
-
-            <div>
-              <label className="text-xs font-semibold text-gray-700 block mb-1">
-                Producing Kitchen <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={producingKitchen}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setProducingKitchen(val);
-                  const matched = kitchenOptions.find((kt) => kt.name === val || String(kt.id) === String(val));
-                  if (matched) {
-                    setProductionLocationId(Number(matched.id) || 0);
-                  }
-                }}
-                disabled={loadingKitchens}
-                className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-gray-100"
-              >
-                {loadingKitchens && <option value="">Loading kitchens...</option>}
-                {kitchenOptions.length > 0 ? (
-                  kitchenOptions.map((kt) => (
-                    <option key={`kitchen-${kt.id}`} value={kt.name}>
-                      {kt.name} {kt.code ? `(${kt.code})` : ''} {kt.isSubUnit ? '— Sub-Unit' : ''}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value="Maruti Main Kitchen">Maruti Main Kitchen</option>
-                    <option value="Central Kitchen">Central Kitchen</option>
-                    <option value="City Center Kitchen">City Center Kitchen</option>
-                  </>
-                )}
-              </select>
-            </div>
           </div>
 
           <div>
             <label className="text-xs font-semibold text-gray-700 block mb-1">
-              Notes (Optional)
+              Notes
             </label>
             <div className="relative">
               <textarea
@@ -1316,6 +1614,95 @@ export const CreateProductionPlan = () => {
           </div>
         </div>
 
+        {/* Day Shifts & Planned PAX Section (Shift Breakdown Only) */}
+        {dayShifts.length > 0 && (
+          <div className="bg-white border border-[#E7EAF0] rounded-2xl p-6 shadow-xs space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                  <Utensils size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">
+                    Day Shifts &amp; Planned PAX
+                  </h3>
+                </div>
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                {dayShifts.length} {dayShifts.length === 1 ? 'Shift' : 'Shifts'}
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {dayShifts.map((sh) => {
+                const statusUpper = String(sh.status || '').toUpperCase();
+                const statusTextClass =
+                  statusUpper === 'APPROVED'
+                    ? 'text-emerald-700'
+                    : statusUpper === 'REJECTED'
+                      ? 'text-rose-600'
+                      : statusUpper === 'SUBMITTED'
+                        ? 'text-[#084E92]'
+                        : 'text-amber-700';
+
+                return (
+                  <div
+                    key={sh.key}
+                    className="py-3 first:pt-1 last:pb-1 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-sm font-bold text-slate-900">
+                        {sh.mealTypeName}
+                      </span>
+                      {sh.mealTypeCode && (
+                        <span className="text-xs font-semibold text-[#084E92]">
+                          {sh.mealTypeCode}
+                        </span>
+                      )}
+                      {sh.mealStructureName && sh.mealStructureName !== '—' && (
+                        <span className="text-xs text-slate-500">
+                          • Structure: {sh.mealStructureName}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-5 text-xs">
+                      <div>
+                        <span className="text-slate-400 font-semibold uppercase text-[10px] mr-1">
+                          Expected PAX:
+                        </span>
+                        <span className="font-bold text-slate-800">{sh.expectedPax ?? 0}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 font-semibold uppercase text-[10px] mr-1">
+                          Buffer:
+                        </span>
+                        <span className="font-bold text-slate-800">
+                          {Number(sh.bufferPercentage || 0)}%
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 font-semibold uppercase text-[10px] mr-1">
+                          Planned PAX:
+                        </span>
+                        <span className="font-bold text-[#084E92]">
+                          {sh.plannedPax ?? 0}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 font-semibold uppercase text-[10px] mr-1">
+                          Recipes:
+                        </span>
+                        <span className="font-bold text-slate-800">{sh.recipes.length}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Section 3: Destination Outlets (Stock-in location, dispatch mode & temp check removed as requested) */}
         <div className="bg-white border border-[#E7EAF0] rounded-2xl p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
@@ -1327,19 +1714,13 @@ export const CreateProductionPlan = () => {
                 <h3 className="text-sm font-bold text-gray-900">
                   Destination Outlets
                 </h3>
-                <p className="text-xs text-gray-500">
-                  Configured destination distribution and stock transfers.
-                </p>
               </div>
             </div>
-            <span className="text-xs text-gray-500 font-medium">
-              Showing {destinations.length} active locations
-            </span>
           </div>
 
           {/* Destination Outlets Table (no checkbox selection, no planned pax, no delivery time) */}
-          <div className="space-y-3 pt-2">
-            <div className="border border-gray-200 rounded-xl overflow-hidden">
+          <div className="space-y-3 pt-1">
+            <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
@@ -1391,7 +1772,7 @@ export const CreateProductionPlan = () => {
                             value={dest.notes || ''}
                             placeholder="Optional notes..."
                             onChange={(e) => handleNotesChange(dest.id, e.target.value)}
-                            className="w-full h-8 px-2.5 rounded-lg border border-transparent hover:border-slate-200 focus:border-[#084E92] bg-transparent focus:bg-white text-xs text-gray-700 focus:outline-none transition"
+                            className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 focus:border-[#084E92] text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none transition"
                           />
                         </td>
                         <td className="py-3 px-4 text-center">
@@ -1412,8 +1793,8 @@ export const CreateProductionPlan = () => {
             </div>
 
             {/* Destination summary & add button */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-gray-700 bg-slate-50 px-4 py-2.5 rounded-xl border border-slate-200">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600">
                 <span>Total Destinations:</span>
                 <span className="text-[#084E92] font-extrabold">{destinations.length}</span>
               </div>

@@ -123,6 +123,61 @@ const toInputDate = (val) => {
   return '';
 };
 
+export const VENDOR_APPROVAL_STATUS = {
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+};
+
+export const VENDOR_STATUS_FILTER_OPTIONS = [
+  { value: 'ALL', label: 'All Status' },
+  { value: VENDOR_APPROVAL_STATUS.PENDING, label: 'Pending' },
+  { value: VENDOR_APPROVAL_STATUS.APPROVED, label: 'Approved' },
+  { value: VENDOR_APPROVAL_STATUS.REJECTED, label: 'Rejected' },
+];
+
+export const normalizeVendorStatus = (status) => {
+  const upper = String(status || VENDOR_APPROVAL_STATUS.PENDING).trim().toUpperCase();
+  if (upper === VENDOR_APPROVAL_STATUS.APPROVED) return VENDOR_APPROVAL_STATUS.APPROVED;
+  if (upper === VENDOR_APPROVAL_STATUS.REJECTED) return VENDOR_APPROVAL_STATUS.REJECTED;
+  return VENDOR_APPROVAL_STATUS.PENDING;
+};
+
+export const extractPaginatedVendors = (res, fallbackPageSize = 10) => {
+  const body = res?.data?.data ?? res?.data ?? res ?? {};
+  const list = Array.isArray(body)
+    ? body
+    : Array.isArray(body.content)
+      ? body.content
+      : Array.isArray(body.vendors)
+        ? body.vendors
+        : Array.isArray(body.items)
+          ? body.items
+          : extractList(res);
+
+  const totalElements = Number(
+    body.totalElements ??
+      body.totalRecords ??
+      body.totalCount ??
+      body.total ??
+      res?.data?.totalElements ??
+      res?.data?.totalCount ??
+      list.length
+  );
+
+  const totalPages = Number(
+    body.totalPages ??
+      res?.data?.totalPages ??
+      Math.max(1, Math.ceil(totalElements / (fallbackPageSize || 10)))
+  );
+
+  return {
+    list,
+    totalElements: Number.isFinite(totalElements) ? totalElements : list.length,
+    totalPages: Math.max(1, Number.isFinite(totalPages) ? totalPages : 1),
+  };
+};
+
 // Unwraps varying API response shapes into a plain array or object.
 export const extractList = (res) => {
   const body = res?.data?.data ?? res?.data ?? res;
@@ -348,6 +403,7 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
 
   return {
     ...(isEditMode && vendorId ? { id: vendorId } : {}),
+    ...(!isEditMode ? { status: VENDOR_APPROVAL_STATUS.PENDING } : {}),
 
     fullName: form.vendorName,
     username: form.username?.trim() || form.email?.trim() || form.mobile?.trim() || '',
@@ -476,10 +532,14 @@ export const mapVendorToRow = (vendor = {}) => {
     addresses[0] ??
     {};
 
+  const resolvedCode = vendor.vendorCode ?? vendor.code ?? '';
+  const resolvedStatus = normalizeVendorStatus(vendor.status ?? vendor.approvalStatus);
+
   return {
     id: vendor.id,
     name: vendor.fullName ?? vendor.name ?? '',
-    code: vendor.vendorCode ?? vendor.code ?? '',
+    code: resolvedCode,
+    vendorCode: resolvedCode,
     emailid: vendor.emailid ?? '',
     createdAt: vendor.createdAt,
     mobile: vendor.mobileNumber ?? '',
@@ -489,6 +549,10 @@ export const mapVendorToRow = (vendor = {}) => {
     category: vendor.category ?? '',
     organizationId: vendor.organizationId ?? '',
     roleId: vendor.roleId ?? '',
+    status: resolvedStatus,
+    approvalStatus: resolvedStatus,
+    approvedBy: vendor.approvedBy ?? null,
+    isActive: vendor.isActive ?? true,
     isGstApplicable: vendor.isGstApplicable ?? false,
     gstin: vendor.gstNumber ?? '',
     gstCompanyName: vendor.gstRegisteredName ?? '',

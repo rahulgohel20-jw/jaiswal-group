@@ -1,41 +1,677 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  Search,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from '@tanstack/react-table';
+import {
   Calendar,
-  Download,
-  Plus,
   Eye,
-  Utensils
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCw,
+  Trash2,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
-import { MOCK_PLATE_WASTE_REGISTER } from '../mockData/productionMockData';
-import { notify } from '@/utils/toast';
+import { SearchBar } from '@/components/common/SearchBar';
+import { PageErrorAlert } from '@/components/common/PageErrorAlert';
+import { Card, CardFooter, CardTable } from '@/components/ui/card';
+import { DataGrid } from '@/components/ui/data-grid';
+import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
+import { DataGridPagination } from '@/components/ui/data-grid-pagination';
+import { DataGridTable } from '@/components/ui/data-grid-table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import SearchableSelect from '@/utils/SearchableSelect';
+import { useModuleState } from '@/hooks/useModuleState';
+import { useOrgScope } from '@/hooks/useOrgScope';
+import {
+  getAllMealTypes,
+  getAllPlateWastes,
+  getAllProductionExecutions,
+} from '@/services/apiServices';
+import { formatDateDot, getApiMessage, isApiSuccess } from './plateWasteUtils';
+
+const INITIAL_FILTERS = {
+  searchQuery: '',
+  organizationId: '',
+  subOutletId: '',
+  productionPlanId: '',
+  mealTypeId: '',
+  fromDate: '',
+  toDate: '',
+  status: 'All Status',
+  page: 0,
+  pageSize: 10,
+};
+
+const CHILD_ROUTES = ['/production/plate-waste/create'];
 
 export const PlateWasteRegister = () => {
   const navigate = useNavigate();
-  const [records, setRecords] = useState(MOCK_PLATE_WASTE_REGISTER);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMealType, setSelectedMealType] = useState('All');
+  const {
+    loading: scopeLoading,
+    error: scopeError,
+    units: scopeUnits,
+    outlets: scopeOutlets,
+    subOutlets: scopeSubOutlets,
+    retry: retryScope,
+  } = useOrgScope();
 
-  const filtered = records.filter((r) => {
-    const matchesSearch =
-      r.wasteNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.planCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.recordedBy.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesMeal = selectedMealType === 'All' || r.mealType === selectedMealType;
-    return matchesSearch && matchesMeal;
+  const [filters, setFilters] = useModuleState(
+    'PLATE_WASTE_REGISTER',
+    INITIAL_FILTERS,
+    CHILD_ROUTES
+  );
+
+  const {
+    searchQuery,
+    organizationId,
+    subOutletId,
+    productionPlanId,
+    mealTypeId,
+    fromDate,
+    toDate,
+    status: statusFilter,
+    page: pageIndex,
+    pageSize,
+  } = filters;
+
+  const [searchInput, setSearchInput] = useState(searchQuery || '');
+  const [mealTypes, setMealTypes] = useState([]);
+  const [planChoices, setPlanChoices] = useState([]);
+  const [sorting, setSorting] = useState([{ id: 'recordingDate', desc: true }]);
+  const [loading, setLoading] = useState(false);
+  const [records, setRecords] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [error, setError] = useState(null);
+
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    setSearchInput(searchQuery || '');
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (searchInput !== searchQuery) {
+        setFilters((prev) => ({
+          ...prev,
+          searchQuery: searchInput,
+          page: 0,
+        }));
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery, setFilters]);
+
+  // Load Meal Types & Production Plans for filter dropdowns
+  useEffect(() => {
+    let isMounted = true;
+    const loadDropdowns = async () => {
+      try {
+        const [mtRes, execRes] = await Promise.all([
+          getAllMealTypes(),
+          getAllProductionExecutions({
+            page: 0,
+            size: 100,
+            sortBy: 'createdAt',
+            sortDirection: 'DESC',
+          }).catch(() => null),
+        ]);
+
+        if (!isMounted) return;
+
+        const mtData = mtRes?.data?.data ?? mtRes?.data ?? [];
+        const mtList = Array.isArray(mtData) ? mtData : mtData?.items || [];
+        setMealTypes(mtList);
+
+        const execData = execRes?.data?.data ?? execRes?.data ?? {};
+        const execList = Array.isArray(execData.content)
+          ? execData.content
+          : Array.isArray(execData.items)
+            ? execData.items
+            : Array.isArray(execData)
+              ? execData
+              : [];
+
+        const uniqueMap = new Map();
+        execList.forEach((p) => {
+          const id = Number(p.productionPlanId ?? p.id ?? 0);
+          if (id > 0 && !uniqueMap.has(id)) {
+            uniqueMap.set(id, {
+              id,
+              planCode: p.planCode || `PP-${id}`,
+              productionDate: p.productionDate || '',
+            });
+          }
+        });
+        setPlanChoices(Array.from(uniqueMap.values()));
+      } catch (err) {
+        console.error('Failed to load plate waste filter dropdowns:', err);
+      }
+    };
+    loadDropdowns();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const orgOptions = useMemo(() => {
+    const raw = scopeOutlets && scopeOutlets.length > 0 ? scopeOutlets : scopeUnits || [];
+    return [
+      { value: '', label: 'All Organizations' },
+      ...raw.map((u) => ({
+        value: String(u.id),
+        label: u.name || u.companyNameEnglish || u.companyName || `Org #${u.id}`,
+      })),
+    ];
+  }, [scopeOutlets, scopeUnits]);
+
+  const subOutletFilterOptions = useMemo(() => {
+    const list = Array.isArray(scopeSubOutlets) ? scopeSubOutlets : [];
+    const filtered = organizationId
+      ? list.filter(
+          (su) =>
+            String(su.organizationId ?? su.orgId ?? su.outletId) ===
+            String(organizationId)
+        )
+      : list;
+    return [
+      { value: '', label: 'All Outlets' },
+      ...filtered.map((su) => ({
+        value: String(su.id),
+        label: su.subOutletName || su.name || su.locationName || `Outlet #${su.id}`,
+      })),
+    ];
+  }, [scopeSubOutlets, organizationId]);
+
+  const mealTypeOptions = useMemo(
+    () => [
+      { value: '', label: 'All Meal Types' },
+      ...mealTypes.map((mt) => ({
+        value: String(mt.id),
+        label: mt.name || mt.mealTypeName || `Meal #${mt.id}`,
+      })),
+    ],
+    [mealTypes]
+  );
+
+  const planOptions = useMemo(() => {
+    const map = new Map();
+    planChoices.forEach((p) => map.set(String(p.id), p));
+    records.forEach((r) => {
+      const id = Number(r.productionPlanId ?? 0);
+      if (id > 0 && !map.has(String(id))) {
+        map.set(String(id), {
+          id,
+          planCode: r.planCode || `PP-${id}`,
+          productionDate: r.recordingDate || r.productionDate || '',
+        });
+      }
+    });
+    return [
+      { value: '', label: 'All Production Plans' },
+      ...Array.from(map.values()).map((p) => ({
+        value: String(p.id),
+        label: p.productionDate ? `${p.planCode} (${formatDateDot(p.productionDate)})` : p.planCode,
+      })),
+    ];
+  }, [planChoices, records]);
+
+  const fetchList = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const activeSort = sorting[0] || { id: 'recordingDate', desc: true };
+      const payload = {
+        page: pageIndex,
+        size: pageSize,
+        sortBy: activeSort.id || 'recordingDate',
+        sortDirection: activeSort.desc ? 'DESC' : 'ASC',
+      };
+
+      if (organizationId && Number(organizationId) > 0) {
+        payload.organizationId = Number(organizationId);
+      }
+      if (subOutletId && Number(subOutletId) > 0) {
+        payload.subOutletId = Number(subOutletId);
+      }
+      if (productionPlanId && Number(productionPlanId) > 0) {
+        payload.productionPlanId = Number(productionPlanId);
+      }
+      if (mealTypeId && Number(mealTypeId) > 0) {
+        payload.mealTypeId = Number(mealTypeId);
+      }
+      if (fromDate) {
+        payload.fromDate = fromDate;
+      }
+      if (toDate) {
+        payload.toDate = toDate;
+      }
+      if (statusFilter && statusFilter !== 'All Status') {
+        payload.status = statusFilter;
+      }
+
+      const res = await getAllPlateWastes(payload);
+      if (reqId !== requestIdRef.current) return;
+
+      if (!isApiSuccess(res)) {
+        setError(getApiMessage(res, null, 'Failed to load plate waste register.'));
+        setRecords([]);
+        setTotalCount(0);
+        return;
+      }
+
+      const data = res?.data?.data ?? res?.data ?? {};
+      const list = Array.isArray(data.content)
+        ? data.content
+        : Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data)
+            ? data
+            : [];
+      const total = Number(data.totalElements ?? data.total ?? list.length);
+
+      setRecords(list);
+      setTotalCount(total);
+    } catch (err) {
+      if (reqId !== requestIdRef.current) return;
+      console.error('Failed to load plate waste list:', err);
+      setRecords([]);
+      setTotalCount(0);
+      setError(getApiMessage(null, err, 'Network error while loading plate waste register.'));
+    } finally {
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [
+    pageIndex,
+    pageSize,
+    sorting,
+    organizationId,
+    subOutletId,
+    productionPlanId,
+    mealTypeId,
+    fromDate,
+    toDate,
+    statusFilter,
+  ]);
+
+  useEffect(() => {
+    if (!scopeLoading) {
+      fetchList();
+    }
+  }, [fetchList, scopeLoading]);
+
+  const displayedRecords = useMemo(() => {
+    const q = (searchQuery || '').trim().toLowerCase();
+    if (!q) return records;
+    return records.filter((r) => {
+      const wasteNo = String(
+        r.plateWasteCode || r.wasteNo || r.plateWasteId || r.id || ''
+      ).toLowerCase();
+      const plan = String(r.planCode || r.productionPlanId || '').toLowerCase();
+      const outlet = String(
+        r.subOutletName || r.subLocationName || r.organizationName || ''
+      ).toLowerCase();
+      const recordedBy = String(r.recordedBy || r.createdByName || r.userName || '').toLowerCase();
+      return (
+        wasteNo.includes(q) ||
+        plan.includes(q) ||
+        outlet.includes(q) ||
+        recordedBy.includes(q)
+      );
+    });
+  }, [records, searchQuery]);
+
+  const handleOpenRow = useCallback(
+    (row, mode = 'edit') => {
+      const recordId = Number(row?.id ?? 0);
+      const plateWasteId = Number(row?.plateWasteId ?? row?.id ?? 0);
+      navigate('/production/plate-waste/create', {
+        state: {
+          mode,
+          id: recordId,
+          plateWasteId,
+          productionPlanId: Number(row?.productionPlanId || 0),
+          mealTypeId: Number(row?.mealTypeId || 0),
+          organizationId: Number(row?.organizationId || row?.outletId || 0),
+          subOutletId: row?.subOutletId ? Number(row.subOutletId) : 0,
+          subLocationId: row?.subLocationId ? Number(row.subLocationId) : 0,
+          planCode: row?.planCode || '',
+          mealTypeName: row?.mealTypeName || '',
+          organizationName: row?.organizationName || '',
+          subOutletName: row?.subOutletName || '',
+          subLocationName: row?.subLocationName || '',
+        },
+      });
+    },
+    [navigate]
+  );
+
+  const handleResetFilters = () => {
+    setSearchInput('');
+    setFilters(INITIAL_FILTERS);
+  };
+
+  const columns = useMemo(
+    () => [
+      {
+        id: 'sno',
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="S.NO"
+            column={column}
+            className="py-4 text-[11px] uppercase text-[#43474F] font-semibold"
+          />
+        ),
+        cell: ({ row }) => (
+          <span className="block text-xs text-gray-500 py-1.5">
+            {String(pageIndex * pageSize + row.index + 1).padStart(2, '0')}
+          </span>
+        ),
+        enableSorting: false,
+        size: 46,
+      },
+      {
+        id: 'plateWasteId',
+        accessorFn: (row) => row.plateWasteCode || row.wasteNo || row.plateWasteId || row.id,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Waste No."
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const refId = r.plateWasteId || r.id;
+          const label =
+            r.plateWasteCode || r.wasteNo || (refId ? `PW-${refId}` : '—');
+          const rawStatus = String(r.status || 'DRAFT').toUpperCase();
+          return (
+            <button
+              type="button"
+              title={label}
+              onClick={() =>
+                handleOpenRow(r, rawStatus === 'SUBMITTED' ? 'view' : 'edit')
+              }
+              className="block max-w-full truncate font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left"
+            >
+              {label}
+            </button>
+          );
+        },
+        size: 96,
+      },
+      {
+        id: 'recordingDate',
+        accessorFn: (row) => row.recordingDate || row.productionDate || row.createdAt,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Date"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1 text-xs text-slate-800 font-semibold whitespace-nowrap overflow-hidden">
+            <Calendar size={12} className="text-slate-400 shrink-0" />
+            <span className="truncate">
+              {formatDateDot(
+                row.original.recordingDate ||
+                  row.original.productionDate ||
+                  row.original.createdAt
+              )}
+            </span>
+          </div>
+        ),
+        size: 96,
+      },
+      {
+        id: 'planCode',
+        accessorFn: (row) => row.planCode || row.productionPlanId,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Plan Code"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const code = r.planCode || (r.productionPlanId ? `PP-${r.productionPlanId}` : '—');
+          return (
+            <span title={code} className="block truncate text-xs font-semibold text-gray-900">
+              {code}
+            </span>
+          );
+        },
+        size: 108,
+      },
+      {
+        id: 'subOutletName',
+        accessorFn: (row) => row.subOutletName || row.subLocationName || row.organizationName,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Outlet"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const primary = r.subOutletName || r.organizationName || '—';
+          const secondary = r.subLocationName || (r.subOutletName ? r.organizationName : '');
+          return (
+            <div className="text-xs min-w-0 overflow-hidden">
+              <span title={primary} className="font-semibold text-gray-800 block truncate">
+                {primary}
+              </span>
+              {secondary && (
+                <span title={secondary} className="text-[11px] text-slate-400 block truncate">
+                  {secondary}
+                </span>
+              )}
+            </div>
+          );
+        },
+        size: 125,
+      },
+      {
+        id: 'mealTypeName',
+        accessorFn: (row) => row.mealTypeName,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Meal Type"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const mtText =
+            row.original.mealTypeName ||
+            (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : '—');
+          return (
+            <span
+              title={mtText}
+              className="block text-xs font-medium text-gray-800 truncate"
+            >
+              {mtText}
+            </span>
+          );
+        },
+        size: 112,
+      },
+      {
+        id: 'totalPlateWasteKg',
+        accessorFn: (row) => row.totalPlateWasteKg ?? 0,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Waste Qty"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const qty = Number(r.totalPlateWasteKg ?? 0);
+          const pct = r.plateWastePct;
+          return (
+            <div className="text-xs truncate">
+              <span className="font-bold text-rose-600">{qty} kg</span>
+              {pct !== null && pct !== undefined && (
+                <span className="ml-1 text-[11px] text-slate-400">({pct}%)</span>
+              )}
+            </div>
+          );
+        },
+        size: 102,
+      },
+      {
+        id: 'totalPaxServed',
+        accessorFn: (row) => row.totalPaxServed ?? row.paxPlanned ?? 0,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Pax"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => (
+          <span className="block text-xs font-semibold text-slate-800 truncate">
+            {row.original.totalPaxServed ?? 0}
+          </span>
+        ),
+        size: 72,
+      },
+      {
+        id: 'status',
+        accessorFn: (row) => row.status,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Status"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const rawStatus = String(row.original.status || 'DRAFT').toUpperCase();
+          const color =
+            rawStatus === 'SUBMITTED' || rawStatus === 'COMPLETED' || rawStatus === 'APPROVED'
+              ? 'text-emerald-600'
+              : rawStatus === 'DRAFT'
+                ? 'text-amber-600'
+                : 'text-slate-600';
+          return (
+            <span
+              className={`block text-[11px] font-bold uppercase tracking-wide truncate ${color}`}
+            >
+              {rawStatus.replace(/_/g, ' ')}
+            </span>
+          );
+        },
+        size: 88,
+      },
+      {
+        id: 'actions',
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Actions"
+            column={column}
+            className="py-4 uppercase text-[#43474F] font-semibold text-[11px] text-center"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const rawStatus = String(r.status || 'DRAFT').toUpperCase();
+          const isSubmitted =
+            rawStatus === 'SUBMITTED' || rawStatus === 'COMPLETED' || rawStatus === 'APPROVED';
+          return (
+            <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+              {!isSubmitted && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenRow(r, 'edit')}
+                  title="Edit Plate Waste"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                >
+                  <Pencil size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleOpenRow(r, 'view')}
+                title="View Plate Waste"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer"
+              >
+                <Eye size={15} />
+              </button>
+            </div>
+          );
+        },
+        size: 75,
+        enableSorting: false,
+      },
+    ],
+    [pageIndex, pageSize, handleOpenRow]
+  );
+
+  const pagination = useMemo(() => ({ pageIndex, pageSize }), [pageIndex, pageSize]);
+
+  const handlePaginationChange = useCallback(
+    (updater) => {
+      setFilters((prev) => {
+        const current = { pageIndex: prev.page, pageSize: prev.pageSize };
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return {
+          ...prev,
+          page: next.pageIndex,
+          pageSize: next.pageSize,
+        };
+      });
+    },
+    [setFilters]
+  );
+
+  const table = useReactTable({
+    data: displayedRecords,
+    columns,
+    state: { pagination, sorting },
+    onPaginationChange: handlePaginationChange,
+    onSortingChange: (updater) => {
+      setSorting((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        return next.length > 0 ? next : [{ id: 'recordingDate', desc: true }];
+      });
+    },
+    manualPagination: true,
+    manualSorting: true,
+    rowCount: totalCount,
+    pageCount: Math.ceil(totalCount / pageSize) || 1,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
   });
 
   return (
     <Container>
-      <div className="space-y-6 pb-12 pt-2">
-        {/* Standardized PageHeader with HeaderActionButton */}
+      <div className="pt-2 pb-12 mx-auto space-y-4">
         <PageHeader
-          title="Plate Waste Register"
-          description="Record post-meal food waste for an outlet and meal service."
+          title="Plate Waste"
+          description=""
           actions={
             <HeaderActionButton
               to="/production/plate-waste/create"
@@ -45,108 +681,231 @@ export const PlateWasteRegister = () => {
           }
         />
 
-        {/* Filter Bar */}
-        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 flex-1">
-            <div className="relative min-w-[240px] flex-1 max-w-md">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Search plate waste no, plan, item..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-10 pl-9 pr-3 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:border-[#084E92]"
-              />
-            </div>
+        <PageErrorAlert
+          error={scopeError || error}
+          onRetry={() => {
+            if (scopeError) {
+              retryScope?.();
+            } else {
+              fetchList();
+            }
+          }}
+          className="my-2"
+        />
 
-            <div className="flex items-center h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs text-gray-700 gap-2">
-              <Calendar size={14} className="text-gray-400" />
-              <span className="font-medium">21 Oct 2026 – 27 Oct 2026</span>
-            </div>
-
-            <select className="h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs text-gray-700 font-medium focus:outline-none">
-              <option>All Kitchens</option>
-              <option>Central Kitchen</option>
-              <option>City Center Kitchen</option>
-            </select>
-
-            <select
-              value={selectedMealType}
-              onChange={(e) => setSelectedMealType(e.target.value)}
-              className="h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs text-gray-700 font-medium focus:outline-none"
-            >
-              <option value="All">All Meal Types</option>
-              <option value="Lunch">Lunch</option>
-              <option value="Dinner">Dinner</option>
-              <option value="Breakfast">Breakfast</option>
-            </select>
+        {/* Filter Bar (no outer border container to avoid double borders) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Search
+            </label>
+            <SearchBar
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onClear={() => {
+                setSearchInput('');
+                setFilters((prev) => ({ ...prev, searchQuery: '', page: 0 }));
+              }}
+              placeholder="Search waste no, plan, outlet..."
+            />
           </div>
 
-          <button
-            type="button"
-            onClick={() => notify.info('Exporting plate waste register...')}
-            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-[#C3C6D1] text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 transition"
-          >
-            <Download size={14} />
-            Export
-          </button>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Organization
+            </label>
+            <SearchableSelect
+              name="organizationId"
+              value={organizationId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  organizationId: val,
+                  subOutletId: '',
+                  page: 0,
+                }));
+              }}
+              options={orgOptions}
+              placeholder="All Organizations"
+              isClearable={true}
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Outlet / Sub-Unit
+            </label>
+            <SearchableSelect
+              name="subOutletId"
+              value={subOutletId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, subOutletId: val, page: 0 }));
+              }}
+              options={subOutletFilterOptions}
+              placeholder="All Outlets"
+              isClearable={true}
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Production Plan
+            </label>
+            <SearchableSelect
+              name="productionPlanId"
+              value={productionPlanId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, productionPlanId: val, page: 0 }));
+              }}
+              options={planOptions}
+              placeholder="All Production Plans"
+              isClearable={true}
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Meal Type
+            </label>
+            <SearchableSelect
+              name="mealTypeId"
+              value={mealTypeId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, mealTypeId: val, page: 0 }));
+              }}
+              options={mealTypeOptions}
+              placeholder="All Meal Types"
+              isClearable={true}
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              From Date
+            </label>
+            <input
+              type="date"
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  fromDate: e.target.value,
+                  toDate:
+                    prev.toDate && e.target.value && e.target.value > prev.toDate
+                      ? ''
+                      : prev.toDate,
+                  page: 0,
+                }))
+              }
+              className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              To Date
+            </label>
+            <input
+              type="date"
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  toDate: e.target.value,
+                  page: 0,
+                }))
+              }
+              className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Status
+            </label>
+            <div className="flex items-center gap-2">
+              <Select
+                value={statusFilter}
+                onValueChange={(val) =>
+                  setFilters((prev) => ({ ...prev, status: val, page: 0 }))
+                }
+              >
+                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                  <SelectValue placeholder="All Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="All Status" className="text-xs">
+                    All Status
+                  </SelectItem>
+                  <SelectItem value="DRAFT" className="text-xs">
+                    Draft
+                  </SelectItem>
+                  <SelectItem value="SUBMITTED" className="text-xs">
+                    Submitted
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="Reset Filters"
+                className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl border border-[#C3C6D1] bg-white text-slate-600 hover:bg-slate-50 hover:text-[#084E92] transition cursor-pointer"
+              >
+                <RotateCw size={15} />
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Table */}
-        <div className="bg-white border border-[#E7EAF0] rounded-2xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
-                  <th className="py-3 px-4">Plate Waste No.</th>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Production Plan</th>
-                  <th className="py-3 px-4">Meal Type</th>
-                  <th className="py-3 px-4">Quantity</th>
-                  <th className="py-3 px-4">Recorded By</th>
-                  <th className="py-3 px-4 text-center">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filtered.map((item, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/50 transition">
-                    <td className="py-3.5 px-4 font-bold text-[#084E92]">{item.wasteNo}</td>
-                    <td className="py-3.5 px-4 text-gray-700 font-medium">{item.date}</td>
-                    <td className="py-3.5 px-4 font-semibold text-gray-900">{item.planCode}</td>
-                    <td className="py-3.5 px-4">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200">
-                        {item.mealType}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 font-bold text-gray-900">{item.quantity}</td>
-                    <td className="py-3.5 px-4 text-gray-700">{item.recordedBy}</td>
-                    <td className="py-3.5 px-4 text-center">
-                      <button
-                        onClick={() => navigate('/production/plate-waste/create')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 transition"
-                      >
-                        <Eye size={13} className="text-[#084E92]" />
-                        View
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination */}
-          <div className="p-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-            <span>Showing 1 to {filtered.length} of 42 entries</span>
-            <div className="flex items-center gap-1">
-              <button className="px-2.5 h-8 rounded-lg border border-gray-200 flex items-center justify-center hover:bg-gray-50 text-xs font-medium">Prev</button>
-              <button className="w-8 h-8 rounded-lg bg-[#084E92] text-white font-bold flex items-center justify-center text-xs">1</button>
-              <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center hover:bg-gray-50 text-xs font-medium">2</button>
-              <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center hover:bg-gray-50 text-xs font-medium">3</button>
-              <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center hover:bg-gray-50 text-xs font-medium">4</button>
-              <button className="px-2.5 h-8 rounded-lg border border-gray-200 flex items-center justify-center hover:bg-gray-50 text-xs font-medium">Next</button>
+        {/* DataGrid Table */}
+        <div className="bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden">
+          {loading || scopeLoading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-[#98A2B3] text-sm">
+              <Loader2 size={16} className="animate-spin text-[#084E92]" />
+              Loading plate waste records...
             </div>
-          </div>
+          ) : displayedRecords.length === 0 ? (
+            <div className="py-16 text-center space-y-2 text-slate-400">
+              <Trash2 size={32} className="mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-slate-600">
+                No Plate Waste Records Found
+              </p>
+              <p className="text-xs">
+                Try adjusting your filters or record a new plate waste entry.
+              </p>
+            </div>
+          ) : (
+            <DataGrid
+              table={table}
+              recordCount={totalCount}
+              className="rounded-2xl"
+              tableLayout={{
+                width: 'fixed',
+                dense: true,
+                cellBorder: true,
+                headerBorder: true,
+                rowBorder: true,
+              }}
+              tableClassNames={{
+                base: 'w-full',
+              }}
+            >
+              <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
+                <CardTable className="w-full">
+                  <DataGridTable />
+                </CardTable>
+                <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
+                  <DataGridPagination />
+                </CardFooter>
+              </Card>
+            </DataGrid>
+          )}
         </div>
       </div>
     </Container>

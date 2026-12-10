@@ -35,6 +35,8 @@ import {
   getCurrentStockListGet,
   getCompanyById,
   resolveTransferDiscrepancy,
+  normalizeStockTransferItemType,
+  normalizeStockTransferReferenceType,
 } from '@/services/apiServices';
 import { getUserIdFromToken, getOrgIdFromToken } from '@/utils/auth';
 import { OrgTypes } from '@/constants/orgTypes';
@@ -399,9 +401,13 @@ const StockTransferRequest = () => {
     toOutlet &&
     String(actualFromOutlet) === String(toOutlet)
   );
-  const isDirectDispatch = isSameUnit && Boolean(toSubOutlet);
+  const hasIntraSubUnit = Boolean(fromSubOutlet || toSubOutlet);
+  const isFromSubUnitRequired = isSameUnit && !toSubOutlet;
+  const isToSubUnitRequired = isSameUnit && !fromSubOutlet;
+  const isDirectDispatch = isSameUnit && hasIntraSubUnit;
 
   const [status, setStatus] = useState('Draft');
+  const [referenceType, setReferenceType] = useState('GENERAL');
   const [transferDate, setTransferDate] = useState(getCurrentDate());
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [driverName, setDriverName] = useState('');
@@ -920,6 +926,7 @@ const StockTransferRequest = () => {
             );
           }
           if (data.status) setStatus(formatStatusLabel(data.status));
+          setReferenceType(normalizeStockTransferReferenceType(data.referenceType) || 'GENERAL');
 
           // Do not fetch entire raw material catalogue when opening an existing transfer
           const loadedRawItems = [];
@@ -951,32 +958,51 @@ const StockTransferRequest = () => {
             let stockMap = {};
             if (itemIds.length > 0 && fromOrg) {
               try {
-                const params = {
-                  itemIds,
-                  itemType: 'RAW_MATERIAL',
-                  organizationId: Number(fromOrg),
-                };
-                if (fromSub) {
-                  params.subOutletId = Number(fromSub);
-                }
-                const stockRes = await getCurrentStockListGet(params);
-                const stockData = stockRes?.data?.data ?? stockRes?.data ?? [];
-                const stockList = Array.isArray(stockData)
-                  ? stockData
-                  : Array.isArray(stockData?.content)
-                  ? stockData.content
-                  : Array.isArray(stockData?.list)
-                  ? stockData.list
-                  : Array.isArray(stockData?.['Current Stock Details'])
-                  ? stockData['Current Stock Details']
-                  : [];
+                const groupedByType = rawItems.reduce((acc, item) => {
+                  const idVal =
+                    item.itemId ||
+                    item.rawMaterialId ||
+                    item.rawMaterial?.id ||
+                    item.rawMaterialItem?.id ||
+                    item.id;
+                  if (!idVal) return acc;
+                  const typeKey =
+                    normalizeStockTransferItemType(item.itemType || data.itemType) || 'RAW_MATERIAL';
+                  if (!acc[typeKey]) acc[typeKey] = [];
+                  acc[typeKey].push(idVal);
+                  return acc;
+                }, {});
 
-                stockList.forEach((s) => {
-                  const sId = Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id);
-                  if (sId) {
-                    stockMap[sId] = s;
-                  }
-                });
+                await Promise.all(
+                  Object.entries(groupedByType).map(async ([typeKey, typeItemIds]) => {
+                    const params = {
+                      itemIds: typeItemIds,
+                      itemType: typeKey,
+                      organizationId: Number(fromOrg),
+                    };
+                    if (fromSub) {
+                      params.subOutletId = Number(fromSub);
+                    }
+                    const stockRes = await getCurrentStockListGet(params);
+                    const stockData = stockRes?.data?.data ?? stockRes?.data ?? [];
+                    const stockList = Array.isArray(stockData)
+                      ? stockData
+                      : Array.isArray(stockData?.content)
+                      ? stockData.content
+                      : Array.isArray(stockData?.list)
+                      ? stockData.list
+                      : Array.isArray(stockData?.['Current Stock Details'])
+                      ? stockData['Current Stock Details']
+                      : [];
+
+                    stockList.forEach((s) => {
+                      const sId = Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id);
+                      if (sId) {
+                        stockMap[sId] = s;
+                      }
+                    });
+                  })
+                );
               } catch (stockErr) {
                 console.error('Failed to load current stock list for transfer items:', stockErr);
               }
@@ -1099,6 +1125,7 @@ const StockTransferRequest = () => {
                   id: lineItemId,
                   transferItemId: lineItemId,
                   itemId: targetItemId,
+                  itemType: normalizeStockTransferItemType(item.itemType || data.itemType) || 'RAW_MATERIAL',
                   itemName:
                     item.itemName ||
                     item.rawMaterialName ||
@@ -1202,12 +1229,16 @@ const StockTransferRequest = () => {
     const targetFromId = fromOutlet || (isOutletUser ? effectiveOutletId : null);
     if (!targetFromId) return [];
     return subUnits
-      .filter((sub) => String(sub.organizationId) === String(targetFromId))
+      .filter((sub) => {
+        if (String(sub.organizationId) !== String(targetFromId)) return false;
+        if (isSameUnit && toSubOutlet && String(sub.id) === String(toSubOutlet)) return false;
+        return true;
+      })
       .map((sub) => ({
         value: String(sub.id),
         label: `${sub.name}${sub.code ? ` (${sub.code})` : ''}`,
       }));
-  }, [subUnits, fromOutlet, isOutletUser, effectiveOutletId]);
+  }, [subUnits, fromOutlet, isOutletUser, effectiveOutletId, isSameUnit, toSubOutlet]);
 
   const toSubOutletOptions = useMemo(() => {
     if (!toOutlet) return [];
@@ -1282,6 +1313,7 @@ const StockTransferRequest = () => {
           rowId: newRowId,
           id: 0,
           itemId: item.id,
+          itemType: normalizeStockTransferItemType(item.itemType) || 'RAW_MATERIAL',
           itemName: item.itemName,
           unit: item.unit,
           unitId: item.unitId || 0,
@@ -1303,7 +1335,7 @@ const StockTransferRequest = () => {
     if (activeOrgId) {
       getCurrentStockListGet({
         itemIds: [item.id],
-        itemType: 'RAW_MATERIAL',
+        itemType: normalizeStockTransferItemType(item.itemType) || 'RAW_MATERIAL',
         organizationId: Number(activeOrgId),
         ...(fromSubOutlet ? { subOutletId: Number(fromSubOutlet) } : {}),
       })
@@ -1457,8 +1489,8 @@ const StockTransferRequest = () => {
       return false;
     }
     if (String(actualFromOutlet) === String(toOutlet)) {
-      if (!toSubOutlet) {
-        toast.error('Destination Sub-Unit is mandatory when From Unit and To Unit are the same');
+      if (!fromSubOutlet && !toSubOutlet) {
+        toast.error('Either From Sub-Unit or To Sub-Unit is mandatory when From Unit and To Unit are the same');
         return false;
       }
       if (fromSubOutlet && toSubOutlet && String(fromSubOutlet) === String(toSubOutlet)) {
@@ -1562,6 +1594,7 @@ const StockTransferRequest = () => {
       remarks: formatRemarks(remarks.trim()),
       transferDate: formattedDate,
       isDraft: Boolean(isDraft),
+      referenceType: referenceType || 'GENERAL',
       items: manifestItems.map((item) => {
         const rawItemId = Number(item.itemId || item.rawMaterialId || item.id || 0);
         const transferItemId = Number(
@@ -1589,7 +1622,7 @@ const StockTransferRequest = () => {
         return {
           id: transferItemId,
           itemId: rawItemId,
-          itemType: 'RAW_MATERIAL',
+          itemType: normalizeStockTransferItemType(item.itemType) || 'RAW_MATERIAL',
           unitId: Number(item.unitId || 0),
           requestedQuantity: reqQty,
           batchNumber: primaryBatch?.batchNumber || item.batchNumber || '',
@@ -1712,7 +1745,11 @@ const StockTransferRequest = () => {
 
           await dispatchTransfer(targetId, dispatchPayload);
 
-          toast.success('Stock transfer dispatched directly to sub-unit successfully');
+          toast.success(
+            toSubOutlet
+              ? 'Stock transfer dispatched directly to sub-unit successfully'
+              : 'Intra-unit stock transfer dispatched directly successfully'
+          );
           navigate('/inventory/stock-transfer');
           return;
         } catch (dispatchErr) {
@@ -2710,7 +2747,11 @@ const StockTransferRequest = () => {
                 {/* From Sub-Unit / Location */}
                 <div>
                   <label className="text-xs font-semibold text-gray-700">
-                    From Sub-Unit <span className="text-[10px] text-gray-400 font-normal ml-1">(Optional)</span>
+                    From Sub-Unit {isFromSubUnitRequired ? (
+                      <span className="text-red-500">*</span>
+                    ) : (
+                      <span className="text-[10px] text-gray-400 font-normal ml-1">(Optional)</span>
+                    )}
                   </label>
                   <SearchableSelect
                     className="mt-1.5"
@@ -2723,6 +2764,10 @@ const StockTransferRequest = () => {
                         ? 'Select unit first'
                         : subUnitsLoading
                         ? 'Loading sub-units...'
+                        : fromSubOutletOptions.length === 0
+                        ? 'No sub-units available'
+                        : isFromSubUnitRequired
+                        ? 'Select sub-unit (Mandatory if To empty)'
                         : 'Select sub-unit'
                     }
                   />
@@ -2780,7 +2825,7 @@ const StockTransferRequest = () => {
                 {/* To Sub-Unit / Location */}
                 <div>
                   <label className="text-xs font-semibold text-gray-700">
-                    To Sub-Unit {isSameUnit ? (
+                    To Sub-Unit {isToSubUnitRequired ? (
                       <span className="text-red-500">*</span>
                     ) : (
                       <span className="text-[10px] text-gray-400 font-normal ml-1">(Optional)</span>
@@ -2803,8 +2848,8 @@ const StockTransferRequest = () => {
                         ? 'Loading sub-units...'
                         : toSubOutletOptions.length === 0
                         ? 'No sub-units available'
-                        : isSameUnit
-                        ? 'Select sub-unit (Mandatory)'
+                        : isToSubUnitRequired
+                        ? 'Select sub-unit (Mandatory if From empty)'
                         : 'Select sub-unit'
                     }
                   />
@@ -2839,13 +2884,13 @@ const StockTransferRequest = () => {
                 <div className="mt-2.5 px-4 py-2.5 rounded-xl bg-blue-50/80 border border-blue-200/80 flex items-center gap-2 text-xs text-[#084E92]">
                   <CheckCircle2 size={15} className="shrink-0 text-[#084E92]" />
                   <span>
-                    {toSubOutlet ? (
+                    {hasIntraSubUnit ? (
                       <>
-                        <strong>Intra-Unit Direct Transfer:</strong> Source and destination units are the same. Approval is not required; this transfer will be dispatched directly to the destination sub-unit.
+                        <strong>Intra-Unit Direct Transfer:</strong> Source and destination units are the same. Approval is not required; this transfer will be dispatched directly{toSubOutlet ? ' to the destination sub-unit' : ' to the destination unit'}.
                       </>
                     ) : (
                       <>
-                        <strong>Intra-Unit Transfer:</strong> Source and destination units are the same. Selecting a <strong>Destination Sub-Unit</strong> is mandatory.
+                        <strong>Intra-Unit Transfer:</strong> Source and destination units are the same. Selecting either <strong>From Sub-Unit</strong> or <strong>To Sub-Unit</strong> is mandatory.
                       </>
                     )}
                   </span>

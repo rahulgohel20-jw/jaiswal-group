@@ -21,7 +21,7 @@ import { useAuth } from '@/auth/context/auth-context';
 import { buildEventSsoUrl } from '@/utils/eventSso';
 
 export function SidebarMenu() {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
   const { auth, currentUser } = useAuth();
 
   const menuItems = useMemo(() => {
@@ -51,8 +51,20 @@ export function SidebarMenu() {
     ) {
       return '/material/vendor-price-approval';
     }
+    if (
+      pathname.startsWith('/vendors/vendor-approval') ||
+      ((pathname.startsWith('/vendors/view-vendor') ||
+        pathname.startsWith('/vendors/add-vendor') ||
+        pathname.startsWith('/vendors/update-vendor')) &&
+        state?.fromApproval)
+    ) {
+      return '/vendors/vendor-approval';
+    }
+    if (pathname.startsWith('/vendors/deductee-type')) {
+      return '/vendors/deductee-type';
+    }
     return pathname;
-  }, [pathname, search]);
+  }, [pathname, search, state]);
 
   // Memoize matchPath to prevent unnecessary re-renders
   const matchPath = useCallback(
@@ -104,6 +116,21 @@ export function SidebarMenu() {
         }
       }
 
+      if (
+        pathname.startsWith('/vendors/vendor-approval') ||
+        ((pathname.startsWith('/vendors/view-vendor') ||
+          pathname.startsWith('/vendors/add-vendor') ||
+          pathname.startsWith('/vendors/update-vendor')) &&
+          state?.fromApproval)
+      ) {
+        if (path === '/vendors/vendor-approval') {
+          return true;
+        }
+        if (path === '/vendors') {
+          return false;
+        }
+      }
+
       if (pathname.startsWith('/vendors/deductee-type')) {
         if (path === '/vendors/deductee-type') {
           return true;
@@ -119,7 +146,7 @@ export function SidebarMenu() {
       }
       return false;
     },
-    [pathname, search],
+    [pathname, search, state],
   );
 
   // Global classNames for consistent styling
