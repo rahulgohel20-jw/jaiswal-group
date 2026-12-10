@@ -9,6 +9,10 @@ export const useMenu = (pathname) => {
       if (path === '/material/vendor-price-approval') return true;
       if (path === '/material/vendor-price-association') return false;
     }
+    if (pathname.startsWith('/vendors/vendor-approval')) {
+      if (path === '/vendors/vendor-approval') return true;
+      if (path === '/vendors') return false;
+    }
     if (pathname.startsWith('/vendors/deductee-type')) {
       if (path === '/vendors/deductee-type') return true;
       if (path === '/vendors') return false;

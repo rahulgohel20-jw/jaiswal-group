@@ -115,6 +115,7 @@ export const MENU_SIDEBAR = [
     children: [
       { title: 'Deductee Type Master', path: '/vendors/deductee-type' },
       { title: 'Vendors', path: '/vendors' },
+      { title: 'Vendor Approval List', path: '/vendors/vendor-approval' },
       { title: 'Vendor Unit Mapping', path: '/vendor-unit-mapping' },
     ],
   },

@@ -1058,8 +1058,12 @@ export const getVendorsByOrganization = (organizationId) => {
   return GET(`/vendor/get-by-organization/${organizationId}`);
 };
 
-export const getVendorsPaginated = (params) => {
-  return GET('/vendor/get-paginated', params);
+export const getVendorsPaginated = (params = {}) => {
+  const queryParams = { ...params };
+  if (queryParams.status === '' || queryParams.status === null || queryParams.status === undefined) {
+    delete queryParams.status;
+  }
+  return GET('/vendor/get-paginated', queryParams);
 };
 
 export const getVendorById = (id) => {
@@ -1082,6 +1086,34 @@ export const updateVendor = (payload, vendorId) => {
 
 export const deleteVendorById = (id) => {
   return DELETE(`/vendor/delete/${id}`);
+};
+
+export const updateVendorApprovalStatus = async (id, { approvedBy, status, remarks } = {}) => {
+  const numericId = Number(id);
+  const trimmedRemarks = typeof remarks === 'string' ? remarks.trim() : '';
+  const body = {
+    id: numericId,
+    approvedBy: approvedBy != null && approvedBy !== '' ? Number(approvedBy) : null,
+    status,
+    ...(trimmedRemarks ? { remarks: formatRemarks(trimmedRemarks) } : {}),
+  };
+  const config = { params: body, skipGlobalToast: true };
+  try {
+    return await PUT(`/vendor/approval-status/${numericId}`, body, body, { skipGlobalToast: true });
+  } catch (err) {
+    const httpStatus = err?.response?.status;
+    if (httpStatus === 405) {
+      try {
+        return await POST(`/vendor/approval-status/${numericId}`, body, config);
+      } catch (err2) {
+        if (err2?.response?.status === 405) {
+          return await axiosInstance.patch(`/vendor/approval-status/${numericId}`, body, config);
+        }
+        throw err2;
+      }
+    }
+    throw err;
+  }
 };
 
 export const deleteKycById = (id) => {

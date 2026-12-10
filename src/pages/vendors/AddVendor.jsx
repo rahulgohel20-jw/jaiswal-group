@@ -597,6 +597,8 @@ const VendorRegistration = () => {
   const navigate = useNavigate();
 
   const vendorId = location.state?.vendorId || location.state?.vendor?.id || null;
+  const fromApproval = Boolean(location.state?.fromApproval);
+  const returnPath = fromApproval ? '/vendors/vendor-approval' : '/vendors';
   const isEditMode = !!vendorId;
 
   const [editingVendor, setEditingVendor] = useState(null);
@@ -1533,8 +1535,12 @@ const VendorRegistration = () => {
       } else {
         await saveVendor(formData);
       }
-      notify.success(`Vendor ${isEditMode ? 'updated' : 'created'} successfully`);
-      navigate('/vendors');
+      notify.success(
+        isEditMode
+          ? 'Vendor updated successfully'
+          : 'Vendor registered and sent for approval successfully',
+      );
+      navigate(returnPath);
     } catch (err) {
       console.error(err);
       const msg = getApiErrorMessage(err, `Failed to ${isEditMode ? 'update' : 'save'} vendor. Please try again.`);
@@ -1554,7 +1560,7 @@ const VendorRegistration = () => {
     setSubmitting(true);
     try {
       await saveVendor(formData);
-      notify.success('Vendor created successfully');
+      notify.success('Vendor registered and sent for approval successfully');
       setForm((f) => ({
         ...DEFAULT_FORM,
         banks: [makeBank({ isPrimary: true })],
@@ -1621,11 +1627,11 @@ const VendorRegistration = () => {
         actions={
           <button
             type="button"
-            onClick={() => navigate('/vendors')}
+            onClick={() => navigate(returnPath)}
             className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Vendors
+            {fromApproval ? 'Back to Vendor Approval' : 'Back to Vendors'}
           </button>
         }
       />
@@ -2827,7 +2833,7 @@ const VendorRegistration = () => {
         )}
         <button
           type="button"
-          onClick={() => navigate('/vendors')}
+          onClick={() => navigate(returnPath)}
           disabled={submitting}
           className="px-5 py-2.5 rounded-lg border border-[#737781] text-sm font-semibold text-gray-600 hover:bg-gray-50 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed"
         >

@@ -251,6 +251,7 @@ import UserVendorSelectionPage from '../pages/userVendorSelection/UserVendorSele
 import VendorUnitMapping from '../pages/vendor-unit-mapping/VendorUnitMapping';
 import AddVendor from '../pages/vendors/AddVendor';
 import DeducteeTypeMaster from '../pages/vendors/DeducteeTypeMaster';
+import VendorApproval from '../pages/vendors/VendorApproval';
 import VendorListing from '../pages/vendors/VendorListing';
 import VendorViewDetails from '../pages/vendors/VendorViewDetails';
 import ProposalListing from '../pages/proposal/ProposalListing';
@@ -357,6 +358,7 @@ export function AppRoutingSetup() {
           <Route path="/assets/asset-unit" element={<AssetUnitList />} />
 
           <Route path="/vendors" element={<VendorListing />} />
+          <Route path="/vendors/vendor-approval" element={<VendorApproval />} />
           <Route path="/vendors/add-vendor" element={<AddVendor />} />
           <Route path="/vendors/view-vendor" element={<VendorViewDetails />} />
 

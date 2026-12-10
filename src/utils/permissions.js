@@ -107,6 +107,9 @@ export const PAGE_ALIASES = {
   // Vendors Module
   'deductee type master': ['deductee type master', 'deductee type', 'deductee types'],
   'deductee type': ['deductee type master', 'deductee type', 'deductee types'],
+  'vendor approval': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
+  'vendor approval list': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
+  'approve vendor': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
 };
 
 /**

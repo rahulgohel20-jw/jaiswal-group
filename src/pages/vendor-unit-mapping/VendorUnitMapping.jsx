@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getEmailFromToken } from '@/utils/auth';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import {
@@ -8,10 +8,12 @@ import {
 } from '@tanstack/react-table';
 import {
   Building2,
+  Check,
   ChevronDown,
   ChevronRight,
   Handshake,
   Link2,
+  Loader2,
   Search,
   Trash2,
   TrendingUp,
@@ -37,9 +39,11 @@ import {
 } from '@/components/ui/select';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
+import { getApiErrorMessage, notify } from '@/utils/toast';
 import { OrgTypes } from '../../constants/orgTypes';
 import {
   assignVendorOutletMapping,
@@ -92,6 +96,8 @@ const SingleSelectDropdown = ({
   selected,
   onChange,
   loading,
+  disabled = false,
+  required = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -122,37 +128,61 @@ const SingleSelectDropdown = ({
 
   return (
     <div ref={wrapperRef} className="relative w-full">
-      <label className="text-xs font-semibold text-gray-700 mb-1.5 block">
-        {label}
-      </label>
+      <div className="flex items-center justify-between mb-1.5 min-h-5">
+        <label className="text-xs font-semibold text-[#1B1B1F] block">
+          {label} {required && <span className="text-rose-500">*</span>}
+        </label>
+      </div>
 
       <div
-        onClick={() => setOpen((prev) => !prev)}
-        className="h-10 w-full border border-gray-200 hover:border-gray-300 rounded-xl px-3.5 flex items-center justify-between gap-2 cursor-pointer bg-white transition shadow-2xs"
+        role="combobox"
+        aria-expanded={open}
+        aria-disabled={disabled}
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        className={`h-10 w-full border rounded-xl px-3.5 flex items-center justify-between gap-2 transition ${
+          disabled
+            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+            : open
+              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+        }`}
       >
         <span
-          className={`text-xs sm:text-sm truncate ${selected ? 'font-medium text-gray-900' : 'text-gray-400'}`}
+          className={`text-xs sm:text-sm truncate ${
+            disabled
+              ? 'text-gray-400'
+              : selected
+                ? 'font-medium text-gray-900'
+                : 'text-gray-400'
+          }`}
         >
           {selected ? selected.name : placeholder}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
-          {selected && (
-            <X
-              size={14}
-              className="text-gray-400 hover:text-red-500 transition"
+          {loading && <Loader2 size={14} className="animate-spin text-[#084E92]" />}
+          {selected && !disabled && (
+            <button
+              type="button"
+              aria-label={`Clear ${label}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onChange(null);
               }}
-            />
+              className="text-gray-400 hover:text-rose-500 transition p-0.5 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
           )}
-          <ChevronDown size={15} className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+          <ChevronDown
+            size={15}
+            className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
         </div>
       </div>
 
-      {open && (
-        <div className="absolute z-30 mt-1.5 w-full bg-white border border-gray-200 rounded-xl shadow-xl max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
-          <div className="relative border-b border-gray-100 bg-gray-50/50">
+      {open && !disabled && (
+        <div className="absolute z-30 mt-1.5 w-full bg-white border border-[#C3C6D1] rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
+          <div className="relative border-b border-gray-100 bg-gray-50/70">
             <Search
               size={14}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
@@ -168,11 +198,14 @@ const SingleSelectDropdown = ({
 
           <div className="overflow-y-auto divide-y divide-gray-50">
             {loading && (
-              <p className="px-3 py-2.5 text-xs text-gray-400">Loading vendors...</p>
+              <div className="px-3 py-3 text-xs text-gray-500 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                <span>Loading vendors...</span>
+              </div>
             )}
 
             {!loading && filteredOptions.length === 0 && (
-              <p className="px-3 py-2.5 text-xs text-gray-400">
+              <p className="px-3 py-3 text-xs text-gray-400 text-center">
                 No vendors found.
               </p>
             )}
@@ -183,14 +216,15 @@ const SingleSelectDropdown = ({
                   type="button"
                   key={option.id}
                   onClick={() => handlePick(option)}
-                  className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between ${selected?.id === option.id
-                    ? 'bg-blue-50 text-[#084E92] font-semibold'
-                    : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
+                  className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between cursor-pointer ${
+                    selected?.id === option.id
+                      ? 'bg-[#EFF4FF] text-[#084E92] font-semibold'
+                      : 'text-gray-700 hover:bg-[#F4F7FF] hover:text-gray-900'
+                  }`}
                 >
-                  <span>{option.name}</span>
+                  <span className="truncate">{option.name}</span>
                   {selected?.id === option.id && (
-                    <span className="text-[#084E92] text-xs font-bold">✓</span>
+                    <Check size={14} className="text-[#084E92] shrink-0" />
                   )}
                 </button>
               ))}
@@ -291,6 +325,8 @@ const MultiSelectDropdown = ({
   selected,
   onChange,
   loading,
+  disabled = false,
+  required = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -316,6 +352,7 @@ const MultiSelectDropdown = ({
   const isSelected = (id) => selected.some((s) => s.id === id);
 
   const toggleOption = (option) => {
+    if (disabled) return;
     if (isSelected(option.id)) {
       onChange(selected.filter((s) => s.id !== option.id));
     } else {
@@ -324,12 +361,14 @@ const MultiSelectDropdown = ({
   };
 
   const removeOption = (id) => {
+    if (disabled) return;
     onChange(selected.filter((s) => s.id !== id));
   };
 
   const isAllSelected = options.length > 0 && selected.length === options.length;
 
   const toggleSelectAll = () => {
+    if (disabled) return;
     if (isAllSelected) {
       onChange([]);
     } else {
@@ -339,62 +378,102 @@ const MultiSelectDropdown = ({
 
   return (
     <div ref={wrapperRef} className="relative w-full">
-      <div className="flex items-center justify-between mb-1.5">
-        <label className="text-xs font-semibold text-gray-700 block">
-          {label}
+      <div className="flex items-center justify-between mb-1.5 min-h-5">
+        <label className="text-xs font-semibold text-[#1B1B1F] block">
+          {label} {required && <span className="text-rose-500">*</span>}
         </label>
         {selected.length > 0 && (
-          <span className="text-[11px] font-semibold text-[#084E92] bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded-md">
+          <span className="text-[11px] font-semibold text-[#084E92] bg-[#EFF4FF] border border-blue-100 px-1.5 py-0.5 rounded-md leading-none">
             {selected.length} selected
           </span>
         )}
       </div>
 
       <div
-        onClick={() => setOpen((prev) => !prev)}
-        className="min-h-10 w-full border border-gray-200 hover:border-gray-300 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 cursor-pointer bg-white transition shadow-2xs"
+        role="combobox"
+        aria-expanded={open}
+        aria-disabled={disabled}
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition ${
+          disabled
+            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+            : open
+              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+        }`}
       >
         {selected.length === 0 && (
-          <span className="text-gray-400 text-xs sm:text-sm px-1">{placeholder}</span>
+          <span className="text-gray-400 text-xs sm:text-sm truncate">
+            {placeholder}
+          </span>
         )}
 
         {isAllSelected ? (
-          <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-semibold px-2.5 py-1 rounded-md">
+          <span className="inline-flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] border border-blue-100 text-xs font-semibold px-2 py-0.5 rounded-md">
             All Units Selected ({options.length})
-            <X
-              size={12}
-              className="cursor-pointer hover:text-red-500 ml-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange([]);
-              }}
-            />
+            {!disabled && (
+              <button
+                type="button"
+                aria-label="Clear all selected units"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChange([]);
+                }}
+                className="hover:text-rose-600 cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            )}
           </span>
         ) : (
           selected.map((item) => (
             <span
               key={item.id}
-              className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-1 rounded-md"
+              className="inline-flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] border border-blue-100 text-xs font-medium px-2 py-0.5 rounded-md"
             >
-              {item.name}
-              <X
-                size={12}
-                className="cursor-pointer hover:text-red-500"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  removeOption(item.id);
-                }}
-              />
+              <span className="truncate max-w-32">{item.name}</span>
+              {!disabled && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeOption(item.id);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
             </span>
           ))
         )}
 
-        <ChevronDown size={15} className={`ml-auto text-gray-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          {loading && <Loader2 size={14} className="animate-spin text-[#084E92]" />}
+          {selected.length > 0 && !disabled && (
+            <button
+              type="button"
+              aria-label="Clear selected units"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange([]);
+              }}
+              className="text-gray-400 hover:text-rose-500 transition p-0.5 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          )}
+          <ChevronDown
+            size={15}
+            className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </div>
       </div>
 
-      {open && (
-        <div className="absolute z-30 mt-1.5 w-full bg-white border border-gray-200 rounded-xl shadow-xl max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
-          <div className="relative border-b border-gray-100 bg-gray-50/50">
+      {open && !disabled && (
+        <div className="absolute z-30 mt-1.5 w-full bg-white border border-[#C3C6D1] rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
+          <div className="relative border-b border-gray-100 bg-gray-50/70">
             <Search
               size={14}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
@@ -410,23 +489,26 @@ const MultiSelectDropdown = ({
 
           <div className="overflow-y-auto divide-y divide-gray-50">
             {loading && (
-              <p className="px-3 py-2.5 text-xs text-gray-400">Loading units...</p>
+              <div className="px-3 py-3 text-xs text-gray-500 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                <span>Loading units...</span>
+              </div>
             )}
 
             {!loading && filteredOptions.length === 0 && (
-              <p className="px-3 py-2.5 text-xs text-gray-400">
+              <p className="px-3 py-3 text-xs text-gray-400 text-center">
                 No units found.
               </p>
             )}
 
             {/* "All Units" checkbox option */}
             {!loading && options.length > 0 && !query.trim() && (
-              <label className="flex items-center gap-2 px-3 py-2 text-sm font-semibold border-b border-gray-100 hover:bg-[#F4F7FF] cursor-pointer text-[#084E92]">
+              <label className="flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-sm font-semibold border-b border-gray-100 hover:bg-[#F4F7FF] cursor-pointer text-[#084E92]">
                 <input
                   type="checkbox"
                   checked={isAllSelected}
                   onChange={toggleSelectAll}
-                  className="accent-[#084E92]"
+                  className="w-4 h-4 rounded accent-[#084E92] cursor-pointer"
                 />
                 All Units ({options.length})
               </label>
@@ -436,7 +518,7 @@ const MultiSelectDropdown = ({
               filteredOptions.map((option) => (
                 <label
                   key={option.id}
-                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-sm text-gray-700 hover:bg-blue-50 hover:text-[#084E92] cursor-pointer transition"
+                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-sm text-gray-700 hover:bg-[#F4F7FF] hover:text-[#084E92] cursor-pointer transition"
                 >
                   <input
                     type="checkbox"
@@ -519,6 +601,7 @@ const VendorUnitMapping = () => {
 
   const [vendors, setVendors] = useState([]);
   const [vendorsLoading, setVendorsLoading] = useState(false);
+  const [vendorsError, setVendorsError] = useState(null);
 
   const [units, setUnits] = useState([]);
   const [unitsLoading, setUnitsLoading] = useState(false);
@@ -543,46 +626,51 @@ const VendorUnitMapping = () => {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [viewingVendorModal, setViewingVendorModal] = useState(null);
 
+  const fetchVendors = useCallback(async () => {
+    setVendorsLoading(true);
+    setVendorsError(null);
+    try {
+      const res = await getAllActiveVendors();
+      const raw = res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
+      const list = Array.isArray(raw) ? raw : Object.values(raw);
+      setVendors(list.map(normalizeVendor));
+    } catch (err) {
+      console.error(err);
+      setVendorsError(getApiErrorMessage(err, 'Failed to load vendors.'));
+    } finally {
+      setVendorsLoading(false);
+    }
+  }, []);
+
+  const fetchUnits = useCallback(async () => {
+    setUnitsLoading(true);
+    setUnitsError(null);
+
+    try {
+      const res = await getOrganizationByType(OrgTypes.OUTLET);
+      const rawUnits =
+        res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
+      const list = Array.isArray(rawUnits)
+        ? rawUnits
+        : Object.values(rawUnits);
+      setUnits(list.map(normalizeUnit));
+    } catch (err) {
+      console.error(err);
+      setUnitsError(getApiErrorMessage(err, 'Failed to load units.'));
+    } finally {
+      setUnitsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const fetchVendors = async () => {
-      setVendorsLoading(true);
-      try {
-        const res = await getAllActiveVendors();
-        const raw = res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
-        const list = Array.isArray(raw) ? raw : Object.values(raw);
-        setVendors(list.map(normalizeVendor));
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setVendorsLoading(false);
-      }
-    };
     fetchVendors();
-  }, []);
-
-  useEffect(() => {
-    const fetchUnits = async () => {
-      setUnitsLoading(true);
-      setUnitsError(null);
-
-      try {
-        const res = await getOrganizationByType(OrgTypes.OUTLET);
-        const rawUnits =
-          res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
-        const list = Array.isArray(rawUnits)
-          ? rawUnits
-          : Object.values(rawUnits);
-        setUnits(list.map(normalizeUnit));
-      } catch (err) {
-        console.error(err);
-        setUnitsError('Failed to load units.');
-      } finally {
-        setUnitsLoading(false);
-      }
-    };
-
     fetchUnits();
-  }, []);
+  }, [fetchVendors, fetchUnits]);
+
+  const retryLookups = useCallback(() => {
+    if (vendorsError) fetchVendors();
+    if (unitsError) fetchUnits();
+  }, [vendorsError, unitsError, fetchVendors, fetchUnits]);
 
   const fetchMappings = async () => {
     setMappingsLoading(true);
@@ -639,6 +727,7 @@ const VendorUnitMapping = () => {
     if (!selectedVendor || selectedUnits.length === 0) return;
 
     setSaving(true);
+    setMappingsError(null);
     try {
       await assignVendorOutletMapping({
         outletIds: selectedUnits.map((u) => u.id),
@@ -649,9 +738,12 @@ const VendorUnitMapping = () => {
       await fetchMappings();
       setSelectedVendor(null);
       setSelectedUnits([]);
+      notify.success('Vendor unit mapping saved successfully.');
     } catch (err) {
       console.error(err);
-      setMappingsError('Failed to save mapping.');
+      const msg = getApiErrorMessage(err, 'Failed to save mapping.');
+      setMappingsError(msg);
+      notify.error(msg);
     } finally {
       setSaving(false);
     }
@@ -854,46 +946,73 @@ const VendorUnitMapping = () => {
 
   return (
     <Container>
-      <div className="pt-2 pb-6 mx-auto space-y-4">
+      <div className="pt-2 pb-6 mx-auto space-y-5">
         {/* Page header */}
         <PageHeader
           title="Vendor & Unit Mapping"
-          description="Map vendors to one or multiple units for procurement and purchase management."
+          description=""
+        />
+
+        <PageErrorAlert
+          error={unitsError || vendorsError}
+          onRetry={retryLookups}
+          className="mb-0"
+        />
+        <PageErrorAlert
+          error={mappingsError}
+          onRetry={fetchMappings}
+          className="mb-0"
         />
 
         {/* Vendor Mapping Details */}
         {(canAdd || canEdit) && (
-          <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs mt-4 mb-6">
-            {(unitsError || mappingsError) && (
-              <p className="text-xs text-red-500 mb-3 bg-red-50 p-2.5 rounded-lg border border-red-100">{unitsError || mappingsError}</p>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.3fr_auto] gap-3.5 items-end">
+          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.4fr_auto] gap-3.5 items-end">
               <SingleSelectDropdown
                 label="Vendor Name"
-                placeholder="Select a vendor"
+                placeholder={
+                  vendorsLoading
+                    ? 'Loading vendors...'
+                    : vendorsError
+                      ? 'Unable to load vendors'
+                      : 'Select vendor...'
+                }
                 options={vendors}
                 selected={selectedVendor}
                 onChange={setSelectedVendor}
                 loading={vendorsLoading}
+                disabled={Boolean(vendorsError) && vendors.length === 0}
+                required
               />
 
               <MultiSelectDropdown
-                label="Unit selection"
-                placeholder="Select a Unit"
+                label="Unit Selection"
+                placeholder={
+                  unitsLoading
+                    ? 'Loading units...'
+                    : unitsError
+                      ? 'Unable to load units'
+                      : 'Select units...'
+                }
                 options={units}
                 selected={selectedUnits}
                 onChange={setSelectedUnits}
                 loading={unitsLoading}
+                disabled={Boolean(unitsError) && units.length === 0}
+                required
               />
 
               <button
                 type="button"
                 onClick={handleSaveMapping}
                 disabled={saving || !selectedVendor || selectedUnits.length === 0}
-                className="h-10 px-5 bg-[#084E92] hover:bg-[#073e77] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                className="h-10 px-5 bg-[#084E92] hover:bg-[#073e77] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs disabled:bg-slate-200/80 disabled:text-slate-400 disabled:shadow-none disabled:cursor-not-allowed whitespace-nowrap"
               >
-                <Link2 size={15} />
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Link2 size={15} />
+                )}
                 {saving ? 'Saving...' : 'Save Mapping'}
               </button>
             </div>
@@ -901,7 +1020,7 @@ const VendorUnitMapping = () => {
         )}
 
         {/* Filters */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row gap-3">
           <div className="flex-1">
             <SearchBar
               value={searchText}
@@ -951,12 +1070,12 @@ const VendorUnitMapping = () => {
         </div>
 
         {/* Listing Table */}
-        <div className="w-full my-6 border border-gray-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
-          {mappingsError && (
-            <p className="text-sm text-red-600 p-4">{mappingsError}</p>
-          )}
+        <div className="w-full border border-gray-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
           {mappingsLoading && (
-            <p className="text-sm text-gray-400 p-4">Loading mappings...</p>
+            <div className="flex items-center gap-2 text-xs text-gray-500 px-4 py-3 border-b border-gray-100">
+              <Loader2 size={14} className="animate-spin text-[#084E92]" />
+              <span>Loading mappings...</span>
+            </div>
           )}
 
           <DataGrid
@@ -971,7 +1090,7 @@ const VendorUnitMapping = () => {
               rowBorder: true,
             }}
           >
-            <Card className="rounded-t-none border-t-0 rounded-2xl">
+            <Card className="border-0 shadow-none rounded-2xl">
               <CardTable className="w-full overflow-x-hidden">
                 <DataGridTable />
               </CardTable>
