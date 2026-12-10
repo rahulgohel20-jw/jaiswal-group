@@ -93,17 +93,19 @@ const formatDateDot = (d) => {
   return `${day}.${month}.${year}`;
 };
 
-const StatCard = ({ label, value, icon, tone, textColor = 'text-black', subText = null }) => (
-  <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 flex items-center justify-between shadow-2xs">
-    <div className="flex flex-col items-start text-left">
-      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{label}</span>
-      <div className="flex items-baseline gap-1.5 mt-1">
-        <span className={`text-xl sm:text-2xl font-black ${textColor}`}>{value}</span>
+const StatCard = ({ label, value, icon, tone, textColor = 'text-gray-900', subText = null }) => (
+  <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
+    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
+      {icon}
+    </div>
+    <div className="flex flex-col items-end text-right min-w-0">
+      <span className="text-xs font-semibold text-[#00376C] truncate">
+        {label}
+      </span>
+      <div className="flex items-baseline justify-end gap-1.5 mt-0.5">
+        <span className={`text-sm sm:text-base font-bold ${textColor}`}>{value}</span>
         {subText && <span className="text-xs font-semibold text-rose-500">{subText}</span>}
       </div>
-    </div>
-    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
-      {icon}
     </div>
   </div>
 );
