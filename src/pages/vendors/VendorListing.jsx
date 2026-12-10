@@ -297,7 +297,7 @@ const VendorList = () => {
     <Container>
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title="Vendor Management List"
+          title="Vendors"
           actions={
             <div className="flex items-center gap-3">
               {canExport && <HeaderActionButton

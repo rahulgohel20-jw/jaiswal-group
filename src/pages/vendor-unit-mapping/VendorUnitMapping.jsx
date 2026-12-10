@@ -949,7 +949,7 @@ const VendorUnitMapping = () => {
       <div className="pt-2 pb-6 mx-auto space-y-5">
         {/* Page header */}
         <PageHeader
-          title="Vendor & Unit Mapping"
+          title="Vendor Unit Mapping"
           description=""
         />
 

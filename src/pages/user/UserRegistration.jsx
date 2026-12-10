@@ -1381,11 +1381,7 @@ useEffect(() => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? 'Update User' : 'User Registration'}
-          description={
-            isEditMode
-              ? `Update the account details and permissions for ${editingUser?.name ?? 'this user'}.`
-              : 'Create a new enterprise user account across organizational levels with custom permissions.'
-          }
+          description=''
           actions={
             <button
               type="button"
