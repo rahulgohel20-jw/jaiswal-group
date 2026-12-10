@@ -12,16 +12,13 @@ import {
   Briefcase,
   ShieldCheck,
   Check,
-  CheckCircle2,
   ChevronDown,
   Layers,
   FileText,
   Eye,
   Download,
-  XCircle,
 } from "lucide-react";
-import { toast } from "sonner";
-import { getVendorById, updateVendorApprovalStatus } from "@/services/apiServices";
+import { getVendorById } from "@/services/apiServices";
 import {
   VENDOR_APPROVAL_STATUS,
   downloadKycFile,
@@ -29,10 +26,9 @@ import {
   getKycTypeLabel,
   normalizeVendorStatus,
 } from "./vendorHelper";
-import { VendorApprovalModal, VendorStatusBadge } from "./VendorStatusComponents";
+import { VendorStatusBadge } from "./VendorStatusComponents";
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { getUserIdFromToken } from '@/utils/auth';
 
 const SectionCard = ({
   title,
@@ -159,11 +155,6 @@ const VendorViewDetails = () => {
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [approvalModal, setApprovalModal] = useState({
-    isOpen: false,
-    targetStatus: null,
-    saving: false,
-  });
 
   const fetchVendor = useCallback(async () => {
     if (!vendorId) return;
@@ -189,34 +180,6 @@ const VendorViewDetails = () => {
 
     fetchVendor();
   }, [vendorId, navigate, backPath, fetchVendor]);
-
-  const handleConfirmApproval = async (remarks = '') => {
-    if (!vendor?.id || !approvalModal.targetStatus) return;
-    setApprovalModal((prev) => ({ ...prev, saving: true }));
-    try {
-      await updateVendorApprovalStatus(vendor.id, {
-        approvedBy: getUserIdFromToken(),
-        status: approvalModal.targetStatus,
-        remarks,
-      });
-      toast.success(
-        approvalModal.targetStatus === VENDOR_APPROVAL_STATUS.APPROVED
-          ? "Vendor approved successfully."
-          : "Vendor rejected successfully."
-      );
-      setApprovalModal({ isOpen: false, targetStatus: null, saving: false });
-      await fetchVendor();
-    } catch (err) {
-      console.error("Failed to update vendor approval status:", err);
-      const msg =
-        err?.response?.data?.message ||
-        err?.response?.data?.msg ||
-        err?.message ||
-        "Failed to update vendor status. Please try again.";
-      toast.error(msg);
-      setApprovalModal((prev) => ({ ...prev, saving: false }));
-    }
-  };
 
   if (loading) {
     return (
@@ -265,62 +228,29 @@ const VendorViewDetails = () => {
   */
 
   const approvalStatus = normalizeVendorStatus(vendor.status ?? vendor.approvalStatus);
-  const isPendingApproval = approvalStatus === VENDOR_APPROVAL_STATUS.PENDING;
   const isApproved = approvalStatus === VENDOR_APPROVAL_STATUS.APPROVED;
 
   return (
     <Container>
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title={vendor.fullName}
+          title={<span className="text-base sm:text-lg">{vendor.fullName}</span>}
           description=""
           actions={
             <div className="flex items-center gap-3 flex-wrap">
               <button
                 onClick={() => navigate(backPath)}
-                className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-sm cursor-pointer bg-transparent border-0 p-0"
+                className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-xs sm:text-sm cursor-pointer bg-transparent border-0 p-0"
               >
                 <ArrowLeft className="w-4 h-4" />
                 {backLabel}
               </button>
-              {fromApproval && isPendingApproval && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setApprovalModal({
-                        isOpen: true,
-                        targetStatus: VENDOR_APPROVAL_STATUS.REJECTED,
-                        saving: false,
-                      })
-                    }
-                    className="bg-rose-600 text-white px-4 py-2.5 rounded-xl flex items-center gap-2 font-semibold text-sm cursor-pointer hover:bg-rose-700 transition shadow-xs"
-                  >
-                    <XCircle className="w-4 h-4" />
-                    Reject
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setApprovalModal({
-                        isOpen: true,
-                        targetStatus: VENDOR_APPROVAL_STATUS.APPROVED,
-                        saving: false,
-                      })
-                    }
-                    className="bg-emerald-600 text-white px-4 py-2.5 rounded-xl flex items-center gap-2 font-semibold text-sm cursor-pointer hover:bg-emerald-700 transition shadow-xs"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    Approve
-                  </button>
-                </>
-              )}
               {!isApproved && (
                 <button
                   onClick={() =>
                     navigate("/vendors/update-vendor", { state: { vendorId: vendor.id, vendor, fromApproval } })
                   }
-                  className="bg-[#084E92] text-white px-5 py-3 rounded-xl flex items-center gap-2 font-semibold text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
+                  className="bg-[#084E92] text-white px-4 py-2 rounded-xl flex items-center gap-2 font-semibold text-xs sm:text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
                 >
                   <SquarePen className="w-4 h-4" />
                   Edit Vendor
@@ -337,7 +267,7 @@ const VendorViewDetails = () => {
           </div>
 
           <div className="text-center sm:text-left flex-1">
-            <h2 className="text-2xl font-bold text-gray-900">
+            <h2 className="text-base sm:text-lg font-bold text-gray-900">
               {vendor.fullName}
             </h2>
             <p className="text-gray-500 mt-1">{roleName || vendor.roleName || "Vendor"}</p>
@@ -747,19 +677,6 @@ const VendorViewDetails = () => {
           </div>
         </SectionCard>
       </div>
-
-      <VendorApprovalModal
-        isOpen={approvalModal.isOpen}
-        onClose={() =>
-          setApprovalModal((prev) =>
-            prev.saving ? prev : { isOpen: false, targetStatus: null, saving: false }
-          )
-        }
-        onConfirm={handleConfirmApproval}
-        vendor={vendor}
-        targetStatus={approvalModal.targetStatus}
-        saving={approvalModal.saving}
-      />
     </Container>
   );
 };
