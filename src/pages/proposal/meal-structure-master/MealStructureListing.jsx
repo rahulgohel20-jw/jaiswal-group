@@ -57,14 +57,14 @@ const extractArray = (res) => {
     return [];
 };
 
-const StatCard = ({ label, value, icon, tone, textColor = 'text-black' }) => (
+const StatCard = ({ label, value, icon, tone, textColor = 'text-gray-900' }) => (
     <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
         <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
             {icon}
         </div>
         <div className="flex flex-col items-end text-right">
             <span className="text-xs font-semibold text-[#00376C]">{label}</span>
-            <span className={`text-lg sm:text-xl font-bold mt-0.5 ${textColor}`}>{value}</span>
+            <span className={`text-sm sm:text-base font-bold mt-0.5 ${textColor}`}>{value}</span>
         </div>
     </div>
 );
