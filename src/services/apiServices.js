@@ -1084,6 +1084,14 @@ export const deleteVendorById = (id) => {
   return DELETE(`/vendor/delete/${id}`);
 };
 
+export const deleteKycById = (id) => {
+  return DELETE('/kyc/deleteById', { id }, { skipGlobalToast: true });
+};
+
+export const deleteKycFileById = (fileId) => {
+  return DELETE('/kyc/deleteFile', { fileId }, { skipGlobalToast: true });
+};
+
 // ---- Deductee Type APIs ----
 
 export const getAllDeducteeTypes = () => {
@@ -1186,16 +1194,37 @@ export const updateAssignAsset = (payload) => {
 export const deleteAssignAsset = (id) => {
   return DELETE('/assign-assets/delete', { id });
 };
+
+const toCommaParam = (val) => {
+  if (Array.isArray(val)) {
+    const cleaned = val
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean);
+    return cleaned.length > 0 ? cleaned.join(',') : undefined;
+  }
+  const str = val !== undefined && val !== null ? String(val).trim() : '';
+  return str !== '' ? str : undefined;
+};
+
 export const getAssignedAssetsByOrgAndSubOutlet = (orgId, assetUnitLocationId = 0, filters = {}) => {
+  const organizationIdParam = toCommaParam(orgId);
+  const locationParam = toCommaParam(assetUnitLocationId);
+
   const params = {
-    organizationId: orgId,
-    assetUnitLocationId: assetUnitLocationId || 0,
+    organizationId: organizationIdParam,
+    assetUnitLocationId: locationParam ?? 0,
   };
-  if (filters?.brandId) params.brandId = filters.brandId;
-  if (filters?.categoryId) params.categoryId = filters.categoryId;
-  if (filters?.custodianType && filters?.custodianValue) {
-    params.custodianType = filters.custodianType;
-    params.custodianValue = filters.custodianValue;
+
+  const brandIdParam = toCommaParam(filters?.brandId);
+  const categoryIdParam = toCommaParam(filters?.categoryId);
+  const custodianTypeParam = toCommaParam(filters?.custodianType);
+  const custodianValueParam = toCommaParam(filters?.custodianValue);
+
+  if (brandIdParam) params.brandId = brandIdParam;
+  if (categoryIdParam) params.categoryId = categoryIdParam;
+  if (custodianTypeParam && custodianValueParam) {
+    params.custodianType = custodianTypeParam;
+    params.custodianValue = custodianValueParam;
   }
 
   return GET('/assets/assigned-by-location', params);

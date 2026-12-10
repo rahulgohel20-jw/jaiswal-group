@@ -38,11 +38,12 @@ export const resolveKycFileUrl = (filePath) => {
 };
 
 export const extractKycDocFiles = (doc = {}, idx = 0) => {
-  if (Array.isArray(doc.files) && doc.files.length > 0) {
+  if (Array.isArray(doc.files)) {
     return doc.files.map((f, fIdx) => {
       const rawPath = f.filePath ?? f.path ?? f.url ?? '';
       return {
-        id: f.id ?? `${doc.id ?? idx}-${fIdx}`,
+        id: f.id ?? null,
+        uid: f.id != null ? `file-id-${f.id}` : `file-${doc.id ?? idx}-${fIdx}`,
         fileName:
           f.fileName ||
           f.name ||
@@ -56,14 +57,21 @@ export const extractKycDocFiles = (doc = {}, idx = 0) => {
   }
 
   const rawPath = doc.filePath ?? doc.path ?? doc.url ?? '';
-  const fileName =
+  const explicitName =
     (Array.isArray(doc.fileNames) && doc.fileNames[0]) ||
     doc.fileName ||
     doc.name ||
-    (rawPath ? rawPath.split('/').pop() : `Document ${idx + 1}`);
+    '';
+
+  if (!rawPath && !explicitName) {
+    return [];
+  }
+
+  const fileName = explicitName || rawPath.split('/').pop() || `Document ${idx + 1}`;
   return [
     {
-      id: doc.id ?? idx,
+      id: null,
+      uid: `file-legacy-${doc.id ?? idx}`,
       fileName,
       filePath: rawPath,
       url: resolveKycFileUrl(rawPath),
@@ -259,13 +267,8 @@ export const mapVendorToForm = (vendor = {}) => {
           kycType: normalizeKycType(doc.kycType ?? doc.documentType ?? doc.moduleName ?? doc.type),
           kycNumber: doc.kycNumber ?? doc.documentNumber ?? '',
           expiryDate: toInputDate(doc.expiryDate ?? ''),
-          fileName: firstFile.fileName || `Document ${idx + 1}`,
-          fileNames:
-            fileNames.length > 0
-              ? fileNames
-              : Array.isArray(doc.fileNames)
-                ? doc.fileNames
-                : [],
+          fileName: firstFile.fileName || '',
+          fileNames,
           fileSize: firstFile.fileSize ?? doc.fileSize ?? null,
           url: firstFile.url || '',
           files: extractedFiles,
@@ -423,9 +426,16 @@ export const buildVendorFormData = (form, { isEditMode, editingVendor, checks })
       filesToAppend.push(doc.file);
       fileIndexes.push(idx);
       fileNames.push(doc.file.name);
-    } else if (Array.isArray(doc.fileNames) && doc.fileNames.length > 0) {
+    }
+    if (Array.isArray(doc.files) && doc.files.length > 0) {
+      doc.files.forEach((f) => {
+        if (f?.fileName && !fileNames.includes(f.fileName)) {
+          fileNames.push(f.fileName);
+        }
+      });
+    } else if (!(doc.file instanceof File) && Array.isArray(doc.fileNames) && doc.fileNames.length > 0) {
       fileNames.push(...doc.fileNames);
-    } else if (doc.fileName) {
+    } else if (!(doc.file instanceof File) && doc.fileName) {
       fileNames.push(doc.fileName);
     }
 

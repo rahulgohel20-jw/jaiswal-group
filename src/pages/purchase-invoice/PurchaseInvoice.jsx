@@ -19,7 +19,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { toast } from 'sonner';
 import { getAllActiveVendors, getEligibleGrnDetails, getEligibleGrns } from '../../services/apiServices';
@@ -64,7 +63,7 @@ const TruncatedCell = ({
 const PoCodeCell = ({ value }) => (
     <span
         title={value}
-        className="inline-block max-w-full truncate text-xs font-semibold text-gray-700"
+        className="block max-w-[136px] truncate text-xs font-semibold text-gray-700"
     >
         {value || '—'}
     </span>
@@ -543,7 +542,7 @@ const PurchaseInvoice = () => {
                             type="button"
                             onClick={toggleAllVisible}
                             disabled={isSelectAllDisabled}
-                            className={`w-4.5 h-4.5 rounded flex items-center justify-center border transition ${allVisibleSelected || someVisibleSelected
+                            className={`w-4 h-4 rounded flex items-center justify-center border transition ${allVisibleSelected || someVisibleSelected
                                 ? 'bg-[#084E92] border-[#084E92]'
                                 : isSelectAllDisabled
                                     ? 'bg-gray-100 border-gray-200 cursor-not-allowed opacity-50'
@@ -575,7 +574,7 @@ const PurchaseInvoice = () => {
                             onClick={() => toggleRow(row.original)}
                             disabled={isMismatched && !isChecked}
                             title={isMismatched ? 'Cannot select GRN from a different vendor or unit' : ''}
-                            className={`w-4.5 h-4.5 rounded flex items-center justify-center border transition ${isChecked
+                            className={`w-4 h-4 rounded flex items-center justify-center border transition ${isChecked
                                 ? 'bg-[#084E92] border-[#084E92]'
                                 : isMismatched
                                     ? 'bg-gray-100 border-gray-200 cursor-not-allowed opacity-40'
@@ -596,7 +595,7 @@ const PurchaseInvoice = () => {
             {
                 id: 'sno',
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="S.NO" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <span className="text-gray-500 py-2 text-xs">{String(row.index + 1).padStart(2, '0')}</span>
@@ -608,12 +607,12 @@ const PurchaseInvoice = () => {
                 id: 'grnCode',
                 accessorFn: (row) => row.grnCode,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="GRN CODE" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="GRN CODE" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <TruncatedCell
                         value={row.original.grnCode}
-                        widthClass="max-w-[260px]"
+                        widthClass="max-w-[115px]"
                         className="font-semibold text-[#084E92] text-xs"
                     />
                 ),
@@ -623,7 +622,7 @@ const PurchaseInvoice = () => {
                 id: 'poCode',
                 accessorFn: (row) => row.poCode,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="PO CODE" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="PO CODE" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => <PoCodeCell value={row.original.poCode} />,
                 size: 180,
@@ -632,18 +631,18 @@ const PurchaseInvoice = () => {
                 id: 'grnDate',
                 accessorFn: (row) => row.grnDate,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="GRN DATE" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="GRN DATE" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
-                cell: ({ row }) => <TruncatedCell value={row.original.grnDate} widthClass="max-w-[120px]" className="text-xs text-gray-600" />,
+                cell: ({ row }) => <TruncatedCell value={row.original.grnDate} widthClass="max-w-[90px]" className="text-xs text-gray-600 whitespace-nowrap" />,
                 size: 110,
             },
             {
                 id: 'organizationName',
                 accessorFn: (row) => row.organizationName,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="UNIT" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="UNIT" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
                 ),
-                cell: ({ row }) => <TruncatedCell value={row.original.organizationName} widthClass="max-w-[180px]" className="text-xs text-gray-800" />,
+                cell: ({ row }) => <TruncatedCell value={row.original.organizationName} widthClass="max-w-[90px]" className="text-xs text-gray-800" />,
                 size: 110,
                 enableSorting: false
             },
@@ -651,9 +650,9 @@ const PurchaseInvoice = () => {
                 id: 'vendorName',
                 accessorFn: (row) => row.vendorName,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="VENDOR NAME" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="VENDOR NAME" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
                 ),
-                cell: ({ row }) => <TruncatedCell value={row.original.vendorName} widthClass="max-w-[180px]" className="text-xs text-gray-800 font-medium" />,
+                cell: ({ row }) => <TruncatedCell value={row.original.vendorName} widthClass="max-w-[100px]" className="text-xs text-gray-800 font-medium" />,
                 size: 120,
                 enableSorting: false
             },
@@ -661,19 +660,19 @@ const PurchaseInvoice = () => {
                 id: 'createdBy',
                 accessorFn: (row) => row.createdBy,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="RAISED BY" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="RAISED BY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
-                cell: ({ row }) => <TruncatedCell value={row.original.createdBy} widthClass="max-w-[140px]" className="text-xs text-gray-600" />,
+                cell: ({ row }) => <TruncatedCell value={row.original.createdBy} widthClass="max-w-[95px]" className="text-xs text-gray-600" />,
                 size: 120,
             },
             {
                 id: 'itemsReceived',
                 accessorFn: (row) => row.itemsReceived,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="ITEMS RECEIVED" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="ITEMS RECEIVED" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <span className="font-medium text-gray-700 text-xs">{row.original.itemsReceived} Items</span>
+                    <span className="font-medium text-gray-700 text-xs whitespace-nowrap">{row.original.itemsReceived} Items</span>
                 ),
                 size: 140,
             },
@@ -681,24 +680,24 @@ const PurchaseInvoice = () => {
                 id: 'status',
                 accessorFn: (row) => row.status,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs" />
+                    <DataGridColumnHeader title="STATUS" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => <StatusBadge status={row.original.status} />,
                 size: 90,
             },
             canAdd && {
                 id: 'action',
-                header: () => <span className="text-xs font-semibold text-gray-500 uppercase">Action</span>,
+                header: () => <span className="text-[11px] font-bold text-[#43474F] uppercase whitespace-nowrap">Action</span>,
                 cell: ({ row }) => {
                     if (!canAdd) return null;
 
                     return (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-center">
                             <button
                                 type="button"
                                 title="Generate purchase invoice"
                                 onClick={() => handleSingleRowGenerate(row.original)}
-                                className="flex items-center justify-center w-8 h-8 text-[#084E92] hover:text-blue-900 transition cursor-pointer"
+                                className="flex items-center justify-center w-6 h-6 text-[#084E92] hover:text-blue-900 transition cursor-pointer"
                             >
                                 <Plus size={15} strokeWidth={2.5} />
                             </button>
@@ -863,18 +862,19 @@ const PurchaseInvoice = () => {
                             className="rounded-2xl w-full"
                             tableLayout={{
                                 dense: true,
-                                width: 'fixed',
+                                width: 'auto',
                                 cellBorder: true,
                                 headerBorder: true,
                                 rowBorder: true,
                             }}
+                            tableClassNames={{
+                                headerRow: '[&>th]:px-1.5',
+                                bodyRow: '[&>td]:px-1.5',
+                            }}
                         >
                             <Card className="rounded-t-none border-t-0 rounded-2xl w-full">
-                                <CardTable>
-                                    <ScrollArea>
-                                        <DataGridTable />
-                                        <ScrollBar orientation="horizontal" />
-                                    </ScrollArea>
+                                <CardTable className="w-full overflow-x-hidden">
+                                    <DataGridTable />
                                 </CardTable>
                                 <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
                                     <DataGridPagination />

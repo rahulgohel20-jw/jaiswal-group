@@ -38,12 +38,15 @@ import {
   saveVendor,
   updateVendor,
   getVendorById,
+  deleteKycById,
+  deleteKycFileById,
 } from '@/services/apiServices';
 import {
   buildVendorFormData,
   DEFAULT_FORM,
   downloadKycFile,
   extractList,
+  getKycTypeLabel,
   KYC_DOCUMENT_TYPES,
   makeBank,
   mapVendorToForm,
@@ -945,6 +948,7 @@ const VendorRegistration = () => {
               fileNames: [file.name],
               fileSize: file.size,
               url: '',
+              files: [],
               file,
             });
           }
@@ -960,6 +964,10 @@ const VendorRegistration = () => {
     e.target.value = '';
   };
 
+  const [deletingDocUid, setDeletingDocUid] = useState(null);
+  const [deletingFileKey, setDeletingFileKey] = useState(null);
+  const [deletingAllDocs, setDeletingAllDocs] = useState(false);
+
   const updateDocumentField = (uid, key, value) =>
     setForm((f) => ({
       ...f,
@@ -968,40 +976,159 @@ const VendorRegistration = () => {
       ),
     }));
 
-  const removeDocument = (uid) =>
+  const handleDeleteDocument = async (doc) => {
+    if (!doc) return;
+    if (doc.id != null) {
+      setDeletingDocUid(doc.uid);
+      try {
+        await deleteKycById(doc.id);
+        setForm((f) => ({
+          ...f,
+          documents: (f.documents || []).filter((d) => d.uid !== doc.uid),
+        }));
+        notify.success('KYC document deleted successfully.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete KYC document.'));
+      } finally {
+        setDeletingDocUid(null);
+      }
+      return;
+    }
+
     setForm((f) => ({
       ...f,
-      documents: (f.documents || []).filter((doc) => doc.uid !== uid),
+      documents: (f.documents || []).filter((d) => d.uid !== doc.uid),
     }));
+  };
 
-  const removeAllDocuments = () =>
+  const handleDeleteDocumentFile = async (doc, fileObj) => {
+    if (!doc || !fileObj) return;
+
+    if (fileObj.id != null) {
+      const fileKey = `${doc.uid}::${fileObj.id}`;
+      setDeletingFileKey(fileKey);
+      try {
+        await deleteKycFileById(fileObj.id);
+        setForm((f) => ({
+          ...f,
+          documents: (f.documents || []).map((d) => {
+            if (d.uid !== doc.uid) return d;
+            const remainingFiles = (d.files || []).filter((item) => item.id !== fileObj.id);
+            const firstRemaining = remainingFiles[0];
+            return {
+              ...d,
+              files: remainingFiles,
+              fileName: firstRemaining?.fileName || '',
+              fileNames: remainingFiles.map((item) => item.fileName).filter(Boolean),
+              fileSize: firstRemaining?.fileSize ?? null,
+              url: firstRemaining?.url || '',
+            };
+          }),
+        }));
+        notify.success('File deleted. You can now reupload a new file.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete file.'));
+      } finally {
+        setDeletingFileKey(null);
+      }
+      return;
+    }
+
+    // Clear locally selected (unsaved) file so the user can pick another
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).map((d) => {
+        if (d.uid !== doc.uid) return d;
+        const firstRemaining = (d.files || [])[0];
+        return {
+          ...d,
+          file: null,
+          fileName: firstRemaining?.fileName || '',
+          fileNames: (d.files || []).map((item) => item.fileName).filter(Boolean),
+          fileSize: firstRemaining?.fileSize ?? null,
+          url: firstRemaining?.url || '',
+        };
+      }),
+    }));
+  };
+
+  const handleReuploadDocumentFile = (docUid, e) => {
+    const selectedFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!selectedFile) return;
+
+    const maxBytes = 10 * 1024 * 1024;
+    if (selectedFile.size > maxBytes) {
+      notify.error(`"${selectedFile.name}" exceeds the 10 MB file size limit.`);
+      return;
+    }
+
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).map((d) => {
+        if (d.uid !== docUid) return d;
+        const existingNames = (d.files || []).map((item) => item.fileName).filter(Boolean);
+        return {
+          ...d,
+          file: selectedFile,
+          fileName: selectedFile.name,
+          fileNames: [selectedFile.name, ...existingNames.filter((n) => n !== selectedFile.name)],
+          fileSize: selectedFile.size,
+          url: '',
+        };
+      }),
+    }));
+  };
+
+  const removeAllDocuments = async () => {
+    const docs = form.documents || [];
+    const savedIds = docs.map((d) => d.id).filter((id) => id != null);
+
+    if (savedIds.length > 0) {
+      setDeletingAllDocs(true);
+      try {
+        await Promise.all(savedIds.map((id) => deleteKycById(id)));
+        setForm((f) => ({
+          ...f,
+          documents: [],
+        }));
+        notify.success('All KYC documents deleted successfully.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete all KYC documents.'));
+      } finally {
+        setDeletingAllDocs(false);
+      }
+      return;
+    }
+
     setForm((f) => ({
       ...f,
       documents: [],
     }));
+  };
 
-  const handleViewDocument = (doc) => {
-    if (doc.file instanceof File) {
-      const objectUrl = URL.createObjectURL(doc.file);
+  const handleViewDocument = (fileItem) => {
+    if (fileItem?.file instanceof File) {
+      const objectUrl = URL.createObjectURL(fileItem.file);
       window.open(objectUrl, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    } else if (doc.url) {
-      window.open(resolveKycFileUrl(doc.url), '_blank', 'noopener,noreferrer');
+    } else if (fileItem?.url) {
+      window.open(resolveKycFileUrl(fileItem.url), '_blank', 'noopener,noreferrer');
     }
   };
 
-  const handleDownloadDocument = (doc) => {
-    if (doc.file instanceof File) {
-      const objectUrl = URL.createObjectURL(doc.file);
+  const handleDownloadDocument = (fileItem) => {
+    if (fileItem?.file instanceof File) {
+      const objectUrl = URL.createObjectURL(fileItem.file);
       const link = document.createElement('a');
       link.href = objectUrl;
-      link.download = doc.fileName || doc.file.name || 'document';
+      link.download = fileItem.fileName || fileItem.file.name || 'document';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
-    } else if (doc.url) {
-      downloadKycFile(doc.url, doc.fileName);
+    } else if (fileItem?.url) {
+      downloadKycFile(fileItem.url, fileItem.fileName);
     }
   };
 
@@ -2431,117 +2558,215 @@ const VendorRegistration = () => {
                   {form.documents.length > 1 && (
                     <button
                       type="button"
+                      disabled={deletingAllDocs}
                       onClick={removeAllDocuments}
-                      className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1"
                     >
+                      {deletingAllDocs && <Loader2 className="w-3 h-3 animate-spin" />}
                       Remove all
                     </button>
                   )}
                 </div>
 
                 <div className="space-y-3">
-                  {form.documents.map((doc) => (
-                    <div
-                      key={doc.uid}
-                      className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
-                            <FileText className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className="text-sm font-medium text-gray-800 truncate"
-                              title={doc.fileName}
-                            >
-                              {doc.fileName}
-                            </p>
-                            <p className="text-xs text-gray-400">
-                              {doc.fileSize ? formatFileSize(doc.fileSize) : 'Existing document'}
-                            </p>
-                          </div>
-                        </div>
+                  {form.documents.map((doc) => {
+                    const existingFiles = Array.isArray(doc.files) ? doc.files : [];
+                    const attachedFiles = [
+                      ...existingFiles.map((f, idx) => ({
+                        key: f.id != null ? `saved-${f.id}` : `saved-idx-${idx}`,
+                        id: f.id ?? null,
+                        fileName: f.fileName,
+                        fileSize: f.fileSize,
+                        url: f.url,
+                        file: null,
+                        isSaved: true,
+                      })),
+                      ...(doc.file instanceof File
+                        ? [
+                            {
+                              key: `local-${doc.uid}`,
+                              id: null,
+                              fileName: doc.file.name,
+                              fileSize: doc.file.size,
+                              url: '',
+                              file: doc.file,
+                              isSaved: false,
+                            },
+                          ]
+                        : []),
+                    ];
+                    const isDeletingThisDoc = deletingDocUid === doc.uid;
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          {(doc.file instanceof File || doc.url) && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleViewDocument(doc)}
-                                title="View document"
-                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadDocument(doc)}
-                                title="Download document"
-                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
-                              >
-                                <Download className="w-4 h-4" />
-                              </button>
-                            </>
-                          )}
+                    return (
+                      <div
+                        key={doc.uid}
+                        className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
+                      >
+                        {/* Document Header + Delete Whole Document Option */}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                              <FileText className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-800 truncate">
+                                {getKycTypeLabel(doc.kycType)} Document
+                              </p>
+                              <p className="text-xs text-gray-400">
+                                {attachedFiles.length > 0
+                                  ? `${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''} attached`
+                                  : 'No file attached — reupload required'}
+                              </p>
+                            </div>
+                          </div>
 
                           <button
                             type="button"
-                            onClick={() => removeDocument(doc.uid)}
-                            title="Delete document"
-                            className="w-8 h-8 rounded-lg border border-red-200 flex items-center justify-center text-red-500 hover:bg-red-50 hover:text-red-600 transition cursor-pointer bg-white"
+                            disabled={isDeletingThisDoc || deletingAllDocs}
+                            onClick={() => handleDeleteDocument(doc)}
+                            title="Delete whole KYC document"
+                            className="h-8 px-2.5 rounded-lg border border-red-200 inline-flex items-center gap-1.5 text-xs font-medium text-red-600 hover:bg-red-50 hover:text-red-700 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {isDeletingThisDoc ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>Delete Document</span>
                           </button>
                         </div>
+
+                        {/* Attached File(s) with View, Download, Delete File, and Reupload */}
+                        <div className="space-y-2">
+                          {attachedFiles.map((fileItem) => {
+                            const fileKey = fileItem.id != null ? `${doc.uid}::${fileItem.id}` : fileItem.key;
+                            const isDeletingThisFile = deletingFileKey === fileKey;
+
+                            return (
+                              <div
+                                key={fileItem.key}
+                                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-gray-100 bg-gray-50/70"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className="text-xs sm:text-sm font-medium text-gray-800 truncate"
+                                    title={fileItem.fileName}
+                                  >
+                                    {fileItem.fileName}
+                                  </p>
+                                  <p className="text-[11px] text-gray-400">
+                                    {fileItem.fileSize ? formatFileSize(fileItem.fileSize) : 'Existing file'}
+                                    {!fileItem.isSaved && ' • Pending save'}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {(fileItem.file instanceof File || fileItem.url) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleViewDocument(fileItem)}
+                                        title="View file"
+                                        className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                                      >
+                                        <Eye className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadDocument(fileItem)}
+                                        title="Download file"
+                                        className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                                      >
+                                        <Download className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingThisFile || isDeletingThisDoc || deletingAllDocs}
+                                    onClick={() => handleDeleteDocumentFile(doc, fileItem)}
+                                    title="Delete file and reupload"
+                                    className="h-8 px-2.5 rounded-lg border border-amber-200 inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:bg-amber-50 hover:border-amber-300 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    {isDeletingThisFile ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <X className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Delete File</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {attachedFiles.length === 0 && (
+                            <label className="w-full border border-dashed border-[#084E92]/40 rounded-lg px-3 py-2.5 flex items-center justify-between gap-3 bg-blue-50/30 hover:bg-blue-50/60 transition cursor-pointer">
+                              <span className="text-xs font-medium text-amber-700">
+                                File removed — upload a replacement file for this KYC document
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#084E92] text-white text-xs font-medium shrink-0">
+                                <Upload className="w-3.5 h-3.5" />
+                                Reupload File
+                              </span>
+                              <input
+                                type="file"
+                                accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,image/*"
+                                onChange={(e) => handleReuploadDocumentFile(doc.uid, e)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              KYC Type
+                            </label>
+                            <select
+                              value={doc.kycType || 'OTHER'}
+                              onChange={(e) => updateDocumentField(doc.uid, 'kycType', e.target.value)}
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-700 bg-white outline-none focus:border-[#084E92]"
+                              aria-label="KYC Type"
+                            >
+                              {KYC_DOCUMENT_TYPES.map((type) => (
+                                <option key={type.value} value={type.value}>
+                                  {type.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              KYC Number
+                            </label>
+                            <input
+                              type="text"
+                              value={doc.kycNumber || ''}
+                              onChange={(e) => updateDocumentField(doc.uid, 'kycNumber', e.target.value)}
+                              placeholder="Enter document number"
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              Expiry Date
+                            </label>
+                            <input
+                              type="date"
+                              value={doc.expiryDate || ''}
+                              onChange={(e) => updateDocumentField(doc.uid, 'expiryDate', e.target.value)}
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                            />
+                          </div>
+                        </div>
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            KYC Type
-                          </label>
-                          <select
-                            value={doc.kycType || 'OTHER'}
-                            onChange={(e) => updateDocumentField(doc.uid, 'kycType', e.target.value)}
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-700 bg-white outline-none focus:border-[#084E92]"
-                            aria-label="KYC Type"
-                          >
-                            {KYC_DOCUMENT_TYPES.map((type) => (
-                              <option key={type.value} value={type.value}>
-                                {type.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            KYC Number
-                          </label>
-                          <input
-                            type="text"
-                            value={doc.kycNumber || ''}
-                            onChange={(e) => updateDocumentField(doc.uid, 'kycNumber', e.target.value)}
-                            placeholder="Enter document number"
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            Expiry Date
-                          </label>
-                          <input
-                            type="date"
-                            value={doc.expiryDate || ''}
-                            onChange={(e) => updateDocumentField(doc.uid, 'expiryDate', e.target.value)}
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
