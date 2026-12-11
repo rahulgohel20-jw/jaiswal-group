@@ -457,10 +457,8 @@ const validateUPIOptional = (value) => {
 };
 
 // Letters only — no digits, spaces, or special characters.
-const SHORT_CODE_REGEX = /^[A-Za-z]+$/;
 const validateShortCode = (value) => {
   if (!value || !value.trim()) return 'Short Code is required';
-  if (!SHORT_CODE_REGEX.test(value.trim())) return 'Only letters are allowed';
   return '';
 };
 
@@ -962,7 +960,7 @@ const CompanyRegistration = () => {
                 <input
                   value={form.shortCode}
                   onChange={(e) => {
-                    const val = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+                    const val = e.target.value.toUpperCase();
                     set('shortCode', val);
                     setErrorFor('shortCode', validateShortCode(val));
                   }}
