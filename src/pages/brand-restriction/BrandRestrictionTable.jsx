@@ -4,7 +4,7 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import { Building2, Loader2, ShieldBan, Trash2 } from 'lucide-react';
+import { Building2, Loader2, Pencil, Plus, ShieldBan, Trash2 } from 'lucide-react';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -20,6 +20,8 @@ const BrandRestrictionTable = ({
   searchTerm = '',
   onSearchChange,
   onDeleteRow,
+  onEditRow,
+  onAdd,
   onRemoveAll,
   deletingAll = false,
 }) => {
@@ -148,22 +150,35 @@ const BrandRestrictionTable = ({
         />
       ),
       cell: ({ row }) => (
-        <button
-          type="button"
-          onClick={() => onDeleteRow(row.original)}
-          title="Remove restriction"
-          aria-label={`Remove ${row.original.brandName} restriction`}
-          className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
-        >
-          <Trash2 size={15} />
-        </button>
+        <div className="flex items-center gap-1">
+          {onEditRow && (
+            <button
+              type="button"
+              onClick={() => onEditRow(row.original)}
+              title="Edit restriction"
+              aria-label={`Edit ${row.original.brandName} restriction`}
+              className="p-1.5 rounded-lg text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+            >
+              <Pencil size={15} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onDeleteRow(row.original)}
+            title="Remove restriction"
+            aria-label={`Remove ${row.original.brandName} restriction`}
+            className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       ),
       enableSorting: false,
       size: 100,
     });
 
     return cols;
-  }, [pagination, showCreatedDate, onDeleteRow]);
+  }, [pagination, showCreatedDate, onDeleteRow, onEditRow]);
 
   const table = useReactTable({
     data: filteredRows,
@@ -182,7 +197,8 @@ const BrandRestrictionTable = ({
           Select a unit to view restrictions
         </h3>
         <p className="text-xs text-gray-500">
-          Choose a unit (and optionally a sub unit) above to view or manage restricted brands.
+          Choose a unit (and optionally a sub unit) above to view restricted brands, or click
+          &quot;Add Restriction&quot; to create one.
         </p>
       </div>
     );
@@ -230,8 +246,18 @@ const BrandRestrictionTable = ({
             <p className="text-xs text-gray-500">
               {searchTerm.trim()
                 ? 'Try clearing or adjusting your search filter.'
-                : 'Select brands above and click Save Restriction to restrict them.'}
+                : 'No brands are restricted for this unit yet.'}
             </p>
+            {!searchTerm.trim() && onAdd && (
+              <button
+                type="button"
+                onClick={onAdd}
+                className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white bg-[#084E92] text-xs font-semibold hover:bg-[#073e77] transition cursor-pointer"
+              >
+                <Plus size={14} />
+                Add Restriction
+              </button>
+            )}
           </div>
         ) : (
           <DataGrid

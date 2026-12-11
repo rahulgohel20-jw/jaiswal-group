@@ -240,7 +240,12 @@ const PurchaseRequisitionView = () => {
                 ) : (
                   row.details.map((item) => (
                     <tr key={item.id ?? item.rawMaterialId} className="border-t border-gray-100 hover:bg-gray-50/50 transition-colors">
-                      <td className="px-5 py-3.5 text-gray-800 font-medium">{item.rawMaterialName}</td>
+                      <td className="px-5 py-3.5 text-gray-800 font-medium">
+                        {item.rawMaterialName}
+                        {(item.brandName || item.brand?.name) && (
+                          <div className="text-xs font-normal text-gray-500 mt-0.5">Brand: {item.brandName || item.brand?.name}</div>
+                        )}
+                      </td>
                       <td className="px-5 py-3.5 text-gray-600">{item.quantity}</td>
                       <td className="px-5 py-3.5">
                         <span className="inline-block text-xs font-medium text-gray-600 bg-gray-100 px-2.5 py-1 rounded-md">

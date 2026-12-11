@@ -8,15 +8,11 @@ import {
 } from '@tanstack/react-table';
 import {
   Building2,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Handshake,
-  Link2,
   Loader2,
+  Pencil,
+  Plus,
   Search,
   Trash2,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -39,14 +35,14 @@ import {
 } from '@/components/ui/select';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { PageErrorAlert } from '@/components/common/PageErrorAlert';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import { getApiErrorMessage, notify } from '@/utils/toast';
 import { OrgTypes } from '../../constants/orgTypes';
+import VendorUnitMappingFormModal from './VendorUnitMappingFormModal';
 import {
-  assignVendorOutletMapping,
   deleteVendorOutletMapping,
   deleteVendorOutletMappingByVendor,
   getAllActiveVendors,
@@ -139,22 +135,20 @@ const SingleSelectDropdown = ({
         aria-expanded={open}
         aria-disabled={disabled}
         onClick={() => !disabled && setOpen((prev) => !prev)}
-        className={`h-10 w-full border rounded-xl px-3.5 flex items-center justify-between gap-2 transition ${
-          disabled
+        className={`h-10 w-full border rounded-xl px-3.5 flex items-center justify-between gap-2 transition ${disabled
             ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
             : open
               ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
               : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
-        }`}
+          }`}
       >
         <span
-          className={`text-xs sm:text-sm truncate ${
-            disabled
+          className={`text-xs sm:text-sm truncate ${disabled
               ? 'text-gray-400'
               : selected
                 ? 'font-medium text-gray-900'
                 : 'text-gray-400'
-          }`}
+            }`}
         >
           {selected ? selected.name : placeholder}
         </span>
@@ -216,11 +210,10 @@ const SingleSelectDropdown = ({
                   type="button"
                   key={option.id}
                   onClick={() => handlePick(option)}
-                  className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between cursor-pointer ${
-                    selected?.id === option.id
+                  className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between cursor-pointer ${selected?.id === option.id
                       ? 'bg-[#EFF4FF] text-[#084E92] font-semibold'
                       : 'text-gray-700 hover:bg-[#F4F7FF] hover:text-gray-900'
-                  }`}
+                    }`}
                 >
                   <span className="truncate">{option.name}</span>
                   {selected?.id === option.id && (
@@ -394,13 +387,12 @@ const MultiSelectDropdown = ({
         aria-expanded={open}
         aria-disabled={disabled}
         onClick={() => !disabled && setOpen((prev) => !prev)}
-        className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition ${
-          disabled
+        className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition ${disabled
             ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
             : open
               ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
               : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
-        }`}
+          }`}
       >
         {selected.length === 0 && (
           <span className="text-gray-400 text-xs sm:text-sm truncate">
@@ -607,9 +599,8 @@ const VendorUnitMapping = () => {
   const [unitsLoading, setUnitsLoading] = useState(false);
   const [unitsError, setUnitsError] = useState(null);
 
-  const [selectedVendor, setSelectedVendor] = useState(null);
-  const [selectedUnits, setSelectedUnits] = useState([]);
-  const [saving, setSaving] = useState(false);
+  // Add / Edit modal: null when closed, otherwise { mode: 'add' | 'edit', target }
+  const [formModal, setFormModal] = useState(null);
 
   const [mappings, setMappings] = useState([]);
   const [mappingsLoading, setMappingsLoading] = useState(false);
@@ -917,18 +908,33 @@ const VendorUnitMapping = () => {
           </span>
         ),
         cell: ({ row }) =>
-          canDelete ? (
-            <Trash2
-              size={18}
-              className="text-red-300 cursor-pointer hover:text-red-700"
-              onClick={() => openDeleteConfirm(row.original)}
-            />
+          canEdit || canDelete ? (
+            <div className="flex items-center gap-3">
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => openEditModal(row.original)}
+                  className="text-[#084E92] hover:text-[#073e77] cursor-pointer transition"
+                  title="Edit Mapping (add units)"
+                  aria-label="Edit mapping"
+                >
+                  <Pencil size={16} />
+                </button>
+              )}
+              {canDelete && (
+                <Trash2
+                  size={18}
+                  className="text-red-300 cursor-pointer hover:text-red-700"
+                  onClick={() => openDeleteConfirm(row.original)}
+                />
+              )}
+            </div>
           ) : null,
         enableSorting: false,
-        size: 60,
+        size: 80,
       },
     ],
-    [canDelete, pagination, units],
+    [canEdit, canDelete, pagination, units],
   );
 
   const table = useReactTable({
@@ -1081,6 +1087,12 @@ const VendorUnitMapping = () => {
           <DataGrid
             table={table}
             recordCount={filteredMappings.length}
+            isLoading={mappingsLoading}
+            emptyMessage={
+              mappings.length === 0
+                ? 'No vendor mappings yet. Use "Add Mapping" to create one.'
+                : 'No mappings match the current filters.'
+            }
             className="rounded-2xl"
             tableLayout={{
               dense: true,
@@ -1099,8 +1111,22 @@ const VendorUnitMapping = () => {
               </CardFooter>
             </Card>
           </DataGrid>
+          )}
         </div>
       </div>
+
+      <VendorUnitMappingFormModal
+        open={!!formModal}
+        mode={formModal?.mode}
+        target={formModal?.target}
+        onClose={closeFormModal}
+        onSaved={handleFormSaved}
+        vendors={vendors}
+        vendorsLoading={vendorsLoading}
+        units={units}
+        unitsLoading={unitsLoading}
+        mappings={mappings}
+      />
 
       <AssignedUnitsModal
         isOpen={!!viewingVendorModal}

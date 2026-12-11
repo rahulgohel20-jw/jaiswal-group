@@ -204,11 +204,17 @@ export const toNullableNumber = (val) => {
 /**
  * Builds the `RawMaterialBrandMappingRequestDto` payload for POST /rawmaterialbrandmapping/assign
  */
-export const buildAssignPayload = ({ rawMaterialIds, brandIds, userId }) => ({
-  rawMaterialIds: (rawMaterialIds || []).map(Number).filter((id) => id > 0),
-  brandIds: (brandIds || []).map(Number).filter((id) => id > 0),
-  ...(userId ? { userId: Number(userId) } : {}),
-});
+export const buildAssignPayload = ({ rawMaterialIds, brandIds, defaultBrandId, userId }) => {
+  const ids = (brandIds || []).map(Number).filter((id) => id > 0);
+  const def = Number(defaultBrandId);
+  return {
+    rawMaterialIds: (rawMaterialIds || []).map(Number).filter((id) => id > 0),
+    brandIds: ids,
+    // defaultBrandId must be one of the selected brandIds; otherwise send null.
+    defaultBrandId: def > 0 && ids.includes(def) ? def : null,
+    ...(userId ? { userId: Number(userId) } : {}),
+  };
+};
 
 /**
  * Builds the `RawMaterialBrandMappingUpdateRequestDto` payload for PUT /rawmaterialbrandmapping/update

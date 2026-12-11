@@ -33,6 +33,7 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import OutletChangeConfirmModal from '@/utils/OutletChangeConfirmModal';
 import { formatRemarks } from '@/utils/textUtils';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -306,6 +307,8 @@ const AddPurchaseRequisition = () => {
               id: isEditMode ? (d.id ?? 0) : 0,
               rawMaterialId: d.rawMaterialId,
               rawMaterialName: d.rawMaterialName,
+              brandId: readBrandId(d),
+              brandName: readBrandName(d),
               uomId: d.uomId,
               uomName: d.uomName || '',
               allowedUnits,
@@ -490,6 +493,8 @@ const AddPurchaseRequisition = () => {
         id: 0,
         rawMaterialId: item.id,
         rawMaterialName: item.nameEnglish,
+        brandId: undefined,
+        brandName: '',
         uomId,
         uomName,
         allowedUnits,
@@ -525,6 +530,16 @@ const AddPurchaseRequisition = () => {
         }
         return d;
       }),
+    );
+  };
+
+  const updateBrand = (rawMaterialId, brandId, brand) => {
+    setDetails((prev) =>
+      prev.map((d) =>
+        d.rawMaterialId === rawMaterialId
+          ? { ...d, brandId, brandName: brand?.name || (brandId && brandId === d.brandId ? d.brandName : '') }
+          : d,
+      ),
     );
   };
 
@@ -584,6 +599,7 @@ const AddPurchaseRequisition = () => {
       quantity: Number(d.quantity),
       rawMaterialId: d.rawMaterialId,
       rawMaterialName: d.rawMaterialName,
+      brandId: toBrandIdPayload(d.brandId),
       uomId: d.uomId,
       uomName: d.uomName,
     })),
@@ -859,6 +875,7 @@ const AddPurchaseRequisition = () => {
                   <tr className="bg-slate-50/90 border-b border-gray-200 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                     <th className="px-4 py-3 text-center w-16">Sr.</th>
                     <th className="px-4 py-3">Item Details</th>
+                    <th className="px-4 py-3 min-w-[170px]">Brand</th>
                     <th className="px-4 py-3 min-w-[170px]">
                       Unit <span className="text-rose-500">*</span>
                     </th>
@@ -872,7 +889,7 @@ const AddPurchaseRequisition = () => {
                 <tbody className="divide-y divide-gray-100">
                   {details.length === 0 ? (
                     <tr>
-                      <td colSpan={canPerformEdit ? 6 : 5} className="px-4 py-12 text-center text-gray-400">
+                      <td colSpan={canPerformEdit ? 7 : 6} className="px-4 py-12 text-center text-gray-400">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
                             <Search className="w-5 h-5" />
@@ -952,6 +969,27 @@ const AddPurchaseRequisition = () => {
                                 )}
                               </div>
                             </div>
+                          </td>
+
+                          {/* Brand Selector */}
+                          <td className="px-4 py-3.5 align-middle">
+                            {canPerformEdit ? (
+                              <div className="min-w-[130px] max-w-[180px]">
+                                <BrandDropdown
+                                  name={`brand-${d.rawMaterialId}`}
+                                  rawMaterialId={d.rawMaterialId}
+                                  outletId={effectiveOutletId || undefined}
+                                  subOutletId={subOutletId || undefined}
+                                  value={d.brandId}
+                                  savedBrandName={d.brandName}
+                                  onChange={(brandId, brand) => updateBrand(d.rawMaterialId, brandId, brand)}
+                                />
+                              </div>
+                            ) : (
+                              <span className="inline-block px-2.5 py-1 rounded-md bg-gray-50 border border-gray-200 text-gray-700 text-xs font-medium">
+                                {d.brandName || (d.brandId ? `Brand #${d.brandId}` : 'Without Brand')}
+                              </span>
+                            )}
                           </td>
 
                           {/* Unit Selector */}

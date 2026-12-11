@@ -304,10 +304,10 @@ const RawMaterialSelectionTable = ({
       <div className="bg-white border border-[#C3C6D1] rounded-2xl py-16 px-6 text-center space-y-2">
         <Layers size={28} className="mx-auto text-gray-300" />
         <h3 className="text-sm font-semibold text-gray-800">
-          Select a category to view raw materials
+          Select a category to load raw materials
         </h3>
         <p className="text-xs text-gray-500">
-          Choose a raw material category above to load its materials and category-mapped brands.
+          Choose a raw material category above, then select rows and use "Assign Brands" to map brands in bulk.
         </p>
       </div>
     );
@@ -326,7 +326,7 @@ const RawMaterialSelectionTable = ({
 
         <div className="flex items-center gap-2 flex-wrap">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#EFF4FF] text-[#084E92] border border-blue-100 text-xs font-semibold">
-            {selectedIds.length} selected
+            {selectedIds.length} of {rawMaterials.length} selected
           </span>
           {selectedIds.length > 0 && (
             <button

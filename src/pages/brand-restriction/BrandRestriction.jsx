@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Info } from 'lucide-react';
+import { Info, Plus } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
-import { getUserIdFromToken } from '@/utils/auth';
 import { getApiErrorMessage, notify } from '@/utils/toast';
 import { getUnits, getSubUnits } from '@/utils/orgHierarchyCache';
 import {
-  createBrandMapping,
   deleteBrandMappingById,
   getAllActiveRawMaterialBrand,
   getAllOutletsWithSubOutlets,
@@ -18,10 +17,10 @@ import {
 } from '@/services/apiServices';
 import BrandRestrictionForm from './BrandRestrictionForm';
 import BrandRestrictionTable from './BrandRestrictionTable';
+import BrandRestrictionModal from './BrandRestrictionModal';
 import { deleteBrandRestrictionsByScope } from './brandRestrictionService';
 import {
   ALL_SUB_OUTLETS_VALUE,
-  buildBrandRestrictionPayload,
   extractBrands,
   extractOutlets,
   extractRestrictions,
@@ -43,14 +42,14 @@ const BrandRestriction = () => {
   const [brands, setBrands] = useState([]);
   const [loadingBrands, setLoadingBrands] = useState(false);
   const [brandsError, setBrandsError] = useState(null);
-  const [selectedBrandIds, setSelectedBrandIds] = useState([]);
 
   const [restrictions, setRestrictions] = useState([]);
   const [loadingRestrictions, setLoadingRestrictions] = useState(false);
   const [restrictionsError, setRestrictionsError] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  const [saving, setSaving] = useState(false);
+  // Add / Edit modal: null = closed, otherwise { mode, outletId, subOutletId, brandIds }
+  const [modalState, setModalState] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingRow, setDeletingRow] = useState(false);
   const [confirmRemoveAllOpen, setConfirmRemoveAllOpen] = useState(false);
@@ -132,6 +131,27 @@ const BrandRestriction = () => {
     [unitsFromCache]
   );
 
+  // Restrictions that apply to a scope. A sub unit is also covered by outlet-wide
+  // restrictions (subOutletId = null), so those are included for a specific sub unit.
+  const fetchScopeRestrictions = useCallback(async (outletId, subOutletId) => {
+    const isSpecificSubOutlet = subOutletId && subOutletId !== ALL_SUB_OUTLETS_VALUE;
+    if (!isSpecificSubOutlet) {
+      return extractRestrictions(await getBrandMappingByOutlet(Number(outletId)));
+    }
+    const [subRes, outletRes] = await Promise.all([
+      getBrandMappingBySubOutlet(Number(outletId), Number(subOutletId)),
+      getBrandMappingByOutlet(Number(outletId)).catch(() => null),
+    ]);
+    const subRows = extractRestrictions(subRes);
+    const outletWideRows = extractRestrictions(outletRes).filter((r) => r.subOutletId === null);
+    const seen = new Set();
+    return [...subRows, ...outletWideRows].filter((r) => {
+      if (seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    });
+  }, []);
+
   const loadRestrictions = useCallback(async (outletId, subOutletId) => {
     if (!outletId) {
       setRestrictions([]);
@@ -144,14 +164,10 @@ const BrandRestriction = () => {
     setRestrictionsError(null);
 
     try {
-      const isSpecificSubOutlet =
-        subOutletId && subOutletId !== ALL_SUB_OUTLETS_VALUE;
-      const res = isSpecificSubOutlet
-        ? await getBrandMappingBySubOutlet(Number(outletId), Number(subOutletId))
-        : await getBrandMappingByOutlet(Number(outletId));
+      const rows = await fetchScopeRestrictions(outletId, subOutletId);
 
       if (seq !== restrictionSeqRef.current) return;
-      setRestrictions(extractRestrictions(res));
+      setRestrictions(rows);
     } catch (err) {
       if (seq !== restrictionSeqRef.current) return;
       console.error('Failed to load brand restrictions:', err);
@@ -164,12 +180,11 @@ const BrandRestriction = () => {
         setLoadingRestrictions(false);
       }
     }
-  }, []);
+  }, [fetchScopeRestrictions]);
 
   const handleOutletChange = (nextOutletId) => {
     setSelectedOutletId(nextOutletId);
     setSelectedSubOutletId(ALL_SUB_OUTLETS_VALUE);
-    setSelectedBrandIds([]);
     setRestrictions([]);
     setSearchTerm('');
 
@@ -183,16 +198,10 @@ const BrandRestriction = () => {
 
   const handleSubOutletChange = (nextSubOutletId) => {
     setSelectedSubOutletId(nextSubOutletId);
-    setSelectedBrandIds([]);
     if (selectedOutletId) {
       loadRestrictions(selectedOutletId, nextSubOutletId);
     }
   };
-
-  const restrictedBrandIds = useMemo(
-    () => new Set(restrictions.map((r) => Number(r.brandId)).filter((id) => id > 0)),
-    [restrictions]
-  );
 
   const selectedOutletName = useMemo(
     () => outlets.find((o) => String(o.id) === String(selectedOutletId))?.name || '',
@@ -209,49 +218,51 @@ const BrandRestriction = () => {
     );
   }, [subOutlets, selectedSubOutletId]);
 
-  const handleSaveRestriction = async () => {
-    if (saving || !selectedOutletId || selectedBrandIds.length === 0) return;
+  // Sub units for any unit (used by the modal).
+  const getSubOutletsFor = useCallback(
+    async (outletId) => {
+      if (!outletId) return [];
+      if (unitsFromCache) return getSubUnits(outletId) || [];
+      const res = await getAllSubOutletsByOrganization(Number(outletId));
+      return extractSubOutlets(res);
+    },
+    [unitsFromCache]
+  );
 
-    setSaving(true);
-    const payload = buildBrandRestrictionPayload({
-      outletId: selectedOutletId,
-      subOutletId: selectedSubOutletId,
-      brandIds: selectedBrandIds,
-      createdBy: getUserIdFromToken(),
+  const openAddModal = () => {
+    setModalState({
+      mode: 'add',
+      outletId: selectedOutletId || '',
+      subOutletId: selectedOutletId ? selectedSubOutletId : ALL_SUB_OUTLETS_VALUE,
+      brandIds: [],
     });
+  };
 
-    try {
-      const res = await createBrandMapping(payload);
-      const body = res?.data || {};
-      const msg = body.msg || body.message || '';
+  // Edit = the row's exact scope (unit + sub unit), with all brands restricted for it pre-selected.
+  const openEditModal = (row) => {
+    const scopeSubId = row.subOutletId ? String(row.subOutletId) : ALL_SUB_OUTLETS_VALUE;
+    const brandIds = restrictions
+      .filter((r) => r.outletId === row.outletId && r.subOutletId === row.subOutletId)
+      .map((r) => r.brandId);
+    setModalState({
+      mode: 'edit',
+      outletId: String(row.outletId),
+      subOutletId: scopeSubId,
+      brandIds,
+    });
+  };
 
-      if (body.success === false) {
-        if (/already\s*(exists|restricted|mapped)/i.test(msg)) {
-          notify.info(msg);
-          setSelectedBrandIds([]);
-          await loadRestrictions(selectedOutletId, selectedSubOutletId);
-          return;
-        }
-        notify.error(msg || 'Failed to save brand restriction.');
-        return;
-      }
-
-      notify.success(msg || 'Brand restriction saved successfully.');
-      setSelectedBrandIds([]);
-      await loadRestrictions(selectedOutletId, selectedSubOutletId);
-    } catch (err) {
-      const msg = getApiErrorMessage(err, 'Failed to save brand restriction.');
-      if (/already\s*(exists|restricted|mapped)|duplicate/i.test(msg)) {
-        notify.info(msg);
-        setSelectedBrandIds([]);
-        await loadRestrictions(selectedOutletId, selectedSubOutletId);
-      } else {
-        console.error('Save restriction failed:', err);
-        notify.error(msg);
-      }
-    } finally {
-      setSaving(false);
+  const handleModalSaved = async ({ outletId, subOutletId }) => {
+    setModalState(null);
+    // Show the scope that was just saved.
+    if (String(outletId) !== String(selectedOutletId)) {
+      setSelectedOutletId(String(outletId));
+      setSelectedSubOutletId(subOutletId || ALL_SUB_OUTLETS_VALUE);
+      loadSubOutletsForOutlet(String(outletId));
+      await loadRestrictions(String(outletId), subOutletId);
+      return;
     }
+    await loadRestrictions(selectedOutletId, selectedSubOutletId);
   };
 
   const handleConfirmDeleteRow = async () => {
@@ -307,6 +318,9 @@ const BrandRestriction = () => {
         <PageHeader
           title="Brand Restriction"
           description="Restrict specific raw material brands per unit or sub unit."
+          actions={
+            <HeaderActionButton onClick={openAddModal} icon={Plus} label="Add Restriction" />
+          }
         />
 
         <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-100 flex items-center gap-2.5 text-xs text-[#084E92]">
@@ -337,13 +351,6 @@ const BrandRestriction = () => {
           loadingSubOutlets={loadingSubOutlets}
           selectedSubOutletId={selectedSubOutletId}
           onSubOutletChange={handleSubOutletChange}
-          brands={brands}
-          loadingBrands={loadingBrands}
-          selectedBrandIds={selectedBrandIds}
-          onBrandsChange={setSelectedBrandIds}
-          restrictedBrandIds={restrictedBrandIds}
-          saving={saving}
-          onSave={handleSaveRestriction}
         />
 
         <BrandRestrictionTable
@@ -353,10 +360,29 @@ const BrandRestriction = () => {
           searchTerm={searchTerm}
           onSearchChange={setSearchTerm}
           onDeleteRow={(row) => setDeleteTarget(row)}
+          onEditRow={openEditModal}
+          onAdd={openAddModal}
           onRemoveAll={() => setConfirmRemoveAllOpen(true)}
           deletingAll={deletingAll}
         />
       </div>
+
+      {/* Add / Edit restriction */}
+      <BrandRestrictionModal
+        isOpen={Boolean(modalState)}
+        mode={modalState?.mode}
+        initialOutletId={modalState?.outletId}
+        initialSubOutletId={modalState?.subOutletId}
+        initialBrandIds={modalState?.brandIds}
+        outlets={outlets}
+        loadingOutlets={loadingOutlets}
+        brands={brands}
+        loadingBrands={loadingBrands}
+        getSubOutlets={getSubOutletsFor}
+        fetchScopeRestrictions={fetchScopeRestrictions}
+        onClose={() => setModalState(null)}
+        onSaved={handleModalSaved}
+      />
 
       {/* Per-row delete confirmation */}
       <DeleteConfirmModal

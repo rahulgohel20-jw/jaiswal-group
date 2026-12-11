@@ -38,6 +38,7 @@ import {
 } from '@/services/apiServices';
 import { getUserIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
+import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 import {
   Dialog,
   DialogContent,
@@ -218,6 +219,7 @@ const StockTransferDetail = () => {
         remarks: (transfer.remarks || '').trim(),
         items: rawItems.map((item) => ({
           transferItemId: Number(item.id || item.transferItemId || 0),
+          brandId: readBrandId(item),
           dispatchedQuantity: Number(
             item.transferQty ??
             item.requestedQuantity ??
@@ -384,6 +386,8 @@ const StockTransferDetail = () => {
         transferItemId: item.id || item.transferItemId,
         itemName: item.itemName || item.rawMaterialName || `Raw Material Item #${idx + 1}`,
         unit: item.unitName || item.unitSymbol || item.unit || 'Units',
+        brandId: readBrandId(item),
+        brandName: readBrandName(item),
         requestedQuantity: reqQty,
         dispatchedQuantity: dispQty,
         receivedQuantity: recQty,
@@ -473,6 +477,9 @@ const StockTransferDetail = () => {
             <div className="flex flex-col gap-1 py-0.5 min-w-0">
               <span className="text-xs font-bold text-[#0F172A] block truncate" title={row.original.itemName}>
                 {row.original.itemName}
+              </span>
+              <span className="text-[11px] text-gray-500 block truncate">
+                Brand: {row.original.brandName || (row.original.brandId ? `Brand #${row.original.brandId}` : 'Without Brand')}
               </span>
 
               {/* View Batches Button (Opens Read Mode FIFO Batch Visualizer Modal) */}
@@ -982,6 +989,7 @@ const StockTransferDetail = () => {
             item={selectedItemForVisualizer}
             transferItemId={selectedItemForVisualizer.transferItemId || selectedItemForVisualizer.id}
             itemId={selectedItemForVisualizer.itemId}
+            brandId={readBrandId(selectedItemForVisualizer) ?? undefined}
             itemType={selectedItemForVisualizer.itemType || 'RAW_MATERIAL'}
             unitId={selectedItemForVisualizer.unitId ? Number(selectedItemForVisualizer.unitId) : undefined}
             fromOrganizationId={transfer?.fromOrganizationId}

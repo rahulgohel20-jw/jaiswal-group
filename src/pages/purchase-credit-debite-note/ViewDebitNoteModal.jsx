@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileMinus, X } from 'lucide-react';
+import { readBrandName } from '@/components/common/BrandDropdown';
 
 const formatAmount = (value) =>
   Number(value || 0).toLocaleString('en-IN', {
@@ -104,6 +105,11 @@ export const ViewDebitNoteModal = ({ isOpen, onClose, debitNote }) => {
                           >
                             {item.rawMaterialName || `Item #${item.rawMaterialId}`}
                           </span>
+                          {readBrandName(item) && (
+                            <p className="mt-0.5 text-[10px] text-gray-500">
+                              Brand: {readBrandName(item)}
+                            </p>
+                          )}
                           {item.remarks && (
                             <p className="mt-0.5 text-[10px] italic text-gray-400">
                               Note: {item.remarks}

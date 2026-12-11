@@ -1054,6 +1054,32 @@ export const deleteRawMaterialCategoryBrandById = (id) => {
   return DELETE('/rawmaterialcategorybrand/delete', { id });
 };
 
+// ---- Raw Material ↔ Brand (line-item brand selection) ----
+
+/**
+ * Brands mapped to a raw material, scoped to an outlet / sub-outlet so brands
+ * restricted via Brand Restriction are excluded server-side.
+ * GET /rawmaterialbrandmapping/getbyrawmaterial?rawMaterialId=&outletId=&subOutletId=
+ */
+export const getRawMaterialBrandsByScope = (rawMaterialId, outletId, subOutletId) => {
+  const params = { rawMaterialId: Number(rawMaterialId) };
+  if (outletId !== null && outletId !== undefined && outletId !== '' && Number(outletId) > 0) {
+    params.outletId = Number(outletId);
+  }
+  if (subOutletId !== null && subOutletId !== undefined && subOutletId !== '' && Number(subOutletId) > 0) {
+    params.subOutletId = Number(subOutletId);
+  }
+  return GET('/rawmaterialbrandmapping/getbyrawmaterial', params);
+};
+
+/** PUT /rawmaterialbrandmapping/set-default?rawMaterialId=&brandId= */
+export const setDefaultRawMaterialBrand = (rawMaterialId, brandId) => {
+  return PUT('/rawmaterialbrandmapping/set-default', null, {
+    rawMaterialId: Number(rawMaterialId),
+    brandId: Number(brandId),
+  });
+};
+
 // ---- Vendor APIs ----
 
 export const getAllVendors = () => {
@@ -1770,6 +1796,20 @@ export const getCurrentStockListGet = (params = {}) => {
     }
   });
   return GET('/current-stock/list', queryParams);
+};
+
+// Brand-wise current stock. brandId > 0 = that brand, brandId = 0 = "Without Brand" stock only.
+export const getCurrentStockBrandWise = (params = {}) => {
+  const queryParams = { ...params };
+  if (Array.isArray(queryParams.itemIds)) {
+    queryParams.itemIds = queryParams.itemIds.join(',');
+  }
+  Object.keys(queryParams).forEach((key) => {
+    if (queryParams[key] === undefined || queryParams[key] === null || queryParams[key] === '') {
+      delete queryParams[key];
+    }
+  });
+  return GET('/current-stock/brand-wise', queryParams);
 };
 
 

@@ -25,6 +25,7 @@ import {
 import { getUserIdFromToken } from '@/utils/auth';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
@@ -275,6 +276,8 @@ const DebitCreditNoteCreate = () => {
                         purchaseOrderDetailId: d.purchaseOrderDetailId,
                         rawMaterialId: d.rawMaterialId,
                         itemName: d.rawMaterialName || `Material #${d.rawMaterialId}`,
+                        brandId: readBrandId(d),
+                        brandName: readBrandName(d),
                         unitId: d.unitId,
                         unitName: d.unitName || 'Units',
                         batchNo: d.batchNo || null,
@@ -339,6 +342,8 @@ const DebitCreditNoteCreate = () => {
                 purchaseOrderDetailId: d.purchaseOrderDetailId,
                 rawMaterialId: d.rawMaterialId,
                 itemName: d.rawMaterialName || `Item #${d.rawMaterialId}`,
+                brandId: readBrandId(d),
+                brandName: readBrandName(d),
                 unitId: d.unitId,
                 unitName: d.unitName || 'Units',
                 batchNo: d.batchNo || null,
@@ -609,6 +614,7 @@ const DebitCreditNoteCreate = () => {
                     grnDetailId: r.grnDetailId || null,
                     purchaseOrderDetailId: r.purchaseOrderDetailId || null,
                     rawMaterialId: r.rawMaterialId,
+                    brandId: toBrandIdPayload(r.brandId),
                     unitId: Number(r.unitId) || 0,
                     batchNo: r.batchNo || null,
                     originalQuantity: Number(r.invoicedQty) || 0,
@@ -853,6 +859,26 @@ const DebitCreditNoteCreate = () => {
                                                     >
                                                         <Pencil size={11} />
                                                     </button>
+                                                </div>
+
+                                                <div className="mt-1 min-w-[140px] max-w-[200px]">
+                                                    <BrandDropdown
+                                                        name={`brand-${row.key}`}
+                                                        rawMaterialId={row.rawMaterialId}
+                                                        outletId={refDocInfo.organizationId}
+                                                        value={row.brandId}
+                                                        savedBrandName={row.brandName}
+                                                        className="h-8 text-xs"
+                                                        onChange={(brandId, brand) =>
+                                                            setRows((prev) =>
+                                                                prev.map((r) =>
+                                                                    r.key === row.key
+                                                                        ? { ...r, brandId, brandName: brand?.name || (brandId ? r.brandName : '') }
+                                                                        : r
+                                                                )
+                                                            )
+                                                        }
+                                                    />
                                                 </div>
 
                                                 {isRemarksOpen ? (

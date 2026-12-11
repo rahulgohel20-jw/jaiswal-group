@@ -772,6 +772,9 @@ const PurchaseOrderDetail = () => {
                     <tr key={item.id ?? item.rawMaterialId} className="border-t border-gray-100 hover:bg-gray-50/50 transition-colors">
                       <td className="px-2 py-3 text-gray-800 font-medium text-xs align-top w-48">
                         <p className="font-semibold text-gray-900">{item.rawMaterialName}</p>
+                        {item.brandName && (
+                          <p className="text-[11px] text-gray-500 mt-0.5">Brand: {item.brandName}</p>
+                        )}
                         {item.remarks && (
                           <p className="text-[11px] text-gray-500 mt-0.5 italic">
                             {item.remarks}

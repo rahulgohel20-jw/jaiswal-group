@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createPurchaseRequisition } from '@/services/apiServices';
+import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
 
@@ -169,6 +170,7 @@ export const CreatePurchaseRequisitionModal = ({
         quantity: Number(d.shortfall || d.requiredQty || 0),
         rawMaterialId: Number(d.rawMaterialId || 0),
         rawMaterialName: d.rawMaterial || d.ingredient || 'Ingredient',
+        brandId: toBrandIdPayload(d.brandId),
         uomId: Number(d.canonicalUomId || d.uomId || 1),
         uomName: d.baseUom || d.uom || 'KG',
       })),
@@ -509,6 +511,7 @@ export const CreatePurchaseRequisitionModal = ({
                         </th>
                         <th className="py-2.5 px-3">Ingredient</th>
                         <th className="py-2.5 px-3">Category</th>
+                        <th className="py-2.5 px-3 min-w-[180px]">Brand</th>
                         <th className="py-2.5 px-3 text-right">Requisition Qty</th>
                         <th className="py-2.5 px-3">Base UOM</th>
                         <th className="py-2.5 px-3 text-right">Est. Rate</th>
@@ -518,7 +521,7 @@ export const CreatePurchaseRequisitionModal = ({
                     <tbody className="divide-y divide-gray-100">
                       {itemsToRequisition.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-8 text-center text-gray-400">
+                          <td colSpan={8} className="py-8 text-center text-gray-400">
                             No items in this requisition.
                           </td>
                         </tr>
@@ -545,6 +548,32 @@ export const CreatePurchaseRequisitionModal = ({
                                 {item.ingredient || item.rawMaterial}
                               </td>
                               <td className="py-2 px-3 text-gray-500">{item.category}</td>
+                              <td className="py-2 px-3 min-w-[180px]">
+                                <BrandDropdown
+                                  name={`brand-${itemId}`}
+                                  rawMaterialId={item.rawMaterialId}
+                                  outletId={planInfo.organizationId}
+                                  subOutletId={
+                                    planInfo.selectedStoreId ||
+                                    planInfo.storeId ||
+                                    planInfo.subOutletId ||
+                                    planInfo.productionsuboutletId ||
+                                    undefined
+                                  }
+                                  value={item.brandId}
+                                  savedBrandName={item.brandName}
+                                  className="h-8 text-xs"
+                                  onChange={(brandId, brand) =>
+                                    setItemsToRequisition((prev) =>
+                                      prev.map((x, i) =>
+                                        (x.id ?? x.rawMaterialId ?? i) === itemId
+                                          ? { ...x, brandId, brandName: brand?.name || '' }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                />
+                              </td>
                               <td className="py-2 px-3 text-right font-bold text-rose-600">
                                 {item.shortfall || item.requiredQty}
                               </td>

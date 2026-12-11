@@ -21,6 +21,7 @@ import {
 } from '@/services/apiServices';
 import { PO_STATUS, getPoStatusLabel } from './poStatus';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
+import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const PR_APPROVED_STATUS = 'APPROVED';
 const PR_REJECTED_STATUS = 'REJECTED';
@@ -92,6 +93,8 @@ const normalizePo = (po) => {
       id: d.id,
       rawMaterialId: d.rawMaterialId,
       rawMaterialName: d.rawMaterialName,
+      brandId: readBrandId(d),
+      brandName: readBrandName(d),
       uomId: d.uomId,
       uomName: d.uomName,
       quantity: d.orderedQuantity ?? d.quantity,
