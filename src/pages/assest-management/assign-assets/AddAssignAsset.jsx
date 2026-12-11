@@ -1228,7 +1228,7 @@ const AddAssignAsset = () => {
         <div className="mx-auto pt-2 pb-6 space-y-3.5">
           <PageHeader
             title="Edit Assignment"
-            description="Configure deployment parameters for enterprise inventory."
+            description=""
             actions={
               <button
                 type="button"
@@ -1254,7 +1254,7 @@ const AddAssignAsset = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? 'Edit Assignment' : 'Assign Asset'}
-          description="Configure deployment parameters for enterprise inventory."
+          description=""
           actions={
             <button
               type="button"

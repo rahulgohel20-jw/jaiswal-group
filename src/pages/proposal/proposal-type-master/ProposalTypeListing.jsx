@@ -453,7 +453,7 @@ const ProposalTypeListing = () => {
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
           title="Proposal Type Master"
-          description="Configure and manage proposal types."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               {canExport && (
@@ -502,36 +502,34 @@ const ProposalTypeListing = () => {
         </div>
 
         {/* Filter Bar */}
-        <div className="bg-white rounded-2xl border border-[#E7EAF0] p-4 shadow-2xs">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-            <div className="md:col-span-8">
-              <SearchBar
-                value={searchInput}
-                onChange={setSearchInput}
-                placeholder="Search by proposal type name, description or code..."
-              />
-            </div>
-            <div className="md:col-span-4">
-              <Select
-                value={statusFilter}
-                onValueChange={(value) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    status: value,
-                    page: 0,
-                  }))
-                }
-              >
-                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                  <SelectValue placeholder="All Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All Status">All Status</SelectItem>
-                  <SelectItem value="Active">Active</SelectItem>
-                  <SelectItem value="Inactive">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div className="md:col-span-8">
+            <SearchBar
+              value={searchInput}
+              onChange={setSearchInput}
+              placeholder="Search by proposal type name, description or code..."
+            />
+          </div>
+          <div className="md:col-span-4">
+            <Select
+              value={statusFilter}
+              onValueChange={(value) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  status: value,
+                  page: 0,
+                }))
+              }
+            >
+              <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All Status">All Status</SelectItem>
+                <SelectItem value="Active">Active</SelectItem>
+                <SelectItem value="Inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

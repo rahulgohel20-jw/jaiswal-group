@@ -501,7 +501,7 @@ const ManpowerListing = () => {
         {/* Page Header */}
         <PageHeader
           title="Manpower Master"
-          description="Configure and manage manpower designations, state-wise minimum/basic salaries, and statuses."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               {/* {canExport && (

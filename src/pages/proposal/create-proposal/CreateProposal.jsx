@@ -17,7 +17,6 @@ import { StepTermsConditions } from './steps/StepTermsConditions';
 
 import {
   PROPOSAL_STATUS,
-  PROPOSAL_STEPS,
   INITIAL_BASIC_DETAILS,
   INITIAL_ASSETS,
   INITIAL_SHIFT_SERVICE,
@@ -434,9 +433,6 @@ export const CreateProposal = () => {
       isCancelled = true;
     };
   }, [id]);
-
-  // Current step metadata
-  const currentStepMeta = PROPOSAL_STEPS.find((s) => s.id === currentStep) || PROPOSAL_STEPS[0];
 
   // Helper to persist basic details via POST /api/proposal/save
   const persistBasicDetails = async (isDraft = false, overrides = {}) => {
@@ -1177,7 +1173,6 @@ export const CreateProposal = () => {
         {/* Standard Page Header */}
         <PageHeader
           title={isEditMode ? `Edit Proposal` : 'Create New Proposal'}
-          description={currentStepMeta.description}
         />
 
         {/* 5-Step Progress Tracker */}

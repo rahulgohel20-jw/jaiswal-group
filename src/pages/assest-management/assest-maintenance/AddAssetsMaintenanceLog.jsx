@@ -370,11 +370,7 @@ const AddAssetsMaintenanceLog = () => {
          <div className="mx-auto pt-2 pb-6 space-y-3.5">
             <PageHeader
                 title={isEditMode ? 'Update Maintenance Log' : 'Maintenance Log Registration'}
-                description={
-                    isEditMode
-                        ? 'Update the details of this maintenance record.'
-                        : 'Record maintenance activities performed on assets for tracking and service history.'
-                }
+                description=''
                 actions={
                     <button
                         type="button"

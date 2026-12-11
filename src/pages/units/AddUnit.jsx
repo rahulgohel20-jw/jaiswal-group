@@ -682,11 +682,7 @@ const AddUnit = () => {
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
         title={isEditMode ? 'Update Unit' : 'Register New Unit'}
-        description={
-          isEditMode
-            ? `Update the details for ${editingUnit?.name ?? 'this Unit'} within the Jaiswal Group ecosystem.`
-            : 'Complete the form below to register a new Unit under the Jaiswal Group ecosystem.'
-        }
+        description=''
         actions={
           <button
             type="button"

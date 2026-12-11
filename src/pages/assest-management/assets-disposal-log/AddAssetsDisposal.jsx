@@ -487,11 +487,7 @@ const AddAssetsDisposal = () => {
             <div className="mx-auto pt-2 pb-6 space-y-3.5">
                 <PageHeader
                     title={isEditMode ? "Update Disposal Record" : "Asset Disposal Registration"}
-                    description={
-                        isEditMode
-                            ? "Update the details of this disposal record."
-                            : "Systematically record disposal details for organizational assets to ensure accurate lifecycle tracking and regulatory compliance."
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"

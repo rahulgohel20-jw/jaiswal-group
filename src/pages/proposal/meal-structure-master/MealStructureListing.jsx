@@ -505,7 +505,7 @@ const MealStructureListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Meal Structure Master"
-                    description="Configure and manage meal structures, slot allocations, and effective dates."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {canAdd && (

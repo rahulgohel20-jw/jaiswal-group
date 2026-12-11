@@ -1136,7 +1136,7 @@ const AddAsset = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? 'Edit Asset' : 'Asset Registration'}
-          description="Register and manage all organizational assets to maintain complete lifecycle visibility and compliance."
+          description=""
           actions={
             <div className="flex items-center gap-3 shrink-0">
               <button

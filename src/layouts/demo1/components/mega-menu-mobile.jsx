@@ -14,6 +14,11 @@ import {
   AccordionMenuSubTrigger,
 } from '@/components/ui/accordion-menu';
 import { Badge } from '@/components/ui/badge';
+import {
+  getProposalMasterActivePath,
+  isProposalMasterPath,
+  matchProposalMasterPath,
+} from '@/hooks/use-menu';
 
 export function MegaMenuMobile() {
   const { pathname, search } = useLocation();
@@ -25,6 +30,9 @@ export function MegaMenuMobile() {
       (pathname.includes('/stock-transfer-request') && search.includes('mode=dispatch'))
     ) {
       return '/inventory/str-approval';
+    }
+    if (isProposalMasterPath(pathname)) {
+      return getProposalMasterActivePath(pathname);
     }
     if (
       pathname === '/proposals-approval' ||
@@ -59,6 +67,11 @@ export function MegaMenuMobile() {
         if (path === '/inventory/stock-transfer') {
           return false;
         }
+      }
+
+      const proposalMasterMatch = matchProposalMasterPath(pathname, path);
+      if (proposalMasterMatch !== null) {
+        return proposalMasterMatch;
       }
 
       const isProposalApproval =

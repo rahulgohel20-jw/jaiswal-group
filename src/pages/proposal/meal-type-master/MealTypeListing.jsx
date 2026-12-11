@@ -430,7 +430,7 @@ const MealTypeListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Meal Type Master"
-                    description="Configure and manage meal types."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {/* {canExport && (

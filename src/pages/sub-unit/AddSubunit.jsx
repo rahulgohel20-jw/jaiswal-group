@@ -590,11 +590,7 @@ const AddSubUnit = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? "Update Sub Unit" : "Register Sub Unit"}
-          description={
-            isEditMode
-              ? `Edit the details for ${editingSubUnit.subOutletName || ""} and save your changes.`
-              : "Complete the form below to register a new sub unit under an existing outlet."
-          }
+          description=''
           actions={
             <button
               type="button"

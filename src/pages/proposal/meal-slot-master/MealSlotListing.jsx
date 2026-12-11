@@ -513,7 +513,7 @@ const MealSlotListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Meal Slot Master"
-                    description="Configure and manage meal slots mapped to kitchen menu categories."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {/* {canExport && (

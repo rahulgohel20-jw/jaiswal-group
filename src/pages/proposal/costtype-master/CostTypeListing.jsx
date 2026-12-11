@@ -405,7 +405,7 @@ const CostTypeListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Cost Type Master"
-                    description="Configure and manage proposal cost types."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {/* {canExport && (

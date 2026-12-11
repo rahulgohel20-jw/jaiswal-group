@@ -19,6 +19,11 @@ import { Badge } from '@/components/ui/badge';
 import { filterMenuByPermissions } from '@/utils/permissions';
 import { useAuth } from '@/auth/context/auth-context';
 import { buildEventSsoUrl } from '@/utils/eventSso';
+import {
+  getProposalMasterActivePath,
+  isProposalMasterPath,
+  matchProposalMasterPath,
+} from '@/hooks/use-menu';
 
 export function SidebarMenu() {
   const { pathname, search, state } = useLocation();
@@ -35,6 +40,9 @@ export function SidebarMenu() {
       (pathname.includes('/stock-transfer-request') && search.includes('mode=dispatch'))
     ) {
       return '/inventory/str-approval';
+    }
+    if (isProposalMasterPath(pathname)) {
+      return getProposalMasterActivePath(pathname);
     }
     if (
       pathname === '/proposals-approval' ||
@@ -81,6 +89,11 @@ export function SidebarMenu() {
         if (path === '/inventory/stock-transfer') {
           return false;
         }
+      }
+
+      const proposalMasterMatch = matchProposalMasterPath(pathname, path);
+      if (proposalMasterMatch !== null) {
+        return proposalMasterMatch;
       }
 
       const isProposalApproval =

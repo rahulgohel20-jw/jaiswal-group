@@ -865,11 +865,7 @@ const CompanyRegistration = () => {
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
         title={isEditMode ? 'Update Company' : 'Register New Company'}
-        description={
-          isEditMode
-            ? `Edit the details for ${editingCompany.companyNameEnglish || ''} and save your changes.`
-            : 'Complete the form below to establish a new corporate entity in the Jaiswal Group ecosystem.'
-        }
+        description=''
         actions={
           <button
             type="button"

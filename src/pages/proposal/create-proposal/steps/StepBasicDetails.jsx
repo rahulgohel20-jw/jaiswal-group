@@ -369,8 +369,6 @@ export const StepBasicDetails = ({
     if (!data.validityDate) err.validityDate = 'Valid until date is required';
     if (!data.foodPreference) err.foodPreference = 'Food option is required';
     if (!data.paymentMode) err.paymentMode = 'Mode of payment is required';
-    if (!data.serviceStartDate) err.serviceStartDate = 'Service start date is required';
-    if (!data.serviceEndDate) err.serviceEndDate = 'Service end date is required';
     if (!data.stateId) err.stateId = 'State is required';
     if (!data.organizationId) err.organizationId = 'Outlet is required';
 
@@ -623,35 +621,27 @@ export const StepBasicDetails = ({
           {/* Tentative Start Date */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Tentative Start Date <span className="text-red-500">*</span>
+              Tentative Start Date
             </label>
             <input
               type="date"
               value={toInputDate(data.serviceStartDate) || ''}
               onChange={(e) => handleFieldChange('serviceStartDate', e.target.value)}
-              className={`w-full h-10 px-3.5 text-xs rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 transition ${errors.serviceStartDate ? 'border-red-500' : 'border-[#C3C6D1] focus:border-[#084E92]'
-                }`}
+              className="w-full h-10 px-3.5 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92] transition"
             />
-            {errors.serviceStartDate && (
-              <p className="text-[11px] text-red-500 mt-1">{errors.serviceStartDate}</p>
-            )}
           </div>
 
           {/* Service End Date */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Tentative End Date <span className="text-red-500">*</span>
+              Tentative End Date
             </label>
             <input
               type="date"
               value={toInputDate(data.serviceEndDate) || ''}
               onChange={(e) => handleFieldChange('serviceEndDate', e.target.value)}
-              className={`w-full h-10 px-3.5 text-xs rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 transition ${errors.serviceEndDate ? 'border-red-500' : 'border-[#C3C6D1] focus:border-[#084E92]'
-                }`}
+              className="w-full h-10 px-3.5 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92] transition"
             />
-            {errors.serviceEndDate && (
-              <p className="text-[11px] text-red-500 mt-1">{errors.serviceEndDate}</p>
-            )}
           </div>
         </div>
       </div>

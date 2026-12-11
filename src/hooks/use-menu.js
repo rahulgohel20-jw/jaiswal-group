@@ -1,3 +1,45 @@
+export const PROPOSAL_MASTER_ROUTES = [
+  '/proposal/meal-type-master',
+  '/proposal/meal-slot-master',
+  '/proposal/meal-structure-master',
+  '/proposal/meal-structure/',
+  '/proposal/man-power-master',
+  '/proposal/cost-type-master',
+  '/proposal/proposal-type-master',
+  '/proposal/proposal-type',
+];
+
+export const isProposalMasterPath = (pathname) =>
+  PROPOSAL_MASTER_ROUTES.some((prefix) => pathname.startsWith(prefix));
+
+export const getProposalMasterActivePath = (pathname) => {
+  if (pathname.startsWith('/proposal/meal-structure/')) {
+    return '/proposal/meal-structure-master';
+  }
+  if (pathname.startsWith('/proposal/proposal-type')) {
+    return '/proposal/proposal-type-master';
+  }
+  return pathname;
+};
+
+export const matchProposalMasterPath = (pathname, path) => {
+  if (!isProposalMasterPath(pathname)) return null;
+  if (path === '/proposal' || path === '/proposals') return false;
+  if (
+    pathname.startsWith('/proposal/meal-structure/') &&
+    path === '/proposal/meal-structure-master'
+  ) {
+    return true;
+  }
+  if (
+    pathname.startsWith('/proposal/proposal-type') &&
+    path === '/proposal/proposal-type-master'
+  ) {
+    return true;
+  }
+  return null;
+};
+
 export const useMenu = (pathname) => {
   const isVendorPriceApproval =
     pathname.startsWith('/material/vendor-price-approval') ||
@@ -5,6 +47,10 @@ export const useMenu = (pathname) => {
     pathname.startsWith('/material/vendor-price-association/view');
 
   const isActive = (path) => {
+    const proposalMasterMatch = matchProposalMasterPath(pathname, path);
+    if (proposalMasterMatch !== null) {
+      return proposalMasterMatch;
+    }
     if (isVendorPriceApproval) {
       if (path === '/material/vendor-price-approval') return true;
       if (path === '/material/vendor-price-association') return false;
