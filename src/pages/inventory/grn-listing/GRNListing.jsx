@@ -41,7 +41,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useExportReport } from '@/hooks/useExportReport';
 import { useServerPagination } from '@/hooks/useServerPagination';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import GRNDetailsViewModal from './GRNDetailsViewModal';
 
 const STATUS_TEXT_COLORS = {
@@ -433,7 +433,7 @@ const GRNListing = () => {
     const activeGrn = targetGrn || grnTarget;
     const grnId = activeGrn?.id;
     if (!grnId) {
-      toast.error('GRN ID not found.');
+      notify.warning('GRN ID not found.');
       return;
     }
 
@@ -453,11 +453,11 @@ const GRNListing = () => {
   const handleAcknowledgeGrn = async () => {
     setAcknowledging(true);
     try {
-      toast.success('GRN acknowledged successfully.');
+      notify.success('GRN acknowledged successfully.');
       closeGrnModal();
     } catch (err) {
       console.error(err);
-      toast.error('Failed to acknowledge GRN.');
+      notify.error(err, 'Failed to acknowledge GRN.');
     } finally {
       setAcknowledging(false);
     }

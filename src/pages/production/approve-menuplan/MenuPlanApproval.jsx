@@ -15,7 +15,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { getAllMenuPlans } from '@/services/apiServices';
 import { useOrgScope } from '@/hooks/useOrgScope';
@@ -45,6 +44,9 @@ const MENU_PLAN_STATUS = {
   PARTIALLY_APPROVED: 'PARTIALLY_APPROVED',
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
+  PARTIALLY_PRODUCTION_PLANNED: 'PARTIALLY_PRODUCTION_PLANNED',
+  PRODUCTION_PLANNED: 'PRODUCTION_PLANNED',
+  CLOSED: 'CLOSED',
 };
 
 const ACTIONABLE_STATUSES = [
@@ -52,7 +54,11 @@ const ACTIONABLE_STATUSES = [
   MENU_PLAN_STATUS.PARTIALLY_APPROVED,
 ];
 
+// "ALL" is a UI-only sentinel — omitted from the API criteria to return all statuses.
+const ALL_STATUS = 'ALL';
+
 const STATUS_FILTER_OPTIONS = [
+  { value: ALL_STATUS, label: 'All Status' },
   { value: MENU_PLAN_STATUS.SUBMITTED, label: 'Submitted' },
   { value: MENU_PLAN_STATUS.PARTIALLY_APPROVED, label: 'Partially Approved' },
   { value: MENU_PLAN_STATUS.APPROVED, label: 'Approved' },
@@ -60,21 +66,37 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 const STATUS_META = {
+  [MENU_PLAN_STATUS.DRAFT]: {
+    label: 'Draft',
+    textClass: 'text-slate-600',
+  },
   [MENU_PLAN_STATUS.SUBMITTED]: {
     label: 'Submitted',
-    badgeClass: 'bg-blue-50 text-[#2952E3] border-blue-200',
+    textClass: 'text-[#2952E3]',
   },
   [MENU_PLAN_STATUS.PARTIALLY_APPROVED]: {
     label: 'Partially Approved',
-    badgeClass: 'bg-amber-50 text-[#B5590B] border-amber-200',
+    textClass: 'text-[#B5590B]',
   },
   [MENU_PLAN_STATUS.APPROVED]: {
     label: 'Approved',
-    badgeClass: 'bg-emerald-50 text-[#14804A] border-emerald-200',
+    textClass: 'text-[#14804A]',
   },
   [MENU_PLAN_STATUS.REJECTED]: {
     label: 'Rejected',
-    badgeClass: 'bg-rose-50 text-[#C0293D] border-rose-200',
+    textClass: 'text-[#C0293D]',
+  },
+  [MENU_PLAN_STATUS.PARTIALLY_PRODUCTION_PLANNED]: {
+    label: 'Partially Production Planned',
+    textClass: 'text-indigo-600',
+  },
+  [MENU_PLAN_STATUS.PRODUCTION_PLANNED]: {
+    label: 'Production Planned',
+    textClass: 'text-emerald-600',
+  },
+  [MENU_PLAN_STATUS.CLOSED]: {
+    label: 'Closed',
+    textClass: 'text-slate-600',
   },
 };
 
@@ -120,14 +142,14 @@ const mapMenuPlan = (mp) => ({
 function StatusPill({ status }) {
   const upper = (status || '').toUpperCase();
   const meta = STATUS_META[upper] ?? {
-    label: status || '—',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    label: status ? String(status).replace(/_/g, ' ') : '—',
+    textClass: 'text-slate-600',
   };
 
   return (
     <span
       title={meta.label}
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${meta.badgeClass}`}
+      className={`block truncate max-w-[155px] text-xs font-semibold ${meta.textClass}`}
     >
       {meta.label}
     </span>
@@ -209,7 +231,7 @@ function MenuPlanApprovalList() {
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState(MENU_PLAN_STATUS.SUBMITTED);
+  const [statusFilter, setStatusFilter] = useState(ALL_STATUS);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
 
   useEffect(() => {
@@ -260,7 +282,7 @@ function MenuPlanApprovalList() {
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
-  // Calls /menu-plan/get-all with single status string (initially SUBMITTED)
+  // Calls /menu-plan/get-all; omits status when "All Status" is selected
   const fetchMenuPlansForApproval = useCallback(async () => {
     if (scopeLoading || scopeError) return;
     setLoading(true);
@@ -269,7 +291,7 @@ function MenuPlanApprovalList() {
       const criteria = {
         pageNo: pagination.pageIndex,
         pageSize: pagination.pageSize,
-        status: statusFilter,
+        ...(statusFilter && statusFilter !== ALL_STATUS ? { status: statusFilter } : {}),
         ...(resolvedOrgId ? { organizationId: Number(resolvedOrgId) } : {}),
         ...(debouncedQuery ? { planCode: debouncedQuery } : {}),
       };
@@ -334,7 +356,7 @@ function MenuPlanApprovalList() {
     menuPlans.forEach((mp) => {
       if (c[mp.status] != null) c[mp.status] += 1;
     });
-    if (c[statusFilter] != null && totalElements > c[statusFilter]) {
+    if (statusFilter !== ALL_STATUS && c[statusFilter] != null && totalElements > c[statusFilter]) {
       c[statusFilter] = totalElements;
     }
     return c;
@@ -360,7 +382,7 @@ function MenuPlanApprovalList() {
       {
         id: 'sno',
         header: ({ column }) => (
-          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-gray-500 py-2 text-xs">
@@ -374,22 +396,22 @@ function MenuPlanApprovalList() {
         id: 'planCode',
         accessorFn: (row) => row.planCode,
         header: ({ column }) => (
-          <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.planCode} maxWidth="max-w-full" className="text-xs" />
+          <CodeCell code={row.original.planCode} maxWidth="max-w-[135px]" className="text-xs" />
         ),
         enableSorting: false,
-        size: 145,
+        size: 135,
       },
       {
         id: 'organizationName',
         accessorFn: (row) => row.organizationName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <TruncatedCell value={row.original.organizationName} widthClass="max-w-full" />
+          <TruncatedCell value={row.original.organizationName} widthClass="max-w-[140px]" />
         ),
         enableSorting: false,
         size: 140,
@@ -398,18 +420,18 @@ function MenuPlanApprovalList() {
         id: 'subOutletName',
         accessorFn: (row) => row.subOutletName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="SUB UNIT" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="SUB UNIT" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <TruncatedCell value={row.original.subOutletName || '-'} widthClass="max-w-full" />
+          <TruncatedCell value={row.original.subOutletName || '-'} widthClass="max-w-[120px]" />
         ),
         enableSorting: false,
-        size: 130,
+        size: 120,
       },
       {
         id: 'dateRange',
         header: ({ column }) => (
-          <DataGridColumnHeader title="DATE RANGE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="DATE RANGE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-gray-800 font-medium whitespace-nowrap text-xs">
@@ -419,50 +441,50 @@ function MenuPlanApprovalList() {
           </span>
         ),
         enableSorting: false,
-        size: 165,
+        size: 155,
       },
       {
         id: 'totalDays',
         accessorFn: (row) => row.totalDays,
         header: ({ column }) => (
-          <DataGridColumnHeader title="DAYS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="DAYS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <span className="text-xs font-semibold text-slate-800">
+          <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
             {row.original.totalDays} Days
           </span>
         ),
         enableSorting: false,
-        size: 80,
+        size: 70,
       },
       {
         id: 'avgFoodCostPerMeal',
         accessorFn: (row) => row.avgFoodCostPerMeal,
         header: ({ column }) => (
-          <DataGridColumnHeader title="AVG COST/MEAL" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="AVG COST/MEAL" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <span className="text-xs font-bold text-emerald-700">
+          <span className="text-xs font-bold text-emerald-700 whitespace-nowrap">
             ₹{Number(row.original.avgFoodCostPerMeal || 0).toFixed(2)}
           </span>
         ),
         enableSorting: false,
-        size: 115,
+        size: 110,
       },
       {
         id: 'status',
         accessorFn: (row) => row.status,
         header: ({ column }) => (
-          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <StatusPill status={row.original.status} />,
         enableSorting: false,
-        size: 140,
+        size: 155,
       },
       {
         id: 'action',
         header: ({ column }) => (
-          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => {
           const mp = row.original;
@@ -493,6 +515,7 @@ function MenuPlanApprovalList() {
                   >
                     <CheckCircle2 size={16} />
                   </button>
+                  {/* Reject button temporarily hidden
                   <button
                     type="button"
                     onClick={() => handleOpenApprovalFlow(mp, MENU_PLAN_STATUS.REJECTED)}
@@ -501,6 +524,7 @@ function MenuPlanApprovalList() {
                   >
                     <XCircle size={16} />
                   </button>
+                  */}
                 </>
               )}
             </div>
@@ -533,8 +557,8 @@ function MenuPlanApprovalList() {
     <Container>
       <div className="pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title="Menu Plan Approval"
-          description="Review, approve, or reject submitted cyclic menu plans."
+          title="Approve Menu Plan"
+          description=""
         />
 
         <PageErrorAlert
@@ -605,21 +629,22 @@ function MenuPlanApprovalList() {
             <DataGrid
               table={table}
               recordCount={totalElements || menuPlans.length}
-              className="rounded-2xl"
+              className="w-full rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                headerRow: '[&>th]:px-2',
+                bodyRow: '[&>td]:px-2',
+              }}
             >
-              <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable>
-                  <ScrollArea>
-                    <DataGridTable />
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
+              <Card className="rounded-t-none border-t-0 rounded-2xl w-full shadow-none border-0">
+                <CardTable className="w-full overflow-x-auto">
+                  <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
                   <DataGridPagination />

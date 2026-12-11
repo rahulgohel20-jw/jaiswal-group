@@ -27,6 +27,7 @@ import {
 
 import {
   getAllCities,
+  getAllStates,
   deleteCityById,
 } from "../../../services/apiServices";
 
@@ -39,13 +40,16 @@ import DeleteConfirmModal from "@/utils/DeleteConfirmModal";
 import AddCityModel from "./AddCityModel";
 import { useNavigate } from "react-router";
 import MasterExportModal from "../../../utils/MasterExportModal";
+import SearchableSelect from "../../../utils/SearchableSelect";
 
 
 const CityMaster = () => {
   const { canAdd, canEdit, canDelete, canView, canExport } = usePagePermissions('City');
 
   const [search, setSearch] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
   const [cities, setCities] = useState([]);
+  const [states, setStates] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const navigate = useNavigate();
@@ -100,6 +104,26 @@ const CityMaster = () => {
   useEffect(() => {
     fetchCities();
   }, [fetchCities]);
+
+  useEffect(() => {
+    const fetchStates = async () => {
+      try {
+        const res = await getAllStates();
+        const payload = res.data;
+        if (payload?.success) {
+          setStates(
+            (payload.data || []).map((item) => ({
+              id: item.id,
+              name: item.name,
+            }))
+          );
+        }
+      } catch (err) {
+        console.error("Failed to fetch states:", err);
+      }
+    };
+    fetchStates();
+  }, []);
 
   // ---------------- MODAL CONTROLS ----------------
   const openAddModal = () => {
@@ -161,20 +185,40 @@ const CityMaster = () => {
     }
   };
 
-  // ---------------- SEARCH ----------------
+  const stateOptions = useMemo(() => {
+    const byId = new Map();
+    states.forEach((s) => {
+      if (s?.id != null && s?.name) {
+        byId.set(String(s.id), { value: String(s.id), label: s.name });
+      }
+    });
+    cities.forEach((c) => {
+      if (c.stateId && c.state && !byId.has(String(c.stateId))) {
+        byId.set(String(c.stateId), { value: String(c.stateId), label: c.state });
+      }
+    });
+    return Array.from(byId.values()).sort((a, b) =>
+      a.label.localeCompare(b.label)
+    );
+  }, [states, cities]);
+
+  // ---------------- SEARCH & FILTER ----------------
   const filteredCities = useMemo(() => {
     const searchTerm = search.trim().toLowerCase();
 
-    if (!searchTerm) {
-      return cities;
-    }
+    return cities.filter((city) => {
+      const matchesState =
+        !stateFilter || String(city.stateId) === String(stateFilter);
 
-    return cities.filter(
-      (city) =>
+      if (!matchesState) return false;
+      if (!searchTerm) return true;
+
+      return (
         city.name?.toLowerCase().includes(searchTerm) ||
         city.state?.toLowerCase().includes(searchTerm)
-    );
-  }, [cities, search]);
+      );
+    });
+  }, [cities, search, stateFilter]);
 
 // Truncates long text, reveals full value on hover
 const TruncatedCell = ({
@@ -350,20 +394,37 @@ const TruncatedCell = ({
 
         <PageErrorAlert error={error} onRetry={fetchCities} />
 
-        {/* SEARCH */}
-        <div className="w-full">
-          <SearchBar
-            placeholder="Search City..."
-            value={search}
-            isStandalone={true}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPagination((prev) => ({
-                ...prev,
-                pageIndex: 0,
-              }));
-            }}
-          />
+        {/* SEARCH & STATE FILTER */}
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex-1 min-w-[220px]">
+            <SearchBar
+              placeholder="Search City..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPagination((prev) => ({
+                  ...prev,
+                  pageIndex: 0,
+                }));
+              }}
+            />
+          </div>
+          <div className="w-56 shrink-0">
+            <SearchableSelect
+              name="stateFilter"
+              value={stateFilter}
+              onChange={(e) => {
+                setStateFilter(e.target.value);
+                setPagination((prev) => ({
+                  ...prev,
+                  pageIndex: 0,
+                }));
+              }}
+              options={stateOptions}
+              placeholder="All States"
+              className="h-10 rounded-xl border-[#C3C6D1]"
+            />
+          </div>
         </div>
 
         {/* TABLE */}

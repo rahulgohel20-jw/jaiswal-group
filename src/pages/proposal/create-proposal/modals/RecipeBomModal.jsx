@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, FileText, CheckCircle2, Loader2, Calendar } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   calculateRecipeCosting,
   getKitchenMenuItemRecipe,
@@ -561,7 +561,7 @@ export const RecipeBomModal = ({
     if (['WEIGHTED_AVERAGE', 'HIGHEST_PRICE', 'LOWEST_PRICE'].includes(chosenBasis)) {
       if (!fromDate) {
         setFromDateError('From date is mandatory');
-        toast.error('From date is mandatory');
+        notify.warning('From date is mandatory');
         return;
       }
     }

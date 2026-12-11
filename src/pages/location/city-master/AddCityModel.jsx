@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
 import {
   addCity,
@@ -12,9 +12,12 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import AddStateModel from "../state-master/AddStateModel";
+import { QuickAddIcon, findCreatedMasterItem } from "../QuickAddIcon";
 
-const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }) => {
+const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false, defaultStateId = "" }) => {
   const [states, setStates] = useState([]);
+  const [showAddStateModal, setShowAddStateModal] = useState(false);
 
   const [form, setForm] = useState({
     name: "",
@@ -52,64 +55,84 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
     } else {
       setForm({
         name: "",
-        stateId: "",
+        stateId: defaultStateId ? String(defaultStateId) : "",
       });
 
       setStateSearch("");
     }
-  }, [open, editData]);
+  }, [open, editData, defaultStateId]);
 
   // ---------------- FETCH STATES ----------------
-  useEffect(() => {
-    const fetchStates = async () => {
-      try {
-        const res = await getAllStates();
-        const payload = res.data;
+  const fetchStates = useCallback(async (forceRefresh = false) => {
+    try {
+      const res = await getAllStates(forceRefresh);
+      const payload = res.data;
 
-        if (payload?.success) {
-          const mapped = (payload.data || []).map((item) => ({
-            id: item.id,
-            name: item.name,
-          }));
+      if (payload?.success) {
+        const mapped = (payload.data || []).map((item) => ({
+          id: item.id,
+          name: item.name,
+        }));
 
-          setStates(mapped);
-        } else {
-          notify.error("Failed to load states.");
-        }
-      } catch (err) {
-        console.error(err);
-        notify.error("Something went wrong while fetching states.");
+        setStates(mapped);
+        return mapped;
+      } else {
+        notify.error("Failed to load states.");
       }
-    };
+    } catch (err) {
+      console.error(err);
+      notify.error(err, "Something went wrong while fetching states.");
+    }
+    return [];
+  }, []);
 
+  useEffect(() => {
     if (open) {
       fetchStates();
     }
-  }, [open]);
+  }, [open, fetchStates]);
 
   // ---------------- SYNC STATE SEARCH INPUT ----------------
   useEffect(() => {
-    if (!editData || states.length === 0) return;
+    if (!open || states.length === 0) return;
+
+    const targetStateId = editData
+      ? (editData.stateId || editData.state?.id)
+      : form.stateId;
+
+    if (!targetStateId) return;
 
     const matchedState = states.find(
-      (item) =>
-        String(item.id) === String(editData.stateId || editData.state?.id)
+      (item) => String(item.id) === String(targetStateId)
     );
 
     if (matchedState) {
       setStateSearch(matchedState.name || "");
     }
-  }, [editData, states]);
+  }, [open, editData, states, form.stateId]);
+
+  const handleStateCreated = async (createdInfo) => {
+    const refreshed = await fetchStates(true);
+    const created = findCreatedMasterItem(refreshed, createdInfo);
+    if (created) {
+      setForm((prev) => ({
+        ...prev,
+        stateId: String(created.id),
+      }));
+      setStateSearch(created.name || "");
+      setStateOpen(false);
+    }
+  };
 
   // ---------------- SAVE / UPDATE ----------------
   const handleSave = async () => {
     if (!form.stateId) {
-      notify.error("Please select a State.");
+      notify.warning("Please select a State.");
       return;
     }
 
     if (!form.name.trim()) {
-      notify.error("City Name is required.");
+      notify.warning("City Name is required.");
       return;
     }
 
@@ -134,14 +157,20 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
             : "City added successfully."
         );
 
-        onSuccess?.();
+        const created = res?.data?.data;
+        onSuccess?.({
+          id: created?.id ?? created?.cityId ?? editData?.id ?? null,
+          name: created?.name ?? payload.name,
+          stateId: created?.stateId ?? created?.state?.id ?? payload.stateId,
+          data: created ?? null,
+        });
         onClose();
       } else {
         notify.error(res.data?.message || "Operation failed.");
       }
     } catch (err) {
       console.error(err);
-      notify.error("Something went wrong.");
+      notify.error(err, "Something went wrong.");
     }
   };
 
@@ -154,7 +183,8 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
   );
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+    <>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-70">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh] p-6">
 
         {/* Header */}
@@ -178,10 +208,18 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
 
           {/* State */}
           <div>
-            <label className="block text-gray-700 mb-2 text-sm">
-              Select State{" "}
-              <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label className="block text-gray-700 text-sm">
+                Select State{" "}
+                <span className="text-red-500">*</span>
+              </label>
+              {!isViewOnly && (
+                <QuickAddIcon
+                  title="Add State"
+                  onClick={() => setShowAddStateModal(true)}
+                />
+              )}
+            </div>
 
             <Popover
               open={!isViewOnly && stateOpen}
@@ -301,6 +339,7 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
         <div className="flex justify-end gap-3 mt-5">
 
           <button
+            type="button"
             onClick={onClose}
             className="px-6 py-2 rounded bg-gray-200 cursor-pointer text-sm"
           >
@@ -309,6 +348,7 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
 
           {!isViewOnly && (
             <button
+              type="button"
               onClick={handleSave}
               className="px-6 py-2 rounded bg-[#084E92] text-white cursor-pointer text-sm"
             >
@@ -320,6 +360,13 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }
 
       </div>
     </div>
+
+    <AddStateModel
+      open={showAddStateModal}
+      onClose={() => setShowAddStateModal(false)}
+      onSuccess={handleStateCreated}
+    />
+    </>
   );
 };
 

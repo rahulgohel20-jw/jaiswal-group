@@ -466,7 +466,7 @@ const GenerateGRNDetail = () => {
 
   const handleApprovedQtyChange = (itemId, val) => {
     if (val !== '' && Number(val) < 0) {
-      notify.error('Negative numbers are not allowed.');
+      notify.warning('Negative numbers are not allowed.');
       return;
     }
     const numericVal = val === '' ? '' : Math.max(0, Number(val));
@@ -486,7 +486,7 @@ const GenerateGRNDetail = () => {
 
   const handleReturnQtyChange = (itemId, val) => {
     if (val !== '' && Number(val) < 0) {
-      notify.error('Negative numbers are not allowed.');
+      notify.warning('Negative numbers are not allowed.');
       return;
     }
     const numericVal = val === '' ? '' : Math.max(0, Number(val));
@@ -635,30 +635,30 @@ const GenerateGRNDetail = () => {
 
   const handleGenerateGRN = async () => {
     if (!po) {
-      notify.error('Purchase order details not loaded.');
+      notify.warning('Purchase order details not loaded.');
       return;
     }
 
     if (!grnDate) {
-      notify.error('Please specify a valid GRN Date.');
+      notify.warning('Please specify a valid GRN Date.');
       return;
     }
 
     const todayStr = getTodayInputDate();
     if (grnDate < todayStr) {
-      notify.error('Past date is not allowed for GRN Date.');
+      notify.warning('Past date is not allowed for GRN Date.');
       return;
     }
 
     if (!invoiceFiles || invoiceFiles.length === 0) {
-      notify.error('Please upload at least one invoice / document file.');
+      notify.warning('Please upload at least one invoice / document file.');
       return;
     }
 
     // Validate quantities
     for (const item of items) {
       if (Number(item.approvedQty) < 0 || Number(item.returnQty) < 0) {
-        notify.error(`Negative quantities not allowed for ${item.itemName}.`);
+        notify.warning(`Negative quantities not allowed for ${item.itemName}.`);
         return;
       }
     }
@@ -677,7 +677,7 @@ const GenerateGRNDetail = () => {
       if (rawMaterialCounts[key] > 1) {
         const apprQty = Number(item.approvedQty);
         if (!apprQty || apprQty <= 0) {
-          notify.error(`Please enter quantity greater than 0 for "${item.itemName}" or remove copied raw material.`);
+          notify.warning(`Please enter quantity greater than 0 for "${item.itemName}" or remove copied raw material.`);
           return;
         }
       }
@@ -689,7 +689,7 @@ const GenerateGRNDetail = () => {
     );
 
     if (activeItems.length === 0) {
-      notify.error('No pending items with quantities to generate GRN.');
+      notify.warning('No pending items with quantities to generate GRN.');
       return;
     }
 
@@ -711,7 +711,7 @@ const GenerateGRNDetail = () => {
     // Validate mandatory Best Before date for active items receiving approved quantity
     for (const item of activeItems) {
       if (Number(item.approvedQty) > 0 && !item.useByDate) {
-        notify.error(`Best Before date is mandatory for "${item.itemName}".`);
+        notify.warning(`Best Before date is mandatory for "${item.itemName}".`);
         return;
       }
     }
@@ -727,7 +727,7 @@ const GenerateGRNDetail = () => {
         }
         const normalizedBatch = batch.toLowerCase();
         if (rawMaterialBatches[key].has(normalizedBatch)) {
-          notify.error(`Duplicate batch number "${batch}" found for "${item.itemName}". Please add a unique batch number or keep it blank.`);
+          notify.warning(`Duplicate batch number "${batch}" found for "${item.itemName}". Please add a unique batch number or keep it blank.`);
           return;
         }
         rawMaterialBatches[key].add(normalizedBatch);
@@ -768,7 +768,7 @@ const GenerateGRNDetail = () => {
     });
 
     if (detailsPayload.length === 0) {
-      notify.error('No items found to generate GRN.');
+      notify.warning('No items found to generate GRN.');
       return;
     }
 

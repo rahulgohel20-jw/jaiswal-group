@@ -131,7 +131,7 @@ const AssetCategory = () => {
         } catch (err) {
             console.error(err);
             setError('Failed to load categories');
-            notify.error('Failed to load categories');
+            notify.error(err, 'Failed to load categories');
         } finally {
             setLoading(false);
         }

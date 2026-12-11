@@ -556,7 +556,7 @@ export const GenerateStockTransferModal = ({
 
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
-      notify.error('Please resolve validation errors before submitting');
+      notify.warning('Please resolve validation errors before submitting');
       return;
     }
 

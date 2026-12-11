@@ -82,7 +82,7 @@ const MenuSubCategory = () => {
       fetchSubCategories();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete sub category');
+      notify.error(err, 'Failed to delete sub category');
     } finally {
       setDeleteSaving(false);
     }

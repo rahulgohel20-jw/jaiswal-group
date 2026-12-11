@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { ArrowRight, Save, Loader2 } from 'lucide-react';
+import { notify } from '@/utils/toast';
 import {
   getAllStates,
   getOutletsLookup,
@@ -11,6 +12,8 @@ import {
 } from '@/services/apiServices';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { extractArray, toInputDate } from '../types';
+import AddStateModel from '@/pages/location/state-master/AddStateModel';
+import { QuickAddIcon, findCreatedMasterItem } from '@/pages/location/QuickAddIcon';
 
 const cleanStateName = (name) => {
   if (!name) return '';
@@ -36,6 +39,7 @@ export const StepBasicDetails = ({
 
   const [states, setStates] = useState([]);
   const [loadingStates, setLoadingStates] = useState(false);
+  const [showStateModal, setShowStateModal] = useState(false);
 
   const [outlets, setOutlets] = useState([]);
   const [loadingOutlets, setLoadingOutlets] = useState(false);
@@ -369,8 +373,6 @@ export const StepBasicDetails = ({
     if (!data.validityDate) err.validityDate = 'Valid until date is required';
     if (!data.foodPreference) err.foodPreference = 'Food option is required';
     if (!data.paymentMode) err.paymentMode = 'Mode of payment is required';
-    if (!data.serviceStartDate) err.serviceStartDate = 'Service start date is required';
-    if (!data.serviceEndDate) err.serviceEndDate = 'Service end date is required';
     if (!data.stateId) err.stateId = 'State is required';
     if (!data.organizationId) err.organizationId = 'Outlet is required';
 
@@ -395,11 +397,11 @@ export const StepBasicDetails = ({
     if (Object.keys(err).length > 0) {
       setErrors((prev) => ({ ...prev, ...err }));
       if (err.clientEmail) {
-        toast.error(err.clientEmail);
+        notify.warning(err.clientEmail);
       } else if (err.clientPhone) {
-        toast.error(err.clientPhone);
+        notify.warning(err.clientPhone);
       } else if (err.proposalType) {
-        toast.error(err.proposalType);
+        notify.warning(err.proposalType);
       }
       return;
     }
@@ -623,35 +625,27 @@ export const StepBasicDetails = ({
           {/* Tentative Start Date */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Tentative Start Date <span className="text-red-500">*</span>
+              Tentative Start Date
             </label>
             <input
               type="date"
               value={toInputDate(data.serviceStartDate) || ''}
               onChange={(e) => handleFieldChange('serviceStartDate', e.target.value)}
-              className={`w-full h-10 px-3.5 text-xs rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 transition ${errors.serviceStartDate ? 'border-red-500' : 'border-[#C3C6D1] focus:border-[#084E92]'
-                }`}
+              className="w-full h-10 px-3.5 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92] transition"
             />
-            {errors.serviceStartDate && (
-              <p className="text-[11px] text-red-500 mt-1">{errors.serviceStartDate}</p>
-            )}
           </div>
 
           {/* Service End Date */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Tentative End Date <span className="text-red-500">*</span>
+              Tentative End Date
             </label>
             <input
               type="date"
               value={toInputDate(data.serviceEndDate) || ''}
               onChange={(e) => handleFieldChange('serviceEndDate', e.target.value)}
-              className={`w-full h-10 px-3.5 text-xs rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 transition ${errors.serviceEndDate ? 'border-red-500' : 'border-[#C3C6D1] focus:border-[#084E92]'
-                }`}
+              className="w-full h-10 px-3.5 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92] transition"
             />
-            {errors.serviceEndDate && (
-              <p className="text-[11px] text-red-500 mt-1">{errors.serviceEndDate}</p>
-            )}
           </div>
         </div>
       </div>
@@ -665,9 +659,15 @@ export const StepBasicDetails = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* State */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              State <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                State <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
+                title="Add State"
+                onClick={() => setShowStateModal(true)}
+              />
+            </div>
             <SearchableSelect
               name="stateId"
               value={data.stateId || ''}
@@ -808,6 +808,44 @@ export const StepBasicDetails = ({
           </button>
         </div>
       </div>
+      <AddStateModel
+        open={showStateModal}
+        onClose={() => setShowStateModal(false)}
+        onSuccess={async (createdInfo) => {
+          setLoadingStates(true);
+          try {
+            const res = await getAllStates(true);
+            const raw = extractArray(res);
+            const mapped = raw.map((st) => ({
+              id: String(st.id ?? st.stateId ?? st.value),
+              name: cleanStateName(st.name || st.stateName || st.label || `State #${st.id ?? st.value}`),
+            }));
+            setStates(mapped);
+            const created = findCreatedMasterItem(mapped, createdInfo);
+            if (created) {
+              onChange({
+                stateId: created.id,
+                stateName: created.name || '',
+                organizationId: '',
+                organizationName: '',
+                unitName: '',
+                unitCode: '',
+                cityName: '',
+                cityId: '',
+                subOutletId: '',
+                subOutletName: '',
+              });
+              if (errors.stateId) {
+                setErrors((prev) => ({ ...prev, stateId: '' }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to refresh states:', err);
+          } finally {
+            setLoadingStates(false);
+          }
+        }}
+      />
     </div>
   );
 };

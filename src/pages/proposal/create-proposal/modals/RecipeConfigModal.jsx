@@ -9,7 +9,7 @@ import {
   Warehouse,
   CheckCircle2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   getEligibleSlotRecipes,
   getMaterialCentersLookup,
@@ -353,14 +353,14 @@ export const RecipeConfigModal = ({
       };
 
       await saveProposalMenuItem(payload);
-      toast.success(`${selectedRecipe?.itemName || 'Recipe'} added to ${slot.slotName || 'slot'}.`);
+      notify.success(`${selectedRecipe?.itemName || 'Recipe'} added to ${slot.slotName || 'slot'}.`);
       if (onItemSaved) {
         await onItemSaved();
       }
       onClose();
     } catch (err) {
       console.error('Failed to save proposal menu item:', err);
-      toast.error('Failed to save recipe item to slot.');
+      notify.error(err, 'Failed to save recipe item to slot.');
     } finally {
       setSavingItem(false);
     }

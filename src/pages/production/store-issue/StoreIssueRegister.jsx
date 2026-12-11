@@ -12,12 +12,10 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { StatusBadge } from '@/components/production/StatusBadge';
-import { MOCK_STORE_ISSUES_REGISTER } from '../mockData/productionMockData';
-import { notify } from '@/utils/toast';
 
 export const StoreIssueRegister = () => {
   const navigate = useNavigate();
-  const [issues, setIssues] = useState(MOCK_STORE_ISSUES_REGISTER);
+  const [issues, setIssues] = useState();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKitchen, setSelectedKitchen] = useState('All');
 

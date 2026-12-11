@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getEmailFromToken } from '@/utils/auth';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import {
   getCoreRowModel,
@@ -38,6 +39,7 @@ import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
+import { getApiErrorMessage, notify } from '@/utils/toast';
 import { OrgTypes } from '../../constants/orgTypes';
 import VendorUnitMappingFormModal from './VendorUnitMappingFormModal';
 import {
@@ -82,6 +84,149 @@ const StatCard = ({
     </div>
   </div>
 );
+
+const SingleSelectDropdown = ({
+  label,
+  placeholder,
+  options,
+  selected,
+  onChange,
+  loading,
+  disabled = false,
+  required = false,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return options;
+    return options.filter((o) => (o.name ?? '').toLowerCase().includes(term));
+  }, [options, query]);
+
+  const handlePick = (option) => {
+    onChange(option);
+    setOpen(false);
+    setQuery('');
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative w-full">
+      <div className="flex items-center justify-between mb-1.5 min-h-5">
+        <label className="text-xs font-semibold text-[#1B1B1F] block">
+          {label} {required && <span className="text-rose-500">*</span>}
+        </label>
+      </div>
+
+      <div
+        role="combobox"
+        aria-expanded={open}
+        aria-disabled={disabled}
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        className={`h-10 w-full border rounded-xl px-3.5 flex items-center justify-between gap-2 transition ${disabled
+            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+            : open
+              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+          }`}
+      >
+        <span
+          className={`text-xs sm:text-sm truncate ${disabled
+              ? 'text-gray-400'
+              : selected
+                ? 'font-medium text-gray-900'
+                : 'text-gray-400'
+            }`}
+        >
+          {selected ? selected.name : placeholder}
+        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {loading && <Loader2 size={14} className="animate-spin text-[#084E92]" />}
+          {selected && !disabled && (
+            <button
+              type="button"
+              aria-label={`Clear ${label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange(null);
+              }}
+              className="text-gray-400 hover:text-rose-500 transition p-0.5 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          )}
+          <ChevronDown
+            size={15}
+            className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </div>
+      </div>
+
+      {open && !disabled && (
+        <div className="absolute z-30 mt-1.5 w-full bg-white border border-[#C3C6D1] rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
+          <div className="relative border-b border-gray-100 bg-gray-50/70">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+            />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search vendor..."
+              className="w-full pl-8.5 pr-3 py-2 text-xs sm:text-sm outline-none bg-transparent"
+            />
+          </div>
+
+          <div className="overflow-y-auto divide-y divide-gray-50">
+            {loading && (
+              <div className="px-3 py-3 text-xs text-gray-500 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                <span>Loading vendors...</span>
+              </div>
+            )}
+
+            {!loading && filteredOptions.length === 0 && (
+              <p className="px-3 py-3 text-xs text-gray-400 text-center">
+                No vendors found.
+              </p>
+            )}
+
+            {!loading &&
+              filteredOptions.map((option) => (
+                <button
+                  type="button"
+                  key={option.id}
+                  onClick={() => handlePick(option)}
+                  className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between cursor-pointer ${selected?.id === option.id
+                      ? 'bg-[#EFF4FF] text-[#084E92] font-semibold'
+                      : 'text-gray-700 hover:bg-[#F4F7FF] hover:text-gray-900'
+                    }`}
+                >
+                  <span className="truncate">{option.name}</span>
+                  {selected?.id === option.id && (
+                    <Check size={14} className="text-[#084E92] shrink-0" />
+                  )}
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const AssignedUnitsModal = ({
   isOpen,
@@ -166,6 +311,225 @@ const AssignedUnitsModal = ({
   );
 };
 
+const MultiSelectDropdown = ({
+  label,
+  placeholder,
+  options,
+  selected,
+  onChange,
+  loading,
+  disabled = false,
+  required = false,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return options;
+    return options.filter((o) => (o.name ?? '').toLowerCase().includes(term));
+  }, [options, query]);
+
+  const isSelected = (id) => selected.some((s) => s.id === id);
+
+  const toggleOption = (option) => {
+    if (disabled) return;
+    if (isSelected(option.id)) {
+      onChange(selected.filter((s) => s.id !== option.id));
+    } else {
+      onChange([...selected, option]);
+    }
+  };
+
+  const removeOption = (id) => {
+    if (disabled) return;
+    onChange(selected.filter((s) => s.id !== id));
+  };
+
+  const isAllSelected = options.length > 0 && selected.length === options.length;
+
+  const toggleSelectAll = () => {
+    if (disabled) return;
+    if (isAllSelected) {
+      onChange([]);
+    } else {
+      onChange([...options]);
+    }
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative w-full">
+      <div className="flex items-center justify-between mb-1.5 min-h-5">
+        <label className="text-xs font-semibold text-[#1B1B1F] block">
+          {label} {required && <span className="text-rose-500">*</span>}
+        </label>
+        {selected.length > 0 && (
+          <span className="text-[11px] font-semibold text-[#084E92] bg-[#EFF4FF] border border-blue-100 px-1.5 py-0.5 rounded-md leading-none">
+            {selected.length} selected
+          </span>
+        )}
+      </div>
+
+      <div
+        role="combobox"
+        aria-expanded={open}
+        aria-disabled={disabled}
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition ${disabled
+            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+            : open
+              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+          }`}
+      >
+        {selected.length === 0 && (
+          <span className="text-gray-400 text-xs sm:text-sm truncate">
+            {placeholder}
+          </span>
+        )}
+
+        {isAllSelected ? (
+          <span className="inline-flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] border border-blue-100 text-xs font-semibold px-2 py-0.5 rounded-md">
+            All Units Selected ({options.length})
+            {!disabled && (
+              <button
+                type="button"
+                aria-label="Clear all selected units"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChange([]);
+                }}
+                className="hover:text-rose-600 cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </span>
+        ) : (
+          selected.map((item) => (
+            <span
+              key={item.id}
+              className="inline-flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] border border-blue-100 text-xs font-medium px-2 py-0.5 rounded-md"
+            >
+              <span className="truncate max-w-32">{item.name}</span>
+              {!disabled && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeOption(item.id);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </span>
+          ))
+        )}
+
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          {loading && <Loader2 size={14} className="animate-spin text-[#084E92]" />}
+          {selected.length > 0 && !disabled && (
+            <button
+              type="button"
+              aria-label="Clear selected units"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange([]);
+              }}
+              className="text-gray-400 hover:text-rose-500 transition p-0.5 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          )}
+          <ChevronDown
+            size={15}
+            className={`text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </div>
+      </div>
+
+      {open && !disabled && (
+        <div className="absolute z-30 mt-1.5 w-full bg-white border border-[#C3C6D1] rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
+          <div className="relative border-b border-gray-100 bg-gray-50/70">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+            />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search units..."
+              className="w-full pl-8.5 pr-3 py-2 text-xs sm:text-sm outline-none bg-transparent"
+            />
+          </div>
+
+          <div className="overflow-y-auto divide-y divide-gray-50">
+            {loading && (
+              <div className="px-3 py-3 text-xs text-gray-500 flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                <span>Loading units...</span>
+              </div>
+            )}
+
+            {!loading && filteredOptions.length === 0 && (
+              <p className="px-3 py-3 text-xs text-gray-400 text-center">
+                No units found.
+              </p>
+            )}
+
+            {/* "All Units" checkbox option */}
+            {!loading && options.length > 0 && !query.trim() && (
+              <label className="flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-sm font-semibold border-b border-gray-100 hover:bg-[#F4F7FF] cursor-pointer text-[#084E92]">
+                <input
+                  type="checkbox"
+                  checked={isAllSelected}
+                  onChange={toggleSelectAll}
+                  className="w-4 h-4 rounded accent-[#084E92] cursor-pointer"
+                />
+                All Units ({options.length})
+              </label>
+            )}
+
+            {!loading &&
+              filteredOptions.map((option) => (
+                <label
+                  key={option.id}
+                  className="flex items-center gap-2.5 px-3.5 py-2 text-xs sm:text-sm text-gray-700 hover:bg-[#F4F7FF] hover:text-[#084E92] cursor-pointer transition"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isSelected(option.id)}
+                    onChange={() => toggleOption(option)}
+                    className="w-4 h-4 rounded text-[#084E92] accent-[#084E92] cursor-pointer"
+                  />
+                  <span className={isSelected(option.id) ? 'font-semibold text-[#084E92]' : ''}>
+                    {option.name}
+                  </span>
+                </label>
+              ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // Normalizes a raw outlet/org record from getOrganizationByType into { id, name }.
 const normalizeUnit = (o) => ({
   id: o.id,
@@ -229,6 +593,7 @@ const VendorUnitMapping = () => {
 
   const [vendors, setVendors] = useState([]);
   const [vendorsLoading, setVendorsLoading] = useState(false);
+  const [vendorsError, setVendorsError] = useState(null);
 
   const [units, setUnits] = useState([]);
   const [unitsLoading, setUnitsLoading] = useState(false);
@@ -252,46 +617,51 @@ const VendorUnitMapping = () => {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [viewingVendorModal, setViewingVendorModal] = useState(null);
 
+  const fetchVendors = useCallback(async () => {
+    setVendorsLoading(true);
+    setVendorsError(null);
+    try {
+      const res = await getAllActiveVendors();
+      const raw = res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
+      const list = Array.isArray(raw) ? raw : Object.values(raw);
+      setVendors(list.map(normalizeVendor));
+    } catch (err) {
+      console.error(err);
+      setVendorsError(getApiErrorMessage(err, 'Failed to load vendors.'));
+    } finally {
+      setVendorsLoading(false);
+    }
+  }, []);
+
+  const fetchUnits = useCallback(async () => {
+    setUnitsLoading(true);
+    setUnitsError(null);
+
+    try {
+      const res = await getOrganizationByType(OrgTypes.OUTLET);
+      const rawUnits =
+        res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
+      const list = Array.isArray(rawUnits)
+        ? rawUnits
+        : Object.values(rawUnits);
+      setUnits(list.map(normalizeUnit));
+    } catch (err) {
+      console.error(err);
+      setUnitsError(getApiErrorMessage(err, 'Failed to load units.'));
+    } finally {
+      setUnitsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const fetchVendors = async () => {
-      setVendorsLoading(true);
-      try {
-        const res = await getAllActiveVendors();
-        const raw = res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
-        const list = Array.isArray(raw) ? raw : Object.values(raw);
-        setVendors(list.map(normalizeVendor));
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setVendorsLoading(false);
-      }
-    };
     fetchVendors();
-  }, []);
-
-  useEffect(() => {
-    const fetchUnits = async () => {
-      setUnitsLoading(true);
-      setUnitsError(null);
-
-      try {
-        const res = await getOrganizationByType(OrgTypes.OUTLET);
-        const rawUnits =
-          res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
-        const list = Array.isArray(rawUnits)
-          ? rawUnits
-          : Object.values(rawUnits);
-        setUnits(list.map(normalizeUnit));
-      } catch (err) {
-        console.error(err);
-        setUnitsError('Failed to load units.');
-      } finally {
-        setUnitsLoading(false);
-      }
-    };
-
     fetchUnits();
-  }, []);
+  }, [fetchVendors, fetchUnits]);
+
+  const retryLookups = useCallback(() => {
+    if (vendorsError) fetchVendors();
+    if (unitsError) fetchUnits();
+  }, [vendorsError, unitsError, fetchVendors, fetchUnits]);
 
   const fetchMappings = async () => {
     setMappingsLoading(true);
@@ -344,14 +714,30 @@ const VendorUnitMapping = () => {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   }, [searchText, vendorFilter, unitFilter]);
 
-  const openAddModal = () => setFormModal({ mode: 'add', target: null });
-  const openEditModal = (row) =>
-    setFormModal({ mode: 'edit', target: { vendor: row.vendor, units: row.units || [] } });
-  const closeFormModal = () => setFormModal(null);
+  const handleSaveMapping = async () => {
+    if (!selectedVendor || selectedUnits.length === 0) return;
 
-  const handleFormSaved = async () => {
-    setFormModal(null);
-    await fetchMappings();
+    setSaving(true);
+    setMappingsError(null);
+    try {
+      await assignVendorOutletMapping({
+        outletIds: selectedUnits.map((u) => u.id),
+        username: getEmailFromToken(),
+        vendorId: selectedVendor.id,
+      });
+
+      await fetchMappings();
+      setSelectedVendor(null);
+      setSelectedUnits([]);
+      notify.success('Vendor unit mapping saved successfully.');
+    } catch (err) {
+      console.error(err);
+      const msg = getApiErrorMessage(err, 'Failed to save mapping.');
+      setMappingsError(msg);
+      notify.error(msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const openDeleteConfirm = (row) => {
@@ -566,28 +952,81 @@ const VendorUnitMapping = () => {
 
   return (
     <Container>
-      <div className="pt-2 pb-6 mx-auto space-y-4">
+      <div className="pt-2 pb-6 mx-auto space-y-5">
         {/* Page header */}
         <PageHeader
-          title="Vendor & Unit Mapping"
-          description="Map vendors to one or multiple units for procurement and purchase management."
-          actions={
-            canAdd ? (
-              <HeaderActionButton icon={Plus} onClick={openAddModal}>
-                Add Mapping
-              </HeaderActionButton>
-            ) : null
-          }
+          title="Vendor Unit Mapping"
+          description=""
         />
 
-        {(unitsError || mappingsError) && (
-          <p className="text-xs text-red-500 bg-red-50 p-2.5 rounded-lg border border-red-100">
-            {unitsError || mappingsError}
-          </p>
+        <PageErrorAlert
+          error={unitsError || vendorsError}
+          onRetry={retryLookups}
+          className="mb-0"
+        />
+        <PageErrorAlert
+          error={mappingsError}
+          onRetry={fetchMappings}
+          className="mb-0"
+        />
+
+        {/* Vendor Mapping Details */}
+        {(canAdd || canEdit) && (
+          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.4fr_auto] gap-3.5 items-end">
+              <SingleSelectDropdown
+                label="Vendor Name"
+                placeholder={
+                  vendorsLoading
+                    ? 'Loading vendors...'
+                    : vendorsError
+                      ? 'Unable to load vendors'
+                      : 'Select vendor...'
+                }
+                options={vendors}
+                selected={selectedVendor}
+                onChange={setSelectedVendor}
+                loading={vendorsLoading}
+                disabled={Boolean(vendorsError) && vendors.length === 0}
+                required
+              />
+
+              <MultiSelectDropdown
+                label="Unit Selection"
+                placeholder={
+                  unitsLoading
+                    ? 'Loading units...'
+                    : unitsError
+                      ? 'Unable to load units'
+                      : 'Select units...'
+                }
+                options={units}
+                selected={selectedUnits}
+                onChange={setSelectedUnits}
+                loading={unitsLoading}
+                disabled={Boolean(unitsError) && units.length === 0}
+                required
+              />
+
+              <button
+                type="button"
+                onClick={handleSaveMapping}
+                disabled={saving || !selectedVendor || selectedUnits.length === 0}
+                className="h-10 px-5 bg-[#084E92] hover:bg-[#073e77] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs disabled:bg-slate-200/80 disabled:text-slate-400 disabled:shadow-none disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {saving ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Link2 size={15} />
+                )}
+                {saving ? 'Saving...' : 'Save Mapping'}
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Filters */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row gap-3">
           <div className="flex-1">
             <SearchBar
               value={searchText}
@@ -637,13 +1076,14 @@ const VendorUnitMapping = () => {
         </div>
 
         {/* Listing Table */}
-        <div className="w-full my-6 border border-gray-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
-          {mappingsLoading && mappings.length === 0 ? (
-            <div className="p-8 flex items-center justify-center gap-2 text-sm text-gray-400">
-              <Loader2 size={16} className="animate-spin" />
-              Loading mappings...
+        <div className="w-full border border-gray-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
+          {mappingsLoading && (
+            <div className="flex items-center gap-2 text-xs text-gray-500 px-4 py-3 border-b border-gray-100">
+              <Loader2 size={14} className="animate-spin text-[#084E92]" />
+              <span>Loading mappings...</span>
             </div>
-          ) : (
+          )}
+
           <DataGrid
             table={table}
             recordCount={filteredMappings.length}
@@ -662,7 +1102,7 @@ const VendorUnitMapping = () => {
               rowBorder: true,
             }}
           >
-            <Card className="rounded-t-none border-t-0 rounded-2xl">
+            <Card className="border-0 shadow-none rounded-2xl">
               <CardTable className="w-full overflow-x-hidden">
                 <DataGridTable />
               </CardTable>

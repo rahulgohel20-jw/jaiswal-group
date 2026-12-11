@@ -6,7 +6,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
-  Plus,
+  Pencil,
   Eye,
   Loader2,
   Calendar,
@@ -15,14 +15,12 @@ import {
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { SearchBar } from '@/components/common/SearchBar';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -33,29 +31,30 @@ import {
 import SearchableSelect from '@/utils/SearchableSelect';
 import { useModuleState } from '@/hooks/useModuleState';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { getOrgIdFromToken } from '@/utils/auth';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
-import { GetAllPrepWaste, getAllMealTypes } from '@/services/apiServices';
+import { GetAllPrepWaste, GetAllStoreByOrg, getAllMealTypes } from '@/services/apiServices';
 
 const STATUS_CONFIG = {
   DRAFT: {
     label: 'Draft',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    textClass: 'text-slate-600',
   },
   SUBMITTED: {
     label: 'Submitted',
-    badgeClass: 'bg-blue-50 text-[#084E92] border-blue-200',
+    textClass: 'text-[#084E92]',
   },
   APPROVED: {
     label: 'Approved',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    textClass: 'text-emerald-700',
   },
   COMPLETED: {
     label: 'Completed',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    textClass: 'text-emerald-700',
   },
   REJECTED: {
     label: 'Rejected',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    textClass: 'text-rose-600',
   },
 };
 
@@ -97,6 +96,9 @@ const PreparationWasteListing = () => {
     loading: scopeLoading,
     error: scopeError,
     subLocations,
+    units,
+    effectiveOutletId,
+    isOutletUser,
     retry: retryScope,
   } = useOrgScope();
 
@@ -118,6 +120,7 @@ const PreparationWasteListing = () => {
   } = filters;
 
   const [mealTypes, setMealTypes] = useState([]);
+  const [fetchedKitchens, setFetchedKitchens] = useState([]);
   const [sorting, setSorting] = useState([]);
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
@@ -161,16 +164,93 @@ const PreparationWasteListing = () => {
     };
   }, []);
 
+  useEffect(() => {
+    let isMounted = true;
+    const loadKitchens = async () => {
+      const orgCandidates = Array.from(
+        new Set(
+          [
+            effectiveOutletId,
+            ...(!isOutletUser && Array.isArray(units) ? units.slice(0, 5).map((u) => u?.id) : []),
+            getOrgIdFromToken(),
+          ]
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        )
+      );
+      if (orgCandidates.length === 0) return;
+
+      try {
+        const requests = orgCandidates.flatMap((orgId) => [
+          GetAllStoreByOrg({ orgId, type: 'KITCHEN' }).catch(() => null),
+          GetAllStoreByOrg({ orgId, type: 'STORE' }).catch(() => null),
+        ]);
+        const responses = await Promise.all(requests);
+        if (!isMounted) return;
+
+        const map = new Map();
+        responses.forEach((res) => {
+          const raw = res?.data?.data ?? res?.data ?? [];
+          const list = Array.isArray(raw)
+            ? raw
+            : Array.isArray(raw?.content)
+              ? raw.content
+              : Array.isArray(raw?.items)
+                ? raw.items
+                : Array.isArray(raw?.stores)
+                  ? raw.stores
+                  : Array.isArray(raw?.subLocations)
+                    ? raw.subLocations
+                    : Array.isArray(raw?.subOutlets)
+                      ? raw.subOutlets
+                      : [];
+          list.forEach((k) => {
+            const id = k?.id ?? k?.subLocationId ?? k?.subOutletId ?? k?.storeId;
+            const name = k?.name || k?.subLocationName || k?.storeName || k?.subOutletName || '';
+            if (id && name && !map.has(String(id))) {
+              map.set(String(id), { id: String(id), name });
+            }
+          });
+        });
+        setFetchedKitchens(Array.from(map.values()));
+      } catch (err) {
+        console.error('Failed to load kitchens:', err);
+      }
+    };
+
+    if (!scopeLoading) {
+      loadKitchens();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [effectiveOutletId, isOutletUser, units, scopeLoading]);
+
   const kitchenOptions = useMemo(() => {
-    const list = Array.isArray(subLocations) ? subLocations : [];
-    return [
-      { value: '', label: 'All Kitchens' },
-      ...list.map((loc) => ({
-        value: String(loc.id),
-        label: loc.name || loc.subLocationName || `Kitchen #${loc.id}`,
-      })),
-    ];
-  }, [subLocations]);
+    const map = new Map();
+    const addKitchen = (id, name) => {
+      if (!id || !name) return;
+      const key = String(id);
+      if (!map.has(key)) {
+        map.set(key, { value: key, label: name });
+      }
+    };
+
+    (Array.isArray(fetchedKitchens) ? fetchedKitchens : []).forEach((loc) => {
+      addKitchen(loc.id, loc.name);
+    });
+    (Array.isArray(subLocations) ? subLocations : []).forEach((loc) => {
+      addKitchen(loc.id, loc.name || loc.subLocationName || loc.locationName);
+    });
+    (Array.isArray(records) ? records : []).forEach((r) => {
+      addKitchen(
+        r.kitchenLocationId || r.productionLocationId,
+        r.kitchenLocationName || r.kitchenName
+      );
+    });
+
+    return [{ value: '', label: 'All Kitchens' }, ...Array.from(map.values())];
+  }, [fetchedKitchens, subLocations, records]);
 
   const mealTypeOptions = useMemo(() => {
     return [
@@ -248,14 +328,45 @@ const PreparationWasteListing = () => {
   };
 
   const handleOpenEntry = useCallback(
-    (row) => {
+    (row, mode = 'edit') => {
       const targetPlanId = row?.productionPlanId || row?.id || 0;
+      let resolvedMealTypeId = Number(
+        row?.mealTypeId ||
+          row?.mealType?.id ||
+          (Array.isArray(row?.mealTypeIds) ? row.mealTypeIds[0] : 0) ||
+          0
+      );
+      if (!resolvedMealTypeId && row?.mealTypeName && mealTypes.length > 0) {
+        const parts = String(row.mealTypeName)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const namePart of parts) {
+          const mtMatch = mealTypes.find(
+            (mt) =>
+              String(mt.name || mt.mealTypeName || '').trim().toLowerCase() ===
+              namePart.toLowerCase()
+          );
+          if (mtMatch?.id) {
+            resolvedMealTypeId = Number(mtMatch.id);
+            break;
+          }
+        }
+      }
+      if (!resolvedMealTypeId && mealTypeId && Number(mealTypeId) > 0) {
+        resolvedMealTypeId = Number(mealTypeId);
+      }
+      if (!resolvedMealTypeId && mealTypes[0]?.id) {
+        resolvedMealTypeId = Number(mealTypes[0].id);
+      }
+
       navigate(`/production/plans/${targetPlanId}/prep-waste`, {
         state: {
+          mode,
           prepWasteRecord: row,
           productionPlanId: row?.productionPlanId || 0,
           planCode: row?.planCode || '',
-          mealTypeId: row?.mealTypeId || 0,
+          mealTypeId: resolvedMealTypeId,
           mealTypeName: row?.mealTypeName || '',
           productionDate: row?.productionDate || '',
           kitchenLocationName: row?.kitchenLocationName || row?.kitchenName || '',
@@ -265,7 +376,7 @@ const PreparationWasteListing = () => {
         },
       });
     },
-    [navigate]
+    [navigate, mealTypes, mealTypeId]
   );
 
   const columns = useMemo(
@@ -276,16 +387,16 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="S.NO"
             column={column}
-            className="py-4 text-xs uppercase text-[#43474F] font-semibold"
+            className="py-4 text-[11px] uppercase text-[#43474F] font-semibold"
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 text-xs text-gray-500 py-2">
+          <span className="block px-1.5 text-xs text-gray-500 py-2">
             {String(pageIndex * pageSize + row.index + 1).padStart(2, '0')}
           </span>
         ),
         enableSorting: false,
-        size: 60,
+        size: 46,
       },
       {
         id: 'planCode',
@@ -294,39 +405,39 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="Plan Code"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => (
           <button
             type="button"
-            onClick={() => handleOpenEntry(row.original)}
-            className="px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left"
+            onClick={() => handleOpenEntry(row.original, 'edit')}
+            className="px-1.5 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap truncate max-w-full"
           >
             {row.original.planCode ||
               row.original.prepWasteCode ||
               `PP-${row.original.productionPlanId || row.original.id}`}
           </button>
         ),
-        size: 150,
+        size: 108,
       },
       {
         id: 'productionDate',
         accessorFn: (row) => row.productionDate,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Production Date"
+            title="Prod. Date"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => (
-          <div className="px-2 flex items-center gap-1.5 text-xs text-slate-800 font-semibold">
-            <Calendar size={13} className="text-slate-400 shrink-0" />
-            <span>{formatDateDot(row.original.productionDate || row.original.createdAt)}</span>
+          <div className="px-1.5 flex items-center gap-1.5 text-xs text-slate-800 font-semibold whitespace-nowrap overflow-hidden">
+            <Calendar size={12} className="text-slate-400 shrink-0" />
+            <span className="truncate">{formatDateDot(row.original.productionDate || row.original.createdAt)}</span>
           </div>
         ),
-        size: 140,
+        size: 105,
       },
       {
         id: 'mealTypeName',
@@ -335,35 +446,47 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="Meal Type"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
-        cell: ({ row }) => (
-          <div className="px-2">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
-              {row.original.mealTypeName ||
-                (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : '—')}
+        cell: ({ row }) => {
+          const mtLabel =
+            row.original.mealTypeName ||
+            (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : '—');
+          return (
+            <span
+              title={mtLabel}
+              className="block px-1.5 text-xs font-semibold text-[#084E92] truncate"
+            >
+              {mtLabel}
             </span>
-          </div>
-        ),
-        size: 130,
+          );
+        },
+        size: 138,
+        enableSorting: false,
       },
       {
         id: 'kitchenLocationName',
         accessorFn: (row) => row.kitchenLocationName || row.kitchenName,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Kitchen Location"
+            title="Kitchen"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
-        cell: ({ row }) => (
-          <span className="block px-2 text-xs text-gray-800 font-medium">
-            {row.original.kitchenLocationName || row.original.kitchenName || '—'}
-          </span>
-        ),
-        size: 160,
+        cell: ({ row }) => {
+          const kitchenText = row.original.kitchenLocationName || row.original.kitchenName || '—';
+          return (
+            <span
+              title={kitchenText}
+              className="block px-1.5 text-xs text-gray-800 font-medium truncate"
+            >
+              {kitchenText}
+            </span>
+          );
+        },
+        size: 120,
         enableSorting: false,
       },
       {
@@ -372,7 +495,7 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="Entries"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
@@ -382,12 +505,12 @@ const PreparationWasteListing = () => {
             (Array.isArray(row.original.entries) ? row.original.entries.length : null) ??
             1;
           return (
-            <span className="block px-2 text-xs font-semibold text-slate-700">
+            <span className="block px-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
               {count} {count === 1 ? 'Item' : 'Items'}
             </span>
           );
         },
-        size: 95,
+        size: 72,
         enableSorting: false,
       },
       {
@@ -395,9 +518,9 @@ const PreparationWasteListing = () => {
         accessorFn: (row) => row.totalWasteQuantity ?? row.wasteQuantity,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Total Waste Qty"
+            title="Waste Qty"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
@@ -410,12 +533,12 @@ const PreparationWasteListing = () => {
             row.original.totalWasteQuantity ?? row.original.wasteQuantity ?? computedWaste
           );
           return (
-            <span className="block px-2 text-xs font-bold text-rose-600">
+            <span className="block px-1.5 text-xs font-bold text-rose-600 whitespace-nowrap">
               {Number(qty.toFixed(2))} kg
             </span>
           );
         },
-        size: 130,
+        size: 104,
       },
       {
         id: 'status',
@@ -424,50 +547,25 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="Status"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
+            className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
         cell: ({ row }) => {
           const rawStatus = String(row.original.status || 'DRAFT').toUpperCase();
           const meta = STATUS_CONFIG[rawStatus] || {
             label: row.original.status || 'Draft',
-            badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+            textClass: 'text-slate-600',
           };
           return (
-            <div className="px-2">
-              <span
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${meta.badgeClass}`}
-              >
-                {meta.label}
-              </span>
-            </div>
-          );
-        },
-        size: 125,
-        enableSorting: false,
-      },
-      {
-        id: 'notes',
-        accessorFn: (row) => row.notes || row.remarks,
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Notes"
-            column={column}
-            className="text-[#43474F] font-semibold uppercase text-xs"
-          />
-        ),
-        cell: ({ row }) => {
-          const text = row.original.notes || row.original.remarks || '';
-          return (
             <span
-              title={text || '—'}
-              className="block px-2 text-xs text-slate-600 truncate max-w-[180px]"
+              title={meta.label}
+              className={`block px-1.5 text-xs font-semibold truncate ${meta.textClass}`}
             >
-              {text || '—'}
+              {meta.label}
             </span>
           );
         },
-        size: 185,
+        size: 98,
         enableSorting: false,
       },
       {
@@ -476,23 +574,36 @@ const PreparationWasteListing = () => {
           <DataGridColumnHeader
             title="Actions"
             column={column}
-            className="py-4 uppercase text-[#43474F] font-semibold"
+            className="py-4 uppercase text-[#43474F] font-semibold text-[11px] text-center"
           />
         ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1 px-2">
-            <button
-              type="button"
-              onClick={() => handleOpenEntry(row.original)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
-              title="View / Edit Preparation Waste"
-            >
-              <Eye size={14} />
-              <span>View</span>
-            </button>
-          </div>
-        ),
-        size: 100,
+        cell: ({ row }) => {
+          const rawStatus = String(row.original.status || '').toUpperCase();
+          const isLocked = rawStatus === 'APPROVED' || rawStatus === 'COMPLETED';
+          return (
+            <div className="flex items-center justify-center gap-1 px-1.5 whitespace-nowrap">
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenEntry(row.original, 'edit')}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                  title="Edit Preparation Waste"
+                >
+                  <Pencil size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleOpenEntry(row.original, 'view')}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer"
+                title="View Preparation Waste"
+              >
+                <Eye size={15} />
+              </button>
+            </div>
+          );
+        },
+        size: 76,
         enableSorting: false,
       },
     ],
@@ -537,15 +648,8 @@ const PreparationWasteListing = () => {
       <div className="pt-2 pb-6 mx-auto space-y-4">
         {/* Header */}
         <PageHeader
-          title="Preparation Waste Entry"
-          description="Track and record raw material waste generated during cleaning, peeling, cutting, and trimming."
-          actions={
-            <HeaderActionButton
-              to="/production/prep-waste/create"
-              icon={Plus}
-              label="Add Prep Waste"
-            />
-          }
+          title="Preparation Waste"
+          description=""
         />
 
         <PageErrorAlert
@@ -561,155 +665,144 @@ const PreparationWasteListing = () => {
         />
 
         {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            {/* Plan Code Search */}
-            <div className="md:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Plan Code
-              </label>
-              <SearchBar
-                value={planCodeInput}
-                onChange={(e) => setPlanCodeInput(e.target.value)}
-                onClear={() => {
-                  setPlanCodeInput('');
+        <div className="flex flex-wrap lg:flex-nowrap items-end gap-2 w-full">
+          {/* Plan Code Search */}
+          <div className="flex-1 min-w-[155px]">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Plan Code
+            </label>
+            <SearchBar
+              value={planCodeInput}
+              onChange={(e) => setPlanCodeInput(e.target.value)}
+              onClear={() => {
+                setPlanCodeInput('');
+                setFilters((prev) => ({
+                  ...prev,
+                  planCode: '',
+                  page: 0,
+                }));
+              }}
+              placeholder="Search by plan code..."
+            />
+          </div>
+
+          {/* Meal Type */}
+          <div className="w-[164px] shrink-0">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Meal Type
+            </label>
+            <SearchableSelect
+              name="mealTypeId"
+              value={mealTypeId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  mealTypeId: val,
+                  page: 0,
+                }));
+              }}
+              options={mealTypeOptions}
+              placeholder="All Meal Types"
+              isClearable={true}
+            />
+          </div>
+
+          {/* Kitchen Location */}
+          <div className="w-[164px] shrink-0">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Kitchen
+            </label>
+            <SearchableSelect
+              name="kitchenLocationId"
+              value={kitchenLocationId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  kitchenLocationId: val,
+                  page: 0,
+                }));
+              }}
+              options={kitchenOptions}
+              placeholder="All Kitchens"
+              isClearable={true}
+            />
+          </div>
+
+          {/* From Date */}
+          <div className="w-[136px] shrink-0">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              From Date
+            </label>
+            <input
+              type="date"
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(e) => {
+                const newFromDate = e.target.value;
+                setFilters((prev) => ({
+                  ...prev,
+                  fromDate: newFromDate,
+                  toDate:
+                    prev.toDate && newFromDate && newFromDate > prev.toDate
+                      ? ''
+                      : prev.toDate,
+                  page: 0,
+                }));
+              }}
+              className="w-full h-10 px-2 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+            />
+          </div>
+
+          {/* To Date */}
+          <div className="w-[136px] shrink-0">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              To Date
+            </label>
+            <input
+              type="date"
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(e) => {
+                setFilters((prev) => ({
+                  ...prev,
+                  toDate: e.target.value,
+                  page: 0,
+                }));
+              }}
+              className="w-full h-10 px-2 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+            />
+          </div>
+
+          {/* Status & Reset */}
+          <div className="w-40 shrink-0">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Status
+            </label>
+            <div className="flex items-center gap-2">
+              <Select
+                value={statusFilter}
+                onValueChange={(val) =>
                   setFilters((prev) => ({
                     ...prev,
-                    planCode: '',
+                    status: val,
                     page: 0,
-                  }));
-                }}
-                placeholder="Search by plan code..."
-              />
-            </div>
-
-            {/* Meal Type */}
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Meal Type
-              </label>
-              <SearchableSelect
-                name="mealTypeId"
-                value={mealTypeId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({
-                    ...prev,
-                    mealTypeId: val,
-                    page: 0,
-                  }));
-                }}
-                options={mealTypeOptions}
-                placeholder="All Meal Types"
-                isClearable={true}
-              />
-            </div>
-
-            {/* Kitchen Location */}
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Kitchen
-              </label>
-              <SearchableSelect
-                name="kitchenLocationId"
-                value={kitchenLocationId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({
-                    ...prev,
-                    kitchenLocationId: val,
-                    page: 0,
-                  }));
-                }}
-                options={kitchenOptions}
-                placeholder="All Kitchens"
-                isClearable={true}
-              />
-            </div>
-
-            {/* From Date */}
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                From Date
-              </label>
-              <input
-                type="date"
-                value={fromDate}
-                max={toDate || undefined}
-                onChange={(e) => {
-                  const newFromDate = e.target.value;
-                  setFilters((prev) => ({
-                    ...prev,
-                    fromDate: newFromDate,
-                    toDate:
-                      prev.toDate && newFromDate && newFromDate > prev.toDate
-                        ? ''
-                        : prev.toDate,
-                    page: 0,
-                  }));
-                }}
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
-              />
-            </div>
-
-            {/* To Date */}
-            <div className="md:col-span-1">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                To Date
-              </label>
-              <input
-                type="date"
-                value={toDate}
-                min={fromDate || undefined}
-                onChange={(e) => {
-                  setFilters((prev) => ({
-                    ...prev,
-                    toDate: e.target.value,
-                    page: 0,
-                  }));
-                }}
-                className="w-full h-10 px-2.5 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
-              />
-            </div>
-
-            {/* Status & Reset */}
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Status
-              </label>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={statusFilter}
-                  onValueChange={(val) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      status: val,
-                      page: 0,
-                    }))
-                  }
-                >
-                  <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All Status" className="text-xs">All Status</SelectItem>
-                    <SelectItem value="DRAFT" className="text-xs">Draft</SelectItem>
-                    <SelectItem value="SUBMITTED" className="text-xs">Submitted</SelectItem>
-                    <SelectItem value="APPROVED" className="text-xs">Approved</SelectItem>
-                    <SelectItem value="COMPLETED" className="text-xs">Completed</SelectItem>
-                    <SelectItem value="REJECTED" className="text-xs">Rejected</SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  title="Reset Filters"
-                  className="h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0 flex items-center justify-center"
-                >
-                  <RotateCw size={14} />
-                </button>
-              </div>
+                  }))
+                }
+              >
+                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                  <SelectValue placeholder="All Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="All Status" className="text-xs">All Status</SelectItem>
+                  <SelectItem value="DRAFT" className="text-xs">Draft</SelectItem>
+                  <SelectItem value="SUBMITTED" className="text-xs">Submitted</SelectItem>
+                  <SelectItem value="APPROVED" className="text-xs">Approved</SelectItem>
+                  <SelectItem value="COMPLETED" className="text-xs">Completed</SelectItem>
+                  <SelectItem value="REJECTED" className="text-xs">Rejected</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>
@@ -727,9 +820,6 @@ const PreparationWasteListing = () => {
               <p className="text-sm font-semibold text-slate-600">
                 No Preparation Waste Entries Found
               </p>
-              <p className="text-xs">
-                Click &quot;Add Prep Waste&quot; to record preparation waste for a production plan.
-              </p>
             </div>
           ) : (
             <DataGrid
@@ -738,18 +828,17 @@ const PreparationWasteListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                base: 'w-full',
+              }}
             >
               <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable>
-                  <ScrollArea>
-                    <DataGridTable />
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
+                <CardTable className="w-full">
+                  <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
                   <DataGridPagination />

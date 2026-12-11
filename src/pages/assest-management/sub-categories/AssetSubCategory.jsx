@@ -131,7 +131,7 @@ const [showExportModal, setShowExportModal] = useState(false);
         } catch (err) {
             console.error(err);
             setError('Failed to load sub categories');
-            notify.error('Failed to load sub category.');
+            notify.error(err, 'Failed to load sub category.');
         } finally {
             setLoading(false);
         }

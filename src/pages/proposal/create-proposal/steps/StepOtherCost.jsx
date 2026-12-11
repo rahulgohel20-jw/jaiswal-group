@@ -518,6 +518,7 @@ export const StepOtherCost = ({
         onUpdateCostline={handleUpdateCostline}
         editingLine={editingCostline}
         costTypes={costTypes}
+        onCostTypesUpdated={setCostTypes}
         basicDetails={basicDetails}
       />
     </div>

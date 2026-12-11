@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import SearchableSelect from '@/utils/SearchableSelect';
 import { OrgTypes } from '../../constants/orgTypes';
 import { getOrganizationByType, getAllActiveVendors, getPurchaseInvoices } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -51,7 +51,7 @@ const formatDisplayDate = (date) => {
 
 const PurchaseInvoiceListing = () => {
     const navigate = useNavigate();
-    const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Purchase Invoice Report');
+    const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Purchase Invoice List');
 
     const [vendors, setVendors] = useState([]);
     const [vendorLoading, setVendorLoading] = useState(false);
@@ -115,7 +115,7 @@ const PurchaseInvoiceListing = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (error) {
                 console.error(error);
-                toast.error('Failed to load vendors.');
+                notify.error(error, 'Failed to load vendors.');
             } finally {
                 setVendorLoading(false);
             }
@@ -358,14 +358,14 @@ const PurchaseInvoiceListing = () => {
     });
 
     if (!canView) {
-        return <AccessDenied pageTitle="Purchase Invoice Report" />;
+        return <AccessDenied pageTitle="Purchase Invoice List" />;
     }
 
   return (
     <Container width="fluid">
       <div className="pt-2 pb-6 w-full space-y-3.5">
         <PageHeader
-          title="Purchase Invoice Listing"
+          title="Purchase Invoice List"
         />
 
                 {scopeError && (

@@ -9,10 +9,7 @@ import {
 import {
     Eye,
     Loader2,
-    RotateCcw,
     Search,
-    Pen,
-    Plus,
     FileText,
     FileEdit,
     CheckCircle2,
@@ -31,14 +28,13 @@ import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { getAllActiveVendors, getAllDebitCreditNotesPaginated } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { useExportReport } from '@/hooks/useExportReport';
 
 const STATUS_OPTIONS = ['All Status', 'APPROVED', 'DRAFT', 'CANCELLED'];
-const NOTE_TYPE_OPTIONS = ['All Types', 'DEBIT_NOTE', 'CREDIT_NOTE'];
 const PAGE_SIZE = 10;
 
 const STATUS_TEXT_COLORS = {
@@ -91,8 +87,8 @@ const NoteTypeBadge = ({ noteType }) => {
     const colorClass = isDebit
         ? 'text-sky-700 bg-sky-50 border-sky-200'
         : isCredit
-        ? 'text-purple-700 bg-purple-50 border-purple-200'
-        : 'text-gray-700 bg-gray-50 border-gray-200';
+            ? 'text-purple-700 bg-purple-50 border-purple-200'
+            : 'text-gray-700 bg-gray-50 border-gray-200';
 
     return (
         <span className={`text-[11px] font-semibold whitespace-nowrap`}>
@@ -129,7 +125,7 @@ const formatDisplayDate = (date) => {
 
 const DebitCreditNoteListing = () => {
     const navigate = useNavigate();
-    const { canView, canEdit } = usePagePermissions(['Debit Note Report', 'Debit Note']);
+    const { canView, canEdit } = usePagePermissions(['Debit Note List', 'Debit Note']);
 
     const [vendors, setVendors] = useState([]);
     const [vendorLoading, setVendorLoading] = useState(false);
@@ -184,7 +180,7 @@ const DebitCreditNoteListing = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (error) {
                 console.error(error);
-                toast.error('Failed to load vendors.');
+                notify.error(error, 'Failed to load vendors.');
             } finally {
                 setVendorLoading(false);
             }
@@ -280,7 +276,7 @@ const DebitCreditNoteListing = () => {
 
     const handleExportNote = useCallback(async (note) => {
         if (!note?.id) {
-            toast.error('Debit Note ID not found.');
+            notify.warning('Debit Note ID not found.');
             return;
         }
         setExportingNoteId(note.id);
@@ -455,14 +451,14 @@ const DebitCreditNoteListing = () => {
     });
 
     if (!canView) {
-        return <AccessDenied pageTitle="Debit Note Report" />;
+        return <AccessDenied pageTitle="Debit Note List" />;
     }
 
     return (
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title="Debit Note Report"
+                    title="Debit Note List"
                 />
 
                 {/* Stat Cards Section */}

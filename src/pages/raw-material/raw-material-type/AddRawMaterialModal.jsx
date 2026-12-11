@@ -67,16 +67,27 @@ const AddRawMaterialModal = ({ isOpen, onClose, onSaved, initialData }) => {
     };
 
     if (isEditMode) {
-      await updateRawMaterialCategoryType(initialData.id, payload);
+      const res = await updateRawMaterialCategoryType(initialData.id, payload);
       notify.success("Material Type Updated Successfully")
+      return {
+        id: initialData.id,
+        name: form.nameEnglish.trim(),
+        data: res?.data?.data ?? null,
+      };
     } else {
       const createPayload = {
         active: true,
         createdBy: userId,
         nameEnglish: form.nameEnglish.trim(),
       };
-      await addRawMaterialCategoryType(createPayload);
+      const res = await addRawMaterialCategoryType(createPayload);
       notify.success("Material Type Created Successfully")
+      const created = res?.data?.data;
+      return {
+        id: created?.id ?? created?.rawMaterialCatTypeId ?? null,
+        name: created?.nameEnglish ?? form.nameEnglish.trim(),
+        data: created ?? null,
+      };
     }
   };
 
@@ -85,9 +96,9 @@ const AddRawMaterialModal = ({ isOpen, onClose, onSaved, initialData }) => {
     setSaving(true);
     setError(null);
     try {
-      await save();
+      const savedInfo = await save();
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.(savedInfo);
       onClose?.();
     } catch (err) {
       console.error(err);
@@ -109,9 +120,9 @@ const AddRawMaterialModal = ({ isOpen, onClose, onSaved, initialData }) => {
     setSaving(true);
     setError(null);
     try {
-      await save();
+      const savedInfo = await save();
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.(savedInfo);
     } catch (err) {
       console.error(err);
       const msg = getApiErrorMessage(err, 'Failed to create material type. Please try again.');
@@ -123,7 +134,7 @@ const AddRawMaterialModal = ({ isOpen, onClose, onSaved, initialData }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-70 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-3 p-4 border-b flex-shrink-0">

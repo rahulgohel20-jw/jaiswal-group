@@ -437,7 +437,6 @@ const AssetsMaintenance = () => {
                 <div>
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end">
                         <div className="col-span-2">
-                            <label className="text-xs text-gray-500 block mb-1">Search</label>
                             <SearchBar
                                 placeholder="Asset ID, Name, Kitchen..."
                                 value={searchText}
@@ -447,7 +446,6 @@ const AssetsMaintenance = () => {
 
                         <div className="">
                             <div className="col-span-1">
-                                <label className="text-xs text-gray-500 block mb-1">Status</label>
                             <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value)}>
                                 <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl text-sm text-gray-600">
                                     <SelectValue placeholder="All Records" />

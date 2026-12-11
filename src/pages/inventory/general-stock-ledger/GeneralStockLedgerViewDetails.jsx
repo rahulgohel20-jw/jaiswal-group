@@ -123,7 +123,7 @@ const GeneralStockLedgerViewDetails = () => {
         }
       } catch (error) {
         console.error('Failed to load ledger record details:', error);
-        notify.error('Failed to load ledger record details');
+        notify.error(error, 'Failed to load ledger record details');
       } finally {
         setLoading(false);
       }

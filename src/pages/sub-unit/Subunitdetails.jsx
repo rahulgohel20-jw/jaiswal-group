@@ -146,7 +146,7 @@ const SubUnitDetails = () => {
       navigate("/sub-units");
     } catch (err) {
       console.error("Failed to delete sub unit", err);
-      notify.error("Couldn't delete this sub unit. Please try again.");
+      notify.error(err, "Couldn't delete this sub unit. Please try again.");
     } finally {
       setDeleting(false);
     }

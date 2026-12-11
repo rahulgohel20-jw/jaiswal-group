@@ -27,7 +27,7 @@ import {
   downloadProposalQuotationPdf,
   downloadExecutiveCostingPdf,
 } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 
 export const StepTermsConditions = ({
   proposalId,
@@ -279,7 +279,7 @@ export const StepTermsConditions = ({
     if (!file) return;
 
     if (file.size > 25 * 1024 * 1024) {
-      toast.error('File size exceeds 25MB limit.');
+      notify.warning('File size exceeds 25MB limit.');
       return;
     }
 
@@ -290,7 +290,7 @@ export const StepTermsConditions = ({
         formData.append('file', file);
         formData.append('proposalId', proposalId);
         await uploadProposalAttachment(formData);
-        toast.success('Document uploaded successfully.');
+        notify.success('Document uploaded successfully.');
         await fetchAttachments();
       } else {
         const newAttachment = {
@@ -303,11 +303,11 @@ export const StepTermsConditions = ({
           rawFile: file,
         };
         onUpdateAttachments([...attachments, newAttachment]);
-        toast.success('Document added.');
+        notify.success('Document added.');
       }
     } catch (err) {
       console.error('File upload error:', err);
-      toast.error('Failed to upload document. Please try again.');
+      notify.error(err, 'Failed to upload document. Please try again.');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -320,15 +320,15 @@ export const StepTermsConditions = ({
     try {
       if (proposalId && typeof id === 'number' && id < 1000000000000) {
         await deleteProposalAttachment(id);
-        toast.success('Document deleted successfully.');
+        notify.success('Document deleted successfully.');
         await fetchAttachments();
       } else {
         onUpdateAttachments(attachments.filter((a) => a.id !== id));
-        toast.success('Document removed.');
+        notify.success('Document removed.');
       }
     } catch (err) {
       console.error('Attachment deletion error:', err);
-      toast.error('Failed to delete document from server.');
+      notify.error(err, 'Failed to delete document from server.');
       onUpdateAttachments(attachments.filter((a) => a.id !== id));
     } finally {
       setDeletingAttachmentId(null);
@@ -339,7 +339,7 @@ export const StepTermsConditions = ({
     if (file.url) {
       window.open(file.url, '_blank');
     } else {
-      toast.info(`Attachment: ${file.fileName} (${file.fileSize})`);
+      notify.info(`Attachment: ${file.fileName} (${file.fileSize})`);
     }
   };
 
@@ -353,13 +353,13 @@ export const StepTermsConditions = ({
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success(`Downloading ${file.fileName}...`);
+      notify.success(`Downloading ${file.fileName}...`);
       return;
     }
 
     const downloadUrl = file.url || file.filePath || file.fileUrl;
     if (!downloadUrl) {
-      toast.info(`No download link available for ${file.fileName}`);
+      notify.info(`No download link available for ${file.fileName}`);
       return;
     }
 
@@ -375,7 +375,7 @@ export const StepTermsConditions = ({
         link.click();
         link.remove();
         window.URL.revokeObjectURL(blobUrl);
-        toast.success(`Downloading ${file.fileName}...`);
+        notify.success(`Downloading ${file.fileName}...`);
         return;
       }
     } catch (e) {
@@ -390,7 +390,7 @@ export const StepTermsConditions = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success(`Downloading ${file.fileName}...`);
+    notify.success(`Downloading ${file.fileName}...`);
   };
 
   // Document downloads
@@ -406,13 +406,13 @@ export const StepTermsConditions = ({
         document.body.appendChild(link);
         link.click();
         link.remove();
-        toast.success('Quotation PDF generated successfully.');
+        notify.success('Quotation PDF generated successfully.');
       } else {
-        toast.info('Please save the proposal before downloading generated documents.');
+        notify.info('Please save the proposal before downloading generated documents.');
       }
     } catch (err) {
       console.error('Failed to generate PDF:', err);
-      toast.info('Document generation ready on server.');
+      notify.info('Document generation ready on server.');
     } finally {
       setDownloadingDoc('');
     }
@@ -430,13 +430,13 @@ export const StepTermsConditions = ({
         document.body.appendChild(link);
         link.click();
         link.remove();
-        toast.success('Internal Costing Sheet generated successfully.');
+        notify.success('Internal Costing Sheet generated successfully.');
       } else {
-        toast.info('Please save the proposal before downloading generated documents.');
+        notify.info('Please save the proposal before downloading generated documents.');
       }
     } catch (err) {
       console.error('Failed to generate Costing PDF:', err);
-      toast.info('Document generation ready on server.');
+      notify.info('Document generation ready on server.');
     } finally {
       setDownloadingDoc('');
     }

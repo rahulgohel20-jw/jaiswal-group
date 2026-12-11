@@ -45,14 +45,14 @@ import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import MasterExportModal from '../../../utils/MasterExportModal';
 import MealTypeModal from './MealTypeModal';
 
-const StatCard = ({ label, value, icon, tone, textColor = 'text-black' }) => (
+const StatCard = ({ label, value, icon, tone, textColor = 'text-gray-900' }) => (
     <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
         <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
             {icon}
         </div>
         <div className="flex flex-col items-end text-right">
             <span className="text-xs font-semibold text-[#00376C]">{label}</span>
-            <span className={`text-lg sm:text-xl font-bold mt-0.5 ${textColor}`}>{value}</span>
+            <span className={`text-sm sm:text-base font-bold mt-0.5 ${textColor}`}>{value}</span>
         </div>
     </div>
 );
@@ -260,7 +260,7 @@ const MealTypeListing = () => {
             fetchMealTypes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update status');
+            notify.error(err, 'Failed to update status');
         } finally {
             setStatusSaving(false);
         }
@@ -288,7 +288,7 @@ const MealTypeListing = () => {
             fetchMealTypes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete meal type');
+            notify.error(err, 'Failed to delete meal type');
         } finally {
             setDeleteSaving(false);
         }
@@ -430,7 +430,7 @@ const MealTypeListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Meal Type Master"
-                    description="Configure and manage meal types."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {/* {canExport && (

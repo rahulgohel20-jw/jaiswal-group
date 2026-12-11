@@ -1,5 +1,5 @@
 import { exportReport } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from './toast';
 
 /**
  * Triggers a browser download for a given URL.
@@ -111,7 +111,7 @@ export const exportAndDownloadReport = async (payload, options = {}) => {
     if (downloadUrl) {
       downloadFileFromUrl(downloadUrl, fileName, openInNewTab);
       const msg = successMessage || response?.data?.msg || 'Report generated successfully.';
-      if (showToast) toast.success(msg);
+      if (showToast) notify.success(msg);
       if (typeof onSuccess === 'function') onSuccess(downloadUrl, response);
       return { success: true, url: downloadUrl, response };
     }
@@ -121,32 +121,19 @@ export const exportAndDownloadReport = async (payload, options = {}) => {
       const blob = response?.data instanceof Blob ? response.data : response;
       downloadFileFromBlob(blob, fileName);
       const msg = successMessage || 'Report downloaded successfully.';
-      if (showToast) toast.success(msg);
+      if (showToast) notify.success(msg);
       if (typeof onSuccess === 'function') onSuccess(null, response);
       return { success: true, response };
     }
 
     // 3. Fallback: URL could not be determined
     const failMsg = response?.data?.msg || errorMessage;
-    if (showToast) toast.error(failMsg);
+    if (showToast) notify.error(failMsg);
     if (typeof onError === 'function') onError(new Error(failMsg));
     return { success: false, error: new Error(failMsg) };
   } catch (err) {
     console.error('[exportAndDownloadReport] Error:', err);
-    const isNetworkError =
-      err?.code === 'ERR_NETWORK' ||
-      !err?.response ||
-      err?.message === 'Network Error' ||
-      (typeof err?.message === 'string' && err.message.toLowerCase().includes('network error'));
-    const resolvedErrorMsg =
-      (isNetworkError ? 'Network Error' : null) ||
-      err?.response?.data?.message ||
-      err?.response?.data?.msg ||
-      err?.message ||
-      errorMessage;
-
-    const toastId = isNetworkError ? 'network-error' : (typeof resolvedErrorMsg === 'string' ? `error-${resolvedErrorMsg}` : undefined);
-    if (showToast) toast.error(resolvedErrorMsg, toastId ? { id: toastId } : undefined);
+    if (showToast) notify.error(err, errorMessage);
     if (typeof onError === 'function') onError(err);
     return { success: false, error: err };
   }

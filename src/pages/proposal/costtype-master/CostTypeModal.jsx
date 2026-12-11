@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/select';
 import { saveOrUpdateProposalCostType } from '../../../services/apiServices';
 
-const CostTypeModal = ({ isOpen, onClose, onSuccess, initialData = null }) => {
+const CostTypeModal = ({ isOpen, onClose, onSuccess, initialData = null, zIndex = 'z-50' }) => {
   const isEdit = Boolean(initialData?.id);
 
   const [formData, setFormData] = useState({
@@ -63,8 +63,9 @@ const CostTypeModal = ({ isOpen, onClose, onSuccess, initialData = null }) => {
         isActive: formData.status === 'Active',
       };
 
-      await saveOrUpdateProposalCostType(payload);
-      onSuccess();
+      const res = await saveOrUpdateProposalCostType(payload);
+      const savedData = res?.data?.data ?? res?.data;
+      onSuccess?.(savedData || payload);
       onClose();
     } catch (err) {
       console.error('Failed to save other cost:', err);
@@ -75,7 +76,7 @@ const CostTypeModal = ({ isOpen, onClose, onSuccess, initialData = null }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+    <div className={`fixed inset-0 ${zIndex} flex items-center justify-center bg-black/40 backdrop-blur-xs p-4`}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden border border-gray-100 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
@@ -131,7 +132,7 @@ const CostTypeModal = ({ isOpen, onClose, onSuccess, initialData = null }) => {
               <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
                 <SelectValue placeholder="Select Status" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="z-[70]">
                 <SelectItem value="Active">Active</SelectItem>
                 <SelectItem value="Inactive">Inactive</SelectItem>
               </SelectContent>

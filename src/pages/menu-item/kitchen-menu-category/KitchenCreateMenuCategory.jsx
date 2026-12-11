@@ -39,7 +39,7 @@ const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
   const processFile = (file) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      notify.error("Please select a valid image file.");
+      notify.warning("Please select a valid image file.");
       return;
     }
 
@@ -144,7 +144,7 @@ const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
       onSuccess?.();
       onClose();
     } catch (err) {
-      notify.error(`Failed to ${editData ? "update" : "Create"} Category`);
+      notify.error(err, `Failed to ${editData ? "update" : "Create"} Category`);
       setError("Failed to save category. Please try again.");
     } finally {
       setSubmitting(false);

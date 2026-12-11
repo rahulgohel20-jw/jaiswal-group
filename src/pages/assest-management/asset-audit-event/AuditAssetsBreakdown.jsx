@@ -98,7 +98,7 @@ const AuditAssetsBreakdown = ({
       {
         id: 'sno',
         header: ({ column }) => (
-          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="S.NO" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
         cell: ({ row, table }) => {
           const rowPosition = table.getRowModel().rows.findIndex((r) => r.id === row.id);
@@ -117,7 +117,7 @@ const AuditAssetsBreakdown = ({
         id: 'itemName',
         accessorFn: (row) => row.itemName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="ASSET / ITEM NAME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ASSET / ITEM NAME" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => {
           const canExpand = row.getCanExpand();
@@ -205,7 +205,7 @@ const AuditAssetsBreakdown = ({
         id: 'categoryName',
         accessorFn: (row) => row.categoryName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="CATEGORY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="CATEGORY" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-xs font-medium text-gray-700">
@@ -219,7 +219,7 @@ const AuditAssetsBreakdown = ({
         id: 'totalScannedQty',
         accessorFn: (row) => Number(row.totalScannedQty ?? row.subDetails?.length ?? 1),
         header: ({ column }) => (
-          <DataGridColumnHeader title="SCANNED QTY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="SCANNED QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-bold text-xs text-[#084E92] tabular-nums">
@@ -233,7 +233,7 @@ const AuditAssetsBreakdown = ({
         id: 'lastScanDateTime',
         accessorFn: (row) => row.lastScanDateTime || row.firstScanDateTime,
         header: ({ column }) => (
-          <DataGridColumnHeader title="LAST SCANNED TIME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="LAST SCANNED TIME" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-xs text-gray-600 whitespace-nowrap">
@@ -252,7 +252,7 @@ const AuditAssetsBreakdown = ({
       {
         id: 'sno',
         header: ({ column }) => (
-          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="S.NO" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
         cell: ({ row, table }) => {
           const rowPosition = table.getRowModel().rows.findIndex((r) => r.id === row.id);
@@ -271,11 +271,11 @@ const AuditAssetsBreakdown = ({
         id: 'itemName',
         accessorFn: (row) => row.itemName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="ASSET / ITEM NAME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ASSET / ITEM NAME" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <div className="flex items-center gap-2 py-0.5">
-            <span className="font-semibold text-xs text-gray-800">{row.original.itemName || '-'}</span>
+          <div className="flex items-center gap-2 py-0.5 min-w-0 max-w-[230px]">
+            <span className="font-semibold text-xs text-gray-800 break-words min-w-0">{row.original.itemName || '-'}</span>
             {row.original.assetCode && (
               <span className="text-[10px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded font-mono font-medium whitespace-nowrap shrink-0">
                 {row.original.assetCode}
@@ -290,13 +290,16 @@ const AuditAssetsBreakdown = ({
         id: 'categoryName',
         accessorFn: (row) => row.categoryName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="CATEGORY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="CATEGORY" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <span className="text-xs font-medium text-gray-700">
-            {row.original.categoryName && row.original.categoryName !== '-' ? row.original.categoryName : '-'}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const cat = row.original.categoryName && row.original.categoryName !== '-' ? row.original.categoryName : '-';
+          return (
+            <span className="text-xs font-medium text-gray-700 truncate block max-w-[130px]" title={cat}>
+              {cat}
+            </span>
+          );
+        },
         enableSorting: false,
         size: 145,
       },
@@ -304,11 +307,11 @@ const AuditAssetsBreakdown = ({
         id: 'locationName',
         accessorFn: (row) => row.locationName || row.uuid || '',
         header: ({ column }) => (
-          <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="LOCATION" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span
-            className="text-xs text-gray-600 font-medium truncate block max-w-48"
+            className="text-xs text-gray-600 font-medium truncate block max-w-[120px]"
             title={row.original.locationName || row.original.uuid || '-'}
           >
             {row.original.locationName || row.original.uuid || '-'}
@@ -321,10 +324,10 @@ const AuditAssetsBreakdown = ({
         id: 'brandName',
         accessorFn: (row) => row.brandName || '',
         header: ({ column }) => (
-          <DataGridColumnHeader title="BRAND" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="BRAND" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <span className="text-xs font-medium text-gray-700 truncate block max-w-40" title={row.original.brandName || '-'}>
+          <span className="text-xs font-medium text-gray-700 truncate block max-w-[95px]" title={row.original.brandName || '-'}>
             {row.original.brandName || '-'}
           </span>
         ),
@@ -335,7 +338,7 @@ const AuditAssetsBreakdown = ({
         id: 'assignedQty',
         accessorFn: (row) => Number(row.assignedQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="ASSIGNED QTY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ASSIGNED QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-semibold text-xs text-gray-800 tabular-nums">
@@ -349,7 +352,7 @@ const AuditAssetsBreakdown = ({
         id: 'scannedQty',
         accessorFn: (row) => Number(row.scannedQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="SCANNED QTY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="SCANNED QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-semibold text-xs text-emerald-700 tabular-nums">
@@ -363,7 +366,7 @@ const AuditAssetsBreakdown = ({
         id: 'remainingQty',
         accessorFn: (row) => Number(row.remainingQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="REMAINING QTY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="REMAINING QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-bold text-xs text-amber-700 tabular-nums">
@@ -571,16 +574,21 @@ const AuditAssetsBreakdown = ({
           table={table}
           recordCount={filteredAssets.length}
           isLoading={activeTab === 'remaining' && loadingUnscanned}
-          className="rounded-b-2xl"
+          className="rounded-b-2xl w-full"
           tableLayout={{
             dense: true,
+            width: 'auto',
             cellBorder: true,
             headerBorder: true,
             rowBorder: true,
           }}
+          tableClassNames={{
+            headerRow: '[&>th]:px-1.5',
+            bodyRow: '[&>td]:px-1.5',
+          }}
         >
-          <Card className="border-0 rounded-none rounded-b-2xl shadow-none">
-            <CardTable className="w-full overflow-x-auto">
+          <Card className="border-0 rounded-none rounded-b-2xl shadow-none w-full">
+            <CardTable className="w-full overflow-x-hidden">
               <DataGridTable />
             </CardTable>
             <CardFooter className="bg-[#F9FAFC] border-t border-gray-200 rounded-b-2xl">

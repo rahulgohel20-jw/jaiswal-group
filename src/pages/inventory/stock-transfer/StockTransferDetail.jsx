@@ -17,8 +17,8 @@ import {
   AlertTriangle,
   Eye,
 } from 'lucide-react';
-import { useParams, useNavigate, Link } from 'react-router';
-import { toast } from 'sonner';
+import { useParams, useNavigate, useLocation, Link } from 'react-router';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { Card, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
@@ -34,6 +34,7 @@ import {
   dispatchTransfer,
   approveTransfer,
   rejectTransfer,
+  normalizeStockTransferItemType,
 } from '@/services/apiServices';
 import { getUserIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
@@ -129,12 +130,18 @@ const StatusBadge = ({ status = 'Draft' }) => {
 const StockTransferDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   // Permissions
   const transferPermissions = usePagePermissions(['Stock Transfer Request', 'Stock Transfer', 'STR']);
   const receivePermissions = usePagePermissions(['STR Received', 'Stock Transfer Request Received', 'Stock Transfer Receive', 'STR Receive']);
   const approvalPermissions = usePagePermissions(['STR Approval', 'Stock Transfer Approval', 'Stock Transfer Request Approval']);
-  const canView = transferPermissions.canView || receivePermissions.canView || approvalPermissions.canView;
+  const foodTransferPermissions = usePagePermissions(['Food Transfers', 'Food Transfer']);
+  const canView =
+    transferPermissions.canView ||
+    receivePermissions.canView ||
+    approvalPermissions.canView ||
+    foodTransferPermissions.canView;
   const {
     subOutlets: scopeSubOutlets = [],
     subLocations: scopeSubLocations = [],
@@ -183,7 +190,7 @@ const StockTransferDetail = () => {
       setTransfer(data);
     } catch (err) {
       console.error('Failed to load transfer detail:', err);
-      toast.error('Failed to load transfer details');
+      notify.error(err, 'Failed to load transfer details');
     } finally {
       setLoading(false);
     }
@@ -227,11 +234,11 @@ const StockTransferDetail = () => {
       };
 
       await dispatchTransfer(transfer.id, dispatchPayload);
-      toast.success('Stock transfer dispatched successfully');
+      notify.success('Stock transfer dispatched successfully');
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to dispatch transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setDispatching(false);
     }
@@ -243,12 +250,12 @@ const StockTransferDetail = () => {
     try {
       const currentUserId = getUserIdFromToken() || (typeof localStorage !== 'undefined' ? localStorage.getItem('userId') : null);
       await approveTransfer(transfer.id, currentUserId);
-      toast.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} approved successfully`);
+      notify.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} approved successfully`);
       setApproveModalOpen(false);
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to approve transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setApproving(false);
     }
@@ -270,12 +277,12 @@ const StockTransferDetail = () => {
         userId: currentUserId ? Number(currentUserId) : undefined,
       };
       await rejectTransfer(transfer.id, payload);
-      toast.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} rejected successfully`);
+      notify.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} rejected successfully`);
       setRejectModalOpen(false);
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to reject transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setRejecting(false);
     }
@@ -374,7 +381,7 @@ const StockTransferDetail = () => {
         index: idx + 1,
         id: item.id,
         itemId: item.itemId || item.rawMaterialId || item.id,
-        itemType: item.itemType || 'RAW_MATERIAL',
+        itemType: normalizeStockTransferItemType(item.itemType || transfer.itemType) || 'RAW_MATERIAL',
         unitId: item.unitId || item.unit?.id || item.measureUnitId || item.unitOfMeasurementId || item.uomId || item.rawMaterialUnitId || 0,
         transferItemId: item.id || item.transferItemId,
         itemName: item.itemName || item.rawMaterialName || `Raw Material Item #${idx + 1}`,
@@ -677,7 +684,7 @@ const StockTransferDetail = () => {
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <button
               type="button"
-              onClick={() => navigate('/inventory/stock-transfer')}
+              onClick={() => navigate(location.state?.from || '/inventory/stock-transfer')}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition shadow-xs cursor-pointer"
             >
               <ArrowLeft size={14} />

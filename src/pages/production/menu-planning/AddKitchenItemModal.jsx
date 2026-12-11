@@ -322,11 +322,11 @@ const AddKitchenItemModal = ({
 
   const handleConfirm = async () => {
     if (!activeSlotObj) {
-      notify.error('Slot detail is missing.');
+      notify.warning('Slot detail is missing.');
       return;
     }
     if (selectedIds.length === 0) {
-      notify.error('Please select at least one menu item.');
+      notify.warning('Please select at least one menu item.');
       return;
     }
 
@@ -431,7 +431,7 @@ const AddKitchenItemModal = ({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-gray-700">
-                Kitchen Menu Item(s) <span className="text-red-500">*</span>
+                Meal Item(s) <span className="text-red-500">*</span>
               </label>
               <span className="text-[11px] font-semibold text-[#084E92] bg-blue-50 px-2 py-0.5 rounded-md">
                 {activeCategoryName}

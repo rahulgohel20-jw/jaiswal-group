@@ -112,11 +112,11 @@ const AddShiftModal = ({
 
   const handleApply = () => {
     if (!selectedMealTypeId) {
-      notify.error('Meal Type is missing.');
+      notify.warning('Meal Type is missing.');
       return;
     }
     if (!selectedStructureId) {
-      notify.error('Please select a Meal Structure.');
+      notify.warning('Please select a Meal Structure.');
       return;
     }
 
@@ -165,11 +165,6 @@ const AddShiftModal = ({
               <h3 className="text-sm font-bold text-slate-900">
                 {isEditMode ? 'Edit Meal Structure' : 'Add Shift'}
               </h3>
-              <p className="text-[11px] text-slate-400">
-                {isEditMode
-                  ? 'Update the assigned structure for this shift'
-                  : 'Select meal shift and assign its corresponding meal structure'}
-              </p>
             </div>
           </div>
           <button

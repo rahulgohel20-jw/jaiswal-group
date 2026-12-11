@@ -46,7 +46,7 @@ import { SearchBar } from '@/components/common/SearchBar';
 import { CodeCell } from '@/components/common/CodeCell';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { usePagePermissions } from '@/utils/permissions';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { getFilteredProposals, deleteProposal } from '@/services/apiServices';
 
 const STATUS_TEXT_COLORS = {
@@ -391,11 +391,11 @@ const ProposalListing = () => {
     try {
       await deleteProposal(deleteTarget.id);
       setList((prev) => (Array.isArray(prev) ? prev.filter((p) => p.id !== deleteTarget.id) : []));
-      toast.success('Proposal deleted successfully.');
+      notify.success('Proposal deleted successfully.');
       closeDeleteConfirm();
     } catch (err) {
       console.warn('Delete proposal error:', err);
-      toast.error('Failed to delete proposal.');
+      notify.error(err, 'Failed to delete proposal.');
     } finally {
       setDeleteSaving(false);
     }

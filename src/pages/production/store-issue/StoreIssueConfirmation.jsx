@@ -84,7 +84,6 @@ export const StoreIssueConfirmation = () => {
         <PageHeader
           title="Store Issue Confirmation"
           description="Review and issue production ingredients from the selected store."
-          backTo="/production/plans"
           badge={
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
               Pending Issue

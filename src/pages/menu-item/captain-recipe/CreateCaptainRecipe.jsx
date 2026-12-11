@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 
 import SearchableSelect from "../../../utils/SearchableSelect";
+import { QuickAddIcon, findCreatedMasterItem } from "@/components/common/QuickAddIcon";
+import QuickAddRawMaterialModal from "../item-recipe/QuickAddRawMaterialModal";
+import AddRawMaterialUnit from "../../raw-material/raw-material-unit-master/AddRawMaterialUnit";
 import { getOrgIdFromToken } from "../../../utils/auth";
 import {
     addCaptainReceipeMaster,
@@ -49,6 +52,8 @@ const CreateCaptainRecipe = ({ open, onClose, onSuccess, initialData = null, isV
     const [ingredients, setIngredients] = useState([]);
     const [filterText, setFilterText] = useState("");
     const [saving, setSaving] = useState(false);
+    const [isAddRawMaterialOpen, setIsAddRawMaterialOpen] = useState(false);
+    const [isAddUnitOpen, setIsAddUnitOpen] = useState(false);
 
     // Pricing & Costing
     const [pricingMethod, setPricingMethod] = useState("LAST_PURCHASE");
@@ -278,16 +283,17 @@ const CreateCaptainRecipe = ({ open, onClose, onSuccess, initialData = null, isV
         try {
             const res = await getAllRawMaterialUnits();
             const list = res?.data?.data?.["Unit Details"] || [];
-            setUnitOptions(
-                list.map((item) => ({
-                    value: item.id,
-                    label: item.nameEnglish || "",
-                    symbol: item.symbolEnglish || "",
-                    status: item.isActive ? "Active" : "Inactive",
-                }))
-            );
+            const mapped = list.map((item) => ({
+                value: item.id,
+                label: item.nameEnglish || "",
+                symbol: item.symbolEnglish || "",
+                status: item.isActive ? "Active" : "Inactive",
+            }));
+            setUnitOptions(mapped);
+            return mapped;
         } catch (err) {
             console.error(err);
+            return [];
         }
     }, []);
 
@@ -651,9 +657,15 @@ const CreateCaptainRecipe = ({ open, onClose, onSuccess, initialData = null, isV
                             </div>
                             <div className="grid grid-cols-[2fr_100px_90px_110px_auto] gap-3 items-end">
                                 <div>
-                                    <label className="block text-xs font-semibold text-blue-700 uppercase mb-1">
-                                        Raw Material
-                                    </label>
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                        <label className="block text-xs font-semibold text-blue-700 uppercase">
+                                            Raw Material
+                                        </label>
+                                        <QuickAddIcon
+                                            title="Add New Raw Material"
+                                            onClick={() => setIsAddRawMaterialOpen(true)}
+                                        />
+                                    </div>
                                     <SearchableSelect
                                         name="rawItemId"
                                         value={quick.rawItemId}
@@ -686,9 +698,15 @@ const CreateCaptainRecipe = ({ open, onClose, onSuccess, initialData = null, isV
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-semibold text-blue-700 uppercase mb-1">
-                                        Unit
-                                    </label>
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                        <label className="block text-xs font-semibold text-blue-700 uppercase">
+                                            Unit
+                                        </label>
+                                        <QuickAddIcon
+                                            title="Add Unit"
+                                            onClick={() => setIsAddUnitOpen(true)}
+                                        />
+                                    </div>
                                     <SearchableSelect
                                         name="unitId"
                                         value={quick.unitId}
@@ -867,6 +885,60 @@ const CreateCaptainRecipe = ({ open, onClose, onSuccess, initialData = null, isV
                     )}
                 </div>
             </div>
+
+            <QuickAddRawMaterialModal
+                isOpen={isAddRawMaterialOpen}
+                onClose={() => setIsAddRawMaterialOpen(false)}
+                zIndex="z-[55]"
+                onSuccess={async (created) => {
+                    await fetchRawMaterials(1, "");
+                    if (created?.id != null) {
+                        const unitObj = unitOptions.find((u) => String(u.value) === String(created.unitId));
+                        const newOpt = {
+                            value: created.id,
+                            label: created.nameEnglish || created.name || "",
+                            unitId: created.unitId,
+                            unitName: unitObj?.label || "",
+                            rate: 0,
+                        };
+                        rawMaterialCacheRef.current.set(String(created.id), newOpt);
+                        setRawMaterialOptions((prev) =>
+                            prev.some((o) => String(o.value) === String(created.id))
+                                ? prev
+                                : [newOpt, ...prev]
+                        );
+                        setQuick((prev) => ({
+                            ...prev,
+                            rawItemId: created.id,
+                            unitId: created.unitId ? String(created.unitId) : prev.unitId,
+                            unitName: unitObj?.label || prev.unitName,
+                        }));
+                        if (created.unitId) {
+                            fetchRateForQuickIngredient(created.id, created.unitId);
+                        }
+                    }
+                }}
+            />
+
+            <AddRawMaterialUnit
+                isOpen={isAddUnitOpen}
+                onClose={() => setIsAddUnitOpen(false)}
+                zIndex="z-[60]"
+                onSaved={async (createdInfo) => {
+                    const refreshed = await fetchUnits();
+                    const matched = findCreatedMasterItem(refreshed, createdInfo);
+                    if (matched?.value != null) {
+                        setQuick((prev) => ({
+                            ...prev,
+                            unitId: String(matched.value),
+                            unitName: matched.label || "",
+                        }));
+                        if (quick.rawItemId) {
+                            fetchRateForQuickIngredient(quick.rawItemId, matched.value);
+                        }
+                    }
+                }}
+            />
         </div>
     );
 };

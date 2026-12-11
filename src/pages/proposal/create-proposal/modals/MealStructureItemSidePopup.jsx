@@ -9,7 +9,7 @@ import {
   Banknote,
   CheckCircle2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   getEligibleSlotRecipes,
   saveMenuItemsBatch,
@@ -331,12 +331,12 @@ export const MealStructureItemSidePopup = ({
         updated[editIndex] = target;
         return updated;
       });
-      toast.success(`"${targetName(recipe)}" BOM updated.`);
+      notify.success(`"${targetName(recipe)}" BOM updated.`);
     } else {
       // Check if recipe already added
       const recipeId = recipe.kitchenMenuItemId ?? recipe.id;
       if (tableItems.some((it) => String(it.kitchenMenuItemId) === String(recipeId))) {
-        toast.info('This recipe is already in the list.');
+        notify.info('This recipe is already in the list.');
         return;
       }
 
@@ -396,7 +396,7 @@ export const MealStructureItemSidePopup = ({
 
       setTableItems((prev) => [...prev, newItem]);
       setSelectedRecipeId('');
-      toast.success(`"${newItem.itemName}" added with BOM.`);
+      notify.success(`"${newItem.itemName}" added with BOM.`);
     }
   };
 
@@ -544,7 +544,7 @@ export const MealStructureItemSidePopup = ({
 
       const numVal = Number(value);
       if (numVal > 30) {
-        toast.error('Supply days cannot exceed 30 days.');
+        notify.warning('Supply days cannot exceed 30 days.');
       }
       const days = Math.max(1, Math.min(30, numVal || 1));
       const ctp = Number(currentItem.costToPlateDaily ?? currentItem.avgRmcPerDay ?? 0);
@@ -627,11 +627,11 @@ export const MealStructureItemSidePopup = ({
         }
       }
       setTableItems((prev) => prev.filter((_, idx) => idx !== index));
-      toast.success('Item removed.');
+      notify.success('Item removed.');
       setDeleteTarget(null);
     } catch (err) {
       console.error('Delete backend item error:', err);
-      toast.error('Failed to remove item.');
+      notify.error(err, 'Failed to remove item.');
     } finally {
       setDeletingItem(false);
     }
@@ -640,7 +640,7 @@ export const MealStructureItemSidePopup = ({
   // Reset changes to initial state
   const handleReset = () => {
     setTableItems([...initialItems]);
-    toast.info('Changes reset to initial state.');
+    notify.info('Changes reset to initial state.');
   };
 
   // Aggregated totals matching Image 2
@@ -674,7 +674,7 @@ export const MealStructureItemSidePopup = ({
   // Save & Apply multiple recipes via /api/proposal-menu/slots/{slotId}/items/batch-save
   const handleSaveApply = async () => {
     if (tableItems.length === 0) {
-      toast.error('Please add at least one recipe before saving.');
+      notify.warning('Please add at least one recipe before saving.');
       return;
     }
 
@@ -715,14 +715,14 @@ export const MealStructureItemSidePopup = ({
         setTableItems(updatedItems);
       }
 
-      toast.success(`Items saved and applied for ${displaySlotName}.`);
+      notify.success(`Items saved and applied for ${displaySlotName}.`);
       if (onSaveApply) {
         await onSaveApply(updatedItems);
       }
       onClose();
     } catch (err) {
       console.error('Failed to batch save slot items:', err);
-      toast.error('Failed to save items. Please check recipe details.');
+      notify.error(err, 'Failed to save items. Please check recipe details.');
     } finally {
       setSaving(false);
     }
@@ -815,7 +815,7 @@ export const MealStructureItemSidePopup = ({
                 type="button"
                 onClick={() => {
                   if (!selectedRecipeId) {
-                    toast.error('Please select an item first.');
+                    notify.warning('Please select an item first.');
                     return;
                   }
                   const found = recipes.find(

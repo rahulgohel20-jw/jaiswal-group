@@ -21,7 +21,7 @@ import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import SearchableSelect from '@/utils/SearchableSelect';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { getAllActiveVendors, getEligibleInvoices } from '../../services/apiServices';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
@@ -129,7 +129,7 @@ const DebitCreditEligibleInvoices = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (err) {
                 console.error('Failed to load vendors', err);
-                toast.error('Failed to load vendors.');
+                notify.error(err, 'Failed to load vendors.');
             } finally {
                 setVendorsLoading(false);
             }

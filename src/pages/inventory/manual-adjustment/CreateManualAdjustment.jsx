@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   FileText
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
@@ -795,12 +795,12 @@ const CreateManualAdjustment = () => {
         if (field === 'physicalStock' && value !== '') {
           const numVal = Number(value);
           if (isNaN(numVal) || numVal < 0) {
-            toast.error('Physical stock quantity cannot be negative');
+            notify.warning('Physical stock quantity cannot be negative');
             return row;
           }
           const actual = Number(row.actualStock || 0);
           if (actual <= 0 && numVal < actual) {
-            toast.error(`Cannot decrease stock for ${row.itemName} when current stock is 0`);
+            notify.warning(`Cannot decrease stock for ${row.itemName} when current stock is 0`);
             return row;
           }
         }
@@ -828,12 +828,12 @@ const CreateManualAdjustment = () => {
   const handleSave = async (postDirectly = false) => {
     const targetOutletId = outlet || (isOutletUser ? effectiveOutletId : null);
     if (!targetOutletId) {
-      toast.error('Please select an Outlet');
+      notify.warning('Please select an Outlet');
       return;
     }
 
     if (rows.length === 0) {
-      toast.error('Please add at least one item to adjust');
+      notify.warning('Please add at least one item to adjust');
       return;
     }
 
@@ -842,7 +842,7 @@ const CreateManualAdjustment = () => {
     );
 
     if (adjustedRows.length === 0) {
-      toast.error('Please enter physical stock quantity for at least one item');
+      notify.warning('Please enter physical stock quantity for at least one item');
       return;
     }
 
@@ -853,15 +853,15 @@ const CreateManualAdjustment = () => {
       const delta = physical - actual;
 
       if (actual <= 0 && delta < 0) {
-        toast.error(`Cannot decrease stock for ${r.itemName} as current stock is 0`);
+        notify.warning(`Cannot decrease stock for ${r.itemName} as current stock is 0`);
         return;
       }
       if (physical < 0) {
-        toast.error(`Physical stock quantity cannot be negative for ${r.itemName}`);
+        notify.warning(`Physical stock quantity cannot be negative for ${r.itemName}`);
         return;
       }
       if (r.unitRate !== '' && r.unitRate !== null && Number(r.unitRate) < 0) {
-        toast.error(`Unit rate cannot be negative for ${r.itemName}`);
+        notify.warning(`Unit rate cannot be negative for ${r.itemName}`);
         return;
       }
     }
@@ -902,9 +902,9 @@ const CreateManualAdjustment = () => {
 
       await saveAdjustment(payload);
       if (postDirectly) {
-        toast.success('Manual stock adjustment created and stock updated directly');
+        notify.success('Manual stock adjustment created and stock updated directly');
       } else {
-        toast.success('Manual stock adjustment saved successfully as draft');
+        notify.success('Manual stock adjustment saved successfully as draft');
       }
 
       navigate('/inventory/manual-adjustment-listing');
@@ -914,7 +914,7 @@ const CreateManualAdjustment = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to save manual stock adjustment';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSaving(false);
     }

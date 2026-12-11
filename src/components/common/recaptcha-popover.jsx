@@ -1,8 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
-import { RiErrorWarningFill } from '@remixicon/react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useRecaptchaV2 } from '@/hooks/use-recaptcha-v2';
-import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
 export function RecaptchaPopover({
@@ -30,41 +28,13 @@ export function RecaptchaPopover({
     try {
       const token = getToken();
       if (!token) {
-        toast.custom(
-          () => (
-            <Alert variant="mono" icon="destructive">
-              <AlertIcon>
-                <RiErrorWarningFill />
-              </AlertIcon>
-              <AlertTitle>
-                Please complete the reCAPTCHA verification.
-              </AlertTitle>
-            </Alert>
-          ),
-
-          {
-            position: 'top-center',
-          },
-        );
+        notify.warning('Please complete the reCAPTCHA verification.');
         return;
       }
       onVerify(token);
     } catch (error) {
       console.error('Error getting reCAPTCHA token:', error);
-      toast.custom(
-        () => (
-          <Alert variant="mono" icon="destructive">
-            <AlertIcon>
-              <RiErrorWarningFill />
-            </AlertIcon>
-            <AlertTitle>Please complete the reCAPTCHA verification.</AlertTitle>
-          </Alert>
-        ),
-
-        {
-          position: 'top-center',
-        },
-      );
+      notify.warning('Please complete the reCAPTCHA verification.');
       return;
     }
   };

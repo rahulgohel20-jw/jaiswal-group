@@ -16,6 +16,8 @@ import {
   Clock,
   X,
   Network,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -26,10 +28,15 @@ import {
   saveOrUpdateMenuPlan,
   getMenuPlanById,
   getMealStructureById,
+  getMenuPlanDayById,
+  saveShiftRecipes,
 } from '@/services/apiServices';
 import AddShiftModal from './AddShiftModal';
 import MealStructurePreviewModal from './MealStructurePreviewModal';
 import MenuPlanConfirmModal from './MenuPlanConfirmModal';
+import CopyMenuPlanModal from './CopyMenuPlanModal';
+
+const EMPTY_ARRAY = [];
 
 const getTodayDateString = () => {
   const today = new Date();
@@ -102,7 +109,7 @@ const AddDestinationModal = ({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!selectedUnitId) {
-      notify.error('Please select a Unit.');
+      notify.warning('Please select a Unit.');
       return;
     }
 
@@ -317,12 +324,17 @@ const CreateMenuPlanning = () => {
   } = useOrgScope();
 
   const units = useMemo(() => {
-    return scopeOutlets && scopeOutlets.length > 0 ? scopeOutlets : scopeUnits || [];
+    return scopeOutlets && scopeOutlets.length > 0 ? scopeOutlets : scopeUnits || EMPTY_ARRAY;
   }, [scopeOutlets, scopeUnits]);
 
   const subUnits = useMemo(() => {
-    return scopeSubOutlets || [];
+    return scopeSubOutlets || EMPTY_ARRAY;
   }, [scopeSubOutlets]);
+
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const subUnitsRef = useRef(subUnits);
+  subUnitsRef.current = subUnits;
 
   // Form State
   const [menuPlanId, setMenuPlanId] = useState(passedPlanId ? Number(passedPlanId) : 0);
@@ -346,6 +358,7 @@ const CreateMenuPlanning = () => {
   // Destination Outlets State
   const [destinationRows, setDestinationRows] = useState([]);
   const [isDestinationModalOpen, setIsDestinationModalOpen] = useState(false);
+  const [openDestNotes, setOpenDestNotes] = useState({});
 
   // Snapshot of loaded initial state to track modifications in Edit mode
   const initialDemandSnapshot = useRef(null);
@@ -360,14 +373,22 @@ const CreateMenuPlanning = () => {
   const [confirmData, setConfirmData] = useState(null);
   const [isConfirmSubmitting, setIsConfirmSubmitting] = useState(false);
 
+  // Copy Menu Plan State
+  const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
+  const [copiedPlanInfo, setCopiedPlanInfo] = useState(null);
+  const [isCopyingRecipes, setIsCopyingRecipes] = useState(false);
+
   // Fetch existing plan details when planId exists
   useEffect(() => {
     if (!passedPlanId) return;
+
+    let isCancelled = false;
 
     const loadPlanDetails = async () => {
       setFetchingPlan(true);
       try {
         const res = await getMenuPlanById(passedPlanId);
+        if (isCancelled) return;
         const data = res?.data?.data ?? res?.data;
 
         if (data) {
@@ -425,14 +446,17 @@ const CreateMenuPlanning = () => {
           const planOrgIdNum = Number(data.organizationId || 0);
           const planSubIdNum = Number(data.subOutletId || 0);
 
+          const currentUnits = unitsRef.current || EMPTY_ARRAY;
+          const currentSubUnits = subUnitsRef.current || EMPTY_ARRAY;
+
           if (rawDestList.length > 0) {
             mappedDestinations = rawDestList.map((dest) => {
               const outletId = Number(dest.destinationOutletId ?? dest.organizationId ?? 0);
               const subOutletIdVal = Number(dest.destinationSubOutletId ?? dest.subOutletId ?? 0);
               const subLocIdVal = Number(dest.destinationSubLocationId ?? 0);
 
-              const foundUnit = units.find((u) => String(u.id) === String(outletId));
-              const foundSubUnit = subUnits.find((su) => String(su.id) === String(subOutletIdVal));
+              const foundUnit = currentUnits.find((u) => String(u.id) === String(outletId));
+              const foundSubUnit = currentSubUnits.find((su) => String(su.id) === String(subOutletIdVal));
 
               const matchesPlanUnit =
                 planOrgIdNum > 0 &&
@@ -486,8 +510,8 @@ const CreateMenuPlanning = () => {
           const snapshotDestinations = [...mappedDestinations];
 
           if (planOrgIdNum > 0 && !hasPlanUnitDest) {
-            const foundPlanUnit = units.find((u) => String(u.id) === String(planOrgIdNum));
-            const foundPlanSubUnit = subUnits.find((su) => String(su.id) === String(planSubIdNum));
+            const foundPlanUnit = currentUnits.find((u) => String(u.id) === String(planOrgIdNum));
+            const foundPlanSubUnit = currentSubUnits.find((su) => String(su.id) === String(planSubIdNum));
             mappedDestinations = [
               {
                 destinationOutletId: planOrgIdNum,
@@ -530,15 +554,23 @@ const CreateMenuPlanning = () => {
           };
         }
       } catch (err) {
-        console.error('Failed to load menu plan details:', err);
-        notify.error('Failed to load menu plan details.');
+        if (!isCancelled) {
+          console.error('Failed to load menu plan details:', err);
+          notify.error(err, 'Failed to load menu plan details.');
+        }
       } finally {
-        setFetchingPlan(false);
+        if (!isCancelled) {
+          setFetchingPlan(false);
+        }
       }
     };
 
     loadPlanDetails();
-  }, [passedPlanId, units, subUnits]);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [passedPlanId]);
 
   const filteredSubUnitOptions = useMemo(() => {
     const activeUnitId = unitFilter || (showUnitDropdown ? '' : String(effectiveOutletId || ''));
@@ -574,7 +606,7 @@ const CreateMenuPlanning = () => {
 
   const handleOpenStructurePreview = async (mealStructureId, fallbackName, fallbackShift) => {
     if (!mealStructureId) {
-      notify.error('Structure ID not found.');
+      notify.warning('Structure ID not found.');
       return;
     }
 
@@ -594,7 +626,7 @@ const CreateMenuPlanning = () => {
       }
     } catch (err) {
       console.error('Failed to fetch meal structure details:', err);
-      notify.error('Failed to load structure preview.');
+      notify.error(err, 'Failed to load structure preview.');
     } finally {
       setLoadingStructure(false);
     }
@@ -602,7 +634,7 @@ const CreateMenuPlanning = () => {
 
   const handleOpenAddShift = () => {
     if (showUnitDropdown && !unitFilter) {
-      notify.error('Please select a Unit first before adding a shift.');
+      notify.warning('Please select a Unit first before adding a shift.');
       return;
     }
     setEditingIndex(null);
@@ -623,7 +655,7 @@ const CreateMenuPlanning = () => {
     );
 
     if (isDuplicate) {
-      notify.error('This meal shift and structure combination is already added.');
+      notify.warning('This meal shift and structure combination is already added.');
       return;
     }
 
@@ -700,7 +732,7 @@ const CreateMenuPlanning = () => {
     );
 
     if (isDuplicate) {
-      notify.error('This destination unit and sub-unit combination is already added.');
+      notify.warning('This destination unit and sub-unit combination is already added.');
       return;
     }
 
@@ -818,7 +850,7 @@ const CreateMenuPlanning = () => {
   const handleRemoveDestination = (index) => {
     const target = destinationRows[index];
     if (target && isDefaultDestination(target)) {
-      notify.error('Default destination for the selected unit cannot be deleted.');
+      notify.warning('Default destination for the selected unit cannot be deleted.');
       return;
     }
     setDestinationRows((prev) => prev.filter((_, idx) => idx !== index));
@@ -932,6 +964,205 @@ const CreateMenuPlanning = () => {
     };
   };
 
+  const handleApplyCopiedPlan = (data) => {
+    if (!data) return;
+
+    // 1. Map meal structures
+    if (Array.isArray(data.mealStructures) && data.mealStructures.length > 0) {
+      const mappedStructures = data.mealStructures.map((ms) => {
+        const expected = Number(ms.expectedPax) || 0;
+        const planned = Number(ms.plannedPax) || 0;
+        let derivedBufferPax = 0;
+        if (ms.bufferPax !== undefined && ms.bufferPax !== null) {
+          derivedBufferPax = Number(ms.bufferPax) || 0;
+        } else if (ms.bufferPercentage !== undefined && ms.bufferPercentage !== null) {
+          derivedBufferPax = Math.round((expected * Number(ms.bufferPercentage)) / 100);
+        } else if (planned > expected) {
+          derivedBufferPax = planned - expected;
+        }
+
+        return {
+          id: 0,
+          mealTypeId: Number(ms.mealTypeId),
+          mealTypeName: ms.mealTypeName || `Meal Type #${ms.mealTypeId}`,
+          mealStructureId: Number(ms.mealStructureId),
+          mealStructureName: ms.mealStructureName || `Structure #${ms.mealStructureId}`,
+          expectedPax: String(expected || ''),
+          bufferPax: String(derivedBufferPax),
+          plannedPax: String(planned || expected + derivedBufferPax),
+        };
+      });
+      setMealDemandRows(mappedStructures);
+    }
+
+    // 2. Remarks (optional default)
+    if (!remarks) {
+      setRemarks(`Copied from Plan #${data.planCode || data.id}`);
+    }
+
+    // 3. Save copied plan info for later recipe population
+    const numDays =
+      Array.isArray(data.days) && data.days.length > 0
+        ? data.days.length
+        : Number(data.totalDays) ||
+          (data.fromDate && data.toDate
+            ? Math.ceil((new Date(data.toDate) - new Date(data.fromDate)) / 86400000) + 1
+            : 4);
+
+    setCopiedPlanInfo({
+      id: Number(data.id),
+      planCode: data.planCode || `MPL-${data.id}`,
+      totalDays: numDays,
+      days: Array.isArray(data.days) ? data.days : [],
+    });
+
+    notify.success(
+      `Plan #${data.planCode || data.id} copied! Please select your Unit and Date Range manually.`
+    );
+  };
+
+  const copyRecipesFromSourcePlan = async (sourcePlanId, newPlanId, cachedSourceDays = []) => {
+    // 1. Fetch new plan details to get its newly generated days
+    const newPlanRes = await getMenuPlanById(newPlanId);
+    const newPlan = newPlanRes?.data?.data ?? newPlanRes?.data;
+    const newDays = Array.isArray(newPlan?.days) ? newPlan.days : [];
+    if (newDays.length === 0) return 0;
+
+    // 2. Fetch source plan details if days not cached
+    let sourceDays = cachedSourceDays;
+    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
+      const sourceRes = await getMenuPlanById(sourcePlanId);
+      const sourcePlan = sourceRes?.data?.data ?? sourceRes?.data;
+      sourceDays = Array.isArray(sourcePlan?.days) ? sourcePlan.days : [];
+    }
+    if (sourceDays.length === 0) return 0;
+
+    // Determine how many days to copy (e.g. if new is 10 days, copied is 4 days -> first 4 days)
+    const numDaysToCopy = Math.min(sourceDays.length, newDays.length);
+
+    for (let i = 0; i < numDaysToCopy; i++) {
+      const sourceDayRef = sourceDays[i];
+      const newDayRef = newDays[i];
+
+      try {
+        const [sourceDayRes, newDayRes] = await Promise.all([
+          getMenuPlanDayById(sourceDayRef.id),
+          getMenuPlanDayById(newDayRef.id),
+        ]);
+        const sourceDay = sourceDayRes?.data?.data ?? sourceDayRes?.data;
+        const newDay = newDayRes?.data?.data ?? newDayRes?.data;
+
+        if (!sourceDay || !newDay) continue;
+
+        const sourceShifts = Array.isArray(sourceDay.shifts) ? sourceDay.shifts : [];
+        const newShifts = Array.isArray(newDay.shifts) ? newDay.shifts : [];
+        const sourceDayItems = Array.isArray(sourceDay.items) ? sourceDay.items : [];
+
+        for (const newShift of newShifts) {
+          const matchingSourceShift = sourceShifts.find(
+            (ss) => Number(ss.mealTypeId) === Number(newShift.mealTypeId)
+          );
+          if (!matchingSourceShift) continue;
+
+          const newSlots = Array.isArray(newShift.slots) ? newShift.slots : [];
+          const sourceSlots = Array.isArray(matchingSourceShift.slots)
+            ? matchingSourceShift.slots
+            : [];
+          const shiftDayItems = sourceDayItems.filter(
+            (it) => Number(it.mealTypeId) === Number(newShift.mealTypeId)
+          );
+
+          const slotGroups = [];
+
+          for (const newSlot of newSlots) {
+            const detailId = newSlot.mealStructureDetailId || newSlot.daySlotId;
+            const slotDetailNum = Number(detailId);
+
+            const matchingSourceSlot = sourceSlots.find(
+              (ss) =>
+                Number(ss.mealStructureDetailId) === slotDetailNum ||
+                (ss.kitchenMenuCategoryId &&
+                  Number(ss.kitchenMenuCategoryId) === Number(newSlot.kitchenMenuCategoryId))
+            );
+
+            const matchingFromDayItems = shiftDayItems.filter(
+              (it) => Number(it.mealStructureDetailId) === slotDetailNum
+            );
+            const matchingFromSlotRecipes = Array.isArray(matchingSourceSlot?.recipes)
+              ? matchingSourceSlot.recipes
+              : [];
+
+            const rawRecipes =
+              matchingFromDayItems.length > 0 ? matchingFromDayItems : matchingFromSlotRecipes;
+
+            if (rawRecipes.length === 0) continue;
+
+            const seen = new Set();
+            const uniqueRecipes = rawRecipes.filter((r) => {
+              const kId = Number(r.kitchenMenuItemId || r.id);
+              if (seen.has(kId)) return false;
+              seen.add(kId);
+              return true;
+            });
+
+            const mappedSlotRecipes = uniqueRecipes.map((r, rIdx) => {
+              const headerPortionSize = Number(r.portionQuantity || r.portionSize) || 150;
+              const pax = Number(r.actualPax || r.plannedPax) || Number(newShift.plannedPax) || 0;
+              const rateSource = r.rateSource || 'LAST_PURCHASE';
+
+              const rawMaterials = Array.isArray(r.rawMaterials) ? r.rawMaterials : [];
+              const captainRecipes = Array.isArray(r.captainRecipes) ? r.captainRecipes : [];
+
+              return {
+                costPerPortion: Number(r.costPerPortion) || 0,
+                destinations: [],
+                kitchenMenuItemId: Number(r.kitchenMenuItemId || r.id),
+                plannedPax: pax,
+                plannedQty: Number(r.totalPlannedQty || r.plannedQty) || 0,
+                portionSize: headerPortionSize,
+                portionUnitId: Number(r.portionUnitId || r.unitId) || 0,
+                rateSource,
+                rawMaterials: rawMaterials.map((rm) => ({
+                  ...rm,
+                  id: undefined,
+                })),
+                captainRecipes: captainRecipes.map((cr) => ({
+                  ...cr,
+                  id: undefined,
+                })),
+                remarks: r.remarks || '',
+                sequenceOrder: rIdx + 1,
+                unitId: Number(r.unitId) || 0,
+              };
+            });
+
+            if (mappedSlotRecipes.length > 0) {
+              slotGroups.push({
+                daySlotId: Number(newSlot.daySlotId) || 0,
+                mealStructureDetailId: slotDetailNum,
+                recipes: mappedSlotRecipes,
+              });
+            }
+          }
+
+          if (slotGroups.length > 0) {
+            await saveShiftRecipes({
+              mealTypeId: Number(newShift.mealTypeId),
+              menuPlanDayId: Number(newDay.id),
+              remarks: `Copied from Plan #${copiedPlanInfo?.planCode || sourcePlanId}`,
+              slots: slotGroups,
+              userId: currentUserId,
+            });
+          }
+        }
+      } catch (dayCopyErr) {
+        console.warn(`Failed to copy recipes for day index ${i}:`, dayCopyErr);
+      }
+    }
+
+    return numDaysToCopy;
+  };
+
   const handleSaveMenuPlan = async (confirmRegenerate = false) => {
     // In Approval Flow, bypass save and proceed straight to Costing & Approval screen
     if (isApprovalFlow && menuPlanId > 0) {
@@ -943,23 +1174,23 @@ const CreateMenuPlanning = () => {
       unitFilter || (effectiveOutletId ? String(effectiveOutletId) : String(currentOrgId));
 
     if (showUnitDropdown && !effectiveUnitId) {
-      notify.error('Please select a Unit before proceeding.');
+      notify.warning('Please select a Unit before proceeding.');
       return false;
     }
     if (!fromDate) {
-      notify.error('Please select a From Date.');
+      notify.warning('Please select a From Date.');
       return false;
     }
     if (!toDate) {
-      notify.error('Please select a To Date.');
+      notify.warning('Please select a To Date.');
       return false;
     }
     if (new Date(fromDate) > new Date(toDate)) {
-      notify.error('To Date cannot be earlier than From Date.');
+      notify.warning('To Date cannot be earlier than From Date.');
       return false;
     }
     if (mealDemandRows.length === 0) {
-      notify.error('Please add at least one Shift before proceeding.');
+      notify.warning('Please add at least one Shift before proceeding.');
       return false;
     }
 
@@ -967,7 +1198,7 @@ const CreateMenuPlanning = () => {
       (r) => r.expectedPax === '' || r.expectedPax === undefined || Number(r.expectedPax) <= 0
     );
     if (hasEmptyDemand) {
-      notify.error('Please fill in Expected Demand (PAX) for all configured shifts.');
+      notify.warning('Please fill in Expected Demand (PAX) for all configured shifts.');
       return false;
     }
 
@@ -1002,6 +1233,27 @@ const CreateMenuPlanning = () => {
       const targetId = savedPlan?.id || menuPlanId;
 
       setMenuPlanId(targetId);
+
+      // If a plan was copied, populate recipes for the first N days
+      if (copiedPlanInfo && copiedPlanInfo.id && targetId) {
+        setIsCopyingRecipes(true);
+        try {
+          const copiedDaysCount = await copyRecipesFromSourcePlan(
+            copiedPlanInfo.id,
+            targetId,
+            copiedPlanInfo.days
+          );
+          if (copiedDaysCount > 0) {
+            notify.success(
+              `Menu Plan created! First ${copiedDaysCount} days were populated with recipes from Plan #${copiedPlanInfo.planCode}.`
+            );
+          }
+        } catch (copyErr) {
+          console.warn('Recipe copy process encountered an issue:', copyErr);
+        } finally {
+          setIsCopyingRecipes(false);
+        }
+      }
 
       initialDemandSnapshot.current = {
         unitFilter,
@@ -1064,26 +1316,66 @@ const CreateMenuPlanning = () => {
               </span>
             </div>
           }
-          description={
-            isApprovalFlow
-              ? 'Review meal demand and shift capacities before approving or rejecting recipes in the next step.'
-              : 'Set basic details and review demand from approved proposal before creating the weekly menu.'
-          }
+          description=''
           actions={
-            <button
-              type="button"
-              onClick={() =>
-                navigate(
-                  isApprovalFlow ? '/production/approve-menu-plan' : '/production/menu-planning'
-                )
-              }
-              className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              {isApprovalFlow ? 'Back to Approvals' : 'Back to List'}
-            </button>
+            <div className="flex items-center gap-3">
+              {!isApprovalFlow && !isEditMode && (
+                <button
+                  type="button"
+                  onClick={() => setIsCopyModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[#084E92] hover:bg-blue-100 text-xs font-semibold transition cursor-pointer shadow-2xs"
+                  title="Copy from an existing approved menu plan"
+                >
+                  <Copy size={13} />
+                  Copy Menu Plan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(
+                    isApprovalFlow ? '/production/approve-menu-plan' : '/production/menu-planning'
+                  )
+                }
+                className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {isApprovalFlow ? 'Back to Approvals' : 'Back to List'}
+              </button>
+            </div>
           }
         />
+
+        {/* Copied Plan Banner */}
+        {copiedPlanInfo && !fetchingPlan && (
+          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-blue-100 text-[#084E92] flex items-center justify-center shrink-0">
+                <Copy size={15} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-slate-900">
+                    Copied from Menu Plan #{copiedPlanInfo.planCode} ({copiedPlanInfo.totalDays} Days)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-[#084E92] border border-blue-200">
+                    Active Copy
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Shifts & Demand structures have been loaded. Please select your <strong>Unit</strong> and <strong>Date Range</strong> manually. The first {copiedPlanInfo.totalDays} days will automatically be filled with recipes upon creation.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCopiedPlanInfo(null)}
+              className="px-2.5 py-1 text-xs text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg font-semibold transition cursor-pointer shrink-0 ml-3"
+            >
+              Clear Copy
+            </button>
+          </div>
+        )}
 
         {fetchingPlan ? (
           <div className="flex items-center justify-center gap-2 py-20 text-gray-500 text-sm bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
@@ -1092,89 +1384,75 @@ const CreateMenuPlanning = () => {
           </div>
         ) : (
           <>
-            {/* Plan Details Card */}
-            <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center">
-                  <FileText size={16} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Plan Details</h3>
-                  <p className="text-[11px] text-slate-400">
-                    Configure schedule timeline and serving facility parameters
-                  </p>
-                </div>
+            {/* Plan Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  Unit <span className="text-rose-500">*</span>
+                </label>
+                <SearchableSelect
+                  name="unit"
+                  value={unitFilter}
+                  onChange={(e) => handleUnitChange(e.target.value)}
+                  options={units.map((unit) => ({
+                    value: String(unit.id),
+                    label:
+                      unit.name ||
+                      unit.companyNameEnglish ||
+                      unit.companyName ||
+                      `Unit #${unit.id}`,
+                  }))}
+                  placeholder="Select Unit"
+                  disabled={isEditMode || isApprovalFlow}
+                  isClearable={false}
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                    Unit <span className="text-rose-500">*</span>
-                  </label>
-                  <SearchableSelect
-                    name="unit"
-                    value={unitFilter}
-                    onChange={(e) => handleUnitChange(e.target.value)}
-                    options={units.map((unit) => ({
-                      value: String(unit.id),
-                      label:
-                        unit.name ||
-                        unit.companyNameEnglish ||
-                        unit.companyName ||
-                        `Unit #${unit.id}`,
-                    }))}
-                    placeholder="Select Unit"
-                    disabled={isEditMode || isApprovalFlow}
-                    isClearable={false}
-                  />
-                </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  Sub-Unit
+                </label>
+                <SearchableSelect
+                  name="subUnit"
+                  value={subUnitFilter}
+                  onChange={(e) => setSubUnitFilter(e.target.value)}
+                  options={filteredSubUnitOptions}
+                  placeholder={
+                    !unitFilter && showUnitDropdown
+                      ? 'Select Unit First'
+                      : filteredSubUnitOptions.length === 0
+                        ? 'No Sub-Units Found'
+                        : 'Select Sub-Unit'
+                  }
+                  disabled={isEditMode || isApprovalFlow || (showUnitDropdown && !unitFilter)}
+                  isClearable={false}
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                    Sub-Unit
-                  </label>
-                  <SearchableSelect
-                    name="subUnit"
-                    value={subUnitFilter}
-                    onChange={(e) => setSubUnitFilter(e.target.value)}
-                    options={filteredSubUnitOptions}
-                    placeholder={
-                      !unitFilter && showUnitDropdown
-                        ? 'Select Unit First'
-                        : filteredSubUnitOptions.length === 0
-                          ? 'No Sub-Units Found'
-                          : 'Select Sub-Unit'
-                    }
-                    disabled={isEditMode || isApprovalFlow || (showUnitDropdown && !unitFilter)}
-                    isClearable={false}
-                  />
-                </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  From Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={fromDate}
+                  disabled={isApprovalFlow}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full h-10 px-3 text-xs rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#084E92]"
+                />
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                    From Date <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    value={fromDate}
-                    disabled={isApprovalFlow}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full h-10 px-3 text-xs rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#084E92]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                    To Date <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    value={toDate}
-                    disabled={isApprovalFlow}
-                    onChange={(e) => setToDate(e.target.value)}
-                    className="w-full h-10 px-3 text-xs rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#084E92]"
-                  />
-                </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  To Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={toDate}
+                  disabled={isApprovalFlow}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full h-10 px-3 text-xs rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:border-[#084E92]"
+                />
               </div>
             </div>
 
@@ -1191,9 +1469,6 @@ const CreateMenuPlanning = () => {
                       <h3 className="text-sm font-bold text-slate-900">
                         Meal Demand (Daily Basis)
                       </h3>
-                      <p className="text-[11px] text-slate-400">
-                        Review and configure demand breakdown per operational shift
-                      </p>
                     </div>
                   </div>
 
@@ -1209,9 +1484,9 @@ const CreateMenuPlanning = () => {
                   )}
                 </div>
 
-                <div className="border border-slate-100 rounded-xl overflow-hidden flex-1 flex flex-col">
+                <div className="flex-1 flex flex-col">
                   {mealDemandRows.length === 0 ? (
-                    <div className="p-8 text-center flex-1 flex flex-col items-center justify-center bg-slate-50/50">
+                    <div className="p-8 text-center flex-1 flex flex-col items-center justify-center rounded-xl bg-slate-50/50">
                       <div className="w-12 h-12 rounded-full bg-blue-50 text-[#084E92] flex items-center justify-center mb-2.5">
                         <Utensils size={20} />
                       </div>
@@ -1227,14 +1502,9 @@ const CreateMenuPlanning = () => {
                     <div className="overflow-y-auto max-h-[275px] custom-scrollbar">
                       <table className="w-full text-xs">
                         <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_#f1f5f9]">
-                          <tr className="text-slate-400 font-bold uppercase text-[10px]">
+                          <tr className="text-slate-400 font-bold uppercase text-[10px] whitespace-nowrap">
                             <th className="py-3 px-4 text-left">MEAL / SHIFT</th>
-                            <th className="py-3 px-4 text-left w-36">
-                              EXPECTED DEMAND{' '}
-                              <span className="text-[9px] font-normal normal-case block text-slate-400">
-                                Required PAX
-                              </span>
-                            </th>
+                            <th className="py-3 px-4 text-left w-36">EXPECTED DEMAND</th>
                             <th className="py-3 px-4 text-left w-28">BUFFER PAX</th>
                             <th className="py-3 px-4 text-left w-32">PLANNED DEMAND</th>
                             {!isApprovalFlow && (
@@ -1352,7 +1622,7 @@ const CreateMenuPlanning = () => {
                     </span>
                   </div>
 
-                  <div className="bg-slate-50/70 border border-slate-100 rounded-xl p-4">
+                  <div className="bg-slate-50/70 rounded-xl p-4">
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-xs font-bold text-slate-800 block">
@@ -1360,9 +1630,6 @@ const CreateMenuPlanning = () => {
                         </span>
                         <span className="text-[10px] text-slate-400">(per day)</span>
                       </div>
-                      <span className="text-[10px] font-bold bg-white text-slate-600 border border-slate-200 px-2 py-0.5 rounded">
-                        Base
-                      </span>
                     </div>
 
                     <div className="text-3xl font-black text-slate-900 mt-2">
@@ -1378,7 +1645,7 @@ const CreateMenuPlanning = () => {
                     )}
                   </div>
 
-                  <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4">
+                  <div className="bg-emerald-50/60 rounded-xl p-4">
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-xs font-bold text-slate-800 block">
@@ -1386,9 +1653,6 @@ const CreateMenuPlanning = () => {
                         </span>
                         <span className="text-[10px] text-slate-400">(per day)</span>
                       </div>
-                      <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                        Buffer
-                      </span>
                     </div>
 
                     <div className="text-3xl font-black text-emerald-600 mt-2">
@@ -1425,19 +1689,10 @@ const CreateMenuPlanning = () => {
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">Destination</h3>
-                    <p className="text-[11px] text-slate-400">
-                      Configure destination distribution quotas and timings.
-                    </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-3 self-start sm:self-auto">
-                  {destinationRows.length > 0 && (
-                    <span className="text-xs text-slate-400 font-medium">
-                      Showing {destinationRows.length}{' '}
-                      {destinationRows.length === 1 ? 'active location' : 'active locations'}
-                    </span>
-                  )}
                   {!isApprovalFlow && (
                     <button
                       type="button"
@@ -1451,9 +1706,9 @@ const CreateMenuPlanning = () => {
                 </div>
               </div>
 
-              <div className="border border-slate-100 rounded-xl overflow-x-auto">
+              <div className="overflow-x-auto">
                 {destinationRows.length === 0 ? (
-                  <div className="p-8 text-center flex flex-col items-center justify-center bg-slate-50/50">
+                  <div className="p-8 text-center flex flex-col items-center justify-center rounded-xl bg-slate-50/50">
                     <div className="w-12 h-12 rounded-full bg-blue-50 text-[#084E92] flex items-center justify-center mb-2.5">
                       <Truck size={20} />
                     </div>
@@ -1466,25 +1721,14 @@ const CreateMenuPlanning = () => {
                     </p>
                   </div>
                 ) : (
-                  <table className="w-full text-xs min-w-[720px]">
+                  <table className="w-full text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
-                        <th className="py-3 px-4 text-left">DESTINATION OUTLET</th>
-                        <th className="py-3 px-4 text-left">SUB-LOCATION</th>
-                        {/* <th className="py-3 px-4 text-center w-36">
-                          PLANNED PAX
-                          <span className="block text-[9px] font-semibold text-slate-400">
-                            (PER DAY)
-                          </span>
-                        </th> */}
+                        <th className="py-3 px-4 text-left">DESTINATION UNIT/SUB-UNIT</th>
                         <th className="py-3 px-4 text-center w-40">DELIVERY TIME</th>
-                        <th className="py-3 px-4 text-center w-32">
-                          TRANSFER
-                          <span className="block text-[9px] font-semibold text-slate-400">
-                            REQUIRED
-                          </span>
+                        <th className="py-3 px-4 text-center w-36">
+                          TRANSFER REQUIRED
                         </th>
-                        <th className="py-3 px-4 text-left w-44">NOTES</th>
                         {!isApprovalFlow && (
                           <th className="py-3 px-4 text-center w-20">ACTION</th>
                         )}
@@ -1493,39 +1737,89 @@ const CreateMenuPlanning = () => {
                     <tbody className="divide-y divide-slate-100">
                       {destinationRows.map((dest, idx) => {
                         const isDefault = isDefaultDestination(dest);
+                        const noteKey = `${dest.destinationOutletId}-${dest.destinationSubOutletId || 'none'}`;
+                        const isNotesOpen = Boolean(openDestNotes[noteKey]);
+                        const resolvedUnitName =
+                          dest.unitName && !dest.unitName.startsWith('Unit #')
+                            ? dest.unitName
+                            : units.find((u) => String(u.id) === String(dest.destinationOutletId))?.name ||
+                              units.find((u) => String(u.id) === String(dest.destinationOutletId))?.companyNameEnglish ||
+                              units.find((u) => String(u.id) === String(dest.destinationOutletId))?.companyName ||
+                              dest.unitName ||
+                              `Unit #${dest.destinationOutletId}`;
+                        const resolvedSubUnitName =
+                          dest.subUnitName && !dest.subUnitName.startsWith('Sub-Unit #')
+                            ? dest.subUnitName
+                            : subUnits.find((su) => String(su.id) === String(dest.destinationSubOutletId))?.subOutletName ||
+                              subUnits.find((su) => String(su.id) === String(dest.destinationSubOutletId))?.name ||
+                              subUnits.find((su) => String(su.id) === String(dest.destinationSubOutletId))?.locationName ||
+                              dest.subUnitName ||
+                              '';
+
                         return (
                         <tr
-                          key={`${dest.destinationOutletId}-${dest.destinationSubOutletId || 'none'}-${idx}`}
-                          className="hover:bg-slate-50/50"
+                          key={`${noteKey}-${idx}`}
+                          className="hover:bg-slate-50/50 align-top"
                         >
-                          <td className="py-3.5 px-4 font-bold text-slate-900">
-                            <div className="flex items-center gap-2">
-                              <span>{dest.unitName}</span>
-                              {isDefault && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200">
-                                  Default
+                          <td className="py-3.5 px-4">
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-slate-900">
+                                  {resolvedUnitName}
+                                  {resolvedSubUnitName ? (
+                                    <span className="font-semibold text-slate-500">
+                                      {' '}
+                                      / {resolvedSubUnitName}
+                                    </span>
+                                  ) : null}
                                 </span>
+                                {isDefault && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200">
+                                    Default
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenDestNotes((prev) => ({
+                                      ...prev,
+                                      [noteKey]: !prev[noteKey],
+                                    }))
+                                  }
+                                  title={isNotesOpen ? 'Hide Notes' : dest.notes ? 'Edit Notes' : 'Add Notes'}
+                                  className={`p-1 rounded-md transition cursor-pointer ${
+                                    isNotesOpen || dest.notes
+                                      ? 'text-[#084E92] bg-blue-50 hover:bg-blue-100'
+                                      : 'text-slate-400 hover:text-[#084E92] hover:bg-blue-50'
+                                  }`}
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                              </div>
+
+                              {!isNotesOpen && dest.notes && (
+                                <p className="text-[11px] text-slate-500 truncate max-w-md" title={dest.notes}>
+                                  Note: {dest.notes}
+                                </p>
+                              )}
+
+                              {isNotesOpen && (
+                                <div className="max-w-md">
+                                  <input
+                                    type="text"
+                                    disabled={isApprovalFlow}
+                                    value={dest.notes}
+                                    onChange={(e) =>
+                                      handleDestinationFieldChange(idx, 'notes', e.target.value)
+                                    }
+                                    placeholder="Enter notes (e.g. Veg meals only)..."
+                                    autoFocus={!isApprovalFlow}
+                                    className="w-full h-8 px-2.5 text-xs text-slate-700 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                  />
+                                </div>
                               )}
                             </div>
                           </td>
-
-                          <td className="py-3.5 px-4 text-slate-600">
-                            {dest.subUnitName || '—'}
-                          </td>
-
-                          {/* <td className="py-3.5 px-4 text-center">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              disabled={isApprovalFlow}
-                              value={dest.plannedPax}
-                              onChange={(e) =>
-                                handleDestinationFieldChange(idx, 'plannedPax', e.target.value)
-                              }
-                              placeholder="0"
-                              className="w-24 h-8 px-2.5 text-xs font-bold text-center rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
-                            />
-                          </td> */}
 
                           <td className="py-3.5 px-4 text-center">
                             <div className="inline-flex items-center justify-center relative">
@@ -1569,19 +1863,6 @@ const CreateMenuPlanning = () => {
                             </button>
                           </td>
 
-                          <td className="py-3.5 px-4">
-                            <input
-                              type="text"
-                              disabled={isApprovalFlow}
-                              value={dest.notes}
-                              onChange={(e) =>
-                                handleDestinationFieldChange(idx, 'notes', e.target.value)
-                              }
-                              placeholder="-"
-                              className="w-full h-8 px-2.5 text-xs text-slate-700 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
-                            />
-                          </td>
-
                           {!isApprovalFlow && (
                             <td className="py-3.5 px-4 text-center">
                               <button
@@ -1611,35 +1892,22 @@ const CreateMenuPlanning = () => {
                 )}
               </div>
 
-              {destinationRows.length > 0 && (
-                <div className="flex items-center justify-between pt-1">
-                  <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-slate-50/80 border border-slate-200/80 text-xs">
-                    <div className="flex items-center gap-1.5 text-slate-600 font-medium">
-                      <Network size={14} className="text-[#084E92]" />
-                      <span>Total Destinations:</span>
-                      <span className="font-bold text-slate-900">{destinationRows.length}</span>
-                    </div>
-                    <span className="text-slate-300">|</span>
-                    <div className="text-slate-600 font-medium">
-                      <span>Total Planned Pax: </span>
-                      <span className="font-extrabold text-[#084E92]">
-                        {totalDestinationPlannedPax}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Bottom Actions Bar */}
             <div className="border-t p-5 flex justify-end border-[#C3C6D1] flex-col sm:flex-row gap-4">
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isCopyingRecipes}
                 onClick={() => handleSaveMenuPlan(false)}
                 className="px-10 py-2 cursor-pointer rounded-lg bg-[#084E92] text-white hover:bg-[#063c70] transition disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold flex items-center gap-1.5"
               >
-                {isSubmitting ? (
+                {isCopyingRecipes ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    Copying Recipes ({copiedPlanInfo?.totalDays || 4} Days)...
+                  </>
+                ) : isSubmitting ? (
                   <>
                     <Loader2 size={14} className="animate-spin" />
                     Saving...
@@ -1695,6 +1963,12 @@ const CreateMenuPlanning = () => {
           onConfirm={handleConfirmRegenerate}
           loading={isConfirmSubmitting}
           confirmationData={confirmData}
+        />
+
+        <CopyMenuPlanModal
+          isOpen={isCopyModalOpen}
+          onClose={() => setIsCopyModalOpen(false)}
+          onSelectPlan={handleApplyCopiedPlan}
         />
       </div>
     </Container>

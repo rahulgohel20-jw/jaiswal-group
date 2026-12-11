@@ -30,12 +30,12 @@ import {
 import SearchableSelect from '../../utils/SearchableSelect';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Container } from '@/components/common/container';
+import { QuickAddIcon, LocationMasterModals, findCreatedMasterItem } from '../location/QuickAddIcon';
 
 // Letters only — no digits, spaces, or special characters.
-const SHORT_CODE_REGEX = /^[A-Za-z]+$/;
+
 const validateShortCode = (value) => {
   if (!value || !value.trim()) return 'Short Code is required';
-  if (!SHORT_CODE_REGEX.test(value.trim())) return 'Only letters are allowed';
   return '';
 };
 
@@ -44,8 +44,8 @@ const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
   'placeholder-gray-400 outline-none transition focus:border-blue-400 focus:ring-1 focus:ring-blue-300 hover:border-gray-300';
 
-const Label = ({ children, required }) => (
-  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+  <label className={`block text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500 ml-0.5">*</span>}
   </label>
@@ -99,12 +99,12 @@ const ImageUploadBox = ({ label, hint, value, onChange }) => {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      notify.error('Please upload a valid image file (PNG, JPG, etc.)');
+      notify.warning('Please upload a valid image file (PNG, JPG, etc.)');
       return;
     }
 
     if (file.size > MAX_SIZE_BYTES) {
-      notify.error(`File size exceeds ${MAX_SIZE_MB}MB limit`);
+      notify.warning(`File size exceeds ${MAX_SIZE_MB}MB limit`);
       return;
     }
 
@@ -443,6 +443,8 @@ const AddUnit = () => {
   const [selectedCountry, setSelectedCountry] = useState('');
   const [selectedState, setSelectedState] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
+  const [showStateModal, setShowStateModal] = useState(false);
+  const [showCityModal, setShowCityModal] = useState(false);
   const [companies, setCompanies] = useState([]);
 
   useEffect(() => {
@@ -506,6 +508,56 @@ const AddUnit = () => {
     try {
       const res = await getCityByState(stateId);
       setCities(res.data.data['City Details']);
+    } catch (error) {
+      console.log(error);
+    }
+  };
+
+  const handleStateCreated = async (createdInfo) => {
+    const targetCountryId = createdInfo?.countryId
+      ? String(createdInfo.countryId)
+      : selectedCountry;
+    if (!targetCountryId) return;
+
+    if (!selectedCountry) {
+      setSelectedCountry(targetCountryId);
+      setErrorFor('country', '');
+    }
+
+    if (String(targetCountryId) === String(selectedCountry || targetCountryId)) {
+      try {
+        const res = await getStateByCountry(targetCountryId);
+        const list = res?.data?.data || [];
+        setStates(list);
+        const created = findCreatedMasterItem(list, createdInfo);
+        if (created) {
+          setSelectedState(String(created.id));
+          setSelectedCity('');
+          setCities([]);
+          setErrorFor('state', '');
+          setErrorFor('city', '');
+        }
+      } catch (error) {
+        console.log(error);
+      }
+    }
+  };
+
+  const handleCityCreated = async (createdInfo) => {
+    const targetStateId = createdInfo?.stateId
+      ? String(createdInfo.stateId)
+      : selectedState;
+    if (!targetStateId || String(targetStateId) !== String(selectedState)) return;
+
+    try {
+      const res = await getCityByState(targetStateId);
+      const list = res?.data?.data?.['City Details'] || [];
+      setCities(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setSelectedCity(String(created.id));
+        setErrorFor('city', '');
+      }
     } catch (error) {
       console.log(error);
     }
@@ -682,11 +734,7 @@ const AddUnit = () => {
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
         title={isEditMode ? 'Update Unit' : 'Register New Unit'}
-        description={
-          isEditMode
-            ? `Update the details for ${editingUnit?.name ?? 'this Unit'} within the Jaiswal Group ecosystem.`
-            : 'Complete the form below to register a new Unit under the Jaiswal Group ecosystem.'
-        }
+        description=''
         actions={
           <button
             type="button"
@@ -732,7 +780,7 @@ const AddUnit = () => {
                 <input
                   value={form.shortCode}
                   onChange={(e) => {
-                    const val = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+                    const val = e.target.value.toUpperCase();
                     set('shortCode', val);
                     setErrorFor('shortCode', validateShortCode(val));
                   }}
@@ -904,7 +952,13 @@ const AddUnit = () => {
                   <ErrorText error={errors.country} />
                 </div>
                 <div>
-                  <Label required>State</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">State</Label>
+                    <QuickAddIcon
+                      title="Add State"
+                      onClick={() => setShowStateModal(true)}
+                    />
+                  </div>
                   <SearchableSelect
                     name="state"
                     value={selectedState}
@@ -919,7 +973,13 @@ const AddUnit = () => {
               </div>
               <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>
                 <div>
-                  <Label required>City</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">City</Label>
+                    <QuickAddIcon
+                      title="Add City"
+                      onClick={() => setShowCityModal(true)}
+                    />
+                  </div>
                   <SearchableSelect
                     name="city"
                     value={selectedCity}
@@ -1018,6 +1078,17 @@ const AddUnit = () => {
           }}
         />
       )}
+
+      <LocationMasterModals
+        showStateModal={showStateModal}
+        onCloseStateModal={() => setShowStateModal(false)}
+        onStateSuccess={handleStateCreated}
+        defaultCountryId={selectedCountry}
+        showCityModal={showCityModal}
+        onCloseCityModal={() => setShowCityModal(false)}
+        onCitySuccess={handleCityCreated}
+        defaultStateId={selectedState}
+      />
     </div>
     </Container>
   );

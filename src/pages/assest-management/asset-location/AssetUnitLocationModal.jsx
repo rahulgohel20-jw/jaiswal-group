@@ -29,6 +29,7 @@ const AssetUnitLocationModal = ({
   onSuccess,
   editData = null,
   units: propUnits = [],
+  defaultOrganizationId = '',
 }) => {
   const { units: scopeUnits = [], loading: scopeLoading } = useOrgScope();
 
@@ -83,10 +84,13 @@ const AssetUnitLocationModal = ({
         status: resolvedStatus,
       });
     } else {
-      setForm(emptyForm);
+      setForm({
+        ...emptyForm,
+        organizationId: defaultOrganizationId ? String(defaultOrganizationId) : '',
+      });
     }
     setError(null);
-  }, [isOpen, editData]);
+  }, [isOpen, editData, defaultOrganizationId]);
 
   if (!isOpen) return null;
 
@@ -120,14 +124,21 @@ const AssetUnitLocationModal = ({
         updatedBy: 0,
       };
 
+      let res;
       if (isEditMode) {
-        await updateAssetUnitLocation(editData.id, payload);
+        res = await updateAssetUnitLocation(editData.id, payload);
       } else {
-        await createAssetUnitLocation(payload);
+        res = await createAssetUnitLocation(payload);
       }
 
+      const created = res?.data?.data ?? res?.data;
       setForm(emptyForm);
-      onSuccess?.();
+      onSuccess?.({
+        id: created?.id ?? editData?.id ?? null,
+        name: created?.locationName ?? created?.name ?? payload.locationName,
+        organizationId: created?.organizationId ?? payload.organizationId,
+        data: created ?? null,
+      });
       onClose?.();
     } catch (err) {
       console.error(err);

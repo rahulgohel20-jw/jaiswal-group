@@ -10,20 +10,15 @@ import {
   ClipboardCheck,
   Eye,
   Loader2,
-  Play,
-  Plus,
-  RotateCw,
-  X,
+  Pencil,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -32,16 +27,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import SearchableSelect from '@/utils/SearchableSelect';
-import { StatusBadge } from '@/components/production/StatusBadge';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { useModuleState } from '@/hooks/useModuleState';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { getOrgIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
 import {
   getAllMealTypes,
   getAllProductionExecutions,
 } from '@/services/apiServices';
-import { fetchShiftClosingList } from './shiftClosingApi';
+import { fetchShiftClosing, fetchShiftClosingList } from './shiftClosingApi';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -88,6 +83,8 @@ export const ShiftClosingList = () => {
     units: scopeUnits,
     outlets: scopeOutlets,
     subOutlets: scopeSubOutlets,
+    effectiveOutletId,
+    selfOrg,
     retry: retryScope,
   } = useOrgScope();
 
@@ -117,15 +114,7 @@ export const ShiftClosingList = () => {
   const [records, setRecords] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [error, setError] = useState(null);
-
-  // Open / Start Shift Closing modal state
-  const [isStartModalOpen, setIsStartModalOpen] = useState(false);
-  const [startContext, setStartContext] = useState({
-    productionPlanId: '',
-    mealTypeId: '',
-    organizationId: '',
-    subOutletId: '',
-  });
+  const [openingRowKey, setOpeningRowKey] = useState(null);
 
   const requestIdRef = useRef(0);
 
@@ -167,6 +156,10 @@ export const ShiftClosingList = () => {
               id,
               planCode: p.planCode || `PP-${id}`,
               productionDate: p.productionDate || '',
+              organizationId: Number(p.organizationId || p.outletId || 0),
+              organizationName: p.organizationName || p.outletName || '',
+              subOutletId: Number(p.subOutletId || 0),
+              subOutletName: p.subOutletName || '',
             });
           }
         });
@@ -197,10 +190,10 @@ export const ShiftClosingList = () => {
       const list = Array.isArray(scopeSubOutlets) ? scopeSubOutlets : [];
       const filtered = selectedOrgId
         ? list.filter(
-            (su) =>
-              String(su.organizationId ?? su.orgId ?? su.outletId) ===
-              String(selectedOrgId)
-          )
+          (su) =>
+            String(su.organizationId ?? su.orgId ?? su.outletId) ===
+            String(selectedOrgId)
+        )
         : list;
       return [
         { value: '', label: emptyLabel },
@@ -216,15 +209,6 @@ export const ShiftClosingList = () => {
   const subOutletFilterOptions = useMemo(
     () => buildSubOutletOptions(organizationId, 'All Outlets'),
     [buildSubOutletOptions, organizationId]
-  );
-
-  const startSubOutletOptions = useMemo(
-    () =>
-      buildSubOutletOptions(
-        startContext.organizationId,
-        startContext.organizationId ? 'Select Outlet (Optional)' : 'Select Organization First'
-      ).filter((o) => o.value !== ''),
-    [buildSubOutletOptions, startContext.organizationId]
   );
 
   const mealTypeOptions = useMemo(
@@ -332,9 +316,9 @@ export const ShiftClosingList = () => {
       setTotalCount(0);
       setError(
         err?.response?.data?.message ||
-          err?.response?.data?.msg ||
-          err?.message ||
-          'Network error while loading shift closing history.'
+        err?.response?.data?.msg ||
+        err?.message ||
+        'Network error while loading shift closing history.'
       );
     } finally {
       if (reqId === requestIdRef.current) {
@@ -361,85 +345,177 @@ export const ShiftClosingList = () => {
     }
   }, [fetchList, scopeLoading]);
 
-  const handleResetFilters = () => {
-    setSorting([{ id: 'closingDate', desc: true }]);
-    setFilters(INITIAL_FILTERS);
-  };
-
-  const handleOpenRow = useCallback(
-    (row) => {
-      if (!row?.productionPlanId || !row?.mealTypeId || !row?.organizationId) {
-        notify.error('Missing plan, meal type, or organization context on this row.');
-        return;
-      }
-      navigate('/production/shift-closing/entry', {
-        state: {
-          productionPlanId: Number(row.productionPlanId),
-          mealTypeId: Number(row.mealTypeId),
-          organizationId: Number(row.organizationId),
-          subOutletId: row.subOutletId ? Number(row.subOutletId) : null,
-          planCode: row.planCode || '',
-          mealTypeName: row.mealTypeName || '',
-          organizationName: row.organizationName || '',
-          subOutletName: row.subOutletName || '',
-        },
-      });
-    },
-    [navigate]
+  const getRowActionKey = useCallback(
+    (r) =>
+      `${r?.id ?? 0}-${r?.shiftClosingId ?? 0}-${r?.productionPlanId ?? 0}-${r?.mealTypeId ?? 0}`,
+    []
   );
 
-  const handleOpenStartModal = () => {
-    setStartContext({
-      productionPlanId: productionPlanId || '',
-      mealTypeId: mealTypeId || '',
-      organizationId: organizationId || '',
-      subOutletId: subOutletId || '',
-    });
-    setIsStartModalOpen(true);
-  };
+  const handleOpenRow = useCallback(
+    async (row) => {
+      if (openingRowKey) return;
 
-  const handleConfirmStart = (e) => {
-    e.preventDefault();
-    if (!startContext.productionPlanId) {
-      notify.error('Please select a Production Plan.');
-      return;
-    }
-    if (!startContext.mealTypeId) {
-      notify.error('Please select a Meal Type.');
-      return;
-    }
-    if (!startContext.organizationId) {
-      notify.error('Please select an Organization.');
-      return;
-    }
+      const hasExplicitPlanId =
+        row?.productionPlanId !== undefined &&
+        row?.productionPlanId !== null &&
+        Number(row.productionPlanId) > 0;
+      const resolvedPlanId = Number(row?.productionPlanId || row?.id || 0);
+      const resolvedId = Number(
+        hasExplicitPlanId ? (row?.id ?? row?.shiftClosingId ?? 0) : (row?.shiftClosingId ?? 0)
+      );
+      const resolvedShiftClosingId = Number(
+        row?.shiftClosingId ?? (hasExplicitPlanId ? (row?.id ?? 0) : 0)
+      );
+      const matchedPlan = planChoices.find((p) => Number(p.id) === resolvedPlanId);
 
-    const planObj = planChoices.find(
-      (p) => String(p.id) === String(startContext.productionPlanId)
-    );
-    const mtObj = mealTypes.find(
-      (mt) => String(mt.id) === String(startContext.mealTypeId)
-    );
-    const orgObj = orgOptions.find(
-      (o) => String(o.value) === String(startContext.organizationId)
-    );
-    const subObj = startSubOutletOptions.find(
-      (su) => String(su.value) === String(startContext.subOutletId)
-    );
+      // Resolve mealTypeId cleanly even if row has multiple comma-separated mealTypeNames or only mealTypeIds
+      let resolvedMealTypeId = Number(
+        row?.mealTypeId ||
+          row?.mealType?.id ||
+          (Array.isArray(row?.mealTypeIds) ? row.mealTypeIds[0] : 0) ||
+          0
+      );
+      let resolvedMealTypeName = row?.mealTypeName || '';
 
-    setIsStartModalOpen(false);
-    navigate('/production/shift-closing/entry', {
-      state: {
-        productionPlanId: Number(startContext.productionPlanId),
-        mealTypeId: Number(startContext.mealTypeId),
-        organizationId: Number(startContext.organizationId),
-        subOutletId: startContext.subOutletId ? Number(startContext.subOutletId) : null,
-        planCode: planObj?.planCode || '',
-        mealTypeName: mtObj?.name || mtObj?.mealTypeName || '',
-        organizationName: orgObj?.label || '',
-        subOutletName: subObj?.label || '',
-      },
-    });
-  };
+      if (!resolvedMealTypeId && row?.mealTypeName) {
+        const parts = String(row.mealTypeName)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const namePart of parts) {
+          const mtMatch = mealTypes.find(
+            (mt) =>
+              String(mt.name || mt.mealTypeName || '').trim().toLowerCase() ===
+              namePart.toLowerCase()
+          );
+          if (mtMatch?.id) {
+            resolvedMealTypeId = Number(mtMatch.id);
+            resolvedMealTypeName = mtMatch.name || mtMatch.mealTypeName || namePart;
+            break;
+          }
+        }
+      }
+      if (!resolvedMealTypeId && mealTypeId && Number(mealTypeId) > 0) {
+        resolvedMealTypeId = Number(mealTypeId);
+      }
+      if (!resolvedMealTypeId && mealTypes.length > 0 && mealTypes[0]?.id) {
+        resolvedMealTypeId = Number(mealTypes[0].id);
+        resolvedMealTypeName =
+          resolvedMealTypeName || mealTypes[0].name || mealTypes[0].mealTypeName || '';
+      }
+
+      const resolvedOrgId = Number(
+        row?.organizationId ||
+          row?.orgId ||
+          row?.outletId ||
+          matchedPlan?.organizationId ||
+          organizationId ||
+          effectiveOutletId ||
+          selfOrg?.id ||
+          getOrgIdFromToken() ||
+          0
+      );
+
+      const resolvedSubOutletId = Number(
+        row?.subOutletId || matchedPlan?.subOutletId || subOutletId || 0
+      );
+
+      if (
+        !resolvedId &&
+        !resolvedShiftClosingId &&
+        (!resolvedPlanId || !resolvedMealTypeId || !resolvedOrgId)
+      ) {
+        notify.warning('Missing plan, meal type, or organization context on this row.');
+        return;
+      }
+
+      const rowKey = getRowActionKey(row);
+      setOpeningRowKey(rowKey);
+
+      try {
+        const res = await fetchShiftClosing({
+          id: resolvedId,
+          mealTypeId: resolvedMealTypeId,
+          organizationId: resolvedOrgId,
+          productionPlanId: resolvedPlanId,
+          shiftClosingId: resolvedShiftClosingId,
+          subOutletId: resolvedSubOutletId > 0 ? resolvedSubOutletId : 0,
+        });
+
+        if (!isApiSuccess(res)) {
+          notify.error(
+            res?.data?.message ||
+              res?.data?.msg ||
+              'Failed to load shift closing details.'
+          );
+          return;
+        }
+
+        const data = res?.data?.data ?? res?.data ?? {};
+        const finalPlanId = Number(data.productionPlanId || resolvedPlanId || 0);
+        const finalMealTypeId = Number(data.mealTypeId || resolvedMealTypeId || 0);
+        const finalOrgId = Number(data.organizationId || resolvedOrgId || 0);
+        const finalSubOutletId = Number(data.subOutletId ?? resolvedSubOutletId ?? 0);
+        const finalId = Number(data.id ?? resolvedId ?? 0);
+        const finalShiftClosingId = Number(
+          data.shiftClosingId ?? data.id ?? resolvedShiftClosingId ?? 0
+        );
+
+        navigate('/production/shift-closing/entry', {
+          state: {
+            id: finalId,
+            shiftClosingId: finalShiftClosingId,
+            productionPlanId: finalPlanId,
+            mealTypeId: finalMealTypeId,
+            organizationId: finalOrgId,
+            subOutletId: finalSubOutletId > 0 ? finalSubOutletId : 0,
+            planCode:
+              data.planCode ||
+              row.planCode ||
+              matchedPlan?.planCode ||
+              (finalPlanId ? `PP-${finalPlanId}` : ''),
+            mealTypeName:
+              data.mealTypeName ||
+              resolvedMealTypeName ||
+              (finalMealTypeId ? `Meal #${finalMealTypeId}` : ''),
+            organizationName:
+              data.organizationName ||
+              row.organizationName ||
+              matchedPlan?.organizationName ||
+              '',
+            subOutletName:
+              data.subOutletName ||
+              row.subOutletName ||
+              matchedPlan?.subOutletName ||
+              '',
+            prefetchedData: data,
+          },
+        });
+      } catch (err) {
+        console.error('Failed to fetch shift closing details:', err);
+        notify.error(
+          err?.response?.data?.message ||
+            err?.response?.data?.msg ||
+            err?.message ||
+            'Failed to load shift closing details.'
+        );
+      } finally {
+        setOpeningRowKey(null);
+      }
+    },
+    [
+      openingRowKey,
+      getRowActionKey,
+      navigate,
+      planChoices,
+      mealTypes,
+      mealTypeId,
+      organizationId,
+      effectiveOutletId,
+      selfOrg?.id,
+      subOutletId,
+    ]
+  );
 
   const columns = useMemo(
     () => [
@@ -458,7 +534,7 @@ export const ShiftClosingList = () => {
           </span>
         ),
         enableSorting: false,
-        size: 60,
+        size: 50,
       },
       {
         id: 'planCode',
@@ -476,13 +552,13 @@ export const ShiftClosingList = () => {
             <button
               type="button"
               onClick={() => handleOpenRow(r)}
-              className="px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left"
+              className="px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap"
             >
               {r.planCode || (r.productionPlanId ? `PP-${r.productionPlanId}` : '—')}
             </button>
           );
         },
-        size: 140,
+        size: 115,
       },
       {
         id: 'closingDate',
@@ -495,14 +571,14 @@ export const ShiftClosingList = () => {
           />
         ),
         cell: ({ row }) => (
-          <div className="px-2 flex items-center gap-1.5 text-xs text-slate-800 font-semibold">
+          <div className="px-2 flex items-center gap-1.5 text-xs text-slate-800 font-semibold whitespace-nowrap">
             <Calendar size={13} className="text-slate-400 shrink-0" />
             <span>
               {formatDateDot(row.original.closingDate || row.original.productionDate)}
             </span>
           </div>
         ),
-        size: 135,
+        size: 110,
       },
       {
         id: 'mealTypeName',
@@ -514,14 +590,19 @@ export const ShiftClosingList = () => {
             className="text-[#43474F] font-semibold uppercase text-xs"
           />
         ),
-        cell: ({ row }) => (
-          <div className="px-2">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
-              {row.original.mealTypeName ||
-                (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : '—')}
+        cell: ({ row }) => {
+          const mtText =
+            row.original.mealTypeName ||
+            (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : '—');
+          return (
+            <span
+              title={mtText}
+              className="block px-2 text-xs font-medium text-gray-800 truncate"
+            >
+              {mtText}
             </span>
-          </div>
-        ),
+          );
+        },
         size: 120,
       },
       {
@@ -549,7 +630,7 @@ export const ShiftClosingList = () => {
             </div>
           );
         },
-        size: 165,
+        size: 120,
       },
       {
         id: 'totalActualPax',
@@ -566,7 +647,7 @@ export const ShiftClosingList = () => {
             {row.original.totalActualPax ?? 0}
           </span>
         ),
-        size: 105,
+        size: 90,
       },
       {
         id: 'totalClosingQty',
@@ -586,7 +667,7 @@ export const ShiftClosingList = () => {
             </span>
           );
         },
-        size: 115,
+        size: 100,
       },
       {
         id: 'consumptionPct',
@@ -606,7 +687,7 @@ export const ShiftClosingList = () => {
             </span>
           );
         },
-        size: 120,
+        size: 115,
       },
       {
         id: 'status',
@@ -618,12 +699,21 @@ export const ShiftClosingList = () => {
             className="text-[#43474F] font-semibold uppercase text-xs"
           />
         ),
-        cell: ({ row }) => (
-          <div className="px-2">
-            <StatusBadge status={row.original.status || 'DRAFT'} />
-          </div>
-        ),
-        size: 115,
+        cell: ({ row }) => {
+          const rawStatus = String(row.original.status || 'DRAFT').toUpperCase();
+          const color =
+            rawStatus === 'CLOSED' || rawStatus === 'COMPLETED'
+              ? 'text-emerald-600'
+              : rawStatus === 'DRAFT' || rawStatus === 'PENDING'
+                ? 'text-amber-600'
+                : 'text-slate-600';
+          return (
+            <span className={`block px-2 text-xs font-bold uppercase tracking-wider whitespace-nowrap ${color}`}>
+              {rawStatus.replace(/_/g, ' ')}
+            </span>
+          );
+        },
+        size: 90,
       },
       {
         id: 'actions',
@@ -631,34 +721,42 @@ export const ShiftClosingList = () => {
           <DataGridColumnHeader
             title="Actions"
             column={column}
-            className="py-4 uppercase text-[#43474F] font-semibold"
+            className="py-4 uppercase text-[#43474F] font-semibold text-center"
           />
         ),
         cell: ({ row }) => {
           const statusNorm = String(row.original.status || '').toUpperCase();
           const isClosed = statusNorm === 'CLOSED';
+          const isRowLoading = openingRowKey === getRowActionKey(row.original);
           return (
-            <div className="flex items-center gap-1 px-2">
+            <div className="flex items-center justify-center gap-1 px-2 whitespace-nowrap">
               <button
                 type="button"
+                disabled={Boolean(openingRowKey)}
                 onClick={() => handleOpenRow(row.original)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                title={isClosed ? 'View Shift Closing' : 'Edit Shift Closing'}
+                className={
                   isClosed
-                    ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    : 'bg-[#084E92] hover:bg-[#00376C] text-white'
-                }`}
+                    ? 'p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer disabled:opacity-50'
+                    : 'p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50'
+                }
               >
-                {isClosed ? <Eye size={13} /> : <Play size={12} />}
-                <span>{isClosed ? 'View' : 'Continue'}</span>
+                {isRowLoading ? (
+                  <Loader2 size={15} className="animate-spin text-[#084E92]" />
+                ) : isClosed ? (
+                  <Eye size={16} />
+                ) : (
+                  <Pencil size={15} />
+                )}
               </button>
             </div>
           );
         },
-        size: 115,
+        size: 70,
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, handleOpenRow]
+    [pageIndex, pageSize, handleOpenRow, openingRowKey, getRowActionKey]
   );
 
   const pagination = useMemo(
@@ -704,15 +802,8 @@ export const ShiftClosingList = () => {
     <Container>
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
-          title="Shift Closing & Leftover Disposition"
-          description="Record post-service leftover quantities, wastage/reuse disposition, and actual pax per meal shift."
-          actions={
-            <HeaderActionButton
-              onClick={handleOpenStartModal}
-              icon={Plus}
-              label="Open Shift Closing"
-            />
-          }
+          title="Shift Closing"
+          description=""
         />
 
         <PageErrorAlert
@@ -728,182 +819,169 @@ export const ShiftClosingList = () => {
         />
 
         {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Organization
-              </label>
-              <SearchableSelect
-                name="organizationId"
-                value={organizationId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({
-                    ...prev,
-                    organizationId: val,
-                    subOutletId: '',
-                    page: 0,
-                  }));
-                }}
-                options={orgOptions}
-                placeholder="All Organizations"
-                isClearable={true}
-              />
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Organization
+            </label>
+            <SearchableSelect
+              name="organizationId"
+              value={organizationId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  organizationId: val,
+                  subOutletId: '',
+                  page: 0,
+                }));
+              }}
+              options={orgOptions}
+              placeholder="All Organizations"
+              isClearable={true}
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Outlet / Sub-Unit
-              </label>
-              <SearchableSelect
-                name="subOutletId"
-                value={subOutletId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({ ...prev, subOutletId: val, page: 0 }));
-                }}
-                options={subOutletFilterOptions}
-                placeholder="All Outlets"
-                isClearable={true}
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Outlet / Sub-Unit
+            </label>
+            <SearchableSelect
+              name="subOutletId"
+              value={subOutletId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, subOutletId: val, page: 0 }));
+              }}
+              options={subOutletFilterOptions}
+              placeholder="All Outlets"
+              isClearable={true}
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Production Plan
-              </label>
-              <SearchableSelect
-                name="productionPlanId"
-                value={productionPlanId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({
-                    ...prev,
-                    productionPlanId: val,
-                    page: 0,
-                  }));
-                }}
-                options={planOptions}
-                placeholder="All Production Plans"
-                isClearable={true}
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Production Plan
+            </label>
+            <SearchableSelect
+              name="productionPlanId"
+              value={productionPlanId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  productionPlanId: val,
+                  page: 0,
+                }));
+              }}
+              options={planOptions}
+              placeholder="All Production Plans"
+              isClearable={true}
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Meal Type
-              </label>
-              <SearchableSelect
-                name="mealTypeId"
-                value={mealTypeId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({ ...prev, mealTypeId: val, page: 0 }));
-                }}
-                options={mealTypeOptions}
-                placeholder="All Meal Types"
-                isClearable={true}
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Meal Type
+            </label>
+            <SearchableSelect
+              name="mealTypeId"
+              value={mealTypeId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, mealTypeId: val, page: 0 }));
+              }}
+              options={mealTypeOptions}
+              placeholder="All Meal Types"
+              isClearable={true}
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Production Date
-              </label>
-              <input
-                type="date"
-                value={productionDate}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    productionDate: e.target.value,
-                    page: 0,
-                  }))
-                }
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Production Date
+            </label>
+            <input
+              type="date"
+              value={productionDate}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  productionDate: e.target.value,
+                  page: 0,
+                }))
+              }
+              className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                From Date
-              </label>
-              <input
-                type="date"
-                value={fromDate}
-                max={toDate || undefined}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    fromDate: e.target.value,
-                    toDate:
-                      prev.toDate && e.target.value && e.target.value > prev.toDate
-                        ? ''
-                        : prev.toDate,
-                    page: 0,
-                  }))
-                }
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              From Date
+            </label>
+            <input
+              type="date"
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  fromDate: e.target.value,
+                  toDate:
+                    prev.toDate && e.target.value && e.target.value > prev.toDate
+                      ? ''
+                      : prev.toDate,
+                  page: 0,
+                }))
+              }
+              className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                To Date
-              </label>
-              <input
-                type="date"
-                value={toDate}
-                min={fromDate || undefined}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    toDate: e.target.value,
-                    page: 0,
-                  }))
-                }
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-              />
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              To Date
+            </label>
+            <input
+              type="date"
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  toDate: e.target.value,
+                  page: 0,
+                }))
+              }
+              className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+            />
+          </div>
 
-            <div className="lg:col-span-3">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Status
-              </label>
-              <div className="flex items-center gap-1.5">
-                <Select
-                  value={statusFilter}
-                  onValueChange={(val) =>
-                    setFilters((prev) => ({ ...prev, status: val, page: 0 }))
-                  }
-                >
-                  <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All Status" className="text-xs">
-                      All Status
-                    </SelectItem>
-                    <SelectItem value="DRAFT" className="text-xs">
-                      Draft
-                    </SelectItem>
-                    <SelectItem value="CLOSED" className="text-xs">
-                      Closed
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  title="Reset Filters"
-                  className="h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0 flex items-center justify-center"
-                >
-                  <RotateCw size={14} />
-                </button>
-              </div>
-            </div>
+          <div className="lg:col-span-3">
+            <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+              Status
+            </label>
+            <Select
+              value={statusFilter}
+              onValueChange={(val) =>
+                setFilters((prev) => ({ ...prev, status: val, page: 0 }))
+              }
+            >
+              <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All Status" className="text-xs">
+                  All Status
+                </SelectItem>
+                <SelectItem value="DRAFT" className="text-xs">
+                  Draft
+                </SelectItem>
+                <SelectItem value="CLOSED" className="text-xs">
+                  Closed
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -921,7 +999,7 @@ export const ShiftClosingList = () => {
                 No Shift Closing Records Found
               </p>
               <p className="text-xs">
-                Click &quot;Open Shift Closing&quot; above to record leftovers for a meal shift, or adjust your filters.
+                Try adjusting your filters to view shift closing records.
               </p>
             </div>
           ) : (
@@ -931,18 +1009,17 @@ export const ShiftClosingList = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                base: 'w-full',
+              }}
             >
               <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable>
-                  <ScrollArea>
-                    <DataGridTable />
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
+                <CardTable className="w-full">
+                  <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
                   <DataGridPagination />
@@ -952,131 +1029,6 @@ export const ShiftClosingList = () => {
           )}
         </div>
       </div>
-
-      {/* Start / Open Shift Closing Context Modal */}
-      {isStartModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-[#E5E7EB] overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center">
-                  <ClipboardCheck size={18} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-gray-900">Open Shift Closing</h3>
-                  <p className="text-xs text-gray-500">
-                    Select plan, meal type, organization, and outlet
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsStartModalOpen(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmStart} className="p-6 space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Production Plan <span className="text-rose-500">*</span>
-                </label>
-                <SearchableSelect
-                  name="startPlanId"
-                  value={startContext.productionPlanId}
-                  onChange={(e) => {
-                    const val = e?.target?.value ?? e?.value ?? '';
-                    setStartContext((prev) => ({ ...prev, productionPlanId: val }));
-                  }}
-                  options={planOptions.filter((p) => p.value !== '')}
-                  placeholder="Select Production Plan"
-                  isClearable={false}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Meal Type <span className="text-rose-500">*</span>
-                </label>
-                <SearchableSelect
-                  name="startMealTypeId"
-                  value={startContext.mealTypeId}
-                  onChange={(e) => {
-                    const val = e?.target?.value ?? e?.value ?? '';
-                    setStartContext((prev) => ({ ...prev, mealTypeId: val }));
-                  }}
-                  options={mealTypeOptions.filter((m) => m.value !== '')}
-                  placeholder="Select Meal Type"
-                  isClearable={false}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Organization <span className="text-rose-500">*</span>
-                </label>
-                <SearchableSelect
-                  name="startOrganizationId"
-                  value={startContext.organizationId}
-                  onChange={(e) => {
-                    const val = e?.target?.value ?? e?.value ?? '';
-                    setStartContext((prev) => ({
-                      ...prev,
-                      organizationId: val,
-                      subOutletId: '',
-                    }));
-                  }}
-                  options={orgOptions.filter((o) => o.value !== '')}
-                  placeholder="Select Organization"
-                  isClearable={false}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Outlet / Sub-Unit
-                </label>
-                <SearchableSelect
-                  name="startSubOutletId"
-                  value={startContext.subOutletId}
-                  onChange={(e) => {
-                    const val = e?.target?.value ?? e?.value ?? '';
-                    setStartContext((prev) => ({ ...prev, subOutletId: val }));
-                  }}
-                  options={startSubOutletOptions}
-                  placeholder={
-                    !startContext.organizationId
-                      ? 'Select Organization First'
-                      : startSubOutletOptions.length === 0
-                        ? 'No Sub-Outlets Found'
-                        : 'Select Outlet'
-                  }
-                  disabled={!startContext.organizationId || startSubOutletOptions.length === 0}
-                  isClearable={true}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setIsStartModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50 transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold transition cursor-pointer"
-                >
-                  Continue
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </Container>
   );
 };

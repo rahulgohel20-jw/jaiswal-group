@@ -38,6 +38,12 @@ import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { readBrandId } from '@/components/common/BrandDropdown';
+import {
+  ItemTypeDropdown,
+  ItemTypeCell,
+  extractTransferItemTypes,
+  matchesItemTypeFilter,
+} from '../stock-transfer/itemTypeUtils';
 
 /* -------------------------------------------------------------------------
  * Status Styling Tokens (IN_TRANSIT, REJECTED, CLOSED)
@@ -221,6 +227,7 @@ const StockTransferReqReceiveList = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
+  const [itemTypeFilter, setItemTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const {
     pagination,
@@ -347,6 +354,10 @@ const StockTransferReqReceiveList = () => {
         params.fromSubOutletId = Number(selectedFromSubOutletId);
       }
 
+      if (itemTypeFilter !== 'ALL') {
+        params.itemType = itemTypeFilter;
+      }
+
       if (pagination.pageIndex > 0) {
         params.page = pagination.pageIndex;
         params.size = pagination.pageSize;
@@ -379,14 +390,18 @@ const StockTransferReqReceiveList = () => {
         const itemsArr = Array.isArray(item.items)
           ? item.items
           : Array.isArray(item.transferItems)
-          ? item.transferItems
-          : Array.isArray(item.details)
-          ? item.details
-          : [];
+            ? item.transferItems
+            : Array.isArray(item.details)
+              ? item.details
+              : [];
 
-        const totalReqQty = itemsArr.reduce(
-          (acc, it) => acc + Number(it.requestedQuantity ?? it.transferQty ?? it.quantity ?? 0),
-          0
+        const totalReqQty = Number(
+          itemsArr
+            .reduce(
+              (acc, it) => acc + Number(it.requestedQuantity ?? it.transferQty ?? it.quantity ?? 0),
+              0
+            )
+            .toFixed(3)
         );
         const totalAccQty = itemsArr.reduce(
           (acc, it) =>
@@ -436,6 +451,8 @@ const StockTransferReqReceiveList = () => {
           (toSubLocationId ? subLocationMap[String(toSubLocationId)] : '') ||
           '';
 
+        const { itemTypes, primaryItemType } = extractTransferItemTypes(item, itemsArr);
+
         return {
           id: item.id,
           transferCode: item.transferCode || item.code || `TRF-${String(item.id).padStart(4, '0')}`,
@@ -459,18 +476,20 @@ const StockTransferReqReceiveList = () => {
           itemsCount: itemsArr.length || 1,
           primaryItemName: itemsArr[0]?.itemName || itemsArr[0]?.rawMaterialName || 'Raw Material Item',
           primaryItemId: itemsArr[0]?.itemId || itemsArr[0]?.rawMaterialId || itemsArr[0]?.id,
+          primaryItemType,
+          itemTypes,
           transferItemId: itemsArr[0]?.id || itemsArr[0]?.transferItemId,
           totalRequestedQuantity: totalReqQty || item.totalQuantity || item.transferQuantity || 0,
           totalAcceptedQuantity:
             totalAccQty > 0
               ? totalAccQty
               : Number(
-                  item.receivedQuantity ??
-                  item.acceptedQuantity ??
-                  item.totalReceivedQuantity ??
-                  item.totalAcceptedQuantity ??
-                  0
-                ),
+                item.receivedQuantity ??
+                item.acceptedQuantity ??
+                item.totalReceivedQuantity ??
+                item.totalAcceptedQuantity ??
+                0
+              ),
           variance,
           unit: itemsArr[0]?.unitName || itemsArr[0]?.unit || 'Units',
           raw: item,
@@ -495,6 +514,7 @@ const StockTransferReqReceiveList = () => {
     selectedFromOutletId,
     selectedFromSubOutletId,
     selectedUnitId,
+    itemTypeFilter,
     pagination.pageIndex,
     pagination.pageSize,
     search,
@@ -507,6 +527,7 @@ const StockTransferReqReceiveList = () => {
     resetPage();
   }, [
     search,
+    itemTypeFilter,
     statusFilter,
     selectedFromOutletId,
     selectedFromSubOutletId,
@@ -584,7 +605,12 @@ const StockTransferReqReceiveList = () => {
       );
     }
 
-    // 5. Status filter
+    // 5. Item Type filter
+    if (itemTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesItemTypeFilter(r, itemTypeFilter));
+    }
+
+    // 6. Status filter
     if (statusFilter !== 'ALL') {
       const target = statusFilter.toUpperCase().replace(/[\s_]/g, '');
       rows = rows.filter((r) => {
@@ -631,6 +657,7 @@ const StockTransferReqReceiveList = () => {
     selectedFromOutletId,
     selectedFromSubOutletId,
     selectedUnitId,
+    itemTypeFilter,
     statusFilter,
     search,
   ]);
@@ -652,6 +679,7 @@ const StockTransferReqReceiveList = () => {
     setSelectedVisualizerItem({
       transferItemId: row.transferItemId || row.id,
       itemId: row.primaryItemId,
+      itemType: row.primaryItemType || 'RAW_MATERIAL',
       itemName: row.primaryItemName,
       fromOutletName: row.fromOutlet,
       toOutletName: row.toOutlet,
@@ -751,6 +779,21 @@ const StockTransferReqReceiveList = () => {
 
     cols.push(
       {
+        id: 'itemType',
+        accessorFn: (row) => row.primaryItemType,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ITEM TYPE" column={column} className="text-xs font-bold" />
+        ),
+        cell: ({ row }) => (
+          <ItemTypeCell
+            primaryItemType={row.original.primaryItemType}
+            itemTypes={row.original.itemTypes}
+          />
+        ),
+        enableSorting: false,
+        size: 120,
+      },
+      {
         id: 'itemName',
         accessorFn: (row) => row.primaryItemName,
         header: ({ column }) => (
@@ -777,13 +820,19 @@ const StockTransferReqReceiveList = () => {
         header: ({ column }) => (
           <DataGridColumnHeader title="TRF QTY" column={column} className="text-xs font-bold" />
         ),
-        cell: ({ row }) => (
-          <span className="font-bold text-xs text-gray-800 whitespace-nowrap">
-            {row.original.totalRequestedQuantity} {formatUnit(row.original.unit)}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const qtyNum = Number(Number(row.original.totalRequestedQuantity || 0).toFixed(3));
+          const qtyText = `${qtyNum} ${formatUnit(row.original.unit)}`;
+          return (
+            <div className="min-w-0 overflow-hidden">
+              <span className="block font-bold text-xs text-gray-800 truncate" title={qtyText}>
+                {qtyText}
+              </span>
+            </div>
+          );
+        },
         enableSorting: false,
-        size: 65,
+        size: 90,
       },
       {
         id: 'acceptedQuantity',
@@ -932,9 +981,9 @@ const StockTransferReqReceiveList = () => {
 
         {/* Filter Bar */}
         <div className="space-y-3">
-          {/* Row 1: Search Bar & Status Filter */}
-          <div className="flex items-center gap-2.5">
-            <div className="flex-1">
+          {/* Row 1: Search Bar, Item Type Filter & Status Filter */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+            <div className="flex-1 min-w-[200px]">
               <SearchBar
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -942,7 +991,10 @@ const StockTransferReqReceiveList = () => {
                 placeholder="Search by transfer code, item, unit, vehicle..."
               />
             </div>
-            <div className="w-[160px] shrink-0">
+            <div className="w-full sm:w-[175px] shrink-0">
+              <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
+            </div>
+            <div className="w-full sm:w-[160px] shrink-0">
               <StatusDropdown value={statusFilter} onChange={setStatusFilter} />
             </div>
           </div>

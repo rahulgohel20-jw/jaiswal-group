@@ -71,7 +71,7 @@ const ViewItemRecipe = () => {
         setRecipeData(payload || null);
       } catch (err) {
         console.error("Failed to load recipe details:", err);
-        notify.error("Failed to fetch recipe details");
+        notify.error(err, "Failed to fetch recipe details");
       } finally {
         setLoading(false);
       }

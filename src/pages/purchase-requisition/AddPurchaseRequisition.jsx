@@ -702,11 +702,7 @@ const AddPurchaseRequisition = () => {
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title={isEditMode ? `Edit Purchase Requisition` : 'Create Purchase Requisition'}
-          description={
-            isEditMode
-              ? `Editing ${loadedPr?.prCode || ''} for ${loadedPr?.outlet || 'the selected outlet'}.`
-              : 'Raise a new purchase requisition for your outlet or location.'
-          }
+          description=''
           actions={
             <div className="flex items-center gap-3">
               <button

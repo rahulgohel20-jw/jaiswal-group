@@ -391,7 +391,7 @@ const CreateAuditEvent = () => {
         }
 
         if (isAuditExpired) {
-            notify.error("Audit window has elapsed. Extend the end date before scanning.");
+            notify.warning("Audit window has elapsed. Extend the end date before scanning.");
             return;
         }
 
@@ -609,7 +609,7 @@ const CreateAuditEvent = () => {
                 setTorchAvailable(false);
             }
         } catch (err) {
-            notify.error("Unable to access camera. Check browser permissions or use scanner gun.");
+            notify.error(err, "Unable to access camera. Check browser permissions or use scanner gun.");
             setIsCameraActive(false);
             await stopCamera();
         } finally {
@@ -727,19 +727,19 @@ const CreateAuditEvent = () => {
     // Phase 1: Handle Event Creation
     const handleCreateEvent = async () => {
         if (!outletId) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!startDate || !endDate) {
-            notify.error("Please select Start and End dates");
+            notify.warning("Please select Start and End dates");
             return;
         }
         if (startDate < todayDate) {
-            notify.error("Start date cannot be earlier than current date");
+            notify.warning("Start date cannot be earlier than current date");
             return;
         }
         if (new Date(endDate) < new Date(startDate)) {
-            notify.error("End date cannot be earlier than start date");
+            notify.warning("End date cannot be earlier than start date");
             return;
         }
 
@@ -787,11 +787,11 @@ const CreateAuditEvent = () => {
 
         const existingStartDate = convertToInputDateFormat(rawStartDateTime);
         if (startDate !== existingStartDate && startDate < todayDate) {
-            notify.error("Start date cannot be earlier than current date");
+            notify.warning("Start date cannot be earlier than current date");
             return;
         }
         if (new Date(endDate) < new Date(startDate)) {
-            notify.error("End date cannot be earlier than start date");
+            notify.warning("End date cannot be earlier than start date");
             return;
         }
 
@@ -829,7 +829,7 @@ const CreateAuditEvent = () => {
         if (!auditEventId) return;
 
         if (nextStatus === "STARTED" && isAuditExpired) {
-            notify.error("Cannot start or resume an expired audit. Please extend the end date first.");
+            notify.warning("Cannot start or resume an expired audit. Please extend the end date first.");
             return;
         }
 

@@ -981,8 +981,12 @@ export const deleteRawMaterialBrandById = (id) => {
 
 //STATE API
 let statesCachePromise = null;
-export const getAllStates = () => {
-  if (!statesCachePromise) {
+export const invalidateStatesCache = () => {
+  statesCachePromise = null;
+};
+
+export const getAllStates = (forceRefresh = false) => {
+  if (forceRefresh || !statesCachePromise) {
     statesCachePromise = GET('/state/getall').catch((err) => {
       statesCachePromise = null;
       throw err;
@@ -991,17 +995,23 @@ export const getAllStates = () => {
   return statesCachePromise;
 };
 
-export const addState = (payload) => {
-  return POST('/state/create', payload)
-}
+export const addState = async (payload) => {
+  const res = await POST('/state/create', payload);
+  invalidateStatesCache();
+  return res;
+};
 
-export const updateState = (id, payload) => {
-  return PUT(`/state/update?id=${id}`, payload)
-}
+export const updateState = async (id, payload) => {
+  const res = await PUT(`/state/update?id=${id}`, payload);
+  invalidateStatesCache();
+  return res;
+};
 
-export const deleteStateById = (id) => {
-  return DELETE(`/state/delete?id=${id}`);
-}
+export const deleteStateById = async (id) => {
+  const res = await DELETE(`/state/delete?id=${id}`);
+  invalidateStatesCache();
+  return res;
+};
 
 //City API
 export const getAllCities = () => {
@@ -1084,8 +1094,12 @@ export const getVendorsByOrganization = (organizationId) => {
   return GET(`/vendor/get-by-organization/${organizationId}`);
 };
 
-export const getVendorsPaginated = (params) => {
-  return GET('/vendor/get-paginated', params);
+export const getVendorsPaginated = (params = {}) => {
+  const queryParams = { ...params };
+  if (queryParams.status === '' || queryParams.status === null || queryParams.status === undefined) {
+    delete queryParams.status;
+  }
+  return GET('/vendor/get-paginated', queryParams);
 };
 
 export const getVendorById = (id) => {
@@ -1108,6 +1122,42 @@ export const updateVendor = (payload, vendorId) => {
 
 export const deleteVendorById = (id) => {
   return DELETE(`/vendor/delete/${id}`);
+};
+
+export const updateVendorApprovalStatus = async (id, { approvedBy, status, remarks } = {}) => {
+  const numericId = Number(id);
+  const trimmedRemarks = typeof remarks === 'string' ? remarks.trim() : '';
+  const body = {
+    id: numericId,
+    approvedBy: approvedBy != null && approvedBy !== '' ? Number(approvedBy) : null,
+    status,
+    ...(trimmedRemarks ? { remarks: formatRemarks(trimmedRemarks) } : {}),
+  };
+  const config = { params: body, skipGlobalToast: true };
+  try {
+    return await PUT(`/vendor/approval-status/${numericId}`, body, body, { skipGlobalToast: true });
+  } catch (err) {
+    const httpStatus = err?.response?.status;
+    if (httpStatus === 405) {
+      try {
+        return await POST(`/vendor/approval-status/${numericId}`, body, config);
+      } catch (err2) {
+        if (err2?.response?.status === 405) {
+          return await axiosInstance.patch(`/vendor/approval-status/${numericId}`, body, config);
+        }
+        throw err2;
+      }
+    }
+    throw err;
+  }
+};
+
+export const deleteKycById = (id) => {
+  return DELETE('/kyc/deleteById', { id }, { skipGlobalToast: true });
+};
+
+export const deleteKycFileById = (fileId) => {
+  return DELETE('/kyc/deleteFile', { fileId }, { skipGlobalToast: true });
 };
 
 // ---- Deductee Type APIs ----
@@ -1212,16 +1262,37 @@ export const updateAssignAsset = (payload) => {
 export const deleteAssignAsset = (id) => {
   return DELETE('/assign-assets/delete', { id });
 };
+
+const toCommaParam = (val) => {
+  if (Array.isArray(val)) {
+    const cleaned = val
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean);
+    return cleaned.length > 0 ? cleaned.join(',') : undefined;
+  }
+  const str = val !== undefined && val !== null ? String(val).trim() : '';
+  return str !== '' ? str : undefined;
+};
+
 export const getAssignedAssetsByOrgAndSubOutlet = (orgId, assetUnitLocationId = 0, filters = {}) => {
+  const organizationIdParam = toCommaParam(orgId);
+  const locationParam = toCommaParam(assetUnitLocationId);
+
   const params = {
-    organizationId: orgId,
-    assetUnitLocationId: assetUnitLocationId || 0,
+    organizationId: organizationIdParam,
+    assetUnitLocationId: locationParam ?? 0,
   };
-  if (filters?.brandId) params.brandId = filters.brandId;
-  if (filters?.categoryId) params.categoryId = filters.categoryId;
-  if (filters?.custodianType && filters?.custodianValue) {
-    params.custodianType = filters.custodianType;
-    params.custodianValue = filters.custodianValue;
+
+  const brandIdParam = toCommaParam(filters?.brandId);
+  const categoryIdParam = toCommaParam(filters?.categoryId);
+  const custodianTypeParam = toCommaParam(filters?.custodianType);
+  const custodianValueParam = toCommaParam(filters?.custodianValue);
+
+  if (brandIdParam) params.brandId = brandIdParam;
+  if (categoryIdParam) params.categoryId = categoryIdParam;
+  if (custodianTypeParam && custodianValueParam) {
+    params.custodianType = custodianTypeParam;
+    params.custodianValue = custodianValueParam;
   }
 
   return GET('/assets/assigned-by-location', params);
@@ -1555,12 +1626,57 @@ export const deleteAssetDisposalById = (id) => {
 }
 
 // ---- Stock Transfer APIs ----
+export const STOCK_TRANSFER_ITEM_TYPE_KEYS = [
+  'RAW_MATERIAL',
+  'ASSET',
+  'SEMI_FINISHED',
+  'PACKAGING',
+  'KITCHEN_CONSUMABLE',
+  'MENU_ITEM',
+  'FINISHED_FOOD',
+];
+
+export const STOCK_TRANSFER_REFERENCE_TYPES = [
+  'PRODUCTION_PLAN',
+  'GENERAL',
+];
+
+/**
+ * Normalize an itemType input into one of the canonical ITEM_TYPE enum keys,
+ * returning undefined for empty/ALL/unknown values.
+ */
+export const normalizeStockTransferItemType = (value) => {
+  if (value === null || value === undefined) return undefined;
+  const normalized = String(value)
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (!normalized || normalized === 'ALL') return undefined;
+  return STOCK_TRANSFER_ITEM_TYPE_KEYS.includes(normalized) ? normalized : undefined;
+};
+
+/**
+ * Normalize a referenceType input into one of the canonical StockTransferReferenceType keys,
+ * returning undefined for empty/unknown values.
+ */
+export const normalizeStockTransferReferenceType = (value) => {
+  if (value === null || value === undefined) return undefined;
+  const normalized = String(value)
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (!normalized) return undefined;
+  return STOCK_TRANSFER_REFERENCE_TYPES.includes(normalized) ? normalized : undefined;
+};
+
 export const getTransferById = (id) => {
   return GET(`/stock-transfer/${id}`);
 };
 
-export const getBatchFlow = (params) => {
-  return GET('/stock-transfer/batch-flow', params);
+export const getBatchFlow = (params = {}) => {
+  const cleanParams = { ...params };
+  cleanParams.itemType = normalizeStockTransferItemType(cleanParams.itemType) || 'RAW_MATERIAL';
+  return GET('/stock-transfer/batch-flow', cleanParams);
 };
 
 export const getTransferItemBatchFlow = (transferItemId) => {
@@ -1579,8 +1695,25 @@ export const deleteDraftTransfer = (id) => {
   return DELETE(`/stock-transfer/draft/${id}`);
 };
 
-export const getTransferList = (params) => {
-  return GET('/stock-transfer/list', params);
+export const getTransferList = (params = {}) => {
+  const cleanParams = { ...params };
+  if (cleanParams.itemType !== undefined) {
+    const normalizedItemType = normalizeStockTransferItemType(cleanParams.itemType);
+    if (normalizedItemType) {
+      cleanParams.itemType = normalizedItemType;
+    } else {
+      delete cleanParams.itemType;
+    }
+  }
+  if (cleanParams.referenceType !== undefined) {
+    const normalizedRefType = normalizeStockTransferReferenceType(cleanParams.referenceType);
+    if (normalizedRefType) {
+      cleanParams.referenceType = normalizedRefType;
+    } else {
+      delete cleanParams.referenceType;
+    }
+  }
+  return GET('/stock-transfer/list', cleanParams);
 };
 
 export const previewFifoTransfer = (params) => {
@@ -3124,6 +3257,12 @@ export const GetAllPrepWaste = (payload) => {
   return POST('/production-plan/prep-waste/get-all', payload);
 };
 
+export const GetPrepWaste = (payload) => {
+  return POST('/production-plan/prep-waste/get', payload);
+};
+
+export const getPrepWaste = GetPrepWaste;
+
 export const SavePreWaste = (payload) => {
   return POST('/production-plan/prep-waste/save', payload);
 };
@@ -3170,6 +3309,19 @@ export const saveProductionPlan = async (payload) => {
 
 export const SaveProductionPlan = saveProductionPlan;
 
+export const updateProductionPlanStatus = async (payload) => {
+  try {
+    return await POST('/production-plan/update-status', payload);
+  } catch (err) {
+    if (err?.response?.status === 405) {
+      return await PUT('/production-plan/update-status', payload);
+    }
+    throw err;
+  }
+};
+
+export const UpdateProductionPlanStatus = updateProductionPlanStatus;
+
 export const SaveProductionPlanDispatch = (payload) => {
   return POST('/production-plan/dispatch/dispatch', payload);
 };
@@ -3203,13 +3355,37 @@ export const getAllShiftClosings = (payload) => {
   return POST('/production-plan/shift-closing/list', payload, { skipGlobalToast: true });
 };
 
+// ---- Plate Waste APIs ----
+export const getPlateWaste = (payload) => {
+  return POST('/production-plan/plate-waste/get', payload, { skipGlobalToast: true });
+};
+
+export const getAllPlateWastes = (payload) => {
+  return POST('/production-plan/plate-waste/list', payload, { skipGlobalToast: true });
+};
+
+export const savePlateWasteDraft = (payload) => {
+  return POST('/production-plan/plate-waste/save-draft', payload, { skipGlobalToast: true });
+};
+
+export const submitPlateWaste = (payload) => {
+  return POST('/production-plan/plate-waste/submit', payload, { skipGlobalToast: true });
+};
+
 export const ProductionCosting = (payload) => {
   return POST('/production-plan/analytics/costing-summary', payload);
 };
 
+export const getRmcScreenData = (payload) => {
+  return POST('/production-plan/rmc/screen-data', payload, { skipGlobalToast: true });
+};
 
-
-
+export const exportRmcData = (payload) => {
+  return POST('/production-plan/rmc/export', payload, {
+    responseType: 'blob',
+    skipGlobalToast: true,
+  });
+};
 
 export const generateProductionPlanStoreIndent = (payload) => {
   return POST('/production-plan/store-indent/generate', payload);

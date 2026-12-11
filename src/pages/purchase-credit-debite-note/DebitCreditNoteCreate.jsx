@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { formatCurrency, numberToWords } from '@/pages/purchase-order-requests/utils/taxUtils';
 import {
     getDebitCreditNoteById,
@@ -154,7 +154,7 @@ const DebitCreditNoteCreate = () => {
             navigate('/purchase/debit-credit-notes');
         } catch (err) {
             console.error(err);
-            toast.error(
+            notify.error(
                 err?.response?.data?.message ||
                 err?.response?.data?.msg ||
                 'Failed to cancel note'
@@ -172,7 +172,7 @@ const DebitCreditNoteCreate = () => {
             navigate('/purchase/debit-credit-notes');
         } catch (err) {
             console.error(err);
-            toast.error(
+            notify.error(
                 err?.response?.data?.message ||
                 err?.response?.data?.msg ||
                 'Failed to approve note'
@@ -227,7 +227,7 @@ const DebitCreditNoteCreate = () => {
                 const data = res?.data?.data || res?.data || {};
 
                 if (data.status && String(data.status).toUpperCase() !== 'DRAFT') {
-                    toast.error('Only DRAFT notes can be modified.');
+                    notify.warning('Only DRAFT notes can be modified.');
                     navigate(`/purchase/debit-credit-notes/details/${id}`);
                     return;
                 }
@@ -297,7 +297,7 @@ const DebitCreditNoteCreate = () => {
                 setRows(loadedRows);
             } catch (err) {
                 console.error('Failed to load note details:', err);
-                toast.error(err?.response?.data?.msg || 'Failed to load note details');
+                notify.error(err?.response?.data?.msg || 'Failed to load note details');
                 navigate('/purchase/debit-credit-notes');
             } finally {
                 setLoading(false);
@@ -567,7 +567,7 @@ const DebitCreditNoteCreate = () => {
     // Form Submission
     const handleSubmit = async (approve = false) => {
         if (!rows.length) {
-            toast.error('Please add at least one item');
+            notify.warning('Please add at least one item');
             return;
         }
 
@@ -577,28 +577,28 @@ const DebitCreditNoteCreate = () => {
             const revRate = Number(r.revisedRate);
 
             if (r.revisedRate === '' || r.revisedRate === null || r.revisedRate === undefined || isNaN(revRate) || revRate <= 0) {
-                toast.error(`Rate is mandatory and must be greater than 0 for "${r.itemName}".`);
+                notify.warning(`Rate is mandatory and must be greater than 0 for "${r.itemName}".`);
                 return;
             }
 
             if (revRate === invRate) {
-                toast.error(`Please adjust the revised rate for "${r.itemName}"`);
+                notify.warning(`Please adjust the revised rate for "${r.itemName}"`);
                 return;
             }
 
             if (revRate > invRate) {
-                toast.error(`Revised rate for "${r.itemName}" cannot exceed invoiced rate in a Debit Note`);
+                notify.warning(`Revised rate for "${r.itemName}" cannot exceed invoiced rate in a Debit Note`);
                 return;
             }
         }
 
         if (!refDocInfo.vendorId) {
-            toast.error('Vendor information is missing');
+            notify.warning('Vendor information is missing');
             return;
         }
 
         if (!refDocInfo.organizationId) {
-            toast.error('Unit information is missing');
+            notify.warning('Unit information is missing');
             return;
         }
 
@@ -659,7 +659,7 @@ const DebitCreditNoteCreate = () => {
             navigate('/purchase/debit-credit-notes');
         } catch (err) {
             console.error(err);
-            toast.error(err?.response?.data?.message || err?.response?.data?.msg || 'Failed to save note');
+            notify.error(err?.response?.data?.message || err?.response?.data?.msg || 'Failed to save note');
         } finally {
             setIsSubmitting(false);
         }

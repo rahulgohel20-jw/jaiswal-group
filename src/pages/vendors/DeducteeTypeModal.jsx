@@ -93,14 +93,21 @@ const DeducteeTypeModal = ({
 
     try {
       setSaving(true);
+      let res;
       if (isEditMode) {
-        await updateDeducteeType(payload);
+        res = await updateDeducteeType(payload);
         notify.success('Deductee type updated successfully');
       } else {
-        await saveDeducteeType(payload);
+        res = await saveDeducteeType(payload);
         notify.success('Deductee type created successfully');
       }
-      await onSaved?.();
+      const saved = res?.data?.data ?? res?.data;
+      await onSaved?.({
+        id: saved?.id ?? (isEditMode ? initialData.id : null),
+        name: saved?.name ?? saved?.deducteeTypeName ?? payload.name,
+        code: saved?.code ?? payload.code,
+        data: saved ?? null,
+      });
       onClose?.();
     } catch (err) {
       console.error('Failed to save deductee type:', err);

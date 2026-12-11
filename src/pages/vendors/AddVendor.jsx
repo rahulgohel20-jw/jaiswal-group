@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getUserIdFromToken } from '@/utils/auth';
 import { notify, getApiErrorMessage } from '@/utils/toast';
 import { formatRemarks } from '@/utils/textUtils';
 import {
@@ -28,22 +27,22 @@ import { useLocation, useNavigate } from 'react-router';
 import {
   getAllCountries,
   getAllActiveDeducteeTypes,
-  getAllDepartmentMaster,
-  getAllRoleMasterByUserId,
   getCitiesByState,
   getOrganizationByType,
   getPages,
   getStatesByCountry,
-  getUserRightsByRole,
   saveVendor,
   updateVendor,
   getVendorById,
+  deleteKycById,
+  deleteKycFileById,
 } from '@/services/apiServices';
 import {
   buildVendorFormData,
   DEFAULT_FORM,
   downloadKycFile,
   extractList,
+  getKycTypeLabel,
   KYC_DOCUMENT_TYPES,
   makeBank,
   mapVendorToForm,
@@ -69,6 +68,9 @@ import {
 import SearchableSelect from '../../utils/SearchableSelect';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import { LocationMasterModals } from '../location/QuickAddIcon';
+import DeducteeTypeModal from './DeducteeTypeModal';
 
 const ACTIONS = [
   { key: 'add', label: 'Add' },
@@ -135,8 +137,8 @@ const inputCls =
 
 const errorInputCls = 'border-red-300 focus:border-red-400 focus:ring-red-200';
 
-const Label = ({ children, required }) => (
-  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+  <label className={`block text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500 ml-0.5">*</span>}
   </label>
@@ -403,6 +405,8 @@ const AddressFields = ({
   loadingCities,
   disabled = false,
   errors = {},
+  onAddState,
+  onAddCity,
 }) => (
   <div className="space-y-4">
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -421,7 +425,16 @@ const AddressFields = ({
         <ErrorText error={errors.countryId} />
       </div>
       <div>
-        <Label required>State</Label>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <Label required className="mb-0">State</Label>
+          {onAddState && (
+            <QuickAddIcon
+              title="Add State"
+              onClick={onAddState}
+              disabled={disabled}
+            />
+          )}
+        </div>
         <SearchableSelect
           name="state"
           value={address.stateId}
@@ -462,7 +475,16 @@ const AddressFields = ({
 
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <Label required>City</Label>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <Label required className="mb-0">City</Label>
+          {onAddCity && (
+            <QuickAddIcon
+              title="Add City"
+              onClick={onAddCity}
+              disabled={disabled}
+            />
+          )}
+        </div>
         <SearchableSelect
           name="city"
           value={address.cityId}
@@ -594,6 +616,8 @@ const VendorRegistration = () => {
   const navigate = useNavigate();
 
   const vendorId = location.state?.vendorId || location.state?.vendor?.id || null;
+  const fromApproval = Boolean(location.state?.fromApproval);
+  const returnPath = fromApproval ? '/vendors/vendor-approval' : '/vendors';
   const isEditMode = !!vendorId;
 
   const [editingVendor, setEditingVendor] = useState(null);
@@ -623,17 +647,12 @@ const VendorRegistration = () => {
 
   // Which address the map picker modal is currently editing.
   const [mapPickerTarget, setMapPickerTarget] = useState(null); // 'commonAddress' | null
+  const [showStateModal, setShowStateModal] = useState(false);
+  const [showCityModal, setShowCityModal] = useState(false);
+  const [showDeducteeModal, setShowDeducteeModal] = useState(false);
 
   const [form, setForm] = useState(DEFAULT_FORM);
   const [savedTermsContent, setSavedTermsContent] = useState('');
-
-  // Departments from /api/department/getall
-  const [departments, setDepartments] = useState([]);
-  const [loadingDepartments, setLoadingDepartments] = useState(false);
-
-  // Roles from /api/roles/getallbyuserid
-  const [roles, setRoles] = useState([]);
-  const [loadingRoles, setLoadingRoles] = useState(false);
 
   // Deductee types from /api/deductee-type/get-all-active
   const [deducteeTypes, setDeducteeTypes] = useState([]);
@@ -643,7 +662,6 @@ const VendorRegistration = () => {
   const [pagesByModule, setPagesByModule] = useState({});
   const [checks, setChecks] = useState({});
   const [loadingPages, setLoadingPages] = useState(false);
-  const [loadingRoleRights, setLoadingRoleRights] = useState(false);
 
   // Once the user manually edits Company Name, stop auto-syncing it from
   // Vendor Name.
@@ -706,92 +724,30 @@ const VendorRegistration = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId]);
 
-  // Fetch departments from Department Master
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDepartments = async () => {
-      setLoadingDepartments(true);
-      try {
-        const res = await getAllDepartmentMaster();
-        if (!cancelled) {
-          const list = extractList(res).map((d) => ({
-            id: d.id,
-            name: d.name ?? d.departmentName ?? '',
-          }));
-          setDepartments(list);
-        }
-      } catch (err) {
-        console.error('Failed to load departments:', err);
-        if (!cancelled) setDepartments([]);
-      } finally {
-        if (!cancelled) setLoadingDepartments(false);
-      }
-    };
-    fetchDepartments();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // Fetch active deductee types for TDS dropdown
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDeducteeTypes = async () => {
-      setLoadingDeducteeTypes(true);
-      try {
-        const res = await getAllActiveDeducteeTypes();
-        if (!cancelled) {
-          const list = extractList(res).map((item) => ({
-            id: item.id,
-            name: item.name ?? item.deducteeTypeName ?? '',
-            code: item.code ?? '',
-          }));
-          setDeducteeTypes(list);
-        }
-      } catch (err) {
-        console.error('Failed to load deductee types:', err);
-        if (!cancelled) setDeducteeTypes([]);
-      } finally {
-        if (!cancelled) setLoadingDeducteeTypes(false);
-      }
-    };
-    fetchDeducteeTypes();
-    return () => {
-      cancelled = true;
-    };
+  const fetchDeducteeTypes = React.useCallback(async () => {
+    setLoadingDeducteeTypes(true);
+    try {
+      const res = await getAllActiveDeducteeTypes();
+      const list = extractList(res).map((item) => ({
+        id: item.id,
+        name: item.name ?? item.deducteeTypeName ?? '',
+        code: item.code ?? '',
+      }));
+      setDeducteeTypes(list);
+      return list;
+    } catch (err) {
+      console.error('Failed to load deductee types:', err);
+      setDeducteeTypes([]);
+      return [];
+    } finally {
+      setLoadingDeducteeTypes(false);
+    }
   }, []);
 
-  // Fetch roles for logged in user
   useEffect(() => {
-    let cancelled = false;
-    const fetchRoles = async () => {
-      setLoadingRoles(true);
-      try {
-        const userId = getUserIdFromToken();
-        if (!userId) {
-          if (!cancelled) setRoles([]);
-          return;
-        }
-        const res = await getAllRoleMasterByUserId(userId);
-        if (!cancelled) {
-          const list = extractList(res).map((r) => ({
-            id: r.id,
-            name: r.name ?? r.roleName ?? '',
-          }));
-          setRoles(list);
-        }
-      } catch (err) {
-        console.error('Failed to load roles:', err);
-        if (!cancelled) setRoles([]);
-      } finally {
-        if (!cancelled) setLoadingRoles(false);
-      }
-    };
-    fetchRoles();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    fetchDeducteeTypes();
+  }, [fetchDeducteeTypes]);
 
   // Fetch module pages definition for permissions grid
   useEffect(() => {
@@ -915,7 +871,7 @@ const VendorRegistration = () => {
 
     selectedFiles.forEach((file) => {
       if (file.size > maxBytes) {
-        notify.error(`"${file.name}" exceeds the 10 MB file size limit.`);
+        notify.warning(`"${file.name}" exceeds the 10 MB file size limit.`);
         return;
       }
       validFiles.push(file);
@@ -945,6 +901,7 @@ const VendorRegistration = () => {
               fileNames: [file.name],
               fileSize: file.size,
               url: '',
+              files: [],
               file,
             });
           }
@@ -960,6 +917,10 @@ const VendorRegistration = () => {
     e.target.value = '';
   };
 
+  const [deletingDocUid, setDeletingDocUid] = useState(null);
+  const [deletingFileKey, setDeletingFileKey] = useState(null);
+  const [deletingAllDocs, setDeletingAllDocs] = useState(false);
+
   const updateDocumentField = (uid, key, value) =>
     setForm((f) => ({
       ...f,
@@ -968,40 +929,159 @@ const VendorRegistration = () => {
       ),
     }));
 
-  const removeDocument = (uid) =>
+  const handleDeleteDocument = async (doc) => {
+    if (!doc) return;
+    if (doc.id != null) {
+      setDeletingDocUid(doc.uid);
+      try {
+        await deleteKycById(doc.id);
+        setForm((f) => ({
+          ...f,
+          documents: (f.documents || []).filter((d) => d.uid !== doc.uid),
+        }));
+        notify.success('KYC document deleted successfully.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete KYC document.'));
+      } finally {
+        setDeletingDocUid(null);
+      }
+      return;
+    }
+
     setForm((f) => ({
       ...f,
-      documents: (f.documents || []).filter((doc) => doc.uid !== uid),
+      documents: (f.documents || []).filter((d) => d.uid !== doc.uid),
     }));
+  };
 
-  const removeAllDocuments = () =>
+  const handleDeleteDocumentFile = async (doc, fileObj) => {
+    if (!doc || !fileObj) return;
+
+    if (fileObj.id != null) {
+      const fileKey = `${doc.uid}::${fileObj.id}`;
+      setDeletingFileKey(fileKey);
+      try {
+        await deleteKycFileById(fileObj.id);
+        setForm((f) => ({
+          ...f,
+          documents: (f.documents || []).map((d) => {
+            if (d.uid !== doc.uid) return d;
+            const remainingFiles = (d.files || []).filter((item) => item.id !== fileObj.id);
+            const firstRemaining = remainingFiles[0];
+            return {
+              ...d,
+              files: remainingFiles,
+              fileName: firstRemaining?.fileName || '',
+              fileNames: remainingFiles.map((item) => item.fileName).filter(Boolean),
+              fileSize: firstRemaining?.fileSize ?? null,
+              url: firstRemaining?.url || '',
+            };
+          }),
+        }));
+        notify.success('File deleted. You can now reupload a new file.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete file.'));
+      } finally {
+        setDeletingFileKey(null);
+      }
+      return;
+    }
+
+    // Clear locally selected (unsaved) file so the user can pick another
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).map((d) => {
+        if (d.uid !== doc.uid) return d;
+        const firstRemaining = (d.files || [])[0];
+        return {
+          ...d,
+          file: null,
+          fileName: firstRemaining?.fileName || '',
+          fileNames: (d.files || []).map((item) => item.fileName).filter(Boolean),
+          fileSize: firstRemaining?.fileSize ?? null,
+          url: firstRemaining?.url || '',
+        };
+      }),
+    }));
+  };
+
+  const handleReuploadDocumentFile = (docUid, e) => {
+    const selectedFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!selectedFile) return;
+
+    const maxBytes = 10 * 1024 * 1024;
+    if (selectedFile.size > maxBytes) {
+      notify.warning(`"${selectedFile.name}" exceeds the 10 MB file size limit.`);
+      return;
+    }
+
+    setForm((f) => ({
+      ...f,
+      documents: (f.documents || []).map((d) => {
+        if (d.uid !== docUid) return d;
+        const existingNames = (d.files || []).map((item) => item.fileName).filter(Boolean);
+        return {
+          ...d,
+          file: selectedFile,
+          fileName: selectedFile.name,
+          fileNames: [selectedFile.name, ...existingNames.filter((n) => n !== selectedFile.name)],
+          fileSize: selectedFile.size,
+          url: '',
+        };
+      }),
+    }));
+  };
+
+  const removeAllDocuments = async () => {
+    const docs = form.documents || [];
+    const savedIds = docs.map((d) => d.id).filter((id) => id != null);
+
+    if (savedIds.length > 0) {
+      setDeletingAllDocs(true);
+      try {
+        await Promise.all(savedIds.map((id) => deleteKycById(id)));
+        setForm((f) => ({
+          ...f,
+          documents: [],
+        }));
+        notify.success('All KYC documents deleted successfully.');
+      } catch (err) {
+        notify.error(getApiErrorMessage(err, 'Failed to delete all KYC documents.'));
+      } finally {
+        setDeletingAllDocs(false);
+      }
+      return;
+    }
+
     setForm((f) => ({
       ...f,
       documents: [],
     }));
+  };
 
-  const handleViewDocument = (doc) => {
-    if (doc.file instanceof File) {
-      const objectUrl = URL.createObjectURL(doc.file);
+  const handleViewDocument = (fileItem) => {
+    if (fileItem?.file instanceof File) {
+      const objectUrl = URL.createObjectURL(fileItem.file);
       window.open(objectUrl, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    } else if (doc.url) {
-      window.open(resolveKycFileUrl(doc.url), '_blank', 'noopener,noreferrer');
+    } else if (fileItem?.url) {
+      window.open(resolveKycFileUrl(fileItem.url), '_blank', 'noopener,noreferrer');
     }
   };
 
-  const handleDownloadDocument = (doc) => {
-    if (doc.file instanceof File) {
-      const objectUrl = URL.createObjectURL(doc.file);
+  const handleDownloadDocument = (fileItem) => {
+    if (fileItem?.file instanceof File) {
+      const objectUrl = URL.createObjectURL(fileItem.file);
       const link = document.createElement('a');
       link.href = objectUrl;
-      link.download = doc.fileName || doc.file.name || 'document';
+      link.download = fileItem.fileName || fileItem.file.name || 'document';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
-    } else if (doc.url) {
-      downloadKycFile(doc.url, doc.fileName);
+    } else if (fileItem?.url) {
+      downloadKycFile(fileItem.url, fileItem.fileName);
     }
   };
 
@@ -1107,27 +1187,6 @@ const VendorRegistration = () => {
       });
       return next;
     });
-  };
-
-  // --- Role selection and auto-loading permissions ---
-  const handleRoleChange = async (value) => {
-    const roleId = typeof value === 'object' && value?.target ? value.target.value : value;
-    setField('roleId', roleId);
-    setErrorFor('roleId', '');
-    if (!roleId) return;
-
-    setLoadingRoleRights(true);
-    try {
-      const res = await getUserRightsByRole(roleId);
-      const rightsMap = normalizeExistingRights(res);
-      setChecks(rightsMap);
-      notify.success('Permissions loaded for selected role');
-    } catch (err) {
-      console.error('Failed to fetch role user rights:', err);
-      notify.error('Failed to load permissions for the selected role.');
-    } finally {
-      setLoadingRoleRights(false);
-    }
   };
 
   // --- Organization (fetched by type = GROUP, assigned directly — no UI) ---
@@ -1280,6 +1339,63 @@ const VendorRegistration = () => {
     setAddressErrorFor('commonAddress', 'cityId', validateRequired(cityId, 'City'));
   };
 
+  const handleCommonStateCreated = async (createdInfo) => {
+    const targetCountryId = createdInfo?.countryId
+      ? String(createdInfo.countryId)
+      : form.commonAddress.countryId;
+    if (!targetCountryId) return;
+
+    if (!form.commonAddress.countryId) {
+      setAddressField('commonAddress', 'countryId', targetCountryId);
+      setAddressErrorFor('commonAddress', 'countryId', '');
+    }
+
+    if (String(targetCountryId) === String(form.commonAddress.countryId || targetCountryId)) {
+      try {
+        const res = await getStatesByCountry(targetCountryId);
+        const list = extractList(res);
+        setCommonStates(list);
+        const created = findCreatedMasterItem(list, createdInfo);
+        if (created) {
+          setForm((prev) => ({
+            ...prev,
+            commonAddress: {
+              ...prev.commonAddress,
+              countryId: prev.commonAddress.countryId || targetCountryId,
+              stateId: String(created.id),
+              cityId: '',
+            },
+          }));
+          setCommonCities([]);
+          setAddressErrorFor('commonAddress', 'stateId', '');
+          setAddressErrorFor('commonAddress', 'cityId', '');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleCommonCityCreated = async (createdInfo) => {
+    const targetStateId = createdInfo?.stateId
+      ? String(createdInfo.stateId)
+      : form.commonAddress.stateId;
+    if (!targetStateId || String(targetStateId) !== String(form.commonAddress.stateId)) return;
+
+    try {
+      const res = await getCitiesByState(targetStateId);
+      const list = extractList(res);
+      setCommonCities(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setAddressField('commonAddress', 'cityId', String(created.id));
+        setAddressErrorFor('commonAddress', 'cityId', '');
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const runValidation = () => {
     const formErrors = {};
 
@@ -1406,8 +1522,12 @@ const VendorRegistration = () => {
       } else {
         await saveVendor(formData);
       }
-      notify.success(`Vendor ${isEditMode ? 'updated' : 'created'} successfully`);
-      navigate('/vendors');
+      notify.success(
+        isEditMode
+          ? 'Vendor updated successfully'
+          : 'Vendor registered and sent for approval successfully',
+      );
+      navigate(returnPath);
     } catch (err) {
       console.error(err);
       const msg = getApiErrorMessage(err, `Failed to ${isEditMode ? 'update' : 'save'} vendor. Please try again.`);
@@ -1427,7 +1547,7 @@ const VendorRegistration = () => {
     setSubmitting(true);
     try {
       await saveVendor(formData);
-      notify.success('Vendor created successfully');
+      notify.success('Vendor registered and sent for approval successfully');
       setForm((f) => ({
         ...DEFAULT_FORM,
         banks: [makeBank({ isPrimary: true })],
@@ -1494,11 +1614,11 @@ const VendorRegistration = () => {
         actions={
           <button
             type="button"
-            onClick={() => navigate('/vendors')}
+            onClick={() => navigate(returnPath)}
             className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Vendors
+            {fromApproval ? 'Back to Vendor Approval' : 'Back to Vendors'}
           </button>
         }
       />
@@ -1609,47 +1729,6 @@ const VendorRegistration = () => {
                   placeholder="+91 00000 00000"
                   maxLength={10}
                   className={inputCls}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <Label>Department</Label>
-                <SearchableSelect
-                  name="deptId"
-                  value={form.deptId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setField('deptId', val);
-                  }}
-                  options={departments.map((d) => ({
-                    value: d.id,
-                    label: d.name,
-                  }))}
-                  placeholder={loadingDepartments ? 'Loading...' : 'Select Department (optional)'}
-                  disabled={loadingDepartments}
-                />
-              </div>
-
-              <div>
-                <Label>Role</Label>
-                <SearchableSelect
-                  name="roleId"
-                  value={form.roleId}
-                  onChange={handleRoleChange}
-                  options={roles.map((r) => ({
-                    value: r.id,
-                    label: r.name,
-                  }))}
-                  placeholder={
-                    loadingRoles
-                      ? 'Loading...'
-                      : loadingRoleRights
-                      ? 'Loading permissions...'
-                      : 'Select Role (optional)'
-                  }
-                  disabled={loadingRoles || loadingRoleRights}
                 />
               </div>
             </div>
@@ -1820,6 +1899,8 @@ const VendorRegistration = () => {
               loadingStates={loadingCommonStates}
               cities={commonCities}
               loadingCities={loadingCommonCities}
+              onAddState={() => setShowStateModal(true)}
+              onAddCity={() => setShowCityModal(true)}
               errors={{
                 countryId: errors['commonAddress.countryId'],
                 stateId: errors['commonAddress.stateId'],
@@ -2187,7 +2268,13 @@ const VendorRegistration = () => {
                 </div>
                 {form.tdsApplicability === 'Yes' && (
                   <div>
-                    <Label required>Deductee Type</Label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <Label required className="mb-0">Deductee Type</Label>
+                      <QuickAddIcon
+                        title="Add Deductee Type"
+                        onClick={() => setShowDeducteeModal(true)}
+                      />
+                    </div>
                     <SearchableSelect
                       name="deducteeTypeId"
                       value={form.deducteeTypeId}
@@ -2431,117 +2518,215 @@ const VendorRegistration = () => {
                   {form.documents.length > 1 && (
                     <button
                       type="button"
+                      disabled={deletingAllDocs}
                       onClick={removeAllDocuments}
-                      className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1"
                     >
+                      {deletingAllDocs && <Loader2 className="w-3 h-3 animate-spin" />}
                       Remove all
                     </button>
                   )}
                 </div>
 
                 <div className="space-y-3">
-                  {form.documents.map((doc) => (
-                    <div
-                      key={doc.uid}
-                      className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
-                            <FileText className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className="text-sm font-medium text-gray-800 truncate"
-                              title={doc.fileName}
-                            >
-                              {doc.fileName}
-                            </p>
-                            <p className="text-xs text-gray-400">
-                              {doc.fileSize ? formatFileSize(doc.fileSize) : 'Existing document'}
-                            </p>
-                          </div>
-                        </div>
+                  {form.documents.map((doc) => {
+                    const existingFiles = Array.isArray(doc.files) ? doc.files : [];
+                    const attachedFiles = [
+                      ...existingFiles.map((f, idx) => ({
+                        key: f.id != null ? `saved-${f.id}` : `saved-idx-${idx}`,
+                        id: f.id ?? null,
+                        fileName: f.fileName,
+                        fileSize: f.fileSize,
+                        url: f.url,
+                        file: null,
+                        isSaved: true,
+                      })),
+                      ...(doc.file instanceof File
+                        ? [
+                            {
+                              key: `local-${doc.uid}`,
+                              id: null,
+                              fileName: doc.file.name,
+                              fileSize: doc.file.size,
+                              url: '',
+                              file: doc.file,
+                              isSaved: false,
+                            },
+                          ]
+                        : []),
+                    ];
+                    const isDeletingThisDoc = deletingDocUid === doc.uid;
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          {(doc.file instanceof File || doc.url) && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleViewDocument(doc)}
-                                title="View document"
-                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadDocument(doc)}
-                                title="Download document"
-                                className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
-                              >
-                                <Download className="w-4 h-4" />
-                              </button>
-                            </>
-                          )}
+                    return (
+                      <div
+                        key={doc.uid}
+                        className="p-4 rounded-xl border border-gray-200 bg-white space-y-3"
+                      >
+                        {/* Document Header + Delete Whole Document Option */}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                              <FileText className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-800 truncate">
+                                {getKycTypeLabel(doc.kycType)} Document
+                              </p>
+                              <p className="text-xs text-gray-400">
+                                {attachedFiles.length > 0
+                                  ? `${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''} attached`
+                                  : 'No file attached — reupload required'}
+                              </p>
+                            </div>
+                          </div>
 
                           <button
                             type="button"
-                            onClick={() => removeDocument(doc.uid)}
-                            title="Delete document"
-                            className="w-8 h-8 rounded-lg border border-red-200 flex items-center justify-center text-red-500 hover:bg-red-50 hover:text-red-600 transition cursor-pointer bg-white"
+                            disabled={isDeletingThisDoc || deletingAllDocs}
+                            onClick={() => handleDeleteDocument(doc)}
+                            title="Delete whole KYC document"
+                            className="h-8 px-2.5 rounded-lg border border-red-200 inline-flex items-center gap-1.5 text-xs font-medium text-red-600 hover:bg-red-50 hover:text-red-700 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {isDeletingThisDoc ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>Delete Document</span>
                           </button>
                         </div>
+
+                        {/* Attached File(s) with View, Download, Delete File, and Reupload */}
+                        <div className="space-y-2">
+                          {attachedFiles.map((fileItem) => {
+                            const fileKey = fileItem.id != null ? `${doc.uid}::${fileItem.id}` : fileItem.key;
+                            const isDeletingThisFile = deletingFileKey === fileKey;
+
+                            return (
+                              <div
+                                key={fileItem.key}
+                                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-gray-100 bg-gray-50/70"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className="text-xs sm:text-sm font-medium text-gray-800 truncate"
+                                    title={fileItem.fileName}
+                                  >
+                                    {fileItem.fileName}
+                                  </p>
+                                  <p className="text-[11px] text-gray-400">
+                                    {fileItem.fileSize ? formatFileSize(fileItem.fileSize) : 'Existing file'}
+                                    {!fileItem.isSaved && ' • Pending save'}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {(fileItem.file instanceof File || fileItem.url) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleViewDocument(fileItem)}
+                                        title="View file"
+                                        className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                                      >
+                                        <Eye className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadDocument(fileItem)}
+                                        title="Download file"
+                                        className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#084E92] hover:border-[#084E92] transition cursor-pointer bg-white"
+                                      >
+                                        <Download className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingThisFile || isDeletingThisDoc || deletingAllDocs}
+                                    onClick={() => handleDeleteDocumentFile(doc, fileItem)}
+                                    title="Delete file and reupload"
+                                    className="h-8 px-2.5 rounded-lg border border-amber-200 inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:bg-amber-50 hover:border-amber-300 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    {isDeletingThisFile ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <X className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Delete File</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {attachedFiles.length === 0 && (
+                            <label className="w-full border border-dashed border-[#084E92]/40 rounded-lg px-3 py-2.5 flex items-center justify-between gap-3 bg-blue-50/30 hover:bg-blue-50/60 transition cursor-pointer">
+                              <span className="text-xs font-medium text-amber-700">
+                                File removed — upload a replacement file for this KYC document
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#084E92] text-white text-xs font-medium shrink-0">
+                                <Upload className="w-3.5 h-3.5" />
+                                Reupload File
+                              </span>
+                              <input
+                                type="file"
+                                accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,image/*"
+                                onChange={(e) => handleReuploadDocumentFile(doc.uid, e)}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              KYC Type
+                            </label>
+                            <select
+                              value={doc.kycType || 'OTHER'}
+                              onChange={(e) => updateDocumentField(doc.uid, 'kycType', e.target.value)}
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-700 bg-white outline-none focus:border-[#084E92]"
+                              aria-label="KYC Type"
+                            >
+                              {KYC_DOCUMENT_TYPES.map((type) => (
+                                <option key={type.value} value={type.value}>
+                                  {type.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              KYC Number
+                            </label>
+                            <input
+                              type="text"
+                              value={doc.kycNumber || ''}
+                              onChange={(e) => updateDocumentField(doc.uid, 'kycNumber', e.target.value)}
+                              placeholder="Enter document number"
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                              Expiry Date
+                            </label>
+                            <input
+                              type="date"
+                              value={doc.expiryDate || ''}
+                              onChange={(e) => updateDocumentField(doc.uid, 'expiryDate', e.target.value)}
+                              className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
+                            />
+                          </div>
+                        </div>
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            KYC Type
-                          </label>
-                          <select
-                            value={doc.kycType || 'OTHER'}
-                            onChange={(e) => updateDocumentField(doc.uid, 'kycType', e.target.value)}
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-700 bg-white outline-none focus:border-[#084E92]"
-                            aria-label="KYC Type"
-                          >
-                            {KYC_DOCUMENT_TYPES.map((type) => (
-                              <option key={type.value} value={type.value}>
-                                {type.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            KYC Number
-                          </label>
-                          <input
-                            type="text"
-                            value={doc.kycNumber || ''}
-                            onChange={(e) => updateDocumentField(doc.uid, 'kycNumber', e.target.value)}
-                            placeholder="Enter document number"
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            Expiry Date
-                          </label>
-                          <input
-                            type="date"
-                            value={doc.expiryDate || ''}
-                            onChange={(e) => updateDocumentField(doc.uid, 'expiryDate', e.target.value)}
-                            className="w-full h-9 border border-gray-200 rounded-lg px-2.5 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -2602,7 +2787,7 @@ const VendorRegistration = () => {
         )}
         <button
           type="button"
-          onClick={() => navigate('/vendors')}
+          onClick={() => navigate(returnPath)}
           disabled={submitting}
           className="px-5 py-2.5 rounded-lg border border-[#737781] text-sm font-semibold text-gray-600 hover:bg-gray-50 transition cursor-pointer bg-white disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -2630,6 +2815,31 @@ const VendorRegistration = () => {
           }}
         />
       )}
+
+      <LocationMasterModals
+        showStateModal={showStateModal}
+        onCloseStateModal={() => setShowStateModal(false)}
+        onStateSuccess={handleCommonStateCreated}
+        defaultCountryId={form.commonAddress.countryId}
+        showCityModal={showCityModal}
+        onCloseCityModal={() => setShowCityModal(false)}
+        onCitySuccess={handleCommonCityCreated}
+        defaultStateId={form.commonAddress.stateId}
+      />
+
+      <DeducteeTypeModal
+        isOpen={showDeducteeModal}
+        onClose={() => setShowDeducteeModal(false)}
+        onSaved={async (createdInfo) => {
+          const refreshed = await fetchDeducteeTypes();
+          const matched = findCreatedMasterItem(refreshed, createdInfo);
+          if (matched?.id != null) {
+            setField('deducteeTypeId', String(matched.id));
+            setErrorFor('deducteeTypeId', '');
+          }
+        }}
+        initialData={null}
+      />
     </div>
     </Container>
   );

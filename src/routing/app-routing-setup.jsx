@@ -176,6 +176,7 @@ import StoreIndent from '../pages/production/store-indent/StoreIndent';
 import DayWiseProductionPlan from '../pages/production/day-wise-plan/DayWiseProductionPlan';
 import ProductionPlanListing from '../pages/production/plans/ProductionPlanListing';
 import CreateProductionPlan from '../pages/production/plans/CreateProductionPlan';
+import ProductionPlanDetails from '../pages/production/plans/ProductionPlanDetails';
 import RecipeAllocation from '../pages/production/plans/RecipeAllocation';
 import MaterialSourcing from '../pages/production/plans/MaterialSourcing';
 import StoreIssueRegister from '../pages/production/store-issue/StoreIssueRegister';
@@ -189,6 +190,7 @@ import FoodTransferTracker from '../pages/production/transfers/FoodTransferTrack
 import ShiftClosingList from '../pages/production/shift-closing/ShiftClosingList';
 import ShiftClosingForm from '../pages/production/shift-closing/ShiftClosingForm';
 import ProductionCosting from '../pages/production/costing/ProductionCosting';
+import RmcCosting from '../pages/production/rmc-costing/RmcCosting';
 import PlateWasteRegister from '../pages/production/plate-waste/PlateWasteRegister';
 import PlateWasteRecording from '../pages/production/plate-waste/PlateWasteRecording';
 import TaskViewDashboard from '../pages/Projectscreen/TaskViewDashboard/TaskViewDashboard';
@@ -249,6 +251,7 @@ import UserVendorSelectionPage from '../pages/userVendorSelection/UserVendorSele
 import VendorUnitMapping from '../pages/vendor-unit-mapping/VendorUnitMapping';
 import AddVendor from '../pages/vendors/AddVendor';
 import DeducteeTypeMaster from '../pages/vendors/DeducteeTypeMaster';
+import VendorApproval from '../pages/vendors/VendorApproval';
 import VendorListing from '../pages/vendors/VendorListing';
 import VendorViewDetails from '../pages/vendors/VendorViewDetails';
 import ProposalListing from '../pages/proposal/ProposalListing';
@@ -355,6 +358,7 @@ export function AppRoutingSetup() {
           <Route path="/assets/asset-unit" element={<AssetUnitList />} />
 
           <Route path="/vendors" element={<VendorListing />} />
+          <Route path="/vendors/vendor-approval" element={<VendorApproval />} />
           <Route path="/vendors/add-vendor" element={<AddVendor />} />
           <Route path="/vendors/view-vendor" element={<VendorViewDetails />} />
 
@@ -604,6 +608,7 @@ export function AppRoutingSetup() {
           <Route path="/production/plans" element={<ProductionPlanListing />} />
           <Route path="/production/plans/create" element={<CreateProductionPlan />} />
           <Route path="/production/plans/edit/:planId" element={<CreateProductionPlan />} />
+          <Route path="/production/plans/view/:planId" element={<ProductionPlanDetails />} />
           <Route path="/production/plans/:planId/allocation" element={<RecipeAllocation />} />
           <Route path="/production/plans/:planId/sourcing" element={<MaterialSourcing />} />
           <Route path="/production/store-issues" element={<StoreIssueRegister />} />
@@ -620,6 +625,8 @@ export function AppRoutingSetup() {
           <Route path="/production/shift-closing/entry" element={<ShiftClosingForm />} />
           <Route path="/production/costing" element={<ProductionCosting />} />
           <Route path="/production/plans/:planId/costing" element={<ProductionCosting />} />
+          <Route path="/production/rmc-costing" element={<RmcCosting />} />
+          <Route path="/production/plans/:planId/rmc-costing" element={<RmcCosting />} />
           <Route path="/production/plate-waste" element={<PlateWasteRegister />} />
           <Route path="/production/plate-waste/create" element={<PlateWasteRecording />} />
 

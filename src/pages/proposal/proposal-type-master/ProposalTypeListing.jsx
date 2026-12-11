@@ -45,7 +45,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import MasterExportModal from '../../../utils/MasterExportModal';
 import ProposalTypeModal from './ProposalTypeModal';
 
-const StatCard = ({ label, value, icon, tone, textColor = 'text-black' }) => (
+const StatCard = ({ label, value, icon, tone, textColor = 'text-gray-900' }) => (
   <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
     <div
       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone}`}
@@ -53,8 +53,8 @@ const StatCard = ({ label, value, icon, tone, textColor = 'text-black' }) => (
       {icon}
     </div>
     <div className="flex flex-col items-end text-right">
-      <span className="text-xs font-semibold text-black">{label}</span>
-      <span className={`text-lg sm:text-xl font-bold mt-0.5 ${textColor}`}>
+      <span className="text-xs font-semibold text-[#00376C]">{label}</span>
+      <span className={`text-sm sm:text-base font-bold mt-0.5 ${textColor}`}>
         {value}
       </span>
     </div>
@@ -453,7 +453,7 @@ const ProposalTypeListing = () => {
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
           title="Proposal Type Master"
-          description="Configure and manage proposal types."
+          description=""
           actions={
             <div className="flex items-center gap-3">
               {canExport && (
@@ -502,36 +502,34 @@ const ProposalTypeListing = () => {
         </div>
 
         {/* Filter Bar */}
-        <div className="bg-white rounded-2xl border border-[#E7EAF0] p-4 shadow-2xs">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-            <div className="md:col-span-8">
-              <SearchBar
-                value={searchInput}
-                onChange={setSearchInput}
-                placeholder="Search by proposal type name, description or code..."
-              />
-            </div>
-            <div className="md:col-span-4">
-              <Select
-                value={statusFilter}
-                onValueChange={(value) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    status: value,
-                    page: 0,
-                  }))
-                }
-              >
-                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                  <SelectValue placeholder="All Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All Status">All Status</SelectItem>
-                  <SelectItem value="Active">Active</SelectItem>
-                  <SelectItem value="Inactive">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div className="md:col-span-8">
+            <SearchBar
+              value={searchInput}
+              onChange={setSearchInput}
+              placeholder="Search by proposal type name, description or code..."
+            />
+          </div>
+          <div className="md:col-span-4">
+            <Select
+              value={statusFilter}
+              onValueChange={(value) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  status: value,
+                  page: 0,
+                }))
+              }
+            >
+              <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All Status">All Status</SelectItem>
+                <SelectItem value="Active">Active</SelectItem>
+                <SelectItem value="Inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

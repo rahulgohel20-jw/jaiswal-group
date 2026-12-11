@@ -10,8 +10,8 @@ import {
   Eye,
   Loader2,
   Calendar,
-  RotateCw,
   ClipboardPlus,
+  Filter,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -40,29 +40,41 @@ import { GetAllMenuPlanByDay } from '@/services/apiServices';
 const STATUS_CONFIG = {
   DRAFT: {
     label: 'Draft',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    textClass: 'text-slate-600',
   },
   SUBMITTED: {
     label: 'Submitted',
-    badgeClass: 'bg-blue-50 text-[#084E92] border-blue-200',
+    textClass: 'text-[#084E92]',
   },
   PARTIALLY_APPROVED: {
     label: 'Partially Approved',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    textClass: 'text-amber-600',
   },
   APPROVED: {
     label: 'Approved',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    textClass: 'text-emerald-600',
   },
   REJECTED: {
     label: 'Rejected',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    textClass: 'text-rose-600',
+  },
+  PRODUCTION_PLANNED: {
+    label: 'Production Planned',
+    textClass: 'text-indigo-600',
+  },
+  PARTIALLY_PRODUCTION_PLANNED: {
+    label: 'Partially Production Planned',
+    textClass: 'text-indigo-600',
   },
   CLOSED: {
     label: 'Closed',
-    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+    textClass: 'text-slate-600',
   },
 };
+
+// Menu plan day status comes from `status` / `dayStatus` (distinct from overall `planStatus`).
+const getMenuPlanDayStatus = (item) =>
+  String(item?.dayStatus || item?.status || '').toUpperCase();
 
 const formatDateDot = (d) => {
   if (!d) return '—';
@@ -87,7 +99,7 @@ const formatDayName = (name) => {
 
 const INITIAL_FILTERS = {
   search: '',
-  status: 'All Status',
+  status: 'All',
   unitId: '',
   fromDate: '',
   toDate: '',
@@ -215,10 +227,12 @@ const DayWiseProductionPlan = () => {
       if (toDate) {
         payload.toDate = toDate;
       }
-      if (statusFilter && statusFilter !== 'All Status') {
-        payload.status = statusFilter;
-      } else {
-        payload.statuses = ['APPROVED', 'CLOSED'];
+      if (statusFilter && statusFilter !== 'All' && statusFilter !== 'All Status') {
+        if (statusFilter === 'PRODUCTION_PLANNED') {
+          payload.statuses = 'PRODUCTION_PLANNED';
+        } else {
+          payload.status = statusFilter;
+        }
       }
 
       const res = await GetAllMenuPlanByDay(payload);
@@ -234,12 +248,29 @@ const DayWiseProductionPlan = () => {
 
       const total = Number(data.totalElements ?? data.total ?? list.length);
 
-      // Only APPROVED and CLOSED menu plans are allowed. Draft and any other statuses are excluded.
+      // Filter by menu plan day status (`status` / `dayStatus`), not parent `planStatus`.
+      // By default when "All" is selected, show APPROVED, PRODUCTION_PLANNED, and CLOSED days.
+      const normalizedFilter =
+        statusFilter && statusFilter !== 'All' && statusFilter !== 'All Status'
+          ? statusFilter.toUpperCase()
+          : '';
       const filteredList = list.filter((item) => {
-        const s = String(item.planStatus || item.status || item.dayStatus || '').toUpperCase();
-        if (s !== 'APPROVED' && s !== 'CLOSED') return false;
-        if (!statusFilter || statusFilter === 'All Status') return true;
-        return s === statusFilter.toUpperCase();
+        const dayStatus = getMenuPlanDayStatus(item);
+        const isPlanned =
+          dayStatus === 'PRODUCTION_PLANNED' || Boolean(item.isProductionPlanned);
+
+        if (!normalizedFilter) {
+          return (
+            dayStatus === 'APPROVED' ||
+            dayStatus === 'PRODUCTION_PLANNED' ||
+            dayStatus === 'CLOSED' ||
+            isPlanned
+          );
+        }
+        if (normalizedFilter === 'PRODUCTION_PLANNED') {
+          return isPlanned;
+        }
+        return dayStatus === normalizedFilter;
       });
 
       setDayPlans(filteredList);
@@ -250,9 +281,9 @@ const DayWiseProductionPlan = () => {
       setTotalCount(0);
       setError(
         err?.response?.data?.message ||
-          err?.response?.data?.msg ||
-          err?.message ||
-          'Failed to load day wise production plans.'
+        err?.response?.data?.msg ||
+        err?.message ||
+        'Failed to load day wise production plans.'
       );
     } finally {
       setLoading(false);
@@ -265,20 +296,15 @@ const DayWiseProductionPlan = () => {
     }
   }, [fetchDayWisePlans, scopeLoading]);
 
-  const handleResetFilters = () => {
-    setSearchInput('');
-    setFilters(INITIAL_FILTERS);
-  };
-
   const renderStatusBadge = (rawValue) => {
     const key = String(rawValue || 'DRAFT').toUpperCase();
     const meta = STATUS_CONFIG[key] || {
       label: rawValue || 'Draft',
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+      textClass: 'text-slate-600',
     };
     return (
       <span
-        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${meta.badgeClass}`}
+        className={`text-xs font-semibold whitespace-nowrap ${meta.textClass}`}
       >
         {meta.label}
       </span>
@@ -413,7 +439,7 @@ const DayWiseProductionPlan = () => {
       },
       {
         id: 'status',
-        accessorFn: (row) => row.planStatus || row.status || row.dayStatus,
+        accessorFn: (row) => getMenuPlanDayStatus(row),
         header: ({ column }) => (
           <DataGridColumnHeader
             title="Status"
@@ -422,10 +448,14 @@ const DayWiseProductionPlan = () => {
           />
         ),
         cell: ({ row }) => {
-          const raw = row.original.planStatus || row.original.status || row.original.dayStatus || 'APPROVED';
+          const dayStatus = getMenuPlanDayStatus(row.original);
+          const displayStatus =
+            dayStatus === 'PRODUCTION_PLANNED' || Boolean(row.original.isProductionPlanned)
+              ? 'PRODUCTION_PLANNED'
+              : dayStatus || 'APPROVED';
           return (
             <div className="flex justify-center px-2">
-              {renderStatusBadge(raw)}
+              {renderStatusBadge(displayStatus)}
             </div>
           );
         },
@@ -442,16 +472,13 @@ const DayWiseProductionPlan = () => {
           />
         ),
         cell: ({ row }) => {
-          const rawStatus = String(
-            row.original.planStatus ||
-            row.original.status ||
-            row.original.dayStatus ||
-            ''
-          ).toUpperCase();
-          const isApproved = rawStatus === 'APPROVED';
-          const isClosed = rawStatus === 'CLOSED';
-          // Closed day wise menu plan will NOT have option for generating production plan
-          const canCreatePlan = isApproved && !isClosed;
+          const dayStatus = getMenuPlanDayStatus(row.original);
+          const isApproved = dayStatus === 'APPROVED';
+          const isProductionPlanned =
+            dayStatus === 'PRODUCTION_PLANNED' || Boolean(row.original.isProductionPlanned);
+          const isClosed = dayStatus === 'CLOSED';
+          // PRODUCTION_PLANNED or CLOSED day wise menu plan will NOT have option for generating production plan
+          const canCreatePlan = isApproved && !isProductionPlanned && !isClosed;
 
           return (
             <div className="flex items-center justify-center gap-1.5 px-2">
@@ -553,18 +580,11 @@ const DayWiseProductionPlan = () => {
 
   return (
     <Container>
-      <div className="pt-2 pb-6 mx-auto space-y-4">
+      <div className="mx-auto pt-2 pb-6 space-y-3.5">
         {/* Header */}
         <PageHeader
-          title="Day Wise Production Plan"
-          description="View daily menu plan schedules and create day-wise production plans."
-          actions={
-            <HeaderActionButton
-              to="/production/plans/create"
-              icon={Plus}
-              label="Create Production Plan"
-            />
-          }
+          title="Generate Production Plan"
+          actions=""
         />
 
         <PageErrorAlert
@@ -579,62 +599,53 @@ const DayWiseProductionPlan = () => {
           className="my-2"
         />
 
-        {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            {/* Search Input */}
-            <div className={!isOutletUser ? 'md:col-span-3' : 'md:col-span-4'}>
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Search
-              </label>
-              <SearchBar
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onClear={() => {
-                  setSearchInput('');
+        {/* Search + unit dropdown + date range + status dropdown, aligned in one row */}
+        <div className="flex items-center gap-2.5 flex-wrap lg:flex-nowrap">
+          <div className="flex-1 min-w-[150px]">
+            <SearchBar
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onClear={() => {
+                setSearchInput('');
+                setFilters((prev) => ({
+                  ...prev,
+                  search: '',
+                  page: 0,
+                }));
+              }}
+              placeholder="Search by plan code..."
+            />
+          </div>
+
+          {/* Unit Filter */}
+          {!isOutletUser && (
+            <div className="w-full sm:w-[190px] xl:w-[215px] shrink-0">
+              <SearchableSelect
+                name="unitFilter"
+                value={unitFilter}
+                onChange={(e) => {
+                  const val = e?.target?.value ?? e?.value ?? '';
                   setFilters((prev) => ({
                     ...prev,
-                    search: '',
+                    unitId: val,
                     page: 0,
                   }));
                 }}
-                placeholder="Search by plan code..."
+                options={unitFilterOptions}
+                placeholder={
+                  isCompanyUser
+                    ? `All Units (${selfOrg?.name || selfOrg?.organizationName || 'Company'})`
+                    : 'All Units'
+                }
+                isClearable={true}
               />
             </div>
+          )}
 
-            {/* Unit Filter */}
-            {!isOutletUser && (
-              <div className="md:col-span-3">
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  Unit
-                </label>
-                <SearchableSelect
-                  name="unitFilter"
-                  value={unitFilter}
-                  onChange={(e) => {
-                    const val = e?.target?.value ?? e?.value ?? '';
-                    setFilters((prev) => ({
-                      ...prev,
-                      unitId: val,
-                      page: 0,
-                    }));
-                  }}
-                  options={unitFilterOptions}
-                  placeholder={
-                    isCompanyUser
-                      ? `All Units (${selfOrg?.name || selfOrg?.organizationName || 'Company'})`
-                      : 'All Units'
-                  }
-                  isClearable={true}
-                />
-              </div>
-            )}
-
-            {/* From Date */}
-            <div className={!isOutletUser ? 'md:col-span-2' : 'md:col-span-2'}>
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                From Date
-              </label>
+          {/* From Date - To Date */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center h-10 px-2 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1">
+              <Calendar size={13} className="text-gray-400 shrink-0" />
               <input
                 type="date"
                 value={fromDate}
@@ -651,15 +662,13 @@ const DayWiseProductionPlan = () => {
                     page: 0,
                   }));
                 }}
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+                className="text-xs text-gray-700 bg-transparent focus:outline-none"
+                title="From Date"
               />
             </div>
-
-            {/* To Date */}
-            <div className={!isOutletUser ? 'md:col-span-2' : 'md:col-span-2'}>
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                To Date
-              </label>
+            <span className="text-xs text-gray-400">to</span>
+            <div className="flex items-center h-10 px-2 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1">
+              <Calendar size={13} className="text-gray-400 shrink-0" />
               <input
                 type="date"
                 value={toDate}
@@ -671,46 +680,36 @@ const DayWiseProductionPlan = () => {
                     page: 0,
                   }));
                 }}
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+                className="text-xs text-gray-700 bg-transparent focus:outline-none"
+                title="To Date"
               />
             </div>
+          </div>
 
-            {/* Status Filter & Reset */}
-            <div className={!isOutletUser ? 'md:col-span-2' : 'md:col-span-4'}>
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Status
-              </label>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={statusFilter}
-                  onValueChange={(val) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      status: val,
-                      page: 0,
-                    }))
-                  }
-                >
-                  <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All Status" className="text-xs">All (Approved & Closed)</SelectItem>
-                    <SelectItem value="APPROVED" className="text-xs">Approved</SelectItem>
-                    <SelectItem value="CLOSED" className="text-xs">Closed</SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  title="Reset Filters"
-                  className="h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0 flex items-center justify-center"
-                >
-                  <RotateCw size={14} />
-                </button>
-              </div>
-            </div>
+          {/* Status Dropdown */}
+          <div className="relative w-full sm:w-[178px] shrink-0">
+            <Filter size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
+            <Select
+              value={statusFilter && statusFilter !== 'All Status' ? statusFilter : 'All'}
+              onValueChange={(val) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  status: val,
+                  page: 0,
+                }))
+              }
+            >
+              <SelectTrigger
+                className="h-10 w-full pl-9 pr-3 rounded-xl border border-[#C3C6D1] bg-white text-xs text-[#101828] font-medium focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
+              >
+                <SelectValue placeholder="All" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All</SelectItem>
+                <SelectItem value="APPROVED">Approved</SelectItem>
+                <SelectItem value="PRODUCTION_PLANNED">Production Planned</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -741,7 +740,7 @@ const DayWiseProductionPlan = () => {
                     <ScrollBar orientation="horizontal" />
                   </ScrollArea>
                 </CardTable>
-                <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
+                <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
                   <DataGridPagination />
                 </CardFooter>
               </Card>

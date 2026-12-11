@@ -20,7 +20,7 @@ import {
     X,
 } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
     getInvoiceById,
     getRawMaterialById,
@@ -153,7 +153,7 @@ const PurchaseInvoiceDetailsModal = () => {
 
     const handleExportReport = () => {
         if (!invoice?.id) {
-            toast.error('Purchase Invoice ID not found.');
+            notify.warning('Purchase Invoice ID not found.');
             return;
         }
 

@@ -425,11 +425,11 @@ const RawMaterialBarcode = () => {
   const fetchBatches = useCallback(
     async (pageIndex = pagination.pageIndex, pageSize = pagination.pageSize) => {
       if (!outletId) {
-        notify.error("Please select a Unit first");
+        notify.warning("Please select a Unit first");
         return;
       }
       if (selectedMaterialIds.length === 0) {
-        notify.error("Please select at least one Raw Material");
+        notify.warning("Please select at least one Raw Material");
         return;
       }
 
@@ -532,7 +532,7 @@ const RawMaterialBarcode = () => {
 
   const handleOpenPrintModal = () => {
     if (selectedRowsList.length === 0) {
-      notify.error("Please select at least one batch to generate barcodes");
+      notify.warning("Please select at least one batch to generate barcodes");
       return;
     }
 
@@ -564,13 +564,13 @@ const RawMaterialBarcode = () => {
         const rawVal = String(batchCopiesMap[bId] ?? "").trim();
 
         if (rawVal === "") {
-          notify.error("Please enter copies for all batches");
+          notify.warning("Please enter copies for all batches");
           return;
         }
 
         const numVal = Number(rawVal);
         if (isNaN(numVal) || numVal <= 0) {
-          notify.error("Each batch copy must be greater than 0");
+          notify.warning("Each batch copy must be greater than 0");
           return;
         }
 

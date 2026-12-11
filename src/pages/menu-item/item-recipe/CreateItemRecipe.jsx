@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import {
+    getAllRecipesByFilter,
     createKitchenMenuItemRecipe,
     updateKitchenMenuItemRecipe,
     getKitchenMenuItemRecipe,
@@ -53,6 +54,7 @@ import UnitConversionModal from "./UnitConversionModal"; // <-- Import the exter
 import QuickAddRawMaterialModal from "./QuickAddRawMaterialModal";
 import { PageHeader } from "@/components/common/PageHeader";
 import { formatRemarks } from "@/utils/textUtils";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 
 const inputCls =
     "w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white " +
@@ -108,8 +110,8 @@ const PRICING_METHOD_OPTIONS = [
     { value: "HIGHEST_PRICE", label: "Max (Highest Price)" },
 ];
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = "mb-1.5" }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -256,6 +258,17 @@ const CreateItemRecipe = () => {
         return "";
     });
 
+    const [menuItems, setMenuItems] = useState([]);
+    const [menuItemsLoading, setMenuItemsLoading] = useState(false);
+    const [menuItemPage, setMenuItemPage] = useState(1);
+    const [hasMoreMenuItems, setHasMoreMenuItems] = useState(true);
+    const [loadingMoreMenuItems, setLoadingMoreMenuItems] = useState(false);
+    const menuItemSearchRef = useRef("");
+    const menuItemSearchTimerRef = useRef(null);
+    const menuItemRequestSeqRef = useRef(0);
+    const menuItemCacheRef = useRef(new Map());
+    const selectedMenuItemRef = useRef(selectedMenuItem ? String(selectedMenuItem) : "");
+
     const [selectedMenuItemName, setSelectedMenuItemName] = useState(() => {
         return location.state?.menuItemName || location.state?.itemLabel || "";
     });
@@ -394,15 +407,183 @@ const CreateItemRecipe = () => {
         return all;
     }, [units, isOutletUser, ownOutletId]);
 
+    // Load Kitchen Menu Items for dropdown using getAllRecipesByFilter (pageSize: 20)
+    const fetchMenuItemsCatalog = useCallback(async (pageToFetch = 1, searchTerm = "") => {
+        const trimmedSearch = (searchTerm ?? "").trim();
+        const reqSeq = ++menuItemRequestSeqRef.current;
+
+        try {
+            if (pageToFetch === 1) {
+                setMenuItemsLoading(true);
+            } else {
+                setLoadingMoreMenuItems(true);
+            }
+
+            const params = {
+                page: pageToFetch,
+                size: 20,
+            };
+
+            if (trimmedSearch) {
+                params.itemName = trimmedSearch;
+            }
+
+            const res = await getAllRecipesByFilter(params);
+
+            if (reqSeq !== menuItemRequestSeqRef.current) return [];
+
+            const payload = res?.data?.data ?? res?.data ?? {};
+            const rawList = Array.isArray(payload.headers)
+                ? payload.headers
+                : Array.isArray(payload.items)
+                    ? payload.items
+                    : Array.isArray(payload.content)
+                        ? payload.content
+                        : Array.isArray(payload.data)
+                            ? payload.data
+                            : Array.isArray(payload)
+                                ? payload
+                                : [];
+
+            const mappedData = [];
+            const seenPageIds = new Set();
+
+            rawList.forEach((item) => {
+                if (item?.isActive === false) return;
+                const resolvedId = item?.menuItemId ?? item?.id;
+                if (resolvedId == null) return;
+                const idKey = String(resolvedId);
+                if (seenPageIds.has(idKey)) return;
+                seenPageIds.add(idKey);
+
+                const resolvedName =
+                    item.menuItemName ||
+                    item.itemName ||
+                    item.nameEnglish ||
+                    item.name ||
+                    `Item #${resolvedId}`;
+
+                const mappedItem = {
+                    ...item,
+                    id: resolvedId,
+                    name: resolvedName,
+                    nameEnglish: resolvedName,
+                };
+                mappedData.push(mappedItem);
+                menuItemCacheRef.current.set(idKey, mappedItem);
+            });
+
+            if (pageToFetch === 1) {
+                if (trimmedSearch) {
+                    setMenuItems(mappedData);
+                } else {
+                    const selId = selectedMenuItemRef.current ? String(selectedMenuItemRef.current) : "";
+                    const cachedSel = selId ? menuItemCacheRef.current.get(selId) : null;
+                    setMenuItems(
+                        cachedSel && !mappedData.some((m) => String(m.id) === selId)
+                            ? [cachedSel, ...mappedData]
+                            : mappedData
+                    );
+                }
+            } else {
+                setMenuItems((prev) => {
+                    const existingIds = new Set(prev.map((m) => String(m.id)));
+                    const newItems = mappedData.filter((m) => !existingIds.has(String(m.id)));
+                    return [...prev, ...newItems];
+                });
+            }
+
+            setMenuItemPage(pageToFetch);
+
+            const totalCount =
+                payload?.total ??
+                payload?.totalElements ??
+                payload?.totalCount ??
+                payload?.totalRecords ??
+                null;
+            const hasMore =
+                totalCount != null && Number.isFinite(Number(totalCount))
+                    ? pageToFetch * 20 < Number(totalCount)
+                    : rawList.length >= 20;
+            setHasMoreMenuItems(hasMore);
+
+            return mappedData;
+        } catch (err) {
+            if (reqSeq !== menuItemRequestSeqRef.current) return [];
+            console.error("Failed to load menu items for dropdown:", err);
+            if (pageToFetch === 1) {
+                setMenuItems([]);
+                notify.error(err, "Failed to load menu items");
+            }
+            setHasMoreMenuItems(false);
+            return [];
+        } finally {
+            if (reqSeq === menuItemRequestSeqRef.current) {
+                setMenuItemsLoading(false);
+                setLoadingMoreMenuItems(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        selectedMenuItemRef.current = selectedMenuItem ? String(selectedMenuItem) : "";
+    }, [selectedMenuItem]);
+
+    useEffect(() => {
+        fetchMenuItemsCatalog(1, "");
+    }, [fetchMenuItemsCatalog]);
+
+    useEffect(() => {
+        return () => {
+            if (menuItemSearchTimerRef.current) {
+                clearTimeout(menuItemSearchTimerRef.current);
+            }
+        };
+    }, []);
+
+    const handleMenuItemSearch = useCallback(
+        (term) => {
+            const trimmed = (term ?? "").trim();
+            if (menuItemSearchTimerRef.current) {
+                clearTimeout(menuItemSearchTimerRef.current);
+            }
+            if (trimmed === menuItemSearchRef.current) return;
+            menuItemSearchTimerRef.current = setTimeout(() => {
+                menuItemSearchRef.current = trimmed;
+                fetchMenuItemsCatalog(1, trimmed);
+            }, 400);
+        },
+        [fetchMenuItemsCatalog]
+    );
+
+    const handleLoadMoreMenuItems = useCallback(() => {
+        if (loadingMoreMenuItems || menuItemsLoading || !hasMoreMenuItems) return;
+        fetchMenuItemsCatalog(menuItemPage + 1, menuItemSearchRef.current);
+    }, [loadingMoreMenuItems, menuItemsLoading, hasMoreMenuItems, menuItemPage, fetchMenuItemsCatalog]);
+
     const menuItemOptions = useMemo(() => {
-        if (!selectedMenuItem) return [];
-        return [
-            {
+        const mapped = menuItems.map((item) => ({
+            value: String(item.id),
+            label: item.nameEnglish || item.itemName || item.name || `Item #${item.id}`,
+        }));
+
+        if (
+            selectedMenuItem &&
+            !mapped.some((opt) => opt.value === String(selectedMenuItem))
+        ) {
+            mapped.unshift({
                 value: String(selectedMenuItem),
                 label: selectedMenuItemName || `Item #${selectedMenuItem}`,
-            },
-        ];
-    }, [selectedMenuItem, selectedMenuItemName]);
+            });
+        }
+
+        return mapped;
+    }, [menuItems, selectedMenuItem, selectedMenuItemName]);
+
+    const selectedMenuItemObj = useMemo(
+        () => menuItems.find((item) => String(item.id) === String(selectedMenuItem)),
+        [menuItems, selectedMenuItem]
+    );
 
     const resetRecipeState = useCallback(() => {
         setIsExistingRecipe(false);
@@ -1197,19 +1378,19 @@ const CreateItemRecipe = () => {
     const handleAddRawMaterialRow = () => {
         if (isViewMode) return;
         if (!outlet) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedRawMaterial) {
-            notify.error("Please select a raw material");
+            notify.warning("Please select a raw material");
             return;
         }
         if (!rawMaterialWeight || Number(rawMaterialWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedRawMaterialUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -1845,19 +2026,19 @@ const CreateItemRecipe = () => {
     const handleAddCaptainRow = () => {
         if (isViewMode) return;
         if (!outlet) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedCaptainRecipe) {
-            notify.error("Please select a captain recipe");
+            notify.warning("Please select a captain recipe");
             return;
         }
         if (!captainWeight || Number(captainWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedCaptainUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -1955,7 +2136,7 @@ const CreateItemRecipe = () => {
         if (isViewMode) return;
         const copiedIngredients = Array.isArray(data?.ingredients) ? data.ingredients : [];
         if (copiedIngredients.length === 0) {
-            notify.error("No ingredients found to copy");
+            notify.warning("No ingredients found to copy");
             return;
         }
 
@@ -2088,7 +2269,7 @@ const CreateItemRecipe = () => {
             closeDeleteConfirm();
         } catch (err) {
             console.error(err);
-            notify.error("Failed to delete item");
+            notify.error(err, "Failed to delete item");
         } finally {
             setDeleteSaving(false);
         }
@@ -2518,29 +2699,29 @@ const CreateItemRecipe = () => {
         const selectedOutletId = Number(outlet);
 
         if (!selectedOutletId) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedMenuItem) {
-            notify.error("Please select a Menu Item");
+            notify.warning("Please select a Menu Item");
             return;
         }
         if (!itemWeight || Number(itemWeight) <= 0) {
-            notify.error("Please enter a valid weight greater than 0");
+            notify.warning("Please enter a valid weight greater than 0");
             return;
         }
         if (!itemUnitId) {
-            notify.error("Please select a Unit of Measure");
+            notify.warning("Please select a Unit of Measure");
             return;
         }
         if (!form.instructionEnglish.trim()) {
-            notify.error("Instruction required");
+            notify.warning("Instruction required");
             return;
         }
         if (form.url && !isValidUrl(form.url)) {
             setUrlError("Please enter a valid URL");
             setUrlEditMode(true);
-            notify.error("Please enter a valid URL");
+            notify.warning("Please enter a valid URL");
             return;
         }
 
@@ -2608,7 +2789,12 @@ const CreateItemRecipe = () => {
                     },
                 ],
                 menuItemId: Number(selectedMenuItem),
-                name: selectedMenuItemName || `Item #${selectedMenuItem}`,
+                name:
+                    selectedMenuItemName ||
+                    selectedMenuItemObj?.nameEnglish ||
+                    selectedMenuItemObj?.itemName ||
+                    selectedMenuItemObj?.name ||
+                    `Item #${selectedMenuItem}`,
                 orgId: selectedOutletId,
                 rate: resolvedTotalCost,
                 recipeRate: resolvedTotalCost,
@@ -2657,13 +2843,7 @@ const CreateItemRecipe = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title={pageTitle}
-                    description={
-                        isViewMode
-                            ? "View recipe breakdown, raw materials, and captain recipes."
-                            : isUpdateAction
-                                ? "Update existing recipe breakdown, raw materials, and captain recipes."
-                                : "Pick a menu item and its outlet to build the recipe, raw materials, and captain recipes."
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"
@@ -2695,12 +2875,31 @@ const CreateItemRecipe = () => {
                                         value={selectedMenuItem ? String(selectedMenuItem) : ""}
                                         isClearable={!isViewMode && !isEditMode}
                                         clearable={!isViewMode && !isEditMode}
+                                        loading={menuItemsLoading}
                                         disabled={isViewMode || isEditMode}
+                                        hasMore={hasMoreMenuItems}
+                                        loadingMore={loadingMoreMenuItems}
+                                        onLoadMore={handleLoadMoreMenuItems}
+                                        onSearch={handleMenuItemSearch}
                                         onChange={(e) => {
                                             const value = e?.target?.value ?? e?.value ?? "";
-                                            setSelectedMenuItem(value ? String(value) : "");
+                                            const strVal = value ? String(value) : "";
+                                            selectedMenuItemRef.current = strVal;
+                                            setSelectedMenuItem(strVal);
+                                            const matched =
+                                                menuItems.find((item) => String(item.id) === strVal) ||
+                                                menuItemCacheRef.current.get(strVal);
+                                            setSelectedMenuItemName(
+                                                matched
+                                                    ? matched.nameEnglish || matched.itemName || matched.name || ""
+                                                    : ""
+                                            );
                                         }}
-                                        placeholder="Select Menu Item"
+                                        placeholder={
+                                            menuItemsLoading && menuItems.length === 0
+                                                ? "Loading menu items..."
+                                                : "Select Menu Item"
+                                        }
                                     />
                                 </div>
 
@@ -3127,52 +3326,46 @@ const CreateItemRecipe = () => {
                                     <>
                                         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                                             <div className="md:col-span-4">
-                                                <Label>Raw Material Item</Label>
-                                                <div className="flex gap-2">
-                                                    <div className="flex-1">
-                                                        <SearchableSelect
-                                                            name="rawMaterial"
-                                                            value={selectedRawMaterial}
-                                                            onChange={(e) => {
-                                                                const rawMaterialId = e?.target?.value ?? e?.value ?? e ?? "";
-                                                                setSelectedRawMaterial(rawMaterialId);
-                                                                const material = rawMaterialCatalog.find(
-                                                                    (item) => String(item.id) === String(rawMaterialId)
-                                                                );
-                                                                const unitId = material?.unitId ? String(material.unitId) : "";
-                                                                setSelectedRawMaterialUnit(unitId);
-                                                                if (rawMaterialId && unitId) {
-                                                                    fetchRateForRawMaterial(rawMaterialId, unitId);
-                                                                } else {
-                                                                    setRawMaterialRate("");
-                                                                }
-                                                            }}
-                                                            options={availableRawMaterials.map((m) => ({
-                                                                value: String(m.id),
-                                                                label: m.name,
-                                                            }))}
-                                                            placeholder={
-                                                                rawMaterialLoading && rawMaterialCatalog.length === 0
-                                                                    ? "Loading Raw Materials..."
-                                                                    : "Select Raw Material"
-                                                            }
-                                                            disabled={false}
-                                                            loading={rawMaterialLoading}
-                                                            hasMore={hasMoreRawMaterials}
-                                                            loadingMore={loadingMoreRawMaterials}
-                                                            onLoadMore={handleLoadMoreRawMaterials}
-                                                            onSearch={handleRawMaterialSearch}
-                                                        />
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setIsAddRawMaterialModalOpen(true)}
-                                                        className="w-10 h-10 bg-[#084E92] hover:bg-[#063b6f] rounded-lg cursor-pointer text-white flex items-center justify-center shrink-0 transition"
+                                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                                    <Label className="mb-0">Raw Material Item</Label>
+                                                    <QuickAddIcon
                                                         title="Add New Raw Material"
-                                                    >
-                                                        <Plus size={18} />
-                                                    </button>
+                                                        onClick={() => setIsAddRawMaterialModalOpen(true)}
+                                                    />
                                                 </div>
+                                                <SearchableSelect
+                                                    name="rawMaterial"
+                                                    value={selectedRawMaterial}
+                                                    onChange={(e) => {
+                                                        const rawMaterialId = e?.target?.value ?? e?.value ?? e ?? "";
+                                                        setSelectedRawMaterial(rawMaterialId);
+                                                        const material = rawMaterialCatalog.find(
+                                                            (item) => String(item.id) === String(rawMaterialId)
+                                                        );
+                                                        const unitId = material?.unitId ? String(material.unitId) : "";
+                                                        setSelectedRawMaterialUnit(unitId);
+                                                        if (rawMaterialId && unitId) {
+                                                            fetchRateForRawMaterial(rawMaterialId, unitId);
+                                                        } else {
+                                                            setRawMaterialRate("");
+                                                        }
+                                                    }}
+                                                    options={availableRawMaterials.map((m) => ({
+                                                        value: String(m.id),
+                                                        label: m.name,
+                                                    }))}
+                                                    placeholder={
+                                                        rawMaterialLoading && rawMaterialCatalog.length === 0
+                                                            ? "Loading Raw Materials..."
+                                                            : "Select Raw Material"
+                                                    }
+                                                    disabled={false}
+                                                    loading={rawMaterialLoading}
+                                                    hasMore={hasMoreRawMaterials}
+                                                    loadingMore={loadingMoreRawMaterials}
+                                                    onLoadMore={handleLoadMoreRawMaterials}
+                                                    onSearch={handleRawMaterialSearch}
+                                                />
                                             </div>
 
                                             <div className="md:col-span-2">

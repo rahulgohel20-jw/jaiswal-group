@@ -1,6 +1,9 @@
 import axios from "axios";
-import { toast } from "sonner";
+import { notify } from "../utils/toast";
 import { formatRemarks, isRemarksKey, transformRemarksInPayload } from "../utils/textUtils";
+
+const READ_LIKE_POST_URL_RE =
+  /(\/auth\/|\/get(all|by|[\W_]|$)|\/list([\W_]|$)|\/filter|\/search|\/report|\/export|\/calculate|\/portion-calculator|\/effective-prices|\/analytics\/|\/raw-material-usage|\/prefill-|\/l1-report|\/generateBarcode|\/screen-data)/i;
 
 let activeRequests = 0;
 
@@ -179,8 +182,7 @@ axiosInstance.interceptors.response.use(
         (data.msg && data.msg !== 'FAILED' && data.msg !== 'ERROR' ? data.msg : null) ||
         "Operation failed.";
       if (!skipToast) {
-        const toastId = typeof errMsg === "string" ? `error-${errMsg}` : undefined;
-        toast.error(errMsg, toastId ? { id: toastId } : undefined);
+        notify.error(errMsg, undefined, { fromInterceptor: true });
       }
       const customError = new Error(errMsg);
       customError.response = response;
@@ -189,14 +191,19 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(customError);
     }
 
-    if (method && method !== 'GET' && !skipToast && !isBlob) {
+    const requestUrl = response.config?.url || "";
+    const isReadLikePost = READ_LIKE_POST_URL_RE.test(requestUrl);
+    if (method && method !== 'GET' && !skipToast && !isBlob && !isReadLikePost) {
       const msg = response.data?.message || response.data?.msg || "Operation completed successfully.";
-      toast.success(msg);
+      notify.success(msg);
     }
     return response;
   },
   async (error) => {
     updateLoader(-1, error.config);
+    if (axios.isCancel(error) || error?.code === "ERR_CANCELED" || error?.name === "CanceledError") {
+      return Promise.reject(error);
+    }
     const originalRequest = error.config;
     const isSharePage = window.location.pathname.includes("/menu-share");
 
@@ -215,22 +222,7 @@ axiosInstance.interceptors.response.use(
         error.config.url?.includes("/auth/reset-password") ||
         error.config.url?.includes("/system-api/admin/token");
       if (!isAuthPath) {
-        const isNetworkError =
-          error.code === 'ERR_NETWORK' ||
-          !error.response ||
-          error.message === 'Network Error' ||
-          (typeof error.message === 'string' && error.message.toLowerCase().includes('network error'));
-
-        const data = error.response?.data;
-        const msg =
-          data?.errorMessage ||
-          data?.message ||
-          (data?.msg && data.msg !== "FAILED" && data.msg !== "ERROR" ? data.msg : null) ||
-          (isNetworkError ? "Network Error" : error.message) ||
-          "An error occurred.";
-
-        const toastId = isNetworkError ? "network-error" : (typeof msg === "string" ? `error-${msg}` : undefined);
-        toast.error(msg, toastId ? { id: toastId } : undefined);
+        notify.error(error, "An error occurred.", { fromInterceptor: true });
         error.isHandled = true;
       }
     }

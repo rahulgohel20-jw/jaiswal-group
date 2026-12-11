@@ -166,18 +166,18 @@ const CompanyListing = () => {
       navigate('/companies/company-details', { state: { company: fullCompany } });
     } catch (err) {
       console.error('Failed to fetch company details:', err);
-      notify.error('Failed to load company details');
+      notify.error(err, 'Failed to load company details');
     }
   };
 
   const handleEdit = async (company) => {
     try {
-      const res         = await getCompanyById(company.id);
+      const res = await getCompanyById(company.id);
       const fullCompany = res?.data?.data || res?.data || null;
       navigate('/companies/registration', { state: { company: fullCompany } });
     } catch (err) {
       console.error('Failed to fetch company for edit:', err);
-      notify.error('Failed to load company details');
+      notify.error(err, 'Failed to load company details');
     }
   };
 

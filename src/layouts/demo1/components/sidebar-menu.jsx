@@ -19,9 +19,14 @@ import { Badge } from '@/components/ui/badge';
 import { filterMenuByPermissions } from '@/utils/permissions';
 import { useAuth } from '@/auth/context/auth-context';
 import { buildEventSsoUrl } from '@/utils/eventSso';
+import {
+  getProposalMasterActivePath,
+  isProposalMasterPath,
+  matchProposalMasterPath,
+} from '@/hooks/use-menu';
 
 export function SidebarMenu() {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
   const { auth, currentUser } = useAuth();
 
   const menuItems = useMemo(() => {
@@ -35,6 +40,9 @@ export function SidebarMenu() {
       (pathname.includes('/stock-transfer-request') && search.includes('mode=dispatch'))
     ) {
       return '/inventory/str-approval';
+    }
+    if (isProposalMasterPath(pathname)) {
+      return getProposalMasterActivePath(pathname);
     }
     if (
       pathname === '/proposals-approval' ||
@@ -51,8 +59,20 @@ export function SidebarMenu() {
     ) {
       return '/material/vendor-price-approval';
     }
+    if (
+      pathname.startsWith('/vendors/vendor-approval') ||
+      ((pathname.startsWith('/vendors/view-vendor') ||
+        pathname.startsWith('/vendors/add-vendor') ||
+        pathname.startsWith('/vendors/update-vendor')) &&
+        state?.fromApproval)
+    ) {
+      return '/vendors/vendor-approval';
+    }
+    if (pathname.startsWith('/vendors/deductee-type')) {
+      return '/vendors/deductee-type';
+    }
     return pathname;
-  }, [pathname, search]);
+  }, [pathname, search, state]);
 
   // Memoize matchPath to prevent unnecessary re-renders
   const matchPath = useCallback(
@@ -69,6 +89,11 @@ export function SidebarMenu() {
         if (path === '/inventory/stock-transfer') {
           return false;
         }
+      }
+
+      const proposalMasterMatch = matchProposalMasterPath(pathname, path);
+      if (proposalMasterMatch !== null) {
+        return proposalMasterMatch;
       }
 
       const isProposalApproval =
@@ -104,6 +129,21 @@ export function SidebarMenu() {
         }
       }
 
+      if (
+        pathname.startsWith('/vendors/vendor-approval') ||
+        ((pathname.startsWith('/vendors/view-vendor') ||
+          pathname.startsWith('/vendors/add-vendor') ||
+          pathname.startsWith('/vendors/update-vendor')) &&
+          state?.fromApproval)
+      ) {
+        if (path === '/vendors/vendor-approval') {
+          return true;
+        }
+        if (path === '/vendors') {
+          return false;
+        }
+      }
+
       if (pathname.startsWith('/vendors/deductee-type')) {
         if (path === '/vendors/deductee-type') {
           return true;
@@ -119,7 +159,7 @@ export function SidebarMenu() {
       }
       return false;
     },
-    [pathname, search],
+    [pathname, search, state],
   );
 
   // Global classNames for consistent styling

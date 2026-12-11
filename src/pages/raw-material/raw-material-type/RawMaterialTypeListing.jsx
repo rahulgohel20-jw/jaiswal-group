@@ -165,7 +165,7 @@ const RawMaterialTypeListing = () => {
             fetchTypes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete material type.');
+            notify.error(err, 'Failed to delete material type.');
         } finally {
             setDeleteLoading(false);
         }
@@ -181,7 +181,7 @@ const RawMaterialTypeListing = () => {
         } catch (err) {
             console.error(err);
             setError('Failed to load raw material types');
-            notify.error('Failed to load raw material type');
+            notify.error(err, 'Failed to load raw material type');
         } finally {
             setLoading(false);
         }

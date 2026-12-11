@@ -15,7 +15,7 @@ import {
     Download,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { getDebitCreditNoteById } from '../../services/apiServices';
 import { Container } from '@/components/common/container';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
@@ -116,7 +116,7 @@ const DebitCreditNoteDetails = () => {
 
     const handleExportReport = () => {
         if (!note?.id) {
-            toast.error('Debit Note ID not found.');
+            notify.warning('Debit Note ID not found.');
             return;
         }
 

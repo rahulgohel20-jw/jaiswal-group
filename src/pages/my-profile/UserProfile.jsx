@@ -32,6 +32,7 @@ import {
     getEmployeeOrgId,
     mapEmployeeToForm,
 } from '../user/utils/Employeemappers';
+import { QuickAddIcon, LocationMasterModals, findCreatedMasterItem } from '../location/QuickAddIcon';
 
 const inputCls =
     'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -41,8 +42,8 @@ const errorInputCls =
     'w-full border border-red-400 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
     'placeholder-gray-400 outline-none transition focus:border-red-400 focus:ring-1 focus:ring-red-300';
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -136,6 +137,8 @@ const UserProfile = () => {
     const [loadingCountries, setLoadingCountries] = useState(false);
     const [loadingStates, setLoadingStates] = useState(false);
     const [loadingCities, setLoadingCities] = useState(false);
+    const [showStateModal, setShowStateModal] = useState(false);
+    const [showCityModal, setShowCityModal] = useState(false);
 
     const [roles, setRoles] = useState([]);
     const [loadingRoles, setLoadingRoles] = useState(false);
@@ -383,6 +386,58 @@ const UserProfile = () => {
     };
 
     const handleCityChange = (e) => set('cityId', e.target.value);
+
+    const handleStateCreated = async (createdInfo) => {
+        const targetCountryId = createdInfo?.countryId
+            ? String(createdInfo.countryId)
+            : form?.countryId;
+        if (!targetCountryId) return;
+
+        if (String(targetCountryId) !== String(form?.countryId || targetCountryId)) return;
+
+        try {
+            const res = await getStatesByCountry(targetCountryId);
+            const list = extractList(res);
+            setStates(list);
+            const created = findCreatedMasterItem(list, createdInfo);
+            if (created) {
+                setForm((f) => ({
+                    ...f,
+                    countryId: f?.countryId || targetCountryId,
+                    stateId: String(created.id),
+                    cityId: '',
+                }));
+                setCities([]);
+                setErrors((prev) => ({
+                    ...prev,
+                    countryId: undefined,
+                    stateId: undefined,
+                    cityId: undefined,
+                }));
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    };
+
+    const handleCityCreated = async (createdInfo) => {
+        const targetStateId = createdInfo?.stateId
+            ? String(createdInfo.stateId)
+            : form?.stateId;
+        if (!targetStateId || String(targetStateId) !== String(form?.stateId)) return;
+
+        try {
+            const res = await getCitiesByState(targetStateId);
+            const list = res?.data?.data?.['City Details'] ?? [];
+            setCities(list);
+            const created = findCreatedMasterItem(list, createdInfo);
+            if (created) {
+                set('cityId', String(created.id));
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    };
 
     const handleGroupChange = (value) => {
         setForm((f) => ({ ...f, groupId: value, companyId: '', outletId: '' }));
@@ -736,7 +791,13 @@ const UserProfile = () => {
                                             <ErrorText message={errors.countryId} />
                                         </div>
                                         <div>
-                                            <Label required>State</Label>
+                                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                                                <Label required className="mb-0">State</Label>
+                                                <QuickAddIcon
+                                                    title="Add State"
+                                                    onClick={() => setShowStateModal(true)}
+                                                />
+                                            </div>
                                             <SearchableSelect
                                                 name="stateId"
                                                 value={form.stateId}
@@ -751,7 +812,13 @@ const UserProfile = () => {
                                             <ErrorText message={errors.stateId} />
                                         </div>
                                         <div>
-                                            <Label required>City</Label>
+                                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                                                <Label required className="mb-0">City</Label>
+                                                <QuickAddIcon
+                                                    title="Add City"
+                                                    onClick={() => setShowCityModal(true)}
+                                                />
+                                            </div>
                                             <SearchableSelect
                                                 name="cityId"
                                                 value={form.cityId}
@@ -816,6 +883,17 @@ const UserProfile = () => {
                     )}
                 </div>
             </div>
+
+            <LocationMasterModals
+                showStateModal={showStateModal}
+                onCloseStateModal={() => setShowStateModal(false)}
+                onStateSuccess={handleStateCreated}
+                defaultCountryId={form?.countryId || ''}
+                showCityModal={showCityModal}
+                onCloseCityModal={() => setShowCityModal(false)}
+                onCitySuccess={handleCityCreated}
+                defaultStateId={form?.stateId || ''}
+            />
         </div>
     );
 };

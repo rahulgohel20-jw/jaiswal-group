@@ -24,6 +24,7 @@ import CopyRecipeModal from "./CopyRecipeModal";
 import AddRawMaterialItemModal from "../../raw-material/raw-material-item-master/AddRawMaterialItemModal";
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import { formatRemarks } from "@/utils/textUtils";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 
 const inputCls =
     'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -33,8 +34,8 @@ const errorInputCls =
     'w-full border border-red-400 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
     'placeholder-gray-400 outline-none transition focus:border-red-400 focus:ring-1 focus:ring-red-300';
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = "mb-1.5" }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -301,7 +302,7 @@ const CreateMenuItem = () => {
 
         } catch (err) {
             console.error(err);
-            notify.error("Failed to load Menu Item");
+            notify.error(err, "Failed to load Menu Item");
         }
     }, [id]);
 
@@ -320,7 +321,7 @@ const CreateMenuItem = () => {
             );
         } catch (err) {
             console.error("Failed to load categories", err);
-            notify.error("Failed to load categories");
+            notify.error(err, "Failed to load categories");
         }
     }, []);
 
@@ -419,7 +420,7 @@ const CreateMenuItem = () => {
             );
 
             setRawMaterialCatalog([]);
-            notify.error("Failed to load raw materials");
+            notify.error(err, "Failed to load raw materials");
         } finally {
             setRawMaterialLoading(false);
         }
@@ -472,7 +473,7 @@ const CreateMenuItem = () => {
             );
 
             setUnitCatalog([]);
-            notify.error("Failed to load units");
+            notify.error(err, "Failed to load units");
         } finally {
             setUnitLoading(false);
         }
@@ -493,15 +494,15 @@ const CreateMenuItem = () => {
 
     const handleAddRawMaterialRow = () => {
         if (!selectedRawMaterial) {
-            notify.error("Please select a raw material");
+            notify.warning("Please select a raw material");
             return;
         }
         if (!rawMaterialWeight || Number(rawMaterialWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedRawMaterialUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -513,12 +514,12 @@ const CreateMenuItem = () => {
         );
 
         if (!material) {
-            notify.error("Selected raw material not found");
+            notify.warning("Selected raw material not found");
             return;
         }
 
         if (!unit) {
-            notify.error("Selected unit not found");
+            notify.warning("Selected unit not found");
             return;
         }
 
@@ -607,7 +608,7 @@ const CreateMenuItem = () => {
             closeDeleteConfirm();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete item');
+            notify.error(err, 'Failed to delete item');
         } finally {
             setDeleteSaving(false);
         }
@@ -631,7 +632,7 @@ const CreateMenuItem = () => {
             ? data.ingredients
             : [];
         if (copiedIngredients.length === 0) {
-            notify.error("No ingredients found to copy");
+            notify.warning("No ingredients found to copy");
             return;
         }
         if (isCaptainRecipe) {
@@ -703,7 +704,7 @@ const CreateMenuItem = () => {
             setCopyRecipeOpen(false);
 
             if (newCaptainRows.length === 0) {
-                notify.error("All selected items already exist");
+                notify.warning("All selected items already exist");
             } else if (duplicateCount > 0) {
                 notify.success(
                     `${newCaptainRows.length} ingredient(s) copied, ${duplicateCount} duplicate(s) skipped`
@@ -805,7 +806,7 @@ const CreateMenuItem = () => {
         setCopyRecipeOpen(false);
 
         if (newRows.length === 0) {
-            notify.error("All selected items already exist");
+            notify.warning("All selected items already exist");
         } else if (rawDuplicateCount > 0) {
             notify.success(
                 `${newRows.length} ingredient(s) copied, ${rawDuplicateCount} duplicate(s) skipped`
@@ -1123,15 +1124,15 @@ const CreateMenuItem = () => {
 
     const handleAddCaptainRow = () => {
         if (!selectedCaptainRecipe) {
-            notify.error("Please select a captain recipe");
+            notify.warning("Please select a captain recipe");
             return;
         }
         if (!captainWeight || Number(captainWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedCaptainUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -1191,7 +1192,7 @@ const CreateMenuItem = () => {
     };
     const handleSyncRawMaterial = async () => {
         if (!isEdit) {
-            notify.error("Save the menu item first before syncing raw materials");
+            notify.warning("Save the menu item first before syncing raw materials");
             return;
         }
 
@@ -1243,14 +1244,14 @@ const CreateMenuItem = () => {
             notify.success("Raw materials synced");
         } catch (err) {
             console.error(err);
-            notify.error("Failed to sync raw materials");
+            notify.error(err, "Failed to sync raw materials");
         } finally {
             setRawMaterialSyncing(false);
         }
     };
     const handleSyncCaptainRecipe = async () => {
         if (!isEdit) {
-            notify.error("Save the menu item first before syncing captain recipes");
+            notify.warning("Save the menu item first before syncing captain recipes");
             return;
         }
 
@@ -1301,7 +1302,7 @@ const CreateMenuItem = () => {
             notify.success("Captain recipes synced");
         } catch (err) {
             console.error(err);
-            notify.error("Failed to sync captain recipes");
+            notify.error(err, "Failed to sync captain recipes");
         } finally {
             setCaptainSyncing(false);
         }
@@ -1493,19 +1494,19 @@ const CreateMenuItem = () => {
     const handleSave = async () => {
         try {
             if (!form.nameEnglish) {
-                notify.error("Name required. Please Enter name");
+                notify.warning("Name required. Please Enter name");
                 return;
             }
             if (!selectedCategory) {
-                notify.error("Please Select Category");
+                notify.warning("Please Select Category");
                 return;
             }
             if (!form.instructionEnglish) {
-                notify.error("Instruction required");
+                notify.warning("Instruction required");
                 return;
             }
             if (Number(form.price) <= 0) {
-                notify.error("Price Must be Positive");
+                notify.warning("Price Must be Positive");
                 return;
             }
 
@@ -1570,7 +1571,7 @@ const CreateMenuItem = () => {
             navigate("/menu-item/menu-items");
         } catch (err) {
             console.error("Save failed:", err?.response?.data ?? err);
-            notify.error(`Failed to ${isEdit ? "update" : "Create"} Menu Item`);
+            notify.error(err, `Failed to ${isEdit ? "update" : "Create"} Menu Item`);
         }
     };
 
@@ -1663,56 +1664,48 @@ const CreateMenuItem = () => {
                         <div className="px-6 py-6">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <Label required>Category</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="category"
-                                                value={selectedCategory}
-                                                onChange={(e) => {
-                                                    setSelectedCategory(e.target.value);
-                                                    setSelectedSubCategory("");
-                                                }}
-                                                options={categories.map((c) => ({
-                                                    value: String(c.id),
-                                                    label: c.nameEnglish,
-                                                }))}
-                                                placeholder="Select Category"
-                                            />
-                                        </div>
-                                        <button
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label required className="mb-0">Category</Label>
+                                        <QuickAddIcon
+                                            title="Add Category"
                                             onClick={() => setOpenCategory(true)}
-                                            className="w-10 h-10 bg-[#084E92] cursor-pointer rounded-lg text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                        />
                                     </div>
+                                    <SearchableSelect
+                                        name="category"
+                                        value={selectedCategory}
+                                        onChange={(e) => {
+                                            setSelectedCategory(e.target.value);
+                                            setSelectedSubCategory("");
+                                        }}
+                                        options={categories.map((c) => ({
+                                            value: String(c.id),
+                                            label: c.nameEnglish,
+                                        }))}
+                                        placeholder="Select Category"
+                                    />
                                 </div>
                                 <div>
-                                    <Label>Sub Category</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="subCategory"
-                                                value={selectedSubCategory}
-                                                onChange={(e) => setSelectedSubCategory(e.target.value)}
-                                                options={filteredSubCategories.map((s) => ({
-                                                    value: String(s.id),
-                                                    label: s.name,
-                                                }))}
-                                                placeholder={
-                                                    selectedCategory ? "Select Sub Category" : "First Select Category"
-                                                }
-                                                disabled={!selectedCategory}
-                                            />
-                                        </div>
-                                        <button
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label className="mb-0">Sub Category</Label>
+                                        <QuickAddIcon
+                                            title="Add Sub Category"
                                             onClick={() => setSubOpenCategory(true)}
-                                            className="w-10 h-10 bg-[#084E92] cursor-pointer rounded-lg text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                        />
                                     </div>
+                                    <SearchableSelect
+                                        name="subCategory"
+                                        value={selectedSubCategory}
+                                        onChange={(e) => setSelectedSubCategory(e.target.value)}
+                                        options={filteredSubCategories.map((s) => ({
+                                            value: String(s.id),
+                                            label: s.name,
+                                        }))}
+                                        placeholder={
+                                            selectedCategory ? "Select Sub Category" : "First Select Category"
+                                        }
+                                        disabled={!selectedCategory}
+                                    />
                                 </div>
                             </div>
                         </div>
@@ -1729,7 +1722,6 @@ const CreateMenuItem = () => {
                     />
                     {openSections.image && (
                         <div className="px-6 py-6">
-                            <Label>Upload Image</Label>
                             <input
                                 type="file"
                                 id="menuImage"
@@ -1850,42 +1842,35 @@ const CreateMenuItem = () => {
                         <div className="px-6 py-6">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                                 <div>
-                                    <Label>Raw Material Item</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="rawMaterial"
-                                                value={selectedRawMaterial}
-                                                onChange={(e) => {
-                                                    const rawMaterialId = e.target.value;
-                                                    setSelectedRawMaterial(rawMaterialId);
-                                                    const material = rawMaterialCatalog.find(
-                                                        (item) => String(item.id) === String(rawMaterialId)
-                                                    );
-                                                    const unitId = material?.unitId;
-                                                    setSelectedRawMaterialUnit(unitId ? String(unitId) : "");
-                                                }}
-                                                options={availableRawMaterials.map((m) => ({
-                                                    value: String(m.id),
-                                                    label: m.name,
-                                                }))}
-                                                placeholder={
-                                                    rawMaterialLoading
-                                                        ? "Loading Raw Materials..."
-                                                        : "Select Raw Material"
-                                                }
-                                                disabled={rawMaterialLoading}
-                                            />
-                                        </div>
-                                        <Link to={'/material/items/add'}>
-                                        <button
-                                            type="button"
-                                            className="w-10 h-10 bg-[#084E92] rounded-lg cursor-pointer text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label className="mb-0">Raw Material Item</Label>
+                                        <Link to="/material/items/add" title="Add Raw Material">
+                                            <QuickAddIcon title="Add Raw Material" />
                                         </Link>
                                     </div>
+                                    <SearchableSelect
+                                        name="rawMaterial"
+                                        value={selectedRawMaterial}
+                                        onChange={(e) => {
+                                            const rawMaterialId = e.target.value;
+                                            setSelectedRawMaterial(rawMaterialId);
+                                            const material = rawMaterialCatalog.find(
+                                                (item) => String(item.id) === String(rawMaterialId)
+                                            );
+                                            const unitId = material?.unitId;
+                                            setSelectedRawMaterialUnit(unitId ? String(unitId) : "");
+                                        }}
+                                        options={availableRawMaterials.map((m) => ({
+                                            value: String(m.id),
+                                            label: m.name,
+                                        }))}
+                                        placeholder={
+                                            rawMaterialLoading
+                                                ? "Loading Raw Materials..."
+                                                : "Select Raw Material"
+                                        }
+                                        disabled={rawMaterialLoading}
+                                    />
                                 </div>
 
                                 <div>

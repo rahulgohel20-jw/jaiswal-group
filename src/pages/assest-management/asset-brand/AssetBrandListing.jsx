@@ -150,7 +150,7 @@ const AssetBrandListing = () => {
         } catch (err) {
             console.error(err);
             setError("Failed to load brands");
-            notify.error("Failed to load brands");
+            notify.error(err, "Failed to load brands");
         } finally {
             setLoading(false);
         }

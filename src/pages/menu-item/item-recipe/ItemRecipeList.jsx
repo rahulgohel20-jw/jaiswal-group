@@ -372,7 +372,7 @@ const ItemRecipeList = () => {
     // Execute delete API with menuItemId and orgId
     const confirmDelete = async () => {
         if (!deleteTarget?.menuItemId || !deleteTarget?.orgId) {
-            notify.error('Missing Menu Item ID or Unit ID to delete recipe');
+            notify.warning('Missing Menu Item ID or Unit ID to delete recipe');
             return;
         }
 

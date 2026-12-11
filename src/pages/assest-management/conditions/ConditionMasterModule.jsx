@@ -101,7 +101,7 @@ const ConditionMasterModule = () => {
       setConditions(list.map(normalizeCondition));
     } catch (err) {
       setListError(err?.message || "Failed to load conditions");
-      notify.error("Failed to load conditions");
+      notify.error(err, "Failed to load conditions");
     } finally {
       setListLoading(false);
     }
@@ -200,7 +200,7 @@ const ConditionMasterModule = () => {
       closeModal();
     } catch (err) {
       setModalError(err?.message || "Failed to save condition");
-      notify.error("Failed to save conditions");
+      notify.error(err, "Failed to save conditions");
     } finally {
       setSaving(false);
     }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Package, Save, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +18,8 @@ import {
   getAllRawMaterialCategoryType,
 } from '@/services/apiServices';
 import { getUserIdFromToken } from '@/utils/auth';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import AddRawMaterialModal from '../raw-material-type/AddRawMaterialModal';
 
 const emptyForm = {
   nameEnglish: '',
@@ -37,39 +39,50 @@ const AddRawMaterialCategoryModal = ({
   const [error, setError] = useState(null);
   const [typeOptions, setTypeOptions] = useState([]);
   const [loadingTypes, setLoadingTypes] = useState(false);
+  const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
   const [errors, setErrors] = useState({});
 
   const isEditMode = Boolean(initialData?.id);
 
+  const fetchTypes = useCallback(async () => {
+    setLoadingTypes(true);
+    try {
+      const res = await getAllRawMaterialCategoryType();
+      const raw =
+        res.data?.data?.['Raw Material Category Type Details'] ?? [];
+      const mapped = raw
+        .filter(
+          (t) =>
+            t.nameEnglish &&
+            t.isActive === true
+        )
+        .map((t) => ({
+          value: String(t.id),
+          label: t.nameEnglish,
+        }));
+      setTypeOptions(mapped);
+      return mapped;
+    } catch (err) {
+      console.error('Failed to fetch category types:', err);
+      setTypeOptions([]);
+      return [];
+    } finally {
+      setLoadingTypes(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
-    const fetchTypes = async () => {
-      setLoadingTypes(true);
-      try {
-        const res = await getAllRawMaterialCategoryType();
-        const raw =
-          res.data?.data?.['Raw Material Category Type Details'] ?? [];
-        setTypeOptions(
-          raw
-            .filter(
-              (t) =>
-                t.nameEnglish &&
-                t.isActive === true
-            )
-            .map((t) => ({
-              value: String(t.id),
-              label: t.nameEnglish,
-            })),
-        );
-      } catch (err) {
-        console.error('Failed to fetch category types:', err);
-        setTypeOptions([]);
-      } finally {
-        setLoadingTypes(false);
-      }
-    };
     fetchTypes();
-  }, [isOpen]);
+  }, [isOpen, fetchTypes]);
+
+  const handleTypeCreated = async (createdInfo) => {
+    const refreshed = await fetchTypes();
+    const created = findCreatedMasterItem(refreshed, createdInfo);
+    if (created?.value != null) {
+      set('rawMaterialCatTypeId', String(created.value));
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -121,7 +134,12 @@ const AddRawMaterialCategoryModal = ({
         sequence: Number(form.sequence),
         isDirect: form.isDirect,
       };
-      await updateRawMaterialCategory(initialData.id, payload);
+      const res = await updateRawMaterialCategory(initialData.id, payload);
+      return {
+        id: initialData.id,
+        name: form.nameEnglish.trim(),
+        data: res?.data?.data ?? null,
+      };
     } else {
       const payload = {
         nameEnglish: form.nameEnglish,
@@ -130,7 +148,13 @@ const AddRawMaterialCategoryModal = ({
         createdBy: getUserIdFromToken(),
         isDirect: form.isDirect || false,
       };
-      await addRawMaterialCategory(payload);
+      const res = await addRawMaterialCategory(payload);
+      const created = res?.data?.data;
+      return {
+        id: created?.id ?? created?.rawMaterialCatId ?? null,
+        name: created?.nameEnglish ?? form.nameEnglish.trim(),
+        data: created ?? null,
+      };
     }
   };
 
@@ -165,9 +189,9 @@ const AddRawMaterialCategoryModal = ({
     setError(null);
 
     try {
-      await save();
+      const savedInfo = await save();
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.(savedInfo);
       onClose?.();
     } catch (err) {
       console.error(err);
@@ -191,9 +215,9 @@ const AddRawMaterialCategoryModal = ({
     setError(null);
 
     try {
-      await save();
+      const savedInfo = await save();
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.(savedInfo);
     } catch (err) {
       console.error(err);
       const msg = getApiErrorMessage(err, 'Failed to create material category. Please try again.');
@@ -205,7 +229,8 @@ const AddRawMaterialCategoryModal = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-60 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-xl mx-4 flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 p-4 border-b shrink-0">
@@ -267,9 +292,16 @@ const AddRawMaterialCategoryModal = ({
 
             {/* Type Name — live dropdown sourced from Raw Material Category Type master */}
             <div>
-              <label className="text-sm font-medium">
-                Type Name <span className="text-red-500">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-sm font-medium">
+                  Type Name <span className="text-red-500">*</span>
+                </label>
+                <QuickAddIcon
+                  title="Add Type"
+                  disabled={saving}
+                  onClick={() => setIsTypeModalOpen(true)}
+                />
+              </div>
 
               <Select
                 value={form.rawMaterialCatTypeId}
@@ -281,7 +313,7 @@ const AddRawMaterialCategoryModal = ({
                     placeholder={loadingTypes ? 'Loading...' : 'Select Type'}
                   />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="z-70">
                   {typeOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
                       {opt.label}
@@ -339,6 +371,14 @@ const AddRawMaterialCategoryModal = ({
         </div>
       </div>
     </div>
+
+    <AddRawMaterialModal
+      isOpen={isTypeModalOpen}
+      onClose={() => setIsTypeModalOpen(false)}
+      onSaved={handleTypeCreated}
+      initialData={null}
+    />
+    </>
   );
 };
 

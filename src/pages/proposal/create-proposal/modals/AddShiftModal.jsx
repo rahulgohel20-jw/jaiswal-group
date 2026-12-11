@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { X, Loader2, CheckCircle2, Plus } from 'lucide-react';
-import { toast } from 'sonner';
+import { X, Loader2, CheckCircle2 } from 'lucide-react';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import { notify } from '@/utils/toast';
 import {
   getAllMealTypes,
   getAllMealStructures,
@@ -11,6 +12,7 @@ import {
 } from '@/services/apiServices';
 import { extractArray, calculateTotalCost, calculateProposedRate } from '../types';
 import MealTypeModal from '@/pages/proposal/meal-type-master/MealTypeModal';
+import MealStructureModal from '@/pages/proposal/meal-structure-master/MealStructureModal';
 import { MealStructurePreviewModal } from './MealStructurePreviewModal';
 
 export const AddShiftModal = ({
@@ -33,6 +35,7 @@ export const AddShiftModal = ({
 
   // Quick Master Modal State
   const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
+  const [isAddStructureOpen, setIsAddStructureOpen] = useState(false);
 
   // Selected Meal Structure Details Preview State
   const [selectedStructureDetails, setSelectedStructureDetails] = useState(null);
@@ -382,7 +385,7 @@ export const AddShiftModal = ({
         slots: slots || [],
       };
 
-      toast.success(
+      notify.success(
         initialShift
           ? `Shift "${shiftName}" updated successfully.`
           : `Shift "${shiftName}" saved and structure slots loaded.`
@@ -393,7 +396,7 @@ export const AddShiftModal = ({
       onClose();
     } catch (err) {
       console.error('Failed to save proposal shift:', err);
-      toast.error('Failed to save meal shift. Please check input parameters.');
+      notify.error(err, 'Failed to save meal shift. Please check input parameters.');
     } finally {
       setSaving(false);
     }
@@ -425,40 +428,36 @@ export const AddShiftModal = ({
         <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-4 flex-1">
           {/* Meal Type Selection with Quick Add */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Meal Type <span className="text-red-500">*</span>
-            </label>
-            <div className="flex items-center gap-2">
-              {loadingMealTypes ? (
-                <div className="flex-1 h-10 px-3 flex items-center gap-2 border border-gray-200 rounded-xl text-xs text-gray-400 bg-gray-50">
-                  <Loader2 size={14} className="animate-spin text-[#084E92]" />
-                  Loading meal types...
-                </div>
-              ) : (
-                <select
-                  value={mealTypeId}
-                  onChange={handleMealTypeSelect}
-                  className={`flex-1 h-10 px-3 text-xs font-semibold rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20 ${
-                    errors.mealTypeId ? 'border-red-500' : 'border-[#C3C6D1]'
-                  }`}
-                >
-                  <option value="">Select Meal Type</option>
-                  {mealTypes.map((mt) => (
-                    <option key={mt.id} value={mt.id}>
-                      {mt.name || mt.mealTypeName}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsAddMealTypeOpen(true)}
-                className="h-10 w-10 shrink-0 flex items-center justify-center rounded-xl bg-[#084E92] hover:bg-[#073e77] text-white transition cursor-pointer shadow-xs"
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                Meal Type <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
                 title="Add Meal Type"
-              >
-                <Plus size={18} />
-              </button>
+                onClick={() => setIsAddMealTypeOpen(true)}
+              />
             </div>
+            {loadingMealTypes ? (
+              <div className="w-full h-10 px-3 flex items-center gap-2 border border-gray-200 rounded-xl text-xs text-gray-400 bg-gray-50">
+                <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                Loading meal types...
+              </div>
+            ) : (
+              <select
+                value={mealTypeId}
+                onChange={handleMealTypeSelect}
+                className={`w-full h-10 px-3 text-xs font-semibold rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20 ${
+                  errors.mealTypeId ? 'border-red-500' : 'border-[#C3C6D1]'
+                }`}
+              >
+                <option value="">Select Meal Type</option>
+                {mealTypes.map((mt) => (
+                  <option key={mt.id} value={mt.id}>
+                    {mt.name || mt.mealTypeName}
+                  </option>
+                ))}
+              </select>
+            )}
             {errors.mealTypeId && <p className="text-[11px] text-red-500 mt-1">{errors.mealTypeId}</p>}
           </div>
 
@@ -468,15 +467,21 @@ export const AddShiftModal = ({
               <label className="block text-xs font-semibold text-gray-700">
                 Meal Structure <span className="text-red-500">*</span>
               </label>
-              {mealStructureId && (
-                <button
-                  type="button"
-                  onClick={() => setIsStructurePreviewOpen(true)}
-                  className="text-xs font-semibold text-[#084E92] hover:text-[#063b6d] hover:underline cursor-pointer transition"
-                >
-                  See meal structure
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {mealStructureId && (
+                  <button
+                    type="button"
+                    onClick={() => setIsStructurePreviewOpen(true)}
+                    className="text-xs font-semibold text-[#084E92] hover:text-[#063b6d] hover:underline cursor-pointer transition"
+                  >
+                    See meal structure
+                  </button>
+                )}
+                <QuickAddIcon
+                  title="Add Meal Structure"
+                  onClick={() => setIsAddStructureOpen(true)}
+                />
+              </div>
             </div>
             {loadingStructures ? (
               <div className="h-10 px-3 flex items-center gap-2 border border-gray-200 rounded-xl text-xs text-gray-400 bg-gray-50">
@@ -847,6 +852,36 @@ export const AddShiftModal = ({
               if (match) {
                 setMealTypeId(String(match.id));
                 setShiftName(match.name || match.mealTypeName);
+              }
+            }
+          }}
+        />
+      )}
+
+      {/* Quick Add Meal Structure Master Modal */}
+      {isAddStructureOpen && (
+        <MealStructureModal
+          isOpen={isAddStructureOpen}
+          onClose={() => setIsAddStructureOpen(false)}
+          initialMealTypeId={mealTypeId}
+          organizationId={organizationId}
+          zIndex="z-[60]"
+          onSuccess={async (createdStructure) => {
+            const structures = await fetchStructures();
+            const matched = findCreatedMasterItem(
+              structures.map((s) => ({
+                ...s,
+                name: s.structureName || s.name,
+              })),
+              {
+                id: createdStructure?.id,
+                name: createdStructure?.structureName || createdStructure?.name,
+              }
+            );
+            if (matched?.id != null) {
+              setMealStructureId(String(matched.id));
+              if (errors.mealStructureId) {
+                setErrors((prev) => ({ ...prev, mealStructureId: '' }));
               }
             }
           }}

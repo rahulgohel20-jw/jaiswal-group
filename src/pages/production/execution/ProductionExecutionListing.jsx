@@ -8,10 +8,8 @@ import {
 import {
   Calendar,
   ChefHat,
-  Eye,
+  ClipboardCheck,
   Loader2,
-  Play,
-  RotateCw,
   Search,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
@@ -21,13 +19,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { useModuleState } from '@/hooks/useModuleState';
@@ -36,6 +27,7 @@ import {
   getAllMealTypes,
   getAllProductionExecutions,
 } from '@/services/apiServices';
+import { getUserPermissions } from '@/utils/permissions';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -62,10 +54,8 @@ const formatDateDisplay = (d) => {
 const INITIAL_FILTERS = {
   productionPlanId: '',
   mealTypeId: '',
-  productionDate: '',
   fromDate: '',
   toDate: '',
-  status: 'All Status',
   kitchenLocationId: '',
   page: 0,
   pageSize: 10,
@@ -94,16 +84,26 @@ const ProductionExecutionListing = () => {
   const {
     productionPlanId,
     mealTypeId,
-    productionDate,
     fromDate,
     toDate,
-    status: statusFilter,
     kitchenLocationId,
     page: pageIndex,
     pageSize,
   } = filters;
 
   const [planInput, setPlanInput] = useState(productionPlanId);
+
+  const { isAdmin, hasPermission } = useMemo(() => getUserPermissions(), []);
+
+  const canExecute = useMemo(
+    () =>
+      isAdmin ||
+      hasPermission('Production Execution', 'view') ||
+      hasPermission('Production Execution', 'add') ||
+      hasPermission('Production Execution', 'edit') ||
+      hasPermission('Production Plans', 'edit'),
+    [isAdmin, hasPermission]
+  );
   const [mealTypes, setMealTypes] = useState([]);
   const [sorting, setSorting] = useState([{ id: 'createdAt', desc: true }]);
   const [loading, setLoading] = useState(false);
@@ -200,15 +200,8 @@ const ProductionExecutionListing = () => {
       if (mealTypeId && Number(mealTypeId) > 0) {
         payload.mealTypeId = Number(mealTypeId);
       }
-      if (productionDate) {
-        payload.productionDate = productionDate;
-      } else {
-        if (fromDate) payload.fromDate = fromDate;
-        if (toDate) payload.toDate = toDate;
-      }
-      if (statusFilter && statusFilter !== 'All Status') {
-        payload.status = statusFilter;
-      }
+      if (fromDate) payload.fromDate = fromDate;
+      if (toDate) payload.toDate = toDate;
       if (kitchenLocationId && Number(kitchenLocationId) > 0) {
         payload.kitchenLocationId = Number(kitchenLocationId);
       }
@@ -246,9 +239,9 @@ const ProductionExecutionListing = () => {
       setTotalCount(0);
       setError(
         err?.response?.data?.message ||
-          err?.response?.data?.msg ||
-          err?.message ||
-          'Network error while loading production executions.'
+        err?.response?.data?.msg ||
+        err?.message ||
+        'Network error while loading production executions.'
       );
     } finally {
       if (reqId === requestIdRef.current) {
@@ -261,10 +254,8 @@ const ProductionExecutionListing = () => {
     sorting,
     productionPlanId,
     mealTypeId,
-    productionDate,
     fromDate,
     toDate,
-    statusFilter,
     kitchenLocationId,
   ]);
 
@@ -273,12 +264,6 @@ const ProductionExecutionListing = () => {
       fetchExecutions();
     }
   }, [fetchExecutions, scopeLoading]);
-
-  const handleResetFilters = () => {
-    setPlanInput('');
-    setSorting([{ id: 'createdAt', desc: true }]);
-    setFilters(INITIAL_FILTERS);
-  };
 
   const handleOpenExecution = useCallback(
     (row) => {
@@ -367,12 +352,10 @@ const ProductionExecutionListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <div className="px-2">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
-              {row.original.mealTypeName ||
-                (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : 'All Day')}
-            </span>
-          </div>
+          <span className="block px-2 text-xs font-medium text-gray-800 whitespace-nowrap">
+            {row.original.mealTypeName ||
+              (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : 'All Day')}
+          </span>
         ),
         size: 110,
       },
@@ -393,6 +376,7 @@ const ProductionExecutionListing = () => {
         ),
         size: 130,
       },
+      /* Supervisor column temporarily hidden
       {
         id: 'supervisorName',
         accessorFn: (row) => row.supervisorName || row.supervisor,
@@ -410,6 +394,7 @@ const ProductionExecutionListing = () => {
         ),
         size: 110,
       },
+      */
       {
         id: 'progressPct',
         accessorFn: (row) => row.progressPct ?? 0,
@@ -427,9 +412,8 @@ const ProductionExecutionListing = () => {
             <div className="px-2 flex items-center gap-2">
               <div className="w-16 bg-gray-100 rounded-full h-1.5 overflow-hidden shrink-0">
                 <div
-                  className={`h-full rounded-full transition-all ${
-                    isDone ? 'bg-emerald-500' : 'bg-[#084E92]'
-                  }`}
+                  className={`h-full rounded-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-[#084E92]'
+                    }`}
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -477,34 +461,39 @@ const ProductionExecutionListing = () => {
           <DataGridColumnHeader
             title="Actions"
             column={column}
-            className="py-4 uppercase text-[#43474F] font-semibold"
+            className="py-4 uppercase text-[#43474F] font-semibold text-center"
           />
         ),
         cell: ({ row }) => {
-          const isCompleted =
-            String(row.original.status || '').toUpperCase() === 'COMPLETED';
+          const rawStatus = String(row.original.status || '')
+            .toUpperCase()
+            .replace(/[\s-]/g, '_');
+          const isCompleted = rawStatus === 'COMPLETED';
+
           return (
-            <div className="flex items-center gap-1 px-2">
-              <button
-                type="button"
-                onClick={() => handleOpenExecution(row.original)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  isCompleted
-                    ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    : 'bg-[#084E92] hover:bg-[#00376C] text-white'
-                }`}
-              >
-                {isCompleted ? <Eye size={13} /> : <Play size={12} />}
-                <span>{isCompleted ? 'View' : 'Execute'}</span>
-              </button>
+            <div className="flex items-center justify-center px-2 whitespace-nowrap">
+              {canExecute && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenExecution(row.original)}
+                  className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                  title={
+                    isCompleted
+                      ? 'View Execution Details'
+                      : 'Record Production Execution'
+                  }
+                >
+                  <ClipboardCheck size={15} />
+                </button>
+              )}
             </div>
           );
         },
-        size: 95,
+        size: 80,
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, handleOpenExecution]
+    [pageIndex, pageSize, canExecute, handleOpenExecution]
   );
 
   const pagination = useMemo(
@@ -548,10 +537,10 @@ const ProductionExecutionListing = () => {
 
   return (
     <Container>
-      <div className="pt-2 pb-6 mx-auto space-y-4">
+      <div className="pt-2 pb-6 mx-auto">
         <PageHeader
-          title="Production Execution"
-          description="Select a production plan to record actual batch yields, waste, and complete production."
+          title="Record Production Execution"
+          description=""
         />
 
         <PageErrorAlert
@@ -563,185 +552,107 @@ const ProductionExecutionListing = () => {
               fetchExecutions();
             }
           }}
-          className="my-2"
+          className="mt-2"
         />
 
-        {/* Filter Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-            {/* Plan ID Input */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Plan ID
-              </label>
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  value={planInput}
-                  onChange={(e) => setPlanInput(e.target.value)}
-                  placeholder="Plan ID..."
-                  className="w-full h-10 pl-8 pr-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Meal Type */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Meal Type
-              </label>
-              <SearchableSelect
-                name="mealTypeId"
-                value={mealTypeId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({ ...prev, mealTypeId: val, page: 0 }));
-                }}
-                options={mealTypeOptions}
-                placeholder="All Meal Types"
-                isClearable={true}
+        {/* Filter Bar (No outer double border, single line) */}
+        <div className="mt-2 flex items-center gap-2.5 w-full flex-wrap lg:flex-nowrap">
+          {/* Plan ID Input */}
+          <div className="flex-1 min-w-[200px]">
+            <div className="relative">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
               />
-            </div>
-
-            {/* Kitchen */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Kitchen
-              </label>
-              <SearchableSelect
-                name="kitchenLocationId"
-                value={kitchenLocationId}
-                onChange={(e) => {
-                  const val = e?.target?.value ?? e?.value ?? '';
-                  setFilters((prev) => ({
-                    ...prev,
-                    kitchenLocationId: val,
-                    page: 0,
-                  }));
-                }}
-                options={kitchenOptions}
-                placeholder="All Kitchens"
-                isClearable={true}
-              />
-            </div>
-
-            {/* Production Date */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Production Date
-              </label>
               <input
-                type="date"
-                value={productionDate}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    productionDate: e.target.value,
-                    fromDate: '',
-                    toDate: '',
-                    page: 0,
-                  }))
-                }
-                className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
+                type="text"
+                value={planInput}
+                onChange={(e) => setPlanInput(e.target.value)}
+                placeholder="Plan ID..."
+                className="w-full h-10 pl-8 pr-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
               />
             </div>
+          </div>
 
-            {/* From Date - To Date */}
-            <div className="lg:col-span-2 grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  From
-                </label>
-                <input
-                  type="date"
-                  value={fromDate}
-                  max={toDate || undefined}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      fromDate: e.target.value,
-                      toDate:
-                        prev.toDate && e.target.value && e.target.value > prev.toDate
-                          ? ''
-                          : prev.toDate,
-                      productionDate: '',
-                      page: 0,
-                    }))
-                  }
-                  className="w-full h-10 px-2 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  To
-                </label>
-                <input
-                  type="date"
-                  value={toDate}
-                  min={fromDate || undefined}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      toDate: e.target.value,
-                      productionDate: '',
-                      page: 0,
-                    }))
-                  }
-                  className="w-full h-10 px-2 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
-                />
-              </div>
-            </div>
+          {/* Meal Type */}
+          <div className="w-40 shrink-0">
+            <SearchableSelect
+              name="mealTypeId"
+              value={mealTypeId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({ ...prev, mealTypeId: val, page: 0 }));
+              }}
+              options={mealTypeOptions}
+              placeholder="All Meal Types"
+              isClearable={true}
+            />
+          </div>
 
-            {/* Status & Reset */}
-            <div className="lg:col-span-2">
-              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                Status
-              </label>
-              <div className="flex items-center gap-1.5">
-                <Select
-                  value={statusFilter}
-                  onValueChange={(val) =>
-                    setFilters((prev) => ({ ...prev, status: val, page: 0 }))
-                  }
-                >
-                  <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
-                    <SelectValue placeholder="All Status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All Status" className="text-xs">
-                      All Status
-                    </SelectItem>
-                    <SelectItem value="NOT_STARTED" className="text-xs">
-                      Not Started
-                    </SelectItem>
-                    <SelectItem value="IN_PROGRESS" className="text-xs">
-                      In Progress
-                    </SelectItem>
-                    <SelectItem value="COMPLETED" className="text-xs">
-                      Completed
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+          {/* Kitchen */}
+          <div className="w-40 shrink-0">
+            <SearchableSelect
+              name="kitchenLocationId"
+              value={kitchenLocationId}
+              onChange={(e) => {
+                const val = e?.target?.value ?? e?.value ?? '';
+                setFilters((prev) => ({
+                  ...prev,
+                  kitchenLocationId: val,
+                  page: 0,
+                }));
+              }}
+              options={kitchenOptions}
+              placeholder="All Kitchens"
+              isClearable={true}
+            />
+          </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  title="Reset Filters"
-                  className="h-10 px-2.5 rounded-xl border border-[#C3C6D1] bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0 flex items-center justify-center"
-                >
-                  <RotateCw size={14} />
-                </button>
-              </div>
-            </div>
+          {/* From Date */}
+          <div className="shrink-0 flex items-center h-10 px-2.5 bg-white border border-[#C3C6D1] rounded-xl focus-within:border-[#084E92] gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 shrink-0">From:</span>
+            <input
+              type="date"
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  fromDate: e.target.value,
+                  toDate:
+                    prev.toDate && e.target.value && e.target.value > prev.toDate
+                      ? ''
+                      : prev.toDate,
+                  page: 0,
+                }))
+              }
+              className="w-[116px] bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
+              title="From Date"
+            />
+          </div>
+
+          {/* To Date */}
+          <div className="shrink-0 flex items-center h-10 px-2.5 bg-white border border-[#C3C6D1] rounded-xl focus-within:border-[#084E92] gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 shrink-0">To:</span>
+            <input
+              type="date"
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  toDate: e.target.value,
+                  page: 0,
+                }))
+              }
+              className="w-[116px] bg-transparent text-xs font-medium text-slate-900 focus:outline-none"
+              title="To Date"
+            />
           </div>
         </div>
 
         {/* Table */}
-        <div className="bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden">
+        <div className="mt-3 bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden">
           {loading || scopeLoading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-[#98A2B3] text-sm">
               <Loader2 size={16} className="animate-spin text-[#084E92]" />
@@ -752,9 +663,6 @@ const ProductionExecutionListing = () => {
               <ChefHat size={32} className="mx-auto text-slate-300" />
               <p className="text-sm font-semibold text-slate-600">
                 No Production Executions Found
-              </p>
-              <p className="text-xs">
-                Try adjusting your filters or click Reset to view all plans.
               </p>
             </div>
           ) : (

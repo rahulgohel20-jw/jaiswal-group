@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Download, Loader2, X } from 'lucide-react';
 import { exportMasterTableReport } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   Select,
   SelectContent,
@@ -155,7 +155,7 @@ const MasterExportModal = ({
     e.preventDefault();
 
     if (!tableName) {
-      toast.error('Table name is required for export.');
+      notify.warning('Table name is required for export.');
       return;
     }
 
@@ -182,14 +182,14 @@ const MasterExportModal = ({
       if (directUrl) {
         // Direct download only — no new tabs opened
         await triggerDirectDownload(directUrl, fileName);
-        toast.success(response?.data?.msg || `${title} exported successfully.`);
+        notify.success(response?.data?.msg || `${title} exported successfully.`);
         onClose();
       } else {
-        toast.error('Failed to extract download URL from response.');
+        notify.error('Failed to extract download URL from response.');
       }
     } catch (err) {
       console.error('[MasterExportModal] Export failed:', err);
-      toast.error(err?.response?.data?.message || err?.message || `Failed to export ${title}.`);
+      notify.error(err, `Failed to export ${title}.`);
     } finally {
       setExporting(false);
     }

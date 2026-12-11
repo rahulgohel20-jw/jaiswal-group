@@ -27,6 +27,9 @@ import {
 } from "../../../services/apiServices";
 import { formatToDDMMYYYY } from "@/utils/dateUtils";
 import SearchableSelect from "../../../utils/SearchableSelect";
+import { QuickAddIcon, findCreatedMasterItem } from "@/components/common/QuickAddIcon";
+import QuickAddRawMaterialModal from "../item-recipe/QuickAddRawMaterialModal";
+import AddRawMaterialUnit from "../../raw-material/raw-material-unit-master/AddRawMaterialUnit";
 
 const PRICING_METHOD_OPTIONS = [
   { value: "LAST_PURCHASE", label: "Last Purchase" },
@@ -115,6 +118,8 @@ const CreateKitchenCaptainRecipe = ({
   const selectedRawItemIdRef = useRef("");
   const [unitOptions, setUnitOptions] = useState([]);
   const [subOutletOptions, setSubOutletOptions] = useState([]);
+  const [isAddRawMaterialOpen, setIsAddRawMaterialOpen] = useState(false);
+  const [isAddUnitOpen, setIsAddUnitOpen] = useState(false);
 
   // Auto-calculated recipe total rate based on ingredients
   const calculatedTotalRate = useMemo(() => {
@@ -142,7 +147,6 @@ const CreateKitchenCaptainRecipe = ({
   // Quick add local state
   const [quick, setQuick] = useState({
     rawItemId: "",
-    outletId: "",
     qty: "",
     unitId: "",
     unitName: "",
@@ -303,16 +307,17 @@ const CreateKitchenCaptainRecipe = ({
     try {
       const res = await getAllRawMaterialUnits();
       const list = res?.data?.data?.["Unit Details"] || [];
-      setUnitOptions(
-        list.map((item) => ({
-          value: String(item.id),
-          label: item.nameEnglish || "",
-          symbol: item.symbolEnglish || "",
-          status: item.isActive ? "Active" : "Inactive",
-        }))
-      );
+      const mapped = list.map((item) => ({
+        value: String(item.id),
+        label: item.nameEnglish || "",
+        symbol: item.symbolEnglish || "",
+        status: item.isActive ? "Active" : "Inactive",
+      }));
+      setUnitOptions(mapped);
+      return mapped;
     } catch (err) {
       console.error("Failed to load units:", err);
+      return [];
     }
   }, []);
 
@@ -423,7 +428,6 @@ const CreateKitchenCaptainRecipe = ({
     setFilterText("");
     setQuick({
       rawItemId: "",
-      outletId: isOutletUser ? String(effectiveOutletId || getOrgIdFromToken() || "") : "",
       qty: "",
       unitId: "",
       unitName: "",
@@ -438,7 +442,7 @@ const CreateKitchenCaptainRecipe = ({
     fetchSubOutlets,
   ]);
 
-  const handleFormChange = (e) => {
+  const handleFormChange = async (e) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
@@ -446,7 +450,26 @@ const CreateKitchenCaptainRecipe = ({
     if (name === "outletId") {
       setForm((prev) => ({ ...prev, outletId: value, subOutletId: "" }));
       fetchSubOutlets(value);
-      setQuick((prev) => ({ ...prev, outletId: value }));
+
+      if (quick.rawItemId) {
+        const currentRawId = quick.rawItemId;
+        setQuick((prev) => ({ ...prev, rate: "" }));
+        if (value) {
+          const fetchedRate = await fetchEffectiveRateForRawMaterial(
+            currentRawId,
+            value,
+            pricingMethod,
+            toDate
+          );
+          setQuick((prev) => {
+            if (String(prev.rawItemId) !== String(currentRawId)) return prev;
+            return {
+              ...prev,
+              rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "",
+            };
+          });
+        }
+      }
     }
   };
 
@@ -674,55 +697,32 @@ const CreateKitchenCaptainRecipe = ({
   const handleSelectRawMaterial = async (e) => {
     const id = e.target.value;
     const material = rawMaterialOptions.find((m) => String(m.value) === String(id));
-    const activeOutlet = isOutletUser ? (effectiveOutletId || getOrgIdFromToken()) : quick.outletId;
+    const activeOutlet = isOutletUser ? (effectiveOutletId || getOrgIdFromToken()) : form.outletId;
 
     setQuick((prev) => ({
       ...prev,
       rawItemId: id,
       unitId: material?.unitId ? String(material.unitId) : "",
       unitName: material?.unitName || "",
-      rate: "", // till unit is selected, no price should be fetched
+      rate: "",
     }));
     setQuickError("");
 
-    // If unit is already selected, fetch rate; otherwise wait until unit is selected
+    // Fetch price using the unit/outlet selected in the header
     if (id && activeOutlet) {
       const fetchedRate = await fetchEffectiveRateForRawMaterial(
         id,
         activeOutlet,
         pricingMethod,
-        fromDate,
         toDate
       );
-      setQuick((prev) => ({
-        ...prev,
-        rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "",
-      }));
-    }
-  };
-
-  const handleSelectQuickOutlet = async (e) => {
-    const selectedOutletId = e.target.value;
-    setQuick((prev) => ({
-      ...prev,
-      outletId: selectedOutletId,
-      rate: "",
-    }));
-    setQuickError("");
-
-    // Once unit is selected, fetch rate
-    if (quick.rawItemId && selectedOutletId) {
-      const fetchedRate = await fetchEffectiveRateForRawMaterial(
-        quick.rawItemId,
-        selectedOutletId,
-        pricingMethod,
-        fromDate,
-        toDate
-      );
-      setQuick((prev) => ({
-        ...prev,
-        rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "",
-      }));
+      setQuick((prev) => {
+        if (String(prev.rawItemId) !== String(id)) return prev;
+        return {
+          ...prev,
+          rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "",
+        };
+      });
     }
   };
 
@@ -750,7 +750,6 @@ const CreateKitchenCaptainRecipe = ({
 
     setQuick({
       rawItemId: "",
-      outletId: form.outletId || (isOutletUser ? String(effectiveOutletId || getOrgIdFromToken() || "") : ""),
       qty: "",
       unitId: "",
       unitName: "",
@@ -763,7 +762,6 @@ const CreateKitchenCaptainRecipe = ({
   const handleResetQuick = () => {
     setQuick({
       rawItemId: "",
-      outletId: form.outletId || (isOutletUser ? String(effectiveOutletId || getOrgIdFromToken() || "") : ""),
       qty: "",
       unitId: "",
       unitName: "",
@@ -863,8 +861,8 @@ const CreateKitchenCaptainRecipe = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-start justify-between p-5 border-b border-gray-100">
-          <div className="flex items-start gap-3">
+        <div className="flex items-center justify-between p-5 border-b border-gray-100">
+          <div className="flex items-center gap-3">
             <div className="bg-blue-50 rounded-xl p-2.5">
               <UtensilsCrossed size={20} className="text-[#084E92]" />
             </div>
@@ -872,9 +870,6 @@ const CreateKitchenCaptainRecipe = ({
               <h2 className="text-lg font-semibold text-gray-900">
                 {initialData ? "Update Captain Recipe" : "New Captain Recipe"}
               </h2>
-              <p className="text-sm text-gray-500">
-                Build your recipe by adding raw materials with quantity, weight &amp; rate.
-              </p>
             </div>
           </div>
           <button onClick={onClose} className="text-gray-400 cursor-pointer hover:text-gray-600">
@@ -925,7 +920,17 @@ const CreateKitchenCaptainRecipe = ({
                   <ErrorText>{errors.weight}</ErrorText>
                 </div>
                 <div>
-                  <label className={label}>Recipe Unit*</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                      Recipe Unit*
+                    </label>
+                    {!isViewOnly && (
+                      <QuickAddIcon
+                        title="Add Unit"
+                        onClick={() => setIsAddUnitOpen(true)}
+                      />
+                    )}
+                  </div>
                   <SearchableSelect
                     name="unitId"
                     value={form.unitId}
@@ -1010,7 +1015,7 @@ const CreateKitchenCaptainRecipe = ({
                   <div className="flex items-end pt-5">
                     <button
                       type="button"
-                      onClick={() => updateAllIngredientRates(pricingMethod, fromDate, toDate)}
+                      onClick={() => updateAllIngredientRates(pricingMethod, toDate)}
                       disabled={calculatingRates || ingredients.length === 0}
                       className="h-10 px-4 text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063b6f] rounded-xl transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5 shadow-2xs"
                       title="Recalculate cost for all raw materials using selected pricing basis"
@@ -1034,19 +1039,17 @@ const CreateKitchenCaptainRecipe = ({
               {/* Quick Add Ingredient */}
               {!isViewOnly && (
                 <div className="bg-linear-to-r from-blue-50 to-indigo-50 border border-blue-100 rounded-xl p-4">
-                  <div className="flex items-center gap-2 text-[#084E92] font-semibold text-sm mb-3">
-                    Quick Add Ingredient
-                  </div>
-                  <div
-                    className={`grid gap-3 items-end ${!isOutletUser
-                      ? "grid-cols-1 md:grid-cols-[1.7fr_1.1fr_85px_85px_95px_105px_auto]"
-                      : "grid-cols-1 md:grid-cols-[2fr_90px_90px_100px_110px_auto]"
-                      }`}
-                  >
+                  <div className="grid grid-cols-1 md:grid-cols-[2fr_90px_90px_100px_110px_auto] gap-3 items-end">
                     <div>
-                      <label className="block text-xs font-semibold text-[#084E92] uppercase mb-1">
-                        Raw Material
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-semibold text-[#084E92] uppercase">
+                          Raw Material
+                        </label>
+                        <QuickAddIcon
+                          title="Add New Raw Material"
+                          onClick={() => setIsAddRawMaterialOpen(true)}
+                        />
+                      </div>
                       <SearchableSelect
                         name="rawItemId"
                         value={quick.rawItemId}
@@ -1065,22 +1068,6 @@ const CreateKitchenCaptainRecipe = ({
                         onSearch={handleRawMaterialSearch}
                       />
                     </div>
-
-                    {!isOutletUser && (
-                      <div>
-                        <label className="block text-xs font-semibold text-[#084E92] uppercase mb-1">
-                          Unit / Outlet
-                        </label>
-                        <SearchableSelect
-                          name="quickOutletId"
-                          value={quick.outletId}
-                          onChange={handleSelectQuickOutlet}
-                          options={orgOptions}
-                          placeholder="Select Unit"
-                          isClearable={true}
-                        />
-                      </div>
-                    )}
 
                     <div>
                       <label className="block text-xs font-semibold text-[#084E92] uppercase mb-1">
@@ -1306,6 +1293,70 @@ const CreateKitchenCaptainRecipe = ({
           )}
         </div>
       </div>
+
+      <QuickAddRawMaterialModal
+        isOpen={isAddRawMaterialOpen}
+        onClose={() => setIsAddRawMaterialOpen(false)}
+        zIndex="z-[55]"
+        onSuccess={async (created) => {
+          await fetchRawMaterials(1, "");
+          if (created?.id != null) {
+            const createdIdStr = String(created.id);
+            const unitObj = unitOptions.find((u) => String(u.value) === String(created.unitId));
+            const newOpt = {
+              value: createdIdStr,
+              label: created.nameEnglish || created.name || "",
+              unitId: created.unitId,
+              unitName: unitObj?.label || "",
+              rate: 0,
+              vendorPriceConfigs: [],
+            };
+            rawMaterialCacheRef.current.set(createdIdStr, newOpt);
+            setRawMaterialOptions((prev) =>
+              prev.some((o) => String(o.value) === createdIdStr) ? prev : [newOpt, ...prev]
+            );
+            const targetOutlet = isOutletUser
+              ? String(effectiveOutletId || getOrgIdFromToken() || "")
+              : form.outletId;
+            setQuick((prev) => ({
+              ...prev,
+              rawItemId: createdIdStr,
+              unitId: created.unitId ? String(created.unitId) : "",
+              unitName: unitObj?.label || "",
+              rate: "",
+            }));
+            if (targetOutlet) {
+              const fetchedRate = await fetchEffectiveRateForRawMaterial(
+                createdIdStr,
+                targetOutlet,
+                pricingMethod,
+                toDate
+              );
+              setQuick((prev) =>
+                String(prev.rawItemId) === createdIdStr
+                  ? { ...prev, rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "" }
+                  : prev
+              );
+            }
+          }
+        }}
+      />
+
+      <AddRawMaterialUnit
+        isOpen={isAddUnitOpen}
+        onClose={() => setIsAddUnitOpen(false)}
+        zIndex="z-[60]"
+        onSaved={async (createdInfo) => {
+          const refreshed = await fetchUnits();
+          const matched = findCreatedMasterItem(refreshed, createdInfo);
+          if (matched?.value != null) {
+            setForm((prev) => ({ ...prev, unitId: String(matched.value) }));
+            if (errors.unitId) {
+              setErrors((prev) => ({ ...prev, unitId: "" }));
+            }
+          }
+        }}
+      />
     </div>
   );
 };

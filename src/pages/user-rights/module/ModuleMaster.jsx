@@ -104,7 +104,7 @@ const ModuleMaster = () => {
     } catch (err) {
       console.error(err);
       setError('Failed to load module rights');
-      notify.error('Failed to load module rights');
+      notify.error(err, 'Failed to load module rights');
     } finally {
       setLoading(false);
     }
@@ -136,7 +136,7 @@ const ModuleMaster = () => {
       fetchModuleRights();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete module right.');
+      notify.error(err, 'Failed to delete module right.');
     } finally {
       setDeleteLoading(false);
     }

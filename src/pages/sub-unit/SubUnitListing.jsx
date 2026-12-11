@@ -229,7 +229,7 @@ const SubUnitListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch sub unit details:', err);
-      notify.error('Failed to load sub unit details');
+      notify.error(err, 'Failed to load sub unit details');
     }
   };
 
@@ -242,7 +242,7 @@ const SubUnitListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch sub unit for edit:', err);
-      notify.error('Failed to load sub unit details');
+      notify.error(err, 'Failed to load sub unit details');
     }
   };
 

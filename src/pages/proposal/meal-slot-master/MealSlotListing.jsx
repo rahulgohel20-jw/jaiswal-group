@@ -45,14 +45,14 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import MealSlotModal from './MealSlotModal';
 
-const StatCard = ({ label, value, icon, tone, textColor = 'text-black' }) => (
+const StatCard = ({ label, value, icon, tone, textColor = 'text-gray-900' }) => (
     <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex items-center justify-between shadow-2xs">
         <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone}`}>
             {icon}
         </div>
         <div className="flex flex-col items-end text-right">
             <span className="text-xs font-semibold text-[#00376C]">{label}</span>
-            <span className={`text-lg sm:text-xl font-bold mt-0.5 ${textColor}`}>{value}</span>
+            <span className={`text-sm sm:text-base font-bold mt-0.5 ${textColor}`}>{value}</span>
         </div>
     </div>
 );
@@ -326,7 +326,7 @@ const MealSlotListing = () => {
             fetchSlots();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update slot status');
+            notify.error(err, 'Failed to update slot status');
         } finally {
             setStatusSaving(false);
         }
@@ -354,7 +354,7 @@ const MealSlotListing = () => {
             fetchSlots();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete meal slot');
+            notify.error(err, 'Failed to delete meal slot');
         } finally {
             setDeleteSaving(false);
         }
@@ -513,7 +513,7 @@ const MealSlotListing = () => {
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
                     title="Meal Slot Master"
-                    description="Configure and manage meal slots mapped to kitchen menu categories."
+                    description=""
                     actions={
                         <div className="flex items-center gap-3">
                             {/* {canExport && (

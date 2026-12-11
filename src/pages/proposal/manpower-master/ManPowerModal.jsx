@@ -13,6 +13,8 @@ import {
   saveOrUpdateManpower,
   getAllStates,
 } from '../../../services/apiServices';
+import AddStateModel from '../../location/state-master/AddStateModel';
+import { QuickAddIcon, findCreatedMasterItem } from '../../location/QuickAddIcon';
 
 const extractArray = (res) => {
   if (!res) return [];
@@ -36,12 +38,14 @@ const ManPowerModal = ({
   initialData = null,
   currentOrgId,
   stateOptions: externalStateOptions = [],
+  onStateCreated,
 }) => {
   const isEdit = Boolean(initialData?.id);
   const orgId = Number(initialData?.organizationId || currentOrgId || 18);
 
   const [loading, setLoading] = useState(false);
   const [internalStates, setInternalStates] = useState([]);
+  const [showAddStateModal, setShowAddStateModal] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -69,12 +73,33 @@ const ManPowerModal = ({
   }, [isOpen, externalStateOptions]);
 
   const stateOptions = useMemo(() => {
-    const sourceList = externalStateOptions.length > 0 ? externalStateOptions : internalStates;
+    const sourceList = internalStates.length > 0 ? internalStates : externalStateOptions;
     return sourceList.map((st) => ({
       value: String(st.id ?? st.value),
       label: cleanStateName(st.name || st.stateName || st.label || `State #${st.id ?? st.value}`),
     }));
   }, [externalStateOptions, internalStates]);
+
+  const handleStateCreated = async (createdInfo) => {
+    try {
+      const res = await getAllStates(true);
+      const list = extractArray(res);
+      setInternalStates(list);
+      onStateCreated?.(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setFormData((prev) => ({
+          ...prev,
+          stateId: String(created.id ?? created.stateId ?? created.value),
+        }));
+        if (errors.stateId) {
+          setErrors((prev) => ({ ...prev, stateId: '' }));
+        }
+      }
+    } catch (err) {
+      console.error('Failed to reload states:', err);
+    }
+  };
 
   // Sync data on open
   useEffect(() => {
@@ -159,6 +184,7 @@ const ManPowerModal = ({
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-[#E5E7EB] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
@@ -171,9 +197,6 @@ const ManPowerModal = ({
               <h3 className="text-base font-bold text-gray-900">
                 {isEdit ? 'Edit Manpower' : 'Add Manpower'}
               </h3>
-              <p className="text-xs text-gray-500">
-                {isEdit ? 'Update manpower details and salary' : 'Add a new manpower configuration'}
-              </p>
             </div>
           </div>
           <button
@@ -240,9 +263,15 @@ const ManPowerModal = ({
 
             {/* State Searchable Select */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                State <span className="text-red-500">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-semibold text-gray-700">
+                  State <span className="text-red-500">*</span>
+                </label>
+                <QuickAddIcon
+                  title="Add State"
+                  onClick={() => setShowAddStateModal(true)}
+                />
+              </div>
               <SearchableSelect
                 name="stateId"
                 value={formData.stateId}
@@ -302,6 +331,13 @@ const ManPowerModal = ({
         </form>
       </div>
     </div>
+
+    <AddStateModel
+      open={showAddStateModal}
+      onClose={() => setShowAddStateModal(false)}
+      onSuccess={handleStateCreated}
+    />
+    </>
   );
 };
 

@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/popover";
 import { Input } from '@/components/ui/input';
 
-const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false }) => {
+const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false, defaultCountryId = "" }) => {
     const [countries, setCountries] = useState([]);
     const [form, setForm] = useState({
         name: "",
@@ -25,6 +25,7 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false 
         if (!open) {
             setForm({ name: "", countryId: "" });
             setCountrySearch("");
+            setCountryOpen(false);
             return;
         }
 
@@ -36,71 +37,68 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false 
         } else {
             setForm({
                 name: "",
-                countryId: "",
+                countryId: defaultCountryId ? String(defaultCountryId) : "",
             });
-        }
-    }, [open, editData]);
-
-    useEffect(() => {
-        if (!editData || countries.length === 0) return;
-
-        const selectedCountry = countries.find(
-            (country) => String(country.id) === String(editData.countryId)
-        );
-
-        if (selectedCountry) {
-            setCountrySearch(selectedCountry.name || "");
-        }
-    }, [editData, countries]);
-
-
-    useEffect(() => {
-        if (!editData) {
             setCountrySearch("");
         }
-    }, [editData]);
+    }, [open, editData, defaultCountryId]);
 
     useEffect(() => {
-        if (!editData || countries.length === 0) return;
+        if (!open || countries.length === 0) return;
 
-        const countryId = editData.country?.id;
+        const targetCountryId = editData
+            ? (editData.countryId || editData.country?.id)
+            : form.countryId;
+
+        if (!targetCountryId) return;
 
         const selectedCountry = countries.find(
-            (country) => String(country.id) === String(countryId)
+            (country) => String(country.id) === String(targetCountryId)
         );
 
         if (selectedCountry) {
             setCountrySearch(selectedCountry.name || "");
         }
-    }, [editData, countries]);
+    }, [open, editData, countries, form.countryId]);
 
     const userId = getUserIdFromToken();
 
     const handleSave = async () => {
         try {
             if (!form.name.trim()) {
-                notify.error("Enter state name");
+                notify.warning("Enter state name");
                 return;
             }
 
             if (!form.countryId) {
-                notify.error("Select country");
+                notify.warning("Select country");
                 return;
             }
 
             const payload = {
                 countryId: Number(form.countryId),
-                name: form.name,
+                name: form.name.trim(),
             };
 
+            let res;
             if (editData) {
                 // id goes as a query param, payload as body
-                await updateState(editData.id, payload);
+                res = await updateState(editData.id, payload);
             } else {
-                await addState(payload);
+                res = await addState(payload);
             }
 
-            onSuccess?.();
+            if (res?.data?.success === false) {
+                return;
+            }
+
+            const created = res?.data?.data;
+            onSuccess?.({
+                id: created?.id ?? created?.stateId ?? editData?.id ?? null,
+                name: created?.name ?? payload.name,
+                countryId: created?.countryId ?? created?.country?.id ?? payload.countryId,
+                data: created ?? null,
+            });
             onClose();
 
         } catch (err) {
@@ -120,12 +118,14 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false 
             }
         };
 
-        fetchCountries();
-    }, []);
+        if (open) {
+            fetchCountries();
+        }
+    }, [open]);
 
     if (!open) return null;
     return (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-80">
             <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh] p-6">
 
                 {/* Header */}
@@ -265,6 +265,7 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false 
                 <div className="flex justify-end gap-3 mt-4">
 
                     <button
+                        type="button"
                         onClick={onClose}
                         className="px-6 py-2 rounded bg-gray-200 cursor-pointer text-sm"
                     >
@@ -273,6 +274,7 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false 
 
                     {!isViewOnly && (
                         <button
+                            type="button"
                             onClick={handleSave}
                             className="px-6 py-2 rounded bg-[#084E92] text-white cursor-pointer text-sm"
                         >

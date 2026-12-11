@@ -24,6 +24,8 @@ import {
 } from '@/components/ui/select';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { notify } from '@/utils/toast';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import MealTypeModal from '../meal-type-master/MealTypeModal';
 import {
   getAllMealTypes,
   getAllMealSlots,
@@ -73,6 +75,7 @@ const AddMealStructure = () => {
   const [mealTypes, setMealTypes] = useState([]);
   const [mealSlots, setMealSlots] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
+  const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
 
   // Drag and Drop tracking
   const [draggedRowIndex, setDraggedRowIndex] = useState(null);
@@ -251,7 +254,7 @@ const AddMealStructure = () => {
 
   const handleRemoveSlot = (index) => {
     if (slots.length === 1) {
-      notify.error('At least one Category Slot is required.');
+      notify.warning('At least one Category Slot is required.');
       return;
     }
     setSlots((prev) => prev.filter((_, idx) => idx !== index));
@@ -360,7 +363,7 @@ const AddMealStructure = () => {
   // Direct Save Operation
   const handleSave = async () => {
     if (!validate()) {
-      notify.error('Please resolve all validation errors before saving.');
+      notify.warning('Please resolve all validation errors before saving.');
       return;
     }
 
@@ -425,15 +428,17 @@ const AddMealStructure = () => {
         {/* Standard Page Header */}
         <PageHeader
           title={isEdit ? 'Edit Meal Structure' : 'Create Meal Structure'}
-          description="Configure meal structure with outlet details, meal type, limits and category slots"
+          description=""
           actions={
-            <div className="flex items-center gap-2">
-              <HeaderActionButton
-                variant="outline"
-                to="/proposal/meal-structure-master"
-                icon={ArrowLeft}
-                label="Back to Listing"
-              />
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/proposal/meal-structure-master')}
+                className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to Meal Structures
+              </button>
               <HeaderActionButton
                 onClick={handleSave}
                 disabled={submitting}
@@ -522,9 +527,15 @@ const AddMealStructure = () => {
 
               {/* Meal Type */}
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                  Meal Type <span className="text-red-500">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    Meal Type <span className="text-red-500">*</span>
+                  </label>
+                  <QuickAddIcon
+                    title="Add Meal Type"
+                    onClick={() => setIsAddMealTypeOpen(true)}
+                  />
+                </div>
                 <SearchableSelect
                   name="mealTypeId"
                   value={formData.mealTypeId}
@@ -784,6 +795,29 @@ const AddMealStructure = () => {
           </div>
         </div>
       </div>
+
+      <MealTypeModal
+        isOpen={isAddMealTypeOpen}
+        onClose={() => setIsAddMealTypeOpen(false)}
+        zIndex="z-[60]"
+        onSuccess={async (createdType) => {
+          const activeOrg = formData.outletId || effectiveOutletId || 18;
+          try {
+            const typesRes = await getAllMealTypes(activeOrg);
+            const list = extractArray(typesRes);
+            setMealTypes(list);
+            const matched = findCreatedMasterItem(list, createdType);
+            if (matched?.id != null) {
+              setFormData((prev) => ({ ...prev, mealTypeId: String(matched.id) }));
+              if (errors.mealTypeId) {
+                setErrors((prev) => ({ ...prev, mealTypeId: '' }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to reload meal types:', err);
+          }
+        }}
+      />
     </Container>
   );
 };

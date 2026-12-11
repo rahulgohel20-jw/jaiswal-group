@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { X, Plus, Calendar, Check } from 'lucide-react';
 import { getAllProposalCostTypes } from '@/services/apiServices';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import CostTypeModal from '@/pages/proposal/costtype-master/CostTypeModal';
 import { extractArray } from '../types';
 
 export const AddCostlineModal = ({
@@ -10,10 +12,12 @@ export const AddCostlineModal = ({
   onUpdateCostline,
   editingLine = null,
   costTypes: parentCostTypes,
+  onCostTypesUpdated,
   basicDetails = {},
 }) => {
   const isEditMode = Boolean(editingLine);
   const [costTypes, setCostTypes] = useState(parentCostTypes || []);
+  const [isAddCostTypeOpen, setIsAddCostTypeOpen] = useState(false);
   const [costType, setCostType] = useState('');
   const [costFactor, setCostFactor] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -248,6 +252,7 @@ export const AddCostlineModal = ({
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden border border-gray-100 animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
@@ -271,9 +276,15 @@ export const AddCostlineModal = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
           {/* 1. Cost Type Selection */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Cost Type <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                Cost Type <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
+                title="Add Cost Type"
+                onClick={() => setIsAddCostTypeOpen(true)}
+              />
+            </div>
             <select
               value={costType}
               onChange={(e) => setCostType(e.target.value)}
@@ -533,6 +544,35 @@ export const AddCostlineModal = ({
         </form>
       </div>
     </div>
+
+    <CostTypeModal
+      isOpen={isAddCostTypeOpen}
+      onClose={() => setIsAddCostTypeOpen(false)}
+      zIndex="z-[60]"
+      onSuccess={async (createdCostType) => {
+        try {
+          const res = await getAllProposalCostTypes();
+          const list = extractArray(res);
+          setCostTypes(list);
+          onCostTypesUpdated?.(list);
+          const matched = findCreatedMasterItem(
+            list.map((ct) => ({ ...ct, name: ct.costName || ct.name })),
+            {
+              id: createdCostType?.id,
+              name: createdCostType?.costName || createdCostType?.name,
+            }
+          );
+          if (matched) {
+            setCostType(matched.costName || matched.name || '');
+          } else if (createdCostType?.costName || createdCostType?.name) {
+            setCostType(createdCostType.costName || createdCostType.name);
+          }
+        } catch (err) {
+          console.error('Failed to reload cost types:', err);
+        }
+      }}
+    />
+    </>
   );
 };
 

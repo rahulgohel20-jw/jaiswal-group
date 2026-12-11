@@ -356,12 +356,12 @@ export const FoodTransferTracker = () => {
 
   const validateForAction = (isFinalDispatch) => {
     if (!resolvedStockTransferId || resolvedStockTransferId <= 0) {
-      notify.error('Invalid Stock Transfer ID.');
+      notify.warning('Invalid Stock Transfer ID.');
       return false;
     }
 
     if (dispatchItems.length === 0) {
-      notify.error('No dispatch items found to save.');
+      notify.warning('No dispatch items found to save.');
       return false;
     }
 
@@ -369,11 +369,11 @@ export const FoodTransferTracker = () => {
       const qty = Number(it.transferQuantity);
       const containers = Number(it.containerCount);
       if (Number.isNaN(qty) || qty < 0) {
-        notify.error(`Transfer quantity cannot be negative for "${it.itemName}".`);
+        notify.warning(`Transfer quantity cannot be negative for "${it.itemName}".`);
         return false;
       }
       if (Number.isNaN(containers) || containers < 0) {
-        notify.error(`Container count cannot be negative for "${it.itemName}".`);
+        notify.warning(`Container count cannot be negative for "${it.itemName}".`);
         return false;
       }
     }
@@ -383,7 +383,7 @@ export const FoodTransferTracker = () => {
         (it) => Number(it.transferQuantity) > 0
       );
       if (!hasAnyPositiveQty) {
-        notify.error('At least one item must have a transfer quantity greater than 0.');
+        notify.warning('At least one item must have a transfer quantity greater than 0.');
         return false;
       }
     }

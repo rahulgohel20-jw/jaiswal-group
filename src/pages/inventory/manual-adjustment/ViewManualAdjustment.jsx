@@ -16,7 +16,7 @@ import {
   User,
   AlertCircle,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import {
   getAdjustmentById,
@@ -149,7 +149,7 @@ const ViewManualAdjustment = () => {
     } catch (err) {
       console.error('Failed to load adjustment details:', err);
       setError('Failed to load adjustment voucher details');
-      toast.error('Failed to load adjustment voucher details');
+      notify.error(err, 'Failed to load adjustment voucher details');
     } finally {
       setLoading(false);
     }
@@ -165,7 +165,7 @@ const ViewManualAdjustment = () => {
     try {
       const currentUserId = getUserIdFromToken();
       await postAdjustment(id, currentUserId);
-      toast.success('Adjustment voucher posted successfully');
+      notify.success('Adjustment voucher posted successfully');
       await fetchDetails();
     } catch (err) {
       console.error('Failed to post adjustment:', err);
@@ -173,7 +173,7 @@ const ViewManualAdjustment = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to post adjustment voucher';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setPosting(false);
     }
@@ -181,7 +181,7 @@ const ViewManualAdjustment = () => {
 
   const handleConfirmCancel = async () => {
     if (!id || !cancelReason.trim()) {
-      toast.error('Please enter a cancellation reason');
+      notify.warning('Please enter a cancellation reason');
       return;
     }
     setCancelling(true);
@@ -191,7 +191,7 @@ const ViewManualAdjustment = () => {
         userId: currentUserId,
         reason: formatRemarks(cancelReason.trim()),
       });
-      toast.success('Adjustment voucher cancelled successfully');
+      notify.success('Adjustment voucher cancelled successfully');
       setShowCancelModal(false);
       setCancelReason('');
       await fetchDetails();
@@ -201,7 +201,7 @@ const ViewManualAdjustment = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to cancel adjustment voucher';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setCancelling(false);
     }

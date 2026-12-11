@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '@/auth/context/auth-context';
 import { isTokenExpired } from '@/auth/lib/helpers';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 
 // Default idle timeout: 30 minutes (in milliseconds)
 const DEFAULT_IDLE_TIMEOUT = 30 * 60 * 1000;
@@ -24,7 +24,7 @@ export function useIdleTimer(timeoutMs = DEFAULT_IDLE_TIMEOUT) {
         timerRef.current = null;
       }
       logout();
-      toast.error(reason, { id: 'auth-session-timeout' });
+      notify.error(reason);
     },
     [logout]
   );

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import {
   ArrowLeft,
@@ -19,9 +19,30 @@ import {
   Download,
 } from "lucide-react";
 import { getVendorById } from "@/services/apiServices";
-import { downloadKycFile, extractKycDocFiles, getKycTypeLabel } from "./vendorHelper";
+import {
+  VENDOR_APPROVAL_STATUS,
+  downloadKycFile,
+  extractKycDocFiles,
+  getKycTypeLabel,
+  normalizeVendorStatus,
+} from "./vendorHelper";
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+
+const APPROVAL_STATUS_PILL_STYLES = {
+  [VENDOR_APPROVAL_STATUS.PENDING]: {
+    label: 'Pending',
+    className: 'bg-amber-50 text-amber-700',
+  },
+  [VENDOR_APPROVAL_STATUS.APPROVED]: {
+    label: 'Approved',
+    className: 'bg-emerald-50 text-emerald-700',
+  },
+  [VENDOR_APPROVAL_STATUS.REJECTED]: {
+    label: 'Rejected',
+    className: 'bg-rose-50 text-rose-700',
+  },
+};
 
 const SectionCard = ({
   title,
@@ -141,34 +162,38 @@ const VendorViewDetails = () => {
 
   // supports either the new { vendorId } flow or a legacy { vendor } object
   const vendorId = location.state?.vendorId ?? location.state?.vendor?.id;
+  const fromApproval = Boolean(location.state?.fromApproval);
+  const backPath = fromApproval ? "/vendors/vendor-approval" : "/vendors";
+  const backLabel = fromApproval ? "Back to Vendor Approval" : "Back to Vendors";
 
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const fetchVendor = useCallback(async () => {
+    if (!vendorId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await getVendorById(vendorId);
+      const data = res?.data?.data ?? res?.data;
+      setVendor(data);
+    } catch (err) {
+      console.error(err);
+      setError("Failed to load vendor details. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [vendorId]);
+
   useEffect(() => {
     if (!vendorId) {
-      navigate("/vendors");
+      navigate(backPath);
       return;
     }
 
-    const fetchVendor = async () => {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await getVendorById(vendorId);
-        const data = res?.data?.data ?? res?.data;
-        setVendor(data);
-      } catch (err) {
-        console.error(err);
-        setError("Failed to load vendor details. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchVendor();
-  }, [vendorId, navigate]);
+  }, [vendorId, navigate, backPath, fetchVendor]);
 
   if (loading) {
     return (
@@ -182,11 +207,11 @@ const VendorViewDetails = () => {
     return (
       <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-4">
         <button
-          onClick={() => navigate("/vendors")}
+          onClick={() => navigate(backPath)}
           className="flex items-center gap-2 text-[#084E92] font-semibold text-sm"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Vendors
+          {backLabel}
         </button>
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
@@ -216,30 +241,38 @@ const VendorViewDetails = () => {
   const totalPages = moduleRightsList.reduce((acc, m) => acc + (m.userRights?.length || 0), 0);
   */
 
+  const approvalStatus = normalizeVendorStatus(vendor.status ?? vendor.approvalStatus);
+  const isApproved = approvalStatus === VENDOR_APPROVAL_STATUS.APPROVED;
+  const statusPill =
+    APPROVAL_STATUS_PILL_STYLES[approvalStatus] ||
+    APPROVAL_STATUS_PILL_STYLES[VENDOR_APPROVAL_STATUS.PENDING];
+
   return (
     <Container>
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title={vendor.fullName}
+          title={<span className="text-base sm:text-lg">{vendor.fullName}</span>}
           description=""
           actions={
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <button
-                onClick={() => navigate("/vendors")}
-                className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-sm cursor-pointer bg-transparent border-0 p-0"
+                onClick={() => navigate(backPath)}
+                className="flex items-center gap-1.5 text-[#084E92] hover:text-[#063b6f] font-semibold text-xs sm:text-sm cursor-pointer bg-transparent border-0 p-0"
               >
                 <ArrowLeft className="w-4 h-4" />
-                Back to Vendors
+                {backLabel}
               </button>
-              <button
-                onClick={() =>
-                  navigate("/vendors/update-vendor", { state: { vendorId: vendor.id, vendor } })
-                }
-                className="bg-[#084E92] text-white px-5 py-3 rounded-xl flex items-center gap-2 font-semibold text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
-              >
-                <SquarePen className="w-4 h-4" />
-                Edit Vendor
-              </button>
+              {!isApproved && (
+                <button
+                  onClick={() =>
+                    navigate("/vendors/update-vendor", { state: { vendorId: vendor.id, vendor, fromApproval } })
+                  }
+                  className="bg-[#084E92] text-white px-4 py-2 rounded-xl flex items-center gap-2 font-semibold text-xs sm:text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
+                >
+                  <SquarePen className="w-4 h-4" />
+                  Edit Vendor
+                </button>
+              )}
             </div>
           }
         />
@@ -251,13 +284,13 @@ const VendorViewDetails = () => {
           </div>
 
           <div className="text-center sm:text-left flex-1">
-            <h2 className="text-2xl font-bold text-gray-900">
+            <h2 className="text-base sm:text-lg font-bold text-gray-900">
               {vendor.fullName}
             </h2>
             <p className="text-gray-500 mt-1">{roleName || vendor.roleName || "Vendor"}</p>
             <p className="text-[#084E92] text-sm mt-2">{vendor.emailid}</p>
 
-            <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-4">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-4">
               <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
                 {vendor.vendorCode}
               </span>
@@ -268,12 +301,9 @@ const VendorViewDetails = () => {
                 </span>
               )}
               <span
-                className={`text-xs font-medium px-3 py-1 rounded-full ${vendor.isActive
-                  ? "bg-green-50 text-green-700"
-                  : "bg-red-50 text-red-700"
-                  }`}
+                className={`text-xs font-medium px-3 py-1 rounded-full ${statusPill.className}`}
               >
-                {vendor.isActive ? "Active" : "Inactive"}
+                {statusPill.label}
               </span>
               {vendor.isGstApplicable && (
                 <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
@@ -302,8 +332,8 @@ const VendorViewDetails = () => {
             icon={Briefcase}
           />
           <StatCard
-            label="Status"
-            value={vendor.isActive ? "Active" : "Inactive"}
+            label="Vendor Status"
+            value={statusPill.label}
             icon={BadgeCheck}
           />
         </div>

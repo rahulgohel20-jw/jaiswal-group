@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Building2, CheckCircle2, ChevronDown, Info, Link2, Loader2, TrendingDown, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { assignVendorOutletMapping } from '@/services/apiServices';
 import { getUsernameFromToken, getUserCodeFromToken } from '@/utils/auth';
 import { getApiErrorMessage } from '@/utils/toast';
@@ -57,11 +57,11 @@ const VendorPriceComparisonModal = ({
   const handleMapVendor = async (quotation) => {
     const currentOutletId = outletId || item?.outletId;
     if (!currentOutletId) {
-      toast.error('Please select a unit in the Purchase Order to map vendor.');
+      notify.warning('Please select a unit in the Purchase Order to map vendor.');
       return;
     }
     if (!quotation.vendorId) {
-      toast.error('Invalid vendor ID.');
+      notify.warning('Invalid vendor ID.');
       return;
     }
     setMappingVendorId(quotation.vendorId);
@@ -72,7 +72,7 @@ const VendorPriceComparisonModal = ({
         username,
         vendorId: Number(quotation.vendorId),
       });
-      toast.success(`${quotation.vendorName || 'Vendor'} mapped to unit successfully!`);
+      notify.success(`${quotation.vendorName || 'Vendor'} mapped to unit successfully!`);
       setLocalQuotations((prev) =>
         prev.map((q) =>
           Number(q.vendorId) === Number(quotation.vendorId) ? { ...q, isMapped: true } : q,
@@ -81,7 +81,7 @@ const VendorPriceComparisonModal = ({
       onVendorMapped?.(quotation.vendorId, currentOutletId);
     } catch (err) {
       console.error('Failed to map vendor to unit', err);
-      toast.error(getApiErrorMessage(err, 'Failed to map vendor to unit.'));
+      notify.error(getApiErrorMessage(err, 'Failed to map vendor to unit.'));
     } finally {
       setMappingVendorId(null);
     }

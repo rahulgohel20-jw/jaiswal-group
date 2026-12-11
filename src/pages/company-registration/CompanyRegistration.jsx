@@ -39,14 +39,15 @@ import {
 } from '@/utils/validations';
 import SearchableSelect from '../../utils/SearchableSelect';
 import { Container } from '@/components/common/container';
+import { QuickAddIcon, LocationMasterModals, findCreatedMasterItem } from '../location/QuickAddIcon';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
   'placeholder-gray-400 outline-none transition focus:border-blue-400 focus:ring-1 focus:ring-blue-300 hover:border-gray-300 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed';
 const errorInputCls = 'border-red-300 focus:border-red-400 focus:ring-red-200';
 
-const Label = ({ children, required }) => (
-  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+  <label className={`block text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500 ml-0.5">*</span>}
   </label>
@@ -456,10 +457,8 @@ const validateUPIOptional = (value) => {
 };
 
 // Letters only — no digits, spaces, or special characters.
-const SHORT_CODE_REGEX = /^[A-Za-z]+$/;
 const validateShortCode = (value) => {
   if (!value || !value.trim()) return 'Short Code is required';
-  if (!SHORT_CODE_REGEX.test(value.trim())) return 'Only letters are allowed';
   return '';
 };
 
@@ -480,6 +479,8 @@ const CompanyRegistration = () => {
   const [selectedCountry, setSelectedCountry] = useState('');
   const [selectedState, setSelectedState] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
+  const [showStateModal, setShowStateModal] = useState(false);
+  const [showCityModal, setShowCityModal] = useState(false);
 
   // Top-level field errors, keyed by form field name (or 'country' / 'state' /
   // 'city' for the location selects).
@@ -555,6 +556,56 @@ const CompanyRegistration = () => {
     const cityId = e.target.value;
     setSelectedCity(cityId);
     setErrorFor('city', validateRequired(cityId, 'City'));
+  };
+
+  const handleStateCreated = async (createdInfo) => {
+    const targetCountryId = createdInfo?.countryId
+      ? String(createdInfo.countryId)
+      : selectedCountry;
+    if (!targetCountryId) return;
+
+    if (!selectedCountry) {
+      setSelectedCountry(targetCountryId);
+      setErrorFor('country', '');
+    }
+
+    if (String(targetCountryId) === String(selectedCountry || targetCountryId)) {
+      try {
+        const res = await getStateByCountry(targetCountryId);
+        const list = res?.data?.data || [];
+        setStates(list);
+        const created = findCreatedMasterItem(list, createdInfo);
+        if (created) {
+          setSelectedState(String(created.id));
+          setSelectedCity('');
+          setCities([]);
+          setErrorFor('state', '');
+          setErrorFor('city', '');
+        }
+      } catch (error) {
+        console.log('State error', error);
+      }
+    }
+  };
+
+  const handleCityCreated = async (createdInfo) => {
+    const targetStateId = createdInfo?.stateId
+      ? String(createdInfo.stateId)
+      : selectedState;
+    if (!targetStateId || String(targetStateId) !== String(selectedState)) return;
+
+    try {
+      const res = await getCityByState(targetStateId);
+      const list = res?.data?.data?.['City Details'] || [];
+      setCities(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setSelectedCity(String(created.id));
+        setErrorFor('city', '');
+      }
+    } catch (error) {
+      console.log('City error', error);
+    }
   };
 
   // Edit mode is detected purely from router state: the list page's edit
@@ -865,11 +916,7 @@ const CompanyRegistration = () => {
     <div className="mx-auto pt-2 pb-6 space-y-3.5">
       <PageHeader
         title={isEditMode ? 'Update Company' : 'Register New Company'}
-        description={
-          isEditMode
-            ? `Edit the details for ${editingCompany.companyNameEnglish || ''} and save your changes.`
-            : 'Complete the form below to establish a new corporate entity in the Jaiswal Group ecosystem.'
-        }
+        description=''
         actions={
           <button
             type="button"
@@ -913,7 +960,7 @@ const CompanyRegistration = () => {
                 <input
                   value={form.shortCode}
                   onChange={(e) => {
-                    const val = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+                    const val = e.target.value.toUpperCase();
                     set('shortCode', val);
                     setErrorFor('shortCode', validateShortCode(val));
                   }}
@@ -1088,7 +1135,13 @@ const CompanyRegistration = () => {
                   <ErrorText error={errors.country} />
                 </div>
                 <div>
-                  <Label required>State</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">State</Label>
+                    <QuickAddIcon
+                      title="Add State"
+                      onClick={() => setShowStateModal(true)}
+                    />
+                  </div>
                   <SearchableSelect
                     name="state"
                     value={selectedState}
@@ -1103,7 +1156,13 @@ const CompanyRegistration = () => {
               </div>
               <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
                 <div>
-                  <Label required>City</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">City</Label>
+                    <QuickAddIcon
+                      title="Add City"
+                      onClick={() => setShowCityModal(true)}
+                    />
+                  </div>
                   <SearchableSelect
                     name="city"
                     value={selectedCity}
@@ -1299,6 +1358,17 @@ const CompanyRegistration = () => {
           }}
         />
       )}
+
+      <LocationMasterModals
+        showStateModal={showStateModal}
+        onCloseStateModal={() => setShowStateModal(false)}
+        onStateSuccess={handleStateCreated}
+        defaultCountryId={selectedCountry}
+        showCityModal={showCityModal}
+        onCloseCityModal={() => setShowCityModal(false)}
+        onCitySuccess={handleCityCreated}
+        defaultStateId={selectedState}
+      />
     </div>
     </Container>
   );

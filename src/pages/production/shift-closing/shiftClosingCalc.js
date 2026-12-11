@@ -227,10 +227,12 @@ export const validateShiftClosing = (items = [], pax = {}, isSubmit = false) => 
  * Flattens pax and summary fields and strips display-only `recipeName` and `uom`.
  */
 export const buildShiftClosingPayload = ({
-  shiftClosingId = null,
+  id = 0,
+  shiftClosingId = 0,
   context,
   closingDate,
   userId,
+  expectedPlannedPax = 0,
   remarks,
   pax,
   items,
@@ -256,6 +258,11 @@ export const buildShiftClosingPayload = ({
 
     return {
       ...restItem,
+      id: Number(row.id || 0),
+      allocationId: Number(row.allocationId || 0),
+      kitchenMenuItemId: Number(row.kitchenMenuItemId || 0),
+      productionPlanItemId: Number(row.productionPlanItemId || 0),
+      batchNumber: row.batchNumber ?? '',
       actualQty: roundTo(Number(row.actualQty) || 0, 3),
       closingQty: closingVal,
       consumedQty,
@@ -265,20 +272,25 @@ export const buildShiftClosingPayload = ({
     };
   });
 
+  const resolvedId = Number(id || shiftClosingId || 0);
+  const resolvedShiftClosingId = Number(shiftClosingId || id || 0);
+
   return {
-    ...(shiftClosingId ? { shiftClosingId: Number(shiftClosingId) } : {}),
-    productionPlanId: Number(context.productionPlanId),
-    mealTypeId: Number(context.mealTypeId),
-    organizationId: Number(context.organizationId),
+    id: resolvedId,
+    shiftClosingId: resolvedShiftClosingId,
+    productionPlanId: Number(context.productionPlanId || 0),
+    mealTypeId: Number(context.mealTypeId || 0),
+    organizationId: Number(context.organizationId || 0),
     subOutletId:
       context.subOutletId !== undefined &&
       context.subOutletId !== null &&
       context.subOutletId !== '' &&
       Number(context.subOutletId) > 0
         ? Number(context.subOutletId)
-        : null,
+        : 0,
     closingDate,
-    userId: Number(userId),
+    userId: Number(userId || 0),
+    expectedPlannedPax: Number(expectedPlannedPax || 0),
     remarks: (remarks || '').trim(),
     paidPax: summary.paidPax,
     unpaidPax: summary.unpaidPax,

@@ -11,7 +11,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridTable } from '@/components/ui/data-grid-table';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Container } from '@/components/common/container';
 import OpbStockRequestDetailsModal from './OpbStockRequestDetailsModal';
 import { getOpbById, getOpbList, getAllSubOutlets } from '../../../services/apiServices';
@@ -234,11 +233,11 @@ const OpbStockCreateRequestListing = () => {
                     <DataGridColumnHeader
                         title="S.NO"
                         column={column}
-                        className="text-xs font-bold"
+                        className="text-[11px]! font-bold whitespace-nowrap"
                     />
                 ),
                 cell: ({ row }) => (
-                    <span className="text-gray-500 text-xs font-medium block px-2">
+                    <span className="text-gray-500 text-xs font-medium block">
                         {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, '0')}
                     </span>
                 ),
@@ -249,12 +248,12 @@ const OpbStockCreateRequestListing = () => {
                 id: 'opbCode',
                 accessorFn: (row) => row.opbCode,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="REQUEST CODE" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="REQUEST CODE" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <CodeCell
                         code={row.original.opbCode}
-                        maxWidth="max-w-full"
+                        maxWidth="max-w-[140px]"
                         onClick={() => handleViewRequest(row.original)}
                         className="font-semibold text-[#084E92] text-xs cursor-pointer hover:underline"
                     />
@@ -271,7 +270,7 @@ const OpbStockCreateRequestListing = () => {
                     return valA - valB;
                 },
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="DATE" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="DATE" column={column} className="text-[11px]! font-bold -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <span className="text-xs text-gray-600 font-medium whitespace-nowrap">
@@ -284,10 +283,10 @@ const OpbStockCreateRequestListing = () => {
             {
                 id: 'outletLocation',
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="UNIT / LOCATION" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="UNIT / LOCATION" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[130px]">
                         <div
                             className="font-medium text-xs text-gray-800 truncate max-w-full"
                             title={row.original.organizationName}
@@ -319,10 +318,10 @@ const OpbStockCreateRequestListing = () => {
                 id: 'itemName',
                 accessorFn: (row) => row.itemName,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="ITEM" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="ITEM" column={column} className="text-[11px]! font-bold -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="min-w-0">
+                    <div className="min-w-0 max-w-[130px]">
                         <span
                             className="text-xs font-medium text-gray-800 block truncate max-w-full capitalize"
                             title={row.original.itemName}
@@ -343,11 +342,11 @@ const OpbStockCreateRequestListing = () => {
                     return valA - valB;
                 },
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="BATCH / EXPIRY" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="BATCH / EXPIRY" column={column} className="text-[11px]! font-bold -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="flex flex-col gap-0.5">
-                        <span className="font-semibold text-xs text-gray-800 whitespace-nowrap">
+                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[130px]">
+                        <span className="font-semibold text-xs text-gray-800 truncate" title={row.original.batchNumber || '-'}>
                             {row.original.batchNumber || '-'}
                         </span>
                         {row.original.expiryDate && (
@@ -364,7 +363,7 @@ const OpbStockCreateRequestListing = () => {
                 id: 'quantity',
                 accessorFn: (row) => Number(row.quantity || 0),
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="OPB QTY" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="OPB QTY" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <span className="font-bold text-xs text-gray-800 whitespace-nowrap">
@@ -378,10 +377,10 @@ const OpbStockCreateRequestListing = () => {
                 id: 'createdBy',
                 accessorFn: (row) => row.createdByName || row.createdBy,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="ADDED BY" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="ADDED BY" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <span className="text-gray-700 text-xs block truncate max-w-27.5" title={row.original.createdByName || row.original.createdBy}>
+                    <span className="text-gray-700 text-xs block truncate max-w-[100px]" title={row.original.createdByName || row.original.createdBy}>
                         {row.original.createdByName || row.original.createdBy || '—'}
                     </span>
                 ),
@@ -392,7 +391,7 @@ const OpbStockCreateRequestListing = () => {
                 id: 'status',
                 accessorFn: (row) => row.status,
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="STATUS" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="STATUS" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <div className="flex items-center whitespace-nowrap">
@@ -405,7 +404,7 @@ const OpbStockCreateRequestListing = () => {
             {
                 id: 'actions',
                 header: ({ column }) => (
-                    <DataGridColumnHeader title="ACTION" column={column} className="text-xs font-bold" />
+                    <DataGridColumnHeader title="ACTION" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
                     <div className="flex items-center gap-1 whitespace-nowrap">
@@ -520,22 +519,22 @@ const OpbStockCreateRequestListing = () => {
                         <DataGrid
                             table={table}
                             recordCount={totalElements}
-                            className="rounded-2xl"
+                            className="rounded-2xl w-full"
                             tableLayout={{
                                 dense: true,
-                                width: 'fixed',
+                                width: 'auto',
                                 cellBorder: true,
                                 headerBorder: true,
                                 rowBorder: true,
                             }}
+                            tableClassNames={{
+                                headerRow: '[&>th]:px-1.5',
+                                bodyRow: '[&>td]:px-1.5',
+                            }}
                         >
-                            <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none">
-                                <CardTable className="w-full overflow-x-auto">
-                                    
-                                    <ScrollArea>
-                                        <DataGridTable />
-                                        <ScrollBar orientation="horizontal" />
-                                    </ScrollArea>
+                            <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none w-full">
+                                <CardTable className="w-full overflow-x-hidden">
+                                    <DataGridTable />
                                 </CardTable>
                                 <CardFooter className="bg-[#F9FAFC] rounded-b-2xl border-t border-[#E7EAF0] py-2.5">
                                     <DataGridPagination />

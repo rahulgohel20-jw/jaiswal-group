@@ -8,7 +8,7 @@ import {
   Save,
   Loader2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { AddRoleModal } from '../modals/AddRoleModal';
 import {
   getAllStates,
@@ -169,10 +169,10 @@ export const StepManpower = ({
           }
           : r
       );
-      toast.info('Updated existing role headcount.');
+      notify.info('Updated existing role headcount.');
     } else {
       updatedRoles = [...currentRoles, newRole];
-      toast.success('Role added.');
+      notify.success('Role added.');
     }
 
     // Immediately update local state
@@ -194,12 +194,12 @@ export const StepManpower = ({
       if (targetManpowerId) {
         try {
           await deleteCommercialManpower(targetManpowerId);
-          toast.success('Manpower deleted successfully.');
+          notify.success('Manpower deleted successfully.');
         } catch (err) {
           console.warn('deleteCommercialManpower primary attempt error:', err);
         }
       } else {
-        toast.success('Role removed.');
+        notify.success('Role removed.');
       }
     } finally {
       setDeletingRoleId(null);

@@ -31,7 +31,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { checkIsInterState, numberToWords, formatCurrency } from './utils/taxUtils';
 import { getVendorById, getCompanyById } from '@/services/apiServices';
 import { useExportReport } from '@/hooks/useExportReport';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 
 const SectionCard = ({ children, className = '' }) => (
   <div className={`bg-white rounded-2xl border border-gray-100 shadow-sm ${className}`}>{children}</div>
@@ -116,13 +116,13 @@ const PurchaseOrderDetail = () => {
 
   const handleExportReport = () => {
     if (!po?.id) {
-      toast.error('Purchase Order ID not found.');
+      notify.warning('Purchase Order ID not found.');
       return;
     }
 
     const rawStatus = String(po?.status || po?.rawStatus || '').toUpperCase().trim();
     if (rawStatus === 'AWAITING_PO' || rawStatus === 'PR_NO_PO' || rawStatus === 'TO BE GENERATED') {
-      toast.error('Export report is not available while awaiting PO creation.');
+      notify.warning('Export report is not available while awaiting PO creation.');
       return;
     }
 

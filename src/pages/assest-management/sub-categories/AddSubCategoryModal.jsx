@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ChevronDown, Info, Layers, Save, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +19,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import AddCategoryModal from '../categories/AddCategoryModal';
 
 const emptyForm = {
   categoryId: '',
@@ -34,28 +36,42 @@ const AddSubCategoryModal = ({ isOpen, onClose, onSaved, initialData, defaultCat
   const [error, setError] = useState(null);
   const [categorySearch, setCategorySearch] = useState("");
   const [categoryOpen, setCategoryOpen] = useState(false);
+  const [showAddCategoryModal, setShowAddCategoryModal] = useState(false);
 
   const isEditMode = Boolean(initialData?.id);
 
   // Load parent categories for the dropdown whenever the modal opens
+  const fetchCategories = useCallback(async () => {
+    try {
+      const res = await getAssetCategories();
+      const raw = res.data?.data ?? res.data?.content ?? res.data ?? [];
+      const activeCategories = Array.isArray(raw)
+        ? raw.filter((category) => category.active === true)
+        : [];
+
+      setCategories(activeCategories);
+      return activeCategories;
+    } catch (err) {
+      console.error(err);
+      setCategories([]);
+      return [];
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
-    (async () => {
-      try {
-        const res = await getAssetCategories();
-        const raw = res.data?.data ?? res.data?.content ?? res.data ?? [];
-        console.log(raw)
-        const activeCategories = Array.isArray(raw)
-          ? raw.filter((category) => category.active === true)
-          : [];
+    fetchCategories();
+  }, [isOpen, fetchCategories]);
 
-        setCategories(activeCategories);
-      } catch (err) {
-        console.error(err);
-        setCategories([]);
-      }
-    })();
-  }, [isOpen]);
+  const handleCategoryCreated = async (createdInfo) => {
+    const refreshed = await fetchCategories();
+    const created = findCreatedMasterItem(refreshed, createdInfo);
+    if (created) {
+      set("categoryId", String(created.id));
+      setCategorySearch(created.name || "");
+      setCategoryOpen(false);
+    }
+  };
 
   // Populate form for edit, or reset for create
   useEffect(() => {
@@ -136,6 +152,7 @@ const AddSubCategoryModal = ({ isOpen, onClose, onSaved, initialData, defaultCat
 
 
   return (
+    <>
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh]">
         {/* Modal Header */}
@@ -172,9 +189,16 @@ const AddSubCategoryModal = ({ isOpen, onClose, onSaved, initialData, defaultCat
           )}
 
           <div>
-            <label className="text-sm font-medium">
-              Parent Category <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-medium">
+                Parent Category <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
+                title="Add Category"
+                disabled={saving}
+                onClick={() => setShowAddCategoryModal(true)}
+              />
+            </div>
             <Popover
               open={categoryOpen}
               onOpenChange={setCategoryOpen}
@@ -304,6 +328,14 @@ const AddSubCategoryModal = ({ isOpen, onClose, onSaved, initialData, defaultCat
         </div>
       </div>
     </div>
+
+    <AddCategoryModal
+      isOpen={showAddCategoryModal}
+      onClose={() => setShowAddCategoryModal(false)}
+      onSaved={handleCategoryCreated}
+      initialData={null}
+    />
+    </>
   );
 };
 

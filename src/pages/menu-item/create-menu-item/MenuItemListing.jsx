@@ -231,7 +231,7 @@ useEffect(() => {
       fetchActiveCount();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to update status');
+      notify.error(err, 'Failed to update status');
     } finally {
       setStatusSaving(false);
     }
@@ -260,7 +260,7 @@ useEffect(() => {
       fetchActiveCount();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete menu item');
+      notify.error(err, 'Failed to delete menu item');
     } finally {
       setDeleteSaving(false);
     }

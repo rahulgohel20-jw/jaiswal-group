@@ -8,6 +8,8 @@ import {
 } from "@/utils/auth";
 import { OrgTypes } from "@/constants/orgTypes";
 
+const EMPTY_ARRAY = [];
+
 function normalizeType(t) {
   return (t || "").toString().trim().toUpperCase().replace(/[\s_-]/g, "_");
 }
@@ -53,7 +55,7 @@ export function useOrgScope() {
 
   // Flattened Outlets list (Backward compatible with existing "units")
   const units = useMemo(() => {
-    if (!parsedScope?.outlets) return [];
+    if (!parsedScope?.outlets) return EMPTY_ARRAY;
     return parsedScope.outlets.map((o) => ({
       ...o,
       id: o.id,
@@ -128,6 +130,20 @@ export function useOrgScope() {
     [isOutletUser, isCompanyUser, isGroupUser, units, selectedUnitId, parsedScope, effectiveOutletId, activeUnit, companyId]
   );
 
+  const subOutlets = useMemo(() => {
+    if (isOutletUser && effectiveOutletId) {
+      return orgHierarchyStore.getSubOutlets(effectiveOutletId);
+    }
+    return parsedScope?.subOutlets || EMPTY_ARRAY;
+  }, [isOutletUser, effectiveOutletId, parsedScope]);
+
+  const subLocations = useMemo(() => {
+    if (selectedSubOutletId) {
+      return orgHierarchyStore.getSubLocations(selectedSubOutletId);
+    }
+    return parsedScope?.subLocations || EMPTY_ARRAY;
+  }, [selectedSubOutletId, parsedScope]);
+
   return {
     loading,
     error,
@@ -138,13 +154,9 @@ export function useOrgScope() {
     showUnitDropdown,
     units,
     outlets: units,
-    companies: parsedScope?.companies || [],
-    subOutlets: isOutletUser && effectiveOutletId
-      ? orgHierarchyStore.getSubOutlets(effectiveOutletId)
-      : (parsedScope?.subOutlets || []),
-    subLocations: selectedSubOutletId
-      ? orgHierarchyStore.getSubLocations(selectedSubOutletId)
-      : (parsedScope?.subLocations || []),
+    companies: parsedScope?.companies || EMPTY_ARRAY,
+    subOutlets,
+    subLocations,
     allowedOutletIds,
     selectedUnitId,
     companyId,

@@ -141,11 +141,6 @@ const ProposalTypeModal = ({
               <h3 className="text-base font-bold text-gray-900">
                 {isEdit ? 'Edit Proposal Type' : 'Add Proposal Type'}
               </h3>
-              <p className="text-xs text-gray-500">
-                {isEdit
-                  ? 'Update proposal type details'
-                  : 'Add a new proposal type configuration'}
-              </p>
             </div>
           </div>
           <button
