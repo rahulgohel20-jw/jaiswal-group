@@ -8,7 +8,7 @@ import {
 } from '@tanstack/react-table';
 import { CheckCircle2, Eye, Loader2, RefreshCw, SquarePen, Trash2, XCircle } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   deleteVendorById,
   getVendorsPaginated,
@@ -196,7 +196,7 @@ const VendorApproval = () => {
         status: targetStatus,
         remarks,
       });
-      toast.success(
+      notify.success(
         targetStatus === VENDOR_APPROVAL_STATUS.APPROVED
           ? 'Vendor approved successfully.'
           : 'Vendor rejected successfully.',
@@ -210,7 +210,7 @@ const VendorApproval = () => {
         err?.response?.data?.msg ||
         err?.message ||
         'Failed to update vendor status. Please try again.';
-      toast.error(msg);
+      notify.error(msg);
       setApprovalModal((prev) => ({ ...prev, saving: false }));
     }
   };

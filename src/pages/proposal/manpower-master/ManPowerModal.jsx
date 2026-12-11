@@ -197,9 +197,6 @@ const ManPowerModal = ({
               <h3 className="text-base font-bold text-gray-900">
                 {isEdit ? 'Edit Manpower' : 'Add Manpower'}
               </h3>
-              <p className="text-xs text-gray-500">
-                {isEdit ? 'Update manpower details and salary' : 'Add a new manpower configuration'}
-              </p>
             </div>
           </div>
           <button

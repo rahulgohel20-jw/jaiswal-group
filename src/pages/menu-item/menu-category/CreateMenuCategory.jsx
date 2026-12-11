@@ -118,7 +118,7 @@ const CreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
       onSuccess?.();
       onClose();
     } catch (err) {
-      notify.error(`Failed to ${editData ? 'update' : 'Create'} Category`)
+      notify.error(err, `Failed to ${editData ? 'update' : 'Create'} Category`)
       setError("Failed to save category. Please try again.");
     } finally {
       setSubmitting(false);

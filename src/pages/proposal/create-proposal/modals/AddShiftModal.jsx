@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { X, Loader2, CheckCircle2 } from 'lucide-react';
 import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import {
   getAllMealTypes,
   getAllMealStructures,
@@ -385,7 +385,7 @@ export const AddShiftModal = ({
         slots: slots || [],
       };
 
-      toast.success(
+      notify.success(
         initialShift
           ? `Shift "${shiftName}" updated successfully.`
           : `Shift "${shiftName}" saved and structure slots loaded.`
@@ -396,7 +396,7 @@ export const AddShiftModal = ({
       onClose();
     } catch (err) {
       console.error('Failed to save proposal shift:', err);
-      toast.error('Failed to save meal shift. Please check input parameters.');
+      notify.error(err, 'Failed to save meal shift. Please check input parameters.');
     } finally {
       setSaving(false);
     }

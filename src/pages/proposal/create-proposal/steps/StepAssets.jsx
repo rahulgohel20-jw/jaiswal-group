@@ -8,7 +8,7 @@ import {
   Save,
   Loader2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { AddAssetModal } from '../modals/AddAssetModal';
 import {
   getAssetsByProposalId,
@@ -147,7 +147,7 @@ export const StepAssets = ({
           remarks: newAsset.remarks || item.remarks,
         };
       });
-      toast.info('Updated existing asset quantity.');
+      notify.info('Updated existing asset quantity.');
     } else {
       const newEntry = {
         id: Date.now(),
@@ -156,7 +156,7 @@ export const StepAssets = ({
         proposalId: Number(proposalId || 0),
       };
       updatedList = [...currentList, newEntry];
-      toast.success('Asset added.');
+      notify.success('Asset added.');
     }
 
     onChange?.(updatedList);
@@ -177,12 +177,12 @@ export const StepAssets = ({
       if (targetAssetId) {
         try {
           await deleteCommercialAsset(targetAssetId);
-          toast.success('Asset removed successfully.');
+          notify.success('Asset removed successfully.');
         } catch (err) {
           console.warn('Backend delete asset error:', err);
         }
       } else {
-        toast.success('Asset removed.');
+        notify.success('Asset removed.');
       }
     } finally {
       setDeletingAssetId(null);

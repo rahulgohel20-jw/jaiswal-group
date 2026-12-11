@@ -125,11 +125,6 @@ const MealSlotModal = ({
                             <h3 className="text-base font-bold text-gray-900">
                                 {isEdit ? 'Edit Meal Slot' : 'Add Meal Slot'}
                             </h3>
-                            <p className="text-xs text-gray-500">
-                                {isEdit
-                                    ? 'Update meal slot details'
-                                    : 'Create a new meal slot'}
-                            </p>
                         </div>
                     </div>
                     <button

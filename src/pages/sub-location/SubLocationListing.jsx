@@ -262,7 +262,7 @@ const SubLocationListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch sub location details:', err);
-      notify.error('Failed to load sub location details');
+      notify.error(err, 'Failed to load sub location details');
     }
   };
 
@@ -275,7 +275,7 @@ const SubLocationListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch sub location for edit:', err);
-      notify.error('Failed to load sub location details');
+      notify.error(err, 'Failed to load sub location details');
     }
   };
 

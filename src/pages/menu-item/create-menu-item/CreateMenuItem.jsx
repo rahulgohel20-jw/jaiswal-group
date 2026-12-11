@@ -302,7 +302,7 @@ const CreateMenuItem = () => {
 
         } catch (err) {
             console.error(err);
-            notify.error("Failed to load Menu Item");
+            notify.error(err, "Failed to load Menu Item");
         }
     }, [id]);
 
@@ -321,7 +321,7 @@ const CreateMenuItem = () => {
             );
         } catch (err) {
             console.error("Failed to load categories", err);
-            notify.error("Failed to load categories");
+            notify.error(err, "Failed to load categories");
         }
     }, []);
 
@@ -420,7 +420,7 @@ const CreateMenuItem = () => {
             );
 
             setRawMaterialCatalog([]);
-            notify.error("Failed to load raw materials");
+            notify.error(err, "Failed to load raw materials");
         } finally {
             setRawMaterialLoading(false);
         }
@@ -473,7 +473,7 @@ const CreateMenuItem = () => {
             );
 
             setUnitCatalog([]);
-            notify.error("Failed to load units");
+            notify.error(err, "Failed to load units");
         } finally {
             setUnitLoading(false);
         }
@@ -494,15 +494,15 @@ const CreateMenuItem = () => {
 
     const handleAddRawMaterialRow = () => {
         if (!selectedRawMaterial) {
-            notify.error("Please select a raw material");
+            notify.warning("Please select a raw material");
             return;
         }
         if (!rawMaterialWeight || Number(rawMaterialWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedRawMaterialUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -514,12 +514,12 @@ const CreateMenuItem = () => {
         );
 
         if (!material) {
-            notify.error("Selected raw material not found");
+            notify.warning("Selected raw material not found");
             return;
         }
 
         if (!unit) {
-            notify.error("Selected unit not found");
+            notify.warning("Selected unit not found");
             return;
         }
 
@@ -608,7 +608,7 @@ const CreateMenuItem = () => {
             closeDeleteConfirm();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete item');
+            notify.error(err, 'Failed to delete item');
         } finally {
             setDeleteSaving(false);
         }
@@ -632,7 +632,7 @@ const CreateMenuItem = () => {
             ? data.ingredients
             : [];
         if (copiedIngredients.length === 0) {
-            notify.error("No ingredients found to copy");
+            notify.warning("No ingredients found to copy");
             return;
         }
         if (isCaptainRecipe) {
@@ -704,7 +704,7 @@ const CreateMenuItem = () => {
             setCopyRecipeOpen(false);
 
             if (newCaptainRows.length === 0) {
-                notify.error("All selected items already exist");
+                notify.warning("All selected items already exist");
             } else if (duplicateCount > 0) {
                 notify.success(
                     `${newCaptainRows.length} ingredient(s) copied, ${duplicateCount} duplicate(s) skipped`
@@ -806,7 +806,7 @@ const CreateMenuItem = () => {
         setCopyRecipeOpen(false);
 
         if (newRows.length === 0) {
-            notify.error("All selected items already exist");
+            notify.warning("All selected items already exist");
         } else if (rawDuplicateCount > 0) {
             notify.success(
                 `${newRows.length} ingredient(s) copied, ${rawDuplicateCount} duplicate(s) skipped`
@@ -1124,15 +1124,15 @@ const CreateMenuItem = () => {
 
     const handleAddCaptainRow = () => {
         if (!selectedCaptainRecipe) {
-            notify.error("Please select a captain recipe");
+            notify.warning("Please select a captain recipe");
             return;
         }
         if (!captainWeight || Number(captainWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedCaptainUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -1192,7 +1192,7 @@ const CreateMenuItem = () => {
     };
     const handleSyncRawMaterial = async () => {
         if (!isEdit) {
-            notify.error("Save the menu item first before syncing raw materials");
+            notify.warning("Save the menu item first before syncing raw materials");
             return;
         }
 
@@ -1244,14 +1244,14 @@ const CreateMenuItem = () => {
             notify.success("Raw materials synced");
         } catch (err) {
             console.error(err);
-            notify.error("Failed to sync raw materials");
+            notify.error(err, "Failed to sync raw materials");
         } finally {
             setRawMaterialSyncing(false);
         }
     };
     const handleSyncCaptainRecipe = async () => {
         if (!isEdit) {
-            notify.error("Save the menu item first before syncing captain recipes");
+            notify.warning("Save the menu item first before syncing captain recipes");
             return;
         }
 
@@ -1302,7 +1302,7 @@ const CreateMenuItem = () => {
             notify.success("Captain recipes synced");
         } catch (err) {
             console.error(err);
-            notify.error("Failed to sync captain recipes");
+            notify.error(err, "Failed to sync captain recipes");
         } finally {
             setCaptainSyncing(false);
         }
@@ -1494,19 +1494,19 @@ const CreateMenuItem = () => {
     const handleSave = async () => {
         try {
             if (!form.nameEnglish) {
-                notify.error("Name required. Please Enter name");
+                notify.warning("Name required. Please Enter name");
                 return;
             }
             if (!selectedCategory) {
-                notify.error("Please Select Category");
+                notify.warning("Please Select Category");
                 return;
             }
             if (!form.instructionEnglish) {
-                notify.error("Instruction required");
+                notify.warning("Instruction required");
                 return;
             }
             if (Number(form.price) <= 0) {
-                notify.error("Price Must be Positive");
+                notify.warning("Price Must be Positive");
                 return;
             }
 
@@ -1571,7 +1571,7 @@ const CreateMenuItem = () => {
             navigate("/menu-item/menu-items");
         } catch (err) {
             console.error("Save failed:", err?.response?.data ?? err);
-            notify.error(`Failed to ${isEdit ? "update" : "Create"} Menu Item`);
+            notify.error(err, `Failed to ${isEdit ? "update" : "Create"} Menu Item`);
         }
     };
 

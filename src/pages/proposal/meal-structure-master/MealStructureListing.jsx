@@ -290,7 +290,7 @@ const MealStructureListing = () => {
             fetchStructures();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update status');
+            notify.error(err, 'Failed to update status');
         } finally {
             setStatusSaving(false);
         }
@@ -318,7 +318,7 @@ const MealStructureListing = () => {
             fetchStructures();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete meal structure');
+            notify.error(err, 'Failed to delete meal structure');
         } finally {
             setDeleteSaving(false);
         }

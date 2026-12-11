@@ -18,7 +18,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { Card, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
@@ -189,7 +189,7 @@ const StockTransferDetail = () => {
       setTransfer(data);
     } catch (err) {
       console.error('Failed to load transfer detail:', err);
-      toast.error('Failed to load transfer details');
+      notify.error(err, 'Failed to load transfer details');
     } finally {
       setLoading(false);
     }
@@ -232,11 +232,11 @@ const StockTransferDetail = () => {
       };
 
       await dispatchTransfer(transfer.id, dispatchPayload);
-      toast.success('Stock transfer dispatched successfully');
+      notify.success('Stock transfer dispatched successfully');
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to dispatch transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setDispatching(false);
     }
@@ -248,12 +248,12 @@ const StockTransferDetail = () => {
     try {
       const currentUserId = getUserIdFromToken() || (typeof localStorage !== 'undefined' ? localStorage.getItem('userId') : null);
       await approveTransfer(transfer.id, currentUserId);
-      toast.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} approved successfully`);
+      notify.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} approved successfully`);
       setApproveModalOpen(false);
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to approve transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setApproving(false);
     }
@@ -275,12 +275,12 @@ const StockTransferDetail = () => {
         userId: currentUserId ? Number(currentUserId) : undefined,
       };
       await rejectTransfer(transfer.id, payload);
-      toast.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} rejected successfully`);
+      notify.success(`Stock transfer ${transfer.transferCode || transfer.code || ''} rejected successfully`);
       setRejectModalOpen(false);
       fetchDetails();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to reject transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setRejecting(false);
     }

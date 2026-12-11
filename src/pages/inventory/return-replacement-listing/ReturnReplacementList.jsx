@@ -13,7 +13,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -593,7 +593,7 @@ const ReturnReplacementList = () => {
       (row.poCode ? Number(row.poCode.replace(/^.*-(\d+)$/, '$1')) : null);
 
     if (!poId) {
-      toast.error('Purchase order ID not found for this return item.');
+      notify.warning('Purchase order ID not found for this return item.');
       return;
     }
 
@@ -603,7 +603,7 @@ const ReturnReplacementList = () => {
       const rawData = res?.data?.data ?? res?.data;
       if (!rawData || (Array.isArray(rawData) && rawData.length === 0)) {
         const msg = res?.data?.message || res?.data?.msg || 'Purchase Order has no open items or is closed.';
-        toast.error(msg);
+        notify.error(msg);
         return;
       }
 
@@ -642,7 +642,7 @@ const ReturnReplacementList = () => {
         err?.response?.data?.msg ||
         err?.message ||
         'Purchase order is closed or has no open items.';
-      toast.error(msg);
+      notify.error(msg);
     } finally {
       setCheckingPoId(null);
     }

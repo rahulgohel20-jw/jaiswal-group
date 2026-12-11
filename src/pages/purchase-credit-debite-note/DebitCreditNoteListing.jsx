@@ -28,7 +28,7 @@ import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { getAllActiveVendors, getAllDebitCreditNotesPaginated } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -180,7 +180,7 @@ const DebitCreditNoteListing = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (error) {
                 console.error(error);
-                toast.error('Failed to load vendors.');
+                notify.error(error, 'Failed to load vendors.');
             } finally {
                 setVendorLoading(false);
             }
@@ -276,7 +276,7 @@ const DebitCreditNoteListing = () => {
 
     const handleExportNote = useCallback(async (note) => {
         if (!note?.id) {
-            toast.error('Debit Note ID not found.');
+            notify.warning('Debit Note ID not found.');
             return;
         }
         setExportingNoteId(note.id);

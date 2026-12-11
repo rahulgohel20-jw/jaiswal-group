@@ -18,7 +18,7 @@ import {
   Layers,
   Send,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Card, CardTable, CardFooter } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -512,7 +512,7 @@ const ManualAdjustmentScreenListing = () => {
       try {
         const currentUserId = getUserIdFromToken();
         await postAdjustment(id, currentUserId);
-        toast.success('Adjustment posted successfully');
+        notify.success('Adjustment posted successfully');
         setSelectedRowIds((prev) => prev.filter((item) => item !== id));
         await fetchAdjustments();
       } catch (err) {
@@ -521,7 +521,7 @@ const ManualAdjustmentScreenListing = () => {
           err?.response?.data?.message ||
           err?.response?.data?.msg ||
           'Failed to post adjustment';
-        toast.error(errMsg);
+        notify.error(errMsg);
       } finally {
         setPostingId(null);
       }
@@ -537,7 +537,7 @@ const ManualAdjustmentScreenListing = () => {
     });
 
     if (draftIds.length === 0) {
-      toast.error('Please select at least one draft adjustment to post');
+      notify.warning('Please select at least one draft adjustment to post');
       return;
     }
 
@@ -550,7 +550,7 @@ const ManualAdjustmentScreenListing = () => {
           adjustmentIds: draftIds,
           userId: currentUserId,
         });
-        toast.success(`${draftIds.length} adjustment(s) posted successfully in bulk`);
+        notify.success(`${draftIds.length} adjustment(s) posted successfully in bulk`);
       } catch (bulkErr) {
         console.warn('postBulkAdjustment failed, attempting individual post fallback:', bulkErr);
         let successCount = 0;
@@ -563,7 +563,7 @@ const ManualAdjustmentScreenListing = () => {
           }
         }
         if (successCount > 0) {
-          toast.success(`${successCount} of ${draftIds.length} adjustment(s) posted successfully`);
+          notify.success(`${successCount} of ${draftIds.length} adjustment(s) posted successfully`);
         } else {
           throw bulkErr;
         }
@@ -576,7 +576,7 @@ const ManualAdjustmentScreenListing = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to post bulk adjustments';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setBulkPosting(false);
     }
@@ -591,7 +591,7 @@ const ManualAdjustmentScreenListing = () => {
   const handleConfirmCancel = useCallback(async () => {
     if (!cancellingItem) return;
     if (!cancelReason.trim()) {
-      toast.error('Please enter a reason for cancellation');
+      notify.warning('Please enter a reason for cancellation');
       return;
     }
 
@@ -602,7 +602,7 @@ const ManualAdjustmentScreenListing = () => {
         userId: currentUserId,
         reason: formatRemarks(cancelReason.trim()),
       });
-      toast.success('Adjustment voucher cancelled successfully');
+      notify.success('Adjustment voucher cancelled successfully');
       setCancellingItem(null);
       setCancelReason('');
       setSelectedRowIds((prev) => prev.filter((id) => id !== cancellingItem.id));
@@ -613,7 +613,7 @@ const ManualAdjustmentScreenListing = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to cancel adjustment';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setCancelling(false);
     }

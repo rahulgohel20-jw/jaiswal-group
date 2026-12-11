@@ -84,7 +84,7 @@ const RawMaterialUnit = () => {
       fetchUnits();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to update status');
+      notify.error(err, 'Failed to update status');
     } finally {
       setStatusLoading(false);
     }

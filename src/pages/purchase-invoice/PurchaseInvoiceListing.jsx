@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import SearchableSelect from '@/utils/SearchableSelect';
 import { OrgTypes } from '../../constants/orgTypes';
 import { getOrganizationByType, getAllActiveVendors, getPurchaseInvoices } from '@/services/apiServices';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -115,7 +115,7 @@ const PurchaseInvoiceListing = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (error) {
                 console.error(error);
-                toast.error('Failed to load vendors.');
+                notify.error(error, 'Failed to load vendors.');
             } finally {
                 setVendorLoading(false);
             }

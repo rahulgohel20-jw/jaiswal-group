@@ -169,7 +169,7 @@ const KitchenCopyRecipeModal = ({
       } catch (error) {
         console.error("Failed to load existing recipes", error);
         setRecipes([]);
-        notify.error("Failed to load recipes");
+        notify.error(error, "Failed to load recipes");
       } finally {
         setLoadingRecipes(false);
       }
@@ -324,7 +324,7 @@ const KitchenCopyRecipeModal = ({
       } catch (error) {
         console.error("Failed to load recipe ingredients", error);
         setIngredients([]);
-        notify.error("Failed to load ingredients for this outlet");
+        notify.error(error, "Failed to load ingredients for this outlet");
       } finally {
         setLoadingIngredients(false);
       }

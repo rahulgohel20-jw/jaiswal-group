@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Download, Calendar, X, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { useExportReport } from '@/hooks/useExportReport';
 
 /**
@@ -48,19 +48,19 @@ export const ExportReportModal = ({
     if (fromDate && !toDate) {
       const err = 'To Date is mandatory when From Date is provided.';
       setDateError(err);
-      toast.error(err);
+      notify.error(err);
       return;
     }
     if (!fromDate && toDate) {
       const err = 'From Date is mandatory when To Date is provided.';
       setDateError(err);
-      toast.error(err);
+      notify.error(err);
       return;
     }
     if (fromDate && toDate && new Date(fromDate) > new Date(toDate)) {
       const err = 'From Date cannot be after To Date.';
       setDateError(err);
-      toast.error(err);
+      notify.error(err);
       return;
     }
 

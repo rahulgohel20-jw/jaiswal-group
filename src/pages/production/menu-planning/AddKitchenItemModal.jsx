@@ -322,11 +322,11 @@ const AddKitchenItemModal = ({
 
   const handleConfirm = async () => {
     if (!activeSlotObj) {
-      notify.error('Slot detail is missing.');
+      notify.warning('Slot detail is missing.');
       return;
     }
     if (selectedIds.length === 0) {
-      notify.error('Please select at least one menu item.');
+      notify.warning('Please select at least one menu item.');
       return;
     }
 

@@ -212,7 +212,7 @@ const RightDrawerRecipeSnapshot = ({
   const handleSaveEditRM = (ing) => {
     const qty = Number(editQty);
     if (isNaN(qty) || qty < 0) {
-      notify.error('Please enter a valid quantity');
+      notify.warning('Please enter a valid quantity');
       return;
     }
     const rate = Number(editRate) || 0;
@@ -451,12 +451,12 @@ const RightDrawerRecipeSnapshot = ({
 
   const handleAddRMToRecipe = () => {
     if (!newRMId && !newRMName) {
-      notify.error('Please select a raw material');
+      notify.warning('Please select a raw material');
       return;
     }
     const qty = Number(newRMQty) || 0;
     if (qty <= 0) {
-      notify.error('Please enter a valid quantity greater than 0');
+      notify.warning('Please enter a valid quantity greater than 0');
       return;
     }
     const rate = Number(newRMRate) || 0;

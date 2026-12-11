@@ -1367,7 +1367,7 @@ export const RecipeAllocation = () => {
 
   const handleAddMaterialItem = () => {
     if (!newMatName.trim() || !newMatQty) {
-      notify.error('Please enter material name and quantity');
+      notify.warning('Please enter material name and quantity');
       return;
     }
 
@@ -1925,7 +1925,7 @@ export const RecipeAllocation = () => {
         Number(currentRecipe?.actualPax) || Number(currentRecipe?.plannedPax) || 0;
 
       if (itemTotalPax <= 0) {
-        notify.error('Please enter Actual PAX for the recipe before allocating destination PAX.');
+        notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
         return;
       }
 
@@ -2404,7 +2404,7 @@ export const RecipeAllocation = () => {
 
   const handleContinue = async () => {
     if (recipes.length === 0) {
-      notify.error('Please configure at least one recipe.');
+      notify.warning('Please configure at least one recipe.');
       return;
     }
 

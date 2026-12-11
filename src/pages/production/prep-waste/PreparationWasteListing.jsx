@@ -31,8 +31,9 @@ import {
 import SearchableSelect from '@/utils/SearchableSelect';
 import { useModuleState } from '@/hooks/useModuleState';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { getOrgIdFromToken } from '@/utils/auth';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
-import { GetAllPrepWaste, getAllMealTypes } from '@/services/apiServices';
+import { GetAllPrepWaste, GetAllStoreByOrg, getAllMealTypes } from '@/services/apiServices';
 
 const STATUS_CONFIG = {
   DRAFT: {
@@ -95,6 +96,9 @@ const PreparationWasteListing = () => {
     loading: scopeLoading,
     error: scopeError,
     subLocations,
+    units,
+    effectiveOutletId,
+    isOutletUser,
     retry: retryScope,
   } = useOrgScope();
 
@@ -116,6 +120,7 @@ const PreparationWasteListing = () => {
   } = filters;
 
   const [mealTypes, setMealTypes] = useState([]);
+  const [fetchedKitchens, setFetchedKitchens] = useState([]);
   const [sorting, setSorting] = useState([]);
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
@@ -159,16 +164,93 @@ const PreparationWasteListing = () => {
     };
   }, []);
 
+  useEffect(() => {
+    let isMounted = true;
+    const loadKitchens = async () => {
+      const orgCandidates = Array.from(
+        new Set(
+          [
+            effectiveOutletId,
+            ...(!isOutletUser && Array.isArray(units) ? units.slice(0, 5).map((u) => u?.id) : []),
+            getOrgIdFromToken(),
+          ]
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        )
+      );
+      if (orgCandidates.length === 0) return;
+
+      try {
+        const requests = orgCandidates.flatMap((orgId) => [
+          GetAllStoreByOrg({ orgId, type: 'KITCHEN' }).catch(() => null),
+          GetAllStoreByOrg({ orgId, type: 'STORE' }).catch(() => null),
+        ]);
+        const responses = await Promise.all(requests);
+        if (!isMounted) return;
+
+        const map = new Map();
+        responses.forEach((res) => {
+          const raw = res?.data?.data ?? res?.data ?? [];
+          const list = Array.isArray(raw)
+            ? raw
+            : Array.isArray(raw?.content)
+              ? raw.content
+              : Array.isArray(raw?.items)
+                ? raw.items
+                : Array.isArray(raw?.stores)
+                  ? raw.stores
+                  : Array.isArray(raw?.subLocations)
+                    ? raw.subLocations
+                    : Array.isArray(raw?.subOutlets)
+                      ? raw.subOutlets
+                      : [];
+          list.forEach((k) => {
+            const id = k?.id ?? k?.subLocationId ?? k?.subOutletId ?? k?.storeId;
+            const name = k?.name || k?.subLocationName || k?.storeName || k?.subOutletName || '';
+            if (id && name && !map.has(String(id))) {
+              map.set(String(id), { id: String(id), name });
+            }
+          });
+        });
+        setFetchedKitchens(Array.from(map.values()));
+      } catch (err) {
+        console.error('Failed to load kitchens:', err);
+      }
+    };
+
+    if (!scopeLoading) {
+      loadKitchens();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [effectiveOutletId, isOutletUser, units, scopeLoading]);
+
   const kitchenOptions = useMemo(() => {
-    const list = Array.isArray(subLocations) ? subLocations : [];
-    return [
-      { value: '', label: 'All Kitchens' },
-      ...list.map((loc) => ({
-        value: String(loc.id),
-        label: loc.name || loc.subLocationName || `Kitchen #${loc.id}`,
-      })),
-    ];
-  }, [subLocations]);
+    const map = new Map();
+    const addKitchen = (id, name) => {
+      if (!id || !name) return;
+      const key = String(id);
+      if (!map.has(key)) {
+        map.set(key, { value: key, label: name });
+      }
+    };
+
+    (Array.isArray(fetchedKitchens) ? fetchedKitchens : []).forEach((loc) => {
+      addKitchen(loc.id, loc.name);
+    });
+    (Array.isArray(subLocations) ? subLocations : []).forEach((loc) => {
+      addKitchen(loc.id, loc.name || loc.subLocationName || loc.locationName);
+    });
+    (Array.isArray(records) ? records : []).forEach((r) => {
+      addKitchen(
+        r.kitchenLocationId || r.productionLocationId,
+        r.kitchenLocationName || r.kitchenName
+      );
+    });
+
+    return [{ value: '', label: 'All Kitchens' }, ...Array.from(map.values())];
+  }, [fetchedKitchens, subLocations, records]);
 
   const mealTypeOptions = useMemo(() => {
     return [
@@ -380,7 +462,8 @@ const PreparationWasteListing = () => {
             </span>
           );
         },
-        size: 112,
+        size: 138,
+        enableSorting: false,
       },
       {
         id: 'kitchenLocationName',
@@ -482,31 +565,7 @@ const PreparationWasteListing = () => {
             </span>
           );
         },
-        size: 82,
-        enableSorting: false,
-      },
-      {
-        id: 'notes',
-        accessorFn: (row) => row.notes || row.remarks,
-        header: ({ column }) => (
-          <DataGridColumnHeader
-            title="Notes"
-            column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
-          />
-        ),
-        cell: ({ row }) => {
-          const text = row.original.notes || row.original.remarks || '';
-          return (
-            <span
-              title={text || '—'}
-              className="block px-1.5 text-xs text-slate-600 truncate"
-            >
-              {text || '—'}
-            </span>
-          );
-        },
-        size: 102,
+        size: 98,
         enableSorting: false,
       },
       {
@@ -606,9 +665,9 @@ const PreparationWasteListing = () => {
         />
 
         {/* Filter Bar */}
-        <div className="flex flex-wrap lg:flex-nowrap items-end gap-2.5 w-full">
+        <div className="flex flex-wrap lg:flex-nowrap items-end gap-2 w-full">
           {/* Plan Code Search */}
-          <div className="flex-1 min-w-[200px]">
+          <div className="flex-1 min-w-[155px]">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               Plan Code
             </label>
@@ -628,7 +687,7 @@ const PreparationWasteListing = () => {
           </div>
 
           {/* Meal Type */}
-          <div className="w-40 shrink-0">
+          <div className="w-[164px] shrink-0">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               Meal Type
             </label>
@@ -650,7 +709,7 @@ const PreparationWasteListing = () => {
           </div>
 
           {/* Kitchen Location */}
-          <div className="w-40 shrink-0">
+          <div className="w-[164px] shrink-0">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               Kitchen
             </label>
@@ -672,7 +731,7 @@ const PreparationWasteListing = () => {
           </div>
 
           {/* From Date */}
-          <div className="w-[145px] shrink-0">
+          <div className="w-[136px] shrink-0">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               From Date
             </label>
@@ -692,12 +751,12 @@ const PreparationWasteListing = () => {
                   page: 0,
                 }));
               }}
-              className="w-full h-10 px-2.5 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+              className="w-full h-10 px-2 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
             />
           </div>
 
           {/* To Date */}
-          <div className="w-[145px] shrink-0">
+          <div className="w-[136px] shrink-0">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               To Date
             </label>
@@ -712,12 +771,12 @@ const PreparationWasteListing = () => {
                   page: 0,
                 }));
               }}
-              className="w-full h-10 px-2.5 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
+              className="w-full h-10 px-2 bg-white border border-[#C3C6D1] hover:border-slate-400 focus:border-[#084E92] focus:ring-2 focus:ring-[#084E92]/20 focus:outline-none rounded-xl text-xs font-medium text-slate-900 transition-all shadow-2xs"
             />
           </div>
 
           {/* Status & Reset */}
-          <div className="w-[180px] shrink-0">
+          <div className="w-40 shrink-0">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               Status
             </label>
@@ -760,9 +819,6 @@ const PreparationWasteListing = () => {
               <Trash2 size={32} className="mx-auto text-slate-300" />
               <p className="text-sm font-semibold text-slate-600">
                 No Preparation Waste Entries Found
-              </p>
-              <p className="text-xs">
-                Try adjusting your filters or check active production plans.
               </p>
             </div>
           ) : (

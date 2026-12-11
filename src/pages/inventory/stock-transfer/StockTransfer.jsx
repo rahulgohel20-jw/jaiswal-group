@@ -23,7 +23,7 @@ import {
   Boxes,
   Clock,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Link, useNavigate } from 'react-router';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
@@ -714,13 +714,13 @@ const StockTransfer = () => {
     setDeleting(true);
     try {
       await deleteDraftTransfer(targetDeleteTransfer.id);
-      toast.success('Draft transfer deleted successfully');
+      notify.success('Draft transfer deleted successfully');
       setDeleteModalOpen(false);
       setTargetDeleteTransfer(null);
       fetchTransfers();
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to delete draft transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setDeleting(false);
     }

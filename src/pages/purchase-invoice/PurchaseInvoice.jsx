@@ -20,7 +20,7 @@ import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
 import SearchableSelect from '@/utils/SearchableSelect';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { getAllActiveVendors, getEligibleGrnDetails, getEligibleGrns } from '../../services/apiServices';
 import { useNavigate } from 'react-router';
 import { useOrgScope } from '../../hooks/useOrgScope';
@@ -159,7 +159,7 @@ const PurchaseInvoice = () => {
                 setVendors(Array.isArray(raw) ? raw : []);
             } catch (err) {
                 console.error('Failed to load vendors', err);
-                toast.error('Failed to load vendors.');
+                notify.error(err, 'Failed to load vendors.');
             } finally {
                 setVendorsLoading(false);
             }
@@ -343,7 +343,7 @@ const PurchaseInvoice = () => {
             (activeVendorId !== null && rowItem.vendorId !== activeVendorId) ||
             (activeOrgId !== null && rowItem.organizationId !== activeOrgId)
         ) {
-            toast.warning('You can only select GRNs belonging to the same vendor and unit.');
+            notify.warning('You can only select GRNs belonging to the same vendor and unit.');
             return;
         }
 
@@ -382,7 +382,7 @@ const PurchaseInvoice = () => {
             );
         } catch (err) {
             console.error(`Failed to load details for GRN ${id}:`, err);
-            toast.error(
+            notify.error(
                 err?.response?.data?.msg ||
                 err?.response?.data?.message ||
                 'Failed to load GRN details.'
@@ -393,7 +393,7 @@ const PurchaseInvoice = () => {
 
     const toggleAllVisible = async () => {
         if (selectedGrnIds.length === 0 && hasMultipleVendorsOrOrgsInView) {
-            toast.warning('Cannot select all: list contains different vendors or units. Please filter or select individual rows.');
+            notify.warning('Cannot select all: list contains different vendors or units. Please filter or select individual rows.');
             return;
         }
         const targetRows = selectableVisibleRows;
@@ -442,14 +442,14 @@ const PurchaseInvoice = () => {
             );
         } catch (err) {
             console.error('Failed to load selected GRN details:', err);
-            toast.error('Failed to load details for selected GRNs.');
+            notify.error(err, 'Failed to load details for selected GRNs.');
         }
     };
 
     /* ---------------- Generate GRN Invoice ---------------- */
     const handleGenerateGrnInvoice = async () => {
         if (selectedGrnIds.length === 0) {
-            toast.error('Select at least one GRN to generate an invoice.');
+            notify.warning('Select at least one GRN to generate an invoice.');
             return;
         }
 
@@ -482,7 +482,7 @@ const PurchaseInvoice = () => {
             });
         } catch (err) {
             console.error('Failed to prepare GRN details:', err);
-            toast.error(
+            notify.error(
                 err?.response?.data?.msg ||
                 err?.response?.data?.message ||
                 'Failed to load selected GRN details.'
@@ -513,7 +513,7 @@ const PurchaseInvoice = () => {
             });
         } catch (err) {
             console.error('Failed to prepare GRN details for invoice:', err);
-            toast.error(
+            notify.error(
                 err?.response?.data?.msg ||
                 err?.response?.data?.message ||
                 'Failed to load GRN details.'

@@ -3,7 +3,7 @@ import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, FileText, Info, Pencil, Plus, Receipt, Trash2 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { numberToWords, checkIsInterState, formatCurrency } from '../purchase-order-requests/utils/taxUtils';
 import { updatePurchaseInvoice, getRawMaterialById } from '@/services/apiServices';
 import { getInvoiceById } from '../../services/apiServices';
@@ -44,7 +44,7 @@ const ApproveInvoice = () => {
 
     useEffect(() => {
         if (!id) {
-            toast.error('Purchase invoice id is missing.');
+            notify.warning('Purchase invoice id is missing.');
             navigate(-1);
             return;
         }
@@ -57,7 +57,7 @@ const ApproveInvoice = () => {
                 const data = res?.data?.data;
 
                 if (!data) {
-                    toast.error('Purchase invoice not found.');
+                    notify.warning('Purchase invoice not found.');
                     navigate(-1);
                     return;
                 }
@@ -113,7 +113,7 @@ const ApproveInvoice = () => {
                 );
             } catch (error) {
                 console.error('Failed to load purchase invoice:', error);
-                toast.error(
+                notify.error(
                     error?.response?.data?.msg ||
                     error?.response?.data?.message ||
                     'Failed to load purchase invoice.'
@@ -293,34 +293,34 @@ const ApproveInvoice = () => {
 
     const validate = () => {
         if (!header.vendorBillNumber?.trim()) {
-            toast.error('Enter the vendor bill number.');
+            notify.warning('Enter the vendor bill number.');
             return false;
         }
 
         if (!header.invoiceDate) {
-            toast.error('Select the invoice date.');
+            notify.warning('Select the invoice date.');
             return false;
         }
 
         if (!header.vendorId) {
-            toast.error('Vendor information is missing.');
+            notify.warning('Vendor information is missing.');
             return false;
         }
 
         if (!header.organizationId) {
-            toast.error('Outlet information is missing.');
+            notify.warning('Outlet information is missing.');
             return false;
         }
 
         if (!items.length) {
-            toast.error('At least one invoice item is required.');
+            notify.warning('At least one invoice item is required.');
             return false;
         }
 
         const invalidQty = items.some((item) => toNumber(item.qty) <= 0);
 
         if (invalidQty) {
-            toast.error('Invoice quantity must be greater than 0.');
+            notify.warning('Invoice quantity must be greater than 0.');
             return false;
         }
 
@@ -334,7 +334,7 @@ const ApproveInvoice = () => {
         );
 
         if (invalidRate) {
-            toast.error('Rate is mandatory and must be greater than 0 for all items.');
+            notify.warning('Rate is mandatory and must be greater than 0 for all items.');
             return false;
         }
 
@@ -351,12 +351,12 @@ const ApproveInvoice = () => {
 
             await updatePurchaseInvoice(id, payload);
 
-            toast.success('Purchase invoice updated successfully.');
+            notify.success('Purchase invoice updated successfully.');
             navigate(-1);
         } catch (error) {
             console.error('Failed to update purchase invoice:', error);
 
-            toast.error(
+            notify.error(
                 error?.response?.data?.msg ||
                 error?.response?.data?.message ||
                 error?.message ||
@@ -377,12 +377,12 @@ const ApproveInvoice = () => {
 
             await updatePurchaseInvoice(id, payload);
 
-            toast.success('Purchase invoice updated successfully.');
+            notify.success('Purchase invoice updated successfully.');
             navigate(-1);
         } catch (error) {
             console.error('Failed to update purchase invoice:', error);
 
-            toast.error(
+            notify.error(
                 error?.response?.data?.msg ||
                 error?.response?.data?.message ||
                 error?.message ||

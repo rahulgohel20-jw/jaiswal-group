@@ -70,7 +70,7 @@ const CopyRecipeModal = ({
             } catch (error) {
                 console.error("Failed to load existing recipes", error);
                 setRecipes([]);
-                notify.error("Failed to load recipes");
+                notify.error(error, "Failed to load recipes");
             } finally {
                 setLoadingRecipes(false);
             }
@@ -161,7 +161,7 @@ const CopyRecipeModal = ({
             } catch (error) {
                 console.error("Failed to load recipe ingredients", error);
                 setIngredients([]);
-                notify.error("Failed to load ingredients");
+                notify.error(error, "Failed to load ingredients");
             } finally {
                 setLoadingIngredients(false);
             }

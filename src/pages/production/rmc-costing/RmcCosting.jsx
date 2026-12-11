@@ -588,7 +588,7 @@ export const RmcCosting = () => {
 
   const handleExport = async () => {
     if (!rmcData) {
-      notify.error('No RMC data available to export.');
+      notify.warning('No RMC data available to export.');
       return;
     }
     if (exporting) return;

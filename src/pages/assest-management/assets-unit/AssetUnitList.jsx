@@ -101,7 +101,7 @@ const AssetUnitList = () => {
         } catch (err) {
             console.error(err);
             setError('Failed to load units. Please try again.');
-            notify.error("Failed to load Units. Please try again.");
+            notify.error(err, "Failed to load Units. Please try again.");
         } finally {
             setLoading(false);
         }

@@ -68,7 +68,7 @@ export const CopyMenuPlanModal = ({
         setPlans(approvedOnly.length > 0 ? approvedOnly : rawList);
       } catch (err) {
         console.error('Failed to fetch approved menu plans:', err);
-        notify.error('Failed to load approved menu plans.');
+        notify.error(err, 'Failed to load approved menu plans.');
         setPlans([]);
       } finally {
         setLoading(false);
@@ -91,7 +91,7 @@ export const CopyMenuPlanModal = ({
 
   const handleApply = async () => {
     if (!selectedPlanId) {
-      notify.error('Please select a menu plan to copy.');
+      notify.warning('Please select a menu plan to copy.');
       return;
     }
 
@@ -108,7 +108,7 @@ export const CopyMenuPlanModal = ({
       onClose();
     } catch (err) {
       console.error('Failed to get plan details:', err);
-      notify.error('Failed to load plan details for copying.');
+      notify.error(err, 'Failed to load plan details for copying.');
     } finally {
       setApplying(false);
     }

@@ -186,7 +186,7 @@ const ManageBrandsDrawer = ({
     };
     for (const [k, label] of Object.entries(numericLabels)) {
       if (editForm[k] !== '' && editForm[k] !== null && Number(editForm[k]) < 0) {
-        notify.error(`${label} cannot be negative.`);
+        notify.warning(`${label} cannot be negative.`);
         return false;
       }
     }
@@ -195,7 +195,7 @@ const ManageBrandsDrawer = ({
       editForm.maxStock !== '' &&
       Number(editForm.maxStock) < Number(editForm.minStock)
     ) {
-      notify.error('Max Stock cannot be less than Min Stock.');
+      notify.warning('Max Stock cannot be less than Min Stock.');
       return false;
     }
     return true;

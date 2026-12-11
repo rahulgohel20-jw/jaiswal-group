@@ -223,7 +223,7 @@ const UnitListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch unit details:', err);
-      notify.error('Failed to load unit details');
+      notify.error(err, 'Failed to load unit details');
     }
   };
 
@@ -236,7 +236,7 @@ const UnitListing = () => {
       });
     } catch (err) {
       console.error('Failed to fetch unit for edit:', err);
-      notify.error('Failed to load unit details');
+      notify.error(err, 'Failed to load unit details');
     }
   };
 
@@ -264,7 +264,7 @@ const UnitListing = () => {
       await fetchUnits();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete unit. Please try again.');
+      notify.error(err, 'Failed to delete unit. Please try again.');
     } finally {
       setDeleteLoading(false);
     }

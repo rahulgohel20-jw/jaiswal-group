@@ -21,7 +21,7 @@ import {
   Download,
   Ban,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -404,13 +404,13 @@ const PurchaseOrderApproval = () => {
         res?.data?.status === 'SUCCESS' ||
         res?.data?.status === 200
       ) {
-        toast.success(res?.data?.message || res?.data?.msg || 'Purchase Order closed successfully');
+        notify.success(res?.data?.message || res?.data?.msg || 'Purchase Order closed successfully');
         handleCloseModalClose();
         loadData();
       } else {
         const errorMsg = res?.data?.message || res?.data?.msg || 'Failed to close Purchase Order';
         setCloseError(errorMsg);
-        toast.error(errorMsg);
+        notify.error(errorMsg);
       }
     } catch (err) {
       const errMsg =
@@ -419,7 +419,7 @@ const PurchaseOrderApproval = () => {
         err?.message ||
         'Failed to close Purchase Order';
       setCloseError(errMsg);
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setClosingPo(false);
     }

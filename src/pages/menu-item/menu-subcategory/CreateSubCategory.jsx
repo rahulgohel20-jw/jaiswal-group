@@ -74,12 +74,12 @@ const handleClose = () => {
   const handleSave = async () => {
     try {
       if (!form.nameEnglish.trim()) {
-        notify.error("Enter sub category name");
+        notify.warning("Enter sub category name");
         return;
       }
 
       if (!form.menuCategoryId) {
-        notify.error("Select category");
+        notify.warning("Select category");
         return;
       }
 
@@ -109,7 +109,7 @@ const handleClose = () => {
 
     } catch (err) {
       console.error(err);
-      notify.error(`Something went wrong while ${isEditMode ? 'updating' : 'saving'} this user. Please try again.`);
+      notify.error(err, `Something went wrong while ${isEditMode ? 'updating' : 'saving'} this user. Please try again.`);
     }
   };
   useEffect(() => {

@@ -741,7 +741,7 @@ const AddRawMaterialItemModal = () => {
 
   const handleSave = async () => {
     if (!validate()) {
-      notify.error('Please fix the highlighted validation errors before saving.');
+      notify.warning('Please fix the highlighted validation errors before saving.');
       return;
     }
 

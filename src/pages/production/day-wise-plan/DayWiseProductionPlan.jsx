@@ -600,8 +600,8 @@ const DayWiseProductionPlan = () => {
         />
 
         {/* Search + unit dropdown + date range + status dropdown, aligned in one row */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex-1 min-w-[220px]">
+        <div className="flex items-center gap-2.5 flex-wrap lg:flex-nowrap">
+          <div className="flex-1 min-w-[150px]">
             <SearchBar
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -619,7 +619,7 @@ const DayWiseProductionPlan = () => {
 
           {/* Unit Filter */}
           {!isOutletUser && (
-            <div className="min-w-[200px]">
+            <div className="w-full sm:w-[190px] xl:w-[215px] shrink-0">
               <SearchableSelect
                 name="unitFilter"
                 value={unitFilter}
@@ -644,7 +644,7 @@ const DayWiseProductionPlan = () => {
 
           {/* From Date - To Date */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="flex items-center h-10 px-2.5 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1.5">
+            <div className="flex items-center h-10 px-2 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1">
               <Calendar size={13} className="text-gray-400 shrink-0" />
               <input
                 type="date"
@@ -667,7 +667,7 @@ const DayWiseProductionPlan = () => {
               />
             </div>
             <span className="text-xs text-gray-400">to</span>
-            <div className="flex items-center h-10 px-2.5 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1.5">
+            <div className="flex items-center h-10 px-2 rounded-xl border border-[#C3C6D1] bg-white text-xs gap-1">
               <Calendar size={13} className="text-gray-400 shrink-0" />
               <input
                 type="date"
@@ -687,8 +687,8 @@ const DayWiseProductionPlan = () => {
           </div>
 
           {/* Status Dropdown */}
-          <div className="relative min-w-48 shrink-0">
-            <Filter size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
+          <div className="relative w-full sm:w-[178px] shrink-0">
+            <Filter size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
             <Select
               value={statusFilter && statusFilter !== 'All Status' ? statusFilter : 'All'}
               onValueChange={(val) =>
@@ -700,7 +700,7 @@ const DayWiseProductionPlan = () => {
               }
             >
               <SelectTrigger
-                className="h-10 w-full pl-10 pr-8 rounded-xl border border-[#C3C6D1] bg-white text-sm text-[#101828] font-medium focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
+                className="h-10 w-full pl-9 pr-3 rounded-xl border border-[#C3C6D1] bg-white text-xs text-[#101828] font-medium focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
               >
                 <SelectValue placeholder="All" />
               </SelectTrigger>

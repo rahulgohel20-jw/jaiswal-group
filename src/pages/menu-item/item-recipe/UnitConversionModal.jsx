@@ -56,11 +56,11 @@ const UnitConversionModal = ({
 
     const handleApply = () => {
         if (!targetUnitId) {
-            notify.error("Please select a target Unit of Measure");
+            notify.warning("Please select a target Unit of Measure");
             return;
         }
         if (!conversionWeightPerUnit || Number(conversionWeightPerUnit) <= 0) {
-            notify.error("Please enter a valid conversion weight");
+            notify.warning("Please enter a valid conversion weight");
             return;
         }
 

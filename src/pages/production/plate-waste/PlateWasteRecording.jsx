@@ -660,7 +660,7 @@ export const PlateWasteRecording = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      notify.error('Image size must be 5MB or less.');
+      notify.warning('Image size must be 5MB or less.');
       return;
     }
     const reader = new FileReader();
@@ -675,32 +675,32 @@ export const PlateWasteRecording = () => {
 
   const validateContextAndInputs = (isSubmitAction = false) => {
     if (!productionPlanId || Number(productionPlanId) <= 0) {
-      notify.error('Please select a Production Plan.');
+      notify.warning('Please select a Production Plan.');
       return false;
     }
     if (!mealTypeId || Number(mealTypeId) <= 0) {
-      notify.error('Please select a Meal Type.');
+      notify.warning('Please select a Meal Type.');
       return false;
     }
     if (!organizationId || Number(organizationId) <= 0) {
-      notify.error('Please select an Organization.');
+      notify.warning('Please select an Organization.');
       return false;
     }
     if (!recordingDate) {
-      notify.error('Please select a Recording Date.');
+      notify.warning('Please select a Recording Date.');
       return false;
     }
     if (isSubmitAction) {
       if (Number(totalPlateWasteKg) < 0) {
-        notify.error('Total Plate Waste Quantity cannot be negative.');
+        notify.warning('Total Plate Waste Quantity cannot be negative.');
         return false;
       }
       if (!primaryReason) {
-        notify.error('Please select a Primary Reason.');
+        notify.warning('Please select a Primary Reason.');
         return false;
       }
       if (!collectionMethod) {
-        notify.error('Please select a Waste Collection Method.');
+        notify.warning('Please select a Waste Collection Method.');
         return false;
       }
     }

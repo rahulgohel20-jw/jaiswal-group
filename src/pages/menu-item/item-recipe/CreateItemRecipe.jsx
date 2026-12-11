@@ -513,7 +513,7 @@ const CreateItemRecipe = () => {
             console.error("Failed to load menu items for dropdown:", err);
             if (pageToFetch === 1) {
                 setMenuItems([]);
-                notify.error("Failed to load menu items");
+                notify.error(err, "Failed to load menu items");
             }
             setHasMoreMenuItems(false);
             return [];
@@ -1378,19 +1378,19 @@ const CreateItemRecipe = () => {
     const handleAddRawMaterialRow = () => {
         if (isViewMode) return;
         if (!outlet) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedRawMaterial) {
-            notify.error("Please select a raw material");
+            notify.warning("Please select a raw material");
             return;
         }
         if (!rawMaterialWeight || Number(rawMaterialWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedRawMaterialUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -2026,19 +2026,19 @@ const CreateItemRecipe = () => {
     const handleAddCaptainRow = () => {
         if (isViewMode) return;
         if (!outlet) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedCaptainRecipe) {
-            notify.error("Please select a captain recipe");
+            notify.warning("Please select a captain recipe");
             return;
         }
         if (!captainWeight || Number(captainWeight) <= 0) {
-            notify.error("Please enter a valid weight");
+            notify.warning("Please enter a valid weight");
             return;
         }
         if (!selectedCaptainUnit) {
-            notify.error("Please select a unit");
+            notify.warning("Please select a unit");
             return;
         }
 
@@ -2136,7 +2136,7 @@ const CreateItemRecipe = () => {
         if (isViewMode) return;
         const copiedIngredients = Array.isArray(data?.ingredients) ? data.ingredients : [];
         if (copiedIngredients.length === 0) {
-            notify.error("No ingredients found to copy");
+            notify.warning("No ingredients found to copy");
             return;
         }
 
@@ -2269,7 +2269,7 @@ const CreateItemRecipe = () => {
             closeDeleteConfirm();
         } catch (err) {
             console.error(err);
-            notify.error("Failed to delete item");
+            notify.error(err, "Failed to delete item");
         } finally {
             setDeleteSaving(false);
         }
@@ -2699,29 +2699,29 @@ const CreateItemRecipe = () => {
         const selectedOutletId = Number(outlet);
 
         if (!selectedOutletId) {
-            notify.error("Please select a Unit");
+            notify.warning("Please select a Unit");
             return;
         }
         if (!selectedMenuItem) {
-            notify.error("Please select a Menu Item");
+            notify.warning("Please select a Menu Item");
             return;
         }
         if (!itemWeight || Number(itemWeight) <= 0) {
-            notify.error("Please enter a valid weight greater than 0");
+            notify.warning("Please enter a valid weight greater than 0");
             return;
         }
         if (!itemUnitId) {
-            notify.error("Please select a Unit of Measure");
+            notify.warning("Please select a Unit of Measure");
             return;
         }
         if (!form.instructionEnglish.trim()) {
-            notify.error("Instruction required");
+            notify.warning("Instruction required");
             return;
         }
         if (form.url && !isValidUrl(form.url)) {
             setUrlError("Please enter a valid URL");
             setUrlEditMode(true);
-            notify.error("Please enter a valid URL");
+            notify.warning("Please enter a valid URL");
             return;
         }
 

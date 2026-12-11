@@ -128,11 +128,6 @@ const MealTypeModal = ({
                             <h3 className="text-base font-bold text-gray-900">
                                 {isEdit ? 'Edit Meal Type' : 'Add Meal Type'}
                             </h3>
-                            <p className="text-xs text-gray-500">
-                                {isEdit
-                                    ? 'Update meal type details'
-                                    : 'Add a new meal type'}
-                            </p>
                         </div>
                     </div>
                     <button
@@ -189,9 +184,6 @@ const MealTypeModal = ({
                                     <SelectItem value="false">Inactive</SelectItem>
                                 </SelectContent>
                             </Select>
-                            <span className="block text-xs text-gray-500 mt-1">
-                                Set whether this meal type is active or inactive
-                            </span>
                         </div>
                     </div>
 

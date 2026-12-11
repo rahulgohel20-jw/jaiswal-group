@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Eye,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { AddShiftModal } from '../modals/AddShiftModal';
 import { MealStructureItemSidePopup } from '../modals/MealStructureItemSidePopup';
 import { BomInfoModal } from '../modals/BomInfoModal';
@@ -674,11 +674,11 @@ export const StepShiftService = ({
         setSelectedShiftId(recalculated.length > 0 ? recalculated[0].id : '');
       }
 
-      toast.success('Shift deleted successfully.');
+      notify.success('Shift deleted successfully.');
       setDeleteShiftTarget(null);
     } catch (err) {
       console.error('Delete shift error:', err);
-      toast.error('Failed to delete shift.');
+      notify.error(err, 'Failed to delete shift.');
     } finally {
       setDeletingShift(false);
     }
@@ -884,11 +884,11 @@ export const StepShiftService = ({
       if (proposalId) {
         await refreshProposalShifts();
       }
-      toast.success('Recipe removed successfully.');
+      notify.success('Recipe removed successfully.');
       setDeleteItemTarget(null);
     } catch (err) {
       console.error('Failed to delete menu item:', err);
-      toast.error('Failed to remove recipe.');
+      notify.error(err, 'Failed to remove recipe.');
     } finally {
       setDeletingItem(false);
     }
@@ -918,10 +918,10 @@ export const StepShiftService = ({
       if (sum) {
         applyRecalculatedSummary(sum);
       }
-      toast.success('Proposal food cost recalculated from live BOM.');
+      notify.success('Proposal food cost recalculated from live BOM.');
     } catch (err) {
       console.error('Recalculate cost error:', err);
-      toast.error('Failed to recalculate food cost.');
+      notify.error(err, 'Failed to recalculate food cost.');
     } finally {
       setRecalculating(false);
     }
@@ -1046,7 +1046,7 @@ export const StepShiftService = ({
             onChange={(e) => {
               const raw = e.target.value;
               if (Number(raw) > 31) {
-                toast.error('Supply Days / Month cannot be more than 31.');
+                notify.warning('Supply Days / Month cannot be more than 31.');
               }
               handleSupplyDaysChange(raw);
             }}
@@ -1695,7 +1695,7 @@ export const StepShiftService = ({
             type="button"
             onClick={() => {
               if (Number(data.supplyDaysPerMonth) > 30) {
-                toast.error('Supply Days / Month cannot be more than 30.');
+                notify.warning('Supply Days / Month cannot be more than 30.');
                 return;
               }
               onSaveDraft?.();
@@ -1711,7 +1711,7 @@ export const StepShiftService = ({
             type="button"
             onClick={() => {
               if (Number(data.supplyDaysPerMonth) > 30) {
-                toast.error('Supply Days / Month cannot be more than 30.');
+                notify.warning('Supply Days / Month cannot be more than 30.');
                 return;
               }
               onSaveContinue();

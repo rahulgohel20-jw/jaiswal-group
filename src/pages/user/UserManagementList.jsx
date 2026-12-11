@@ -214,7 +214,7 @@ const UserManagementList = () => {
       fetchUsers();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete users');
+      notify.error(err, 'Failed to delete users');
     } finally {
       setDeleteSaving(false);
     }

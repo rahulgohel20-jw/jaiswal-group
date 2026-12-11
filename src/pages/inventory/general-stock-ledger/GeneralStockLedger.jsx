@@ -560,7 +560,7 @@ const GeneralStockLedger = () => {
       } catch (error) {
         if (reqSeq !== ledgerRequestSeqRef.current) return;
         console.error('Failed to load stock ledger:', error);
-        notify.error('Failed to load stock ledger records');
+        notify.error(error, 'Failed to load stock ledger records');
         setLedgerData([]);
         setCurrentStockData(null);
         setTotalRecords(0);
@@ -644,7 +644,7 @@ const GeneralStockLedger = () => {
     } catch (error) {
       if (reqSeq !== ledgerRequestSeqRef.current) return;
       console.error('Failed to load stock ledger:', error);
-      notify.error('Failed to load stock ledger records');
+      notify.error(error, 'Failed to load stock ledger records');
       lastMultiQueryRef.current = '';
       setLedgerData([]);
       setCurrentStockData(null);
@@ -665,11 +665,11 @@ const GeneralStockLedger = () => {
 
   const handleShowLedgers = () => {
     if (!outlet) {
-      notify.error('Please select Unit first');
+      notify.warning('Please select Unit first');
       return;
     }
     if (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0) {
-      notify.error('Please select a Category or Raw Material');
+      notify.warning('Please select a Category or Raw Material');
       return;
     }
 
@@ -1315,11 +1315,11 @@ const GeneralStockLedger = () => {
                   type="button"
                   onClick={() => {
                     if (!tempDateRange.from || !tempDateRange.to) {
-                      notify.error('Both From Date and To Date are compulsory.');
+                      notify.warning('Both From Date and To Date are compulsory.');
                       return;
                     }
                     if (tempDateRange.from > tempDateRange.to) {
-                      notify.error('From Date cannot be later than To Date.');
+                      notify.warning('From Date cannot be later than To Date.');
                       return;
                     }
                     setAppliedDateRange({ from: tempDateRange.from, to: tempDateRange.to });

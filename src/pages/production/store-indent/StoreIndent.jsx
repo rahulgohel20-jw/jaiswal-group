@@ -389,7 +389,7 @@ const StoreIndent = () => {
       setAllMenuPlans(list);
     } catch (err) {
       console.error('Failed to load menu plans:', err);
-      notify.error('Could not load menu plans list.');
+      notify.error(err, 'Could not load menu plans list.');
     } finally {
       setLoadingPlans(false);
     }
@@ -731,20 +731,20 @@ const StoreIndent = () => {
   // Generate Store Indent via API and populate below table
   const handleGenerateIndent = async () => {
     if (!selectedPlanId) {
-      notify.error('Please select a Menu Plan first.');
+      notify.warning('Please select a Menu Plan first.');
       return;
     }
     if (selectedDayIds.length === 0) {
-      notify.error('Please select at least one Menu Plan Day.');
+      notify.warning('Please select at least one Menu Plan Day.');
       return;
     }
     if (selectedMealTypeIds.length === 0) {
-      notify.error('Please select at least one Shift.');
+      notify.warning('Please select at least one Shift.');
       return;
     }
     const selectedStoreIds = selectedStores.map((s) => Number(s.id)).filter((id) => id > 0);
     if (selectedStoreIds.length === 0) {
-      notify.error('Please select at least one Store.');
+      notify.warning('Please select at least one Store.');
       return;
     }
 
@@ -1019,7 +1019,7 @@ const StoreIndent = () => {
   // Export to CSV
   const handleExportCSV = () => {
     if (generatedRows.length === 0) {
-      notify.error('No raw materials to export.');
+      notify.warning('No raw materials to export.');
       return;
     }
 
@@ -1069,12 +1069,12 @@ const StoreIndent = () => {
   // Open Purchase Requisition Modal
   const handleOpenPrModal = () => {
     if (selectedItems.length === 0) {
-      notify.error('Please select at least one item to generate a Purchase Requisition.');
+      notify.warning('Please select at least one item to generate a Purchase Requisition.');
       return;
     }
     const hasPositiveQty = selectedItems.some((item) => Number(item.shortageQty) > 0);
     if (!hasPositiveQty) {
-      notify.error('Selected items must have Shortage Qty greater than 0.');
+      notify.warning('Selected items must have Shortage Qty greater than 0.');
       return;
     }
     setPrRequiredDate((prev) => prev || getTodayInputDate());
@@ -1088,17 +1088,17 @@ const StoreIndent = () => {
   const handleConfirmGeneratePR = async (targetStatus = PR_STATUS.PENDING) => {
     const today = getTodayInputDate();
     if (!prRequiredDate) {
-      notify.error('Please select Required Date for the Purchase Requisition.');
+      notify.warning('Please select Required Date for the Purchase Requisition.');
       return;
     }
     if (prRequiredDate < today) {
-      notify.error('Required Date cannot be earlier than today.');
+      notify.warning('Required Date cannot be earlier than today.');
       return;
     }
 
     const validItems = selectedItems.filter((item) => Number(item.shortageQty) > 0);
     if (validItems.length === 0) {
-      notify.error('Please ensure selected items have Shortage Qty greater than 0.');
+      notify.warning('Please ensure selected items have Shortage Qty greater than 0.');
       return;
     }
 

@@ -66,12 +66,12 @@ const AddStateModel = ({ open, onClose, editData, onSuccess, isViewOnly = false,
     const handleSave = async () => {
         try {
             if (!form.name.trim()) {
-                notify.error("Enter state name");
+                notify.warning("Enter state name");
                 return;
             }
 
             if (!form.countryId) {
-                notify.error("Select country");
+                notify.warning("Select country");
                 return;
             }
 

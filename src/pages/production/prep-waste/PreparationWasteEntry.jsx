@@ -491,7 +491,7 @@ export const PreparationWasteEntry = () => {
 
   const handleAddEntry = () => {
     if (!selectedRawMaterialId) {
-      notify.error('Please select a raw material to add.');
+      notify.warning('Please select a raw material to add.');
       return;
     }
     const rm = rawMaterials.find((r) => String(r.id) === String(selectedRawMaterialId));
@@ -589,11 +589,11 @@ export const PreparationWasteEntry = () => {
 
     files.forEach((file) => {
       if (!file.type.startsWith('image/')) {
-        notify.error(`"${file.name}" is not a valid image file.`);
+        notify.warning(`"${file.name}" is not a valid image file.`);
         return;
       }
       if (file.size > 5 * 1024 * 1024) {
-        notify.error(`"${file.name}" exceeds the 5MB size limit.`);
+        notify.warning(`"${file.name}" exceeds the 5MB size limit.`);
         return;
       }
       validFiles.push(file);
@@ -668,15 +668,15 @@ export const PreparationWasteEntry = () => {
   const validateEntries = () => {
     setValidationAttempted(true);
     if (!productionPlanId || Number(productionPlanId) <= 0) {
-      notify.error('Please select a Production Plan.');
+      notify.warning('Please select a Production Plan.');
       return false;
     }
     if (!mealTypeId || Number(mealTypeId) <= 0) {
-      notify.error('Please select a Meal Type.');
+      notify.warning('Please select a Meal Type.');
       return false;
     }
     if (entries.length === 0) {
-      notify.error('Please add at least one ingredient entry.');
+      notify.warning('Please add at least one ingredient entry.');
       return false;
     }
 

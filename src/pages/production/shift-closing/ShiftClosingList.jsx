@@ -425,7 +425,7 @@ export const ShiftClosingList = () => {
         !resolvedShiftClosingId &&
         (!resolvedPlanId || !resolvedMealTypeId || !resolvedOrgId)
       ) {
-        notify.error('Missing plan, meal type, or organization context on this row.');
+        notify.warning('Missing plan, meal type, or organization context on this row.');
         return;
       }
 

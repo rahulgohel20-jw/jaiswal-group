@@ -871,7 +871,7 @@ const VendorRegistration = () => {
 
     selectedFiles.forEach((file) => {
       if (file.size > maxBytes) {
-        notify.error(`"${file.name}" exceeds the 10 MB file size limit.`);
+        notify.warning(`"${file.name}" exceeds the 10 MB file size limit.`);
         return;
       }
       validFiles.push(file);
@@ -1012,7 +1012,7 @@ const VendorRegistration = () => {
 
     const maxBytes = 10 * 1024 * 1024;
     if (selectedFile.size > maxBytes) {
-      notify.error(`"${selectedFile.name}" exceeds the 10 MB file size limit.`);
+      notify.warning(`"${selectedFile.name}" exceeds the 10 MB file size limit.`);
       return;
     }
 

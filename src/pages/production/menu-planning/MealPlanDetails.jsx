@@ -293,7 +293,7 @@ const MenuPlanDetails = () => {
         }
       } catch (err) {
         console.error('Failed to load menu plan view:', err);
-        notify.error('Failed to load menu plan details.');
+        notify.error(err, 'Failed to load menu plan details.');
       } finally {
         setLoading(false);
       }

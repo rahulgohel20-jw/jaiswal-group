@@ -302,25 +302,25 @@ export const ProductionExecution = () => {
     const cookLoss = Number(row.cookingLoss);
 
     if (row.actualQuantity === '' || Number.isNaN(actual) || actual < 0) {
-      notify.error(`Actual quantity must be 0 or greater (${row.recipeName}).`);
+      notify.warning(`Actual quantity must be 0 or greater (${row.recipeName}).`);
       return false;
     }
     if (Number.isNaN(prepWaste) || prepWaste < 0) {
-      notify.error(`Preparation waste must be 0 or greater (${row.recipeName}).`);
+      notify.warning(`Preparation waste must be 0 or greater (${row.recipeName}).`);
       return false;
     }
     if (Number.isNaN(cookLoss) || cookLoss < 0) {
-      notify.error(`Cooking loss must be 0 or greater (${row.recipeName}).`);
+      notify.warning(`Cooking loss must be 0 or greater (${row.recipeName}).`);
       return false;
     }
     if (markComplete) {
       if (!String(row.batchNumber || '').trim()) {
-        notify.error(`Batch number is required to mark "${row.recipeName}" complete.`);
+        notify.warning(`Batch number is required to mark "${row.recipeName}" complete.`);
         return false;
       }
       const timeStr = String(row.completionTime || '').trim();
       if (!timeStr) {
-        notify.error(`Completion time is required to mark "${row.recipeName}" complete.`);
+        notify.warning(`Completion time is required to mark "${row.recipeName}" complete.`);
         return false;
       }
       if (!TIME_FORMAT_REGEX.test(timeStr)) {
@@ -448,7 +448,7 @@ export const ProductionExecution = () => {
   const handleRequestComplete = () => {
     if (isPlanCompleted || completing) return;
     if (changedItemIds.size > 0 || notesDirty) {
-      notify.error('Please save your unsaved changes before completing production.');
+      notify.warning('Please save your unsaved changes before completing production.');
       return;
     }
     setShowCompleteConfirm(true);
@@ -672,9 +672,6 @@ export const ProductionExecution = () => {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    Record actual quantities for each recipe and track production progress.
-                  </p>
                 </div>
 
                 {/* Counters pill */}
@@ -804,14 +801,14 @@ export const ProductionExecution = () => {
                                 ₹{Number(row.actualUnitRate ?? row.estimatedUnitRate ?? 0).toFixed(2)}
                               </td>
                               <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-1.5">
-                                  <StatusBadge status={row.status} />
+                                <div className="flex items-center gap-2 whitespace-nowrap">
+                                  <StatusBadge status={row.status} variant="plain" dot={false} />
                                   {row.isStockCredited && (
                                     <span
                                       title="Stock adjusted"
-                                      className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded"
+                                      className="text-[10px] font-semibold text-emerald-600"
                                     >
-                                      Stock Synced
+                                      (Stock Synced)
                                     </span>
                                   )}
                                 </div>
@@ -838,9 +835,6 @@ export const ProductionExecution = () => {
                                             : 'Record exact kitchen measurements and waste'}
                                         </span>
                                       </div>
-                                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-200">
-                                        {row.recipeName}
-                                      </span>
                                     </div>
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1056,15 +1050,11 @@ export const ProductionExecution = () => {
             </div>
 
             {/* Production Notes */}
-            <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-2">
-              <span className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#084E92]" />
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
                 Production Notes
-              </span>
-              <p className="text-xs text-gray-400">
-                Add any notes about production, issues or special observations.
-              </p>
-              <div className="relative pt-1">
+              </label>
+              <div className="relative">
                 <textarea
                   rows={3}
                   maxLength={500}
@@ -1075,7 +1065,7 @@ export const ProductionExecution = () => {
                     setNotesDirty(true);
                   }}
                   placeholder="Enter production notes..."
-                  className="w-full p-3 rounded-xl border border-[#C3C6D1] text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-gray-50 disabled:cursor-not-allowed"
+                  className="w-full p-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-gray-50 disabled:cursor-not-allowed"
                 />
                 <span className="absolute right-3 bottom-2.5 text-[10px] text-gray-400 font-medium">
                   {productionNotes.length}/500
@@ -1084,15 +1074,7 @@ export const ProductionExecution = () => {
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-200">
-              <button
-                type="button"
-                onClick={() => navigate('/production/execution')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 transition cursor-pointer"
-              >
-                <ArrowLeft size={14} />
-                Back to Execution Listing
-              </button>
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-gray-200">
               {!isPlanCompleted && (
                 <div className="flex items-center gap-3">
                   <button

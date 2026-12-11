@@ -685,7 +685,7 @@ const AddAsset = () => {
       setShowConditionModal(false);
     } catch (err) {
       setConditionError(err?.message || 'Failed to save condition');
-      notify.error('Failed to save condition');
+      notify.error(err, 'Failed to save condition');
     } finally {
       setSavingCondition(false);
     }
@@ -719,7 +719,7 @@ const AddAsset = () => {
       setShowStatusModal(false);
     } catch (err) {
       setStatusError(err?.message || 'Failed to save status');
-      notify.error('Failed to save status');
+      notify.error(err, 'Failed to save status');
     } finally {
       setSavingStatus(false);
     }
@@ -1139,7 +1139,7 @@ const AddAsset = () => {
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       focusFirstError(errs);
-      notify.error('Please fill all required fields');
+      notify.warning('Please fill all required fields');
       return;
     }
 
@@ -1199,7 +1199,7 @@ const AddAsset = () => {
             }
           } catch (assignErr) {
             console.error('Failed to assign/update asset unit location:', assignErr);
-            notify.error('Asset saved, but failed to assign to unit location');
+            notify.error(assignErr, 'Asset saved, but failed to assign to unit location');
           }
         }
 
@@ -1209,7 +1209,7 @@ const AddAsset = () => {
         navigate(returnPath);
       }
     } catch (err) {
-      notify.error('Failed to save asset')
+      notify.error(err, 'Failed to save asset')
     } finally {
       setSaving(false);
     }

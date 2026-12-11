@@ -115,7 +115,7 @@ const StatusMasterModule = () => {
             setStatusData(list.map(normalizeStatusRow));
         } catch (err) {
             setListError(err?.message || "Failed to load Status");
-            notify.error("Failed to load status");
+            notify.error(err, "Failed to load status");
         } finally {
             setListLoading(false);
         }
@@ -219,7 +219,7 @@ const StatusMasterModule = () => {
             closeModal();
         } catch (err) {
             setModalError(err?.message || "Failed to save status");
-            notify.error("Failed to save status");
+            notify.error(err, "Failed to save status");
         } finally {
             setSaving(false);
         }

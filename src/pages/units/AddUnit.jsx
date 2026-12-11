@@ -100,12 +100,12 @@ const ImageUploadBox = ({ label, hint, value, onChange }) => {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      notify.error('Please upload a valid image file (PNG, JPG, etc.)');
+      notify.warning('Please upload a valid image file (PNG, JPG, etc.)');
       return;
     }
 
     if (file.size > MAX_SIZE_BYTES) {
-      notify.error(`File size exceeds ${MAX_SIZE_MB}MB limit`);
+      notify.warning(`File size exceeds ${MAX_SIZE_MB}MB limit`);
       return;
     }
 

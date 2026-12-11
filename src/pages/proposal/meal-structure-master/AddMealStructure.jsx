@@ -254,7 +254,7 @@ const AddMealStructure = () => {
 
   const handleRemoveSlot = (index) => {
     if (slots.length === 1) {
-      notify.error('At least one Category Slot is required.');
+      notify.warning('At least one Category Slot is required.');
       return;
     }
     setSlots((prev) => prev.filter((_, idx) => idx !== index));
@@ -363,7 +363,7 @@ const AddMealStructure = () => {
   // Direct Save Operation
   const handleSave = async () => {
     if (!validate()) {
-      notify.error('Please resolve all validation errors before saving.');
+      notify.warning('Please resolve all validation errors before saving.');
       return;
     }
 
@@ -428,15 +428,17 @@ const AddMealStructure = () => {
         {/* Standard Page Header */}
         <PageHeader
           title={isEdit ? 'Edit Meal Structure' : 'Create Meal Structure'}
-          description="Configure meal structure with outlet details, meal type, limits and category slots"
+          description=""
           actions={
-            <div className="flex items-center gap-2">
-              <HeaderActionButton
-                variant="outline"
-                to="/proposal/meal-structure-master"
-                icon={ArrowLeft}
-                label="Back to Listing"
-              />
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/proposal/meal-structure-master')}
+                className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to Meal Structures
+              </button>
               <HeaderActionButton
                 onClick={handleSave}
                 disabled={submitting}

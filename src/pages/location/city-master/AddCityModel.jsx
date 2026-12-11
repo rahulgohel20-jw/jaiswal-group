@@ -81,7 +81,7 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false, 
       }
     } catch (err) {
       console.error(err);
-      notify.error("Something went wrong while fetching states.");
+      notify.error(err, "Something went wrong while fetching states.");
     }
     return [];
   }, []);
@@ -127,12 +127,12 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false, 
   // ---------------- SAVE / UPDATE ----------------
   const handleSave = async () => {
     if (!form.stateId) {
-      notify.error("Please select a State.");
+      notify.warning("Please select a State.");
       return;
     }
 
     if (!form.name.trim()) {
-      notify.error("City Name is required.");
+      notify.warning("City Name is required.");
       return;
     }
 
@@ -170,7 +170,7 @@ const AddCityModel = ({ open, onClose, editData, onSuccess, isViewOnly = false, 
       }
     } catch (err) {
       console.error(err);
-      notify.error("Something went wrong.");
+      notify.error(err, "Something went wrong.");
     }
   };
 

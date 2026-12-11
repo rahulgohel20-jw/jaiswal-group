@@ -326,7 +326,7 @@ const MealSlotListing = () => {
             fetchSlots();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update slot status');
+            notify.error(err, 'Failed to update slot status');
         } finally {
             setStatusSaving(false);
         }
@@ -354,7 +354,7 @@ const MealSlotListing = () => {
             fetchSlots();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete meal slot');
+            notify.error(err, 'Failed to delete meal slot');
         } finally {
             setDeleteSaving(false);
         }

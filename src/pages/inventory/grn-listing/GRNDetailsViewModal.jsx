@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { useExportReport } from '@/hooks/useExportReport';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 
 const InfoCard = ({ label, children, className = '' }) => (
   <div className={`border border-gray-200 rounded-lg px-3 py-2 bg-[#FDFDFE] shadow-2xs ${className}`}>
@@ -124,7 +124,7 @@ const GRNDetailsViewModal = ({ isOpen, onClose, grn, onPrint, onAcknowledge, ack
 
     const grnId = grn?.id;
     if (!grnId) {
-      toast.error('GRN ID not found.');
+      notify.warning('GRN ID not found.');
       return;
     }
 

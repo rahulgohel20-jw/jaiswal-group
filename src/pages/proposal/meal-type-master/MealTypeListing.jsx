@@ -260,7 +260,7 @@ const MealTypeListing = () => {
             fetchMealTypes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update status');
+            notify.error(err, 'Failed to update status');
         } finally {
             setStatusSaving(false);
         }
@@ -288,7 +288,7 @@ const MealTypeListing = () => {
             fetchMealTypes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete meal type');
+            notify.error(err, 'Failed to delete meal type');
         } finally {
             setDeleteSaving(false);
         }

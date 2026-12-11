@@ -1207,11 +1207,11 @@ export const CreateProductionPlan = () => {
 
   const handleContinue = () => {
     if (destinations.length === 0) {
-      notify.error('Please configure at least one destination outlet.');
+      notify.warning('Please configure at least one destination outlet.');
       return;
     }
     if (!supervisorId && !supervisorName && !supervisor) {
-      notify.error('Please select a Production Supervisor.');
+      notify.warning('Please select a Production Supervisor.');
       return;
     }
 

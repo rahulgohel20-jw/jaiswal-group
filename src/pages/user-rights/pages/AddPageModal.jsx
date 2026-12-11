@@ -43,7 +43,7 @@ const AddPageModal = ({ isOpen, onClose, onSaved, initialData, isViewOnly = fals
         setModules(Array.isArray(raw) ? raw : []);
       } catch (err) {
         console.error(err);
-        notify.error('Failed to load modules');
+        notify.error(err, 'Failed to load modules');
       } finally {
         setModulesLoading(false);
       }

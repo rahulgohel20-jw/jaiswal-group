@@ -188,7 +188,7 @@ const OpbStockCreateRequest = () => {
         } catch (err) {
             console.error('Failed to load categories:', err);
             setCategoriesError('Failed to load categories');
-            notify.error('Failed to load categories');
+            notify.error(err, 'Failed to load categories');
             setCategories([]);
         } finally {
             setCategoriesLoading(false);
@@ -288,7 +288,7 @@ const OpbStockCreateRequest = () => {
                 if (!cancelled) {
                     setItems([]);
                     setHasMoreItems(false);
-                    notify.error('Failed to load items');
+                    notify.error(err, 'Failed to load items');
                 }
             } finally {
                 if (!cancelled) setItemsLoading(false);
@@ -399,7 +399,7 @@ const OpbStockCreateRequest = () => {
 
     const handleRawMaterialSelectionChange = (newIds) => {
         if (!hasSelectedUnit) {
-            notify.error('Please select unit first for adding raw material');
+            notify.warning('Please select unit first for adding raw material');
             return;
         }
 
@@ -451,13 +451,13 @@ const OpbStockCreateRequest = () => {
         const selectedOutletId = Number(outlet || effectiveOutletId);
 
         if (!selectedOutletId) {
-            notify.error('Please select unit first for adding raw material');
+            notify.warning('Please select unit first for adding raw material');
             setUnitError('Please select unit');
             return;
         }
 
         if (!selectedItems.length) {
-            notify.error('Add at least one item to the OPB stock details');
+            notify.warning('Add at least one item to the OPB stock details');
             return;
         }
 
@@ -690,7 +690,7 @@ const OpbStockCreateRequest = () => {
                                             onClick={(e) => {
                                                 e.preventDefault();
                                                 e.stopPropagation();
-                                                notify.error('Please select unit first for adding raw material');
+                                                notify.warning('Please select unit first for adding raw material');
                                             }}
                                         />
                                     )}

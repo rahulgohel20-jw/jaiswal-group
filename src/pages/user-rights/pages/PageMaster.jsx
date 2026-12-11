@@ -110,7 +110,7 @@ const PageMaster = () => {
       fetchPages();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete page');
+      notify.error(err, 'Failed to delete page');
     } finally {
       setDeleteLoading(false);
     }
@@ -143,7 +143,7 @@ const PageMaster = () => {
     } catch (err) {
       console.error(err);
       setError('Failed to load pages');
-      notify.error('Failed to load pages');
+      notify.error(err, 'Failed to load pages');
     } finally {
       setLoading(false);
     }

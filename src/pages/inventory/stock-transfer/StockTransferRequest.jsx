@@ -11,7 +11,7 @@ import {
   Pencil,
   Save,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Card, CardTable, CardFooter } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -1153,7 +1153,7 @@ const StockTransferRequest = () => {
         }
       } catch (err) {
         console.error('Failed to load transfer by id:', err);
-        toast.error('Failed to load transfer request details');
+        notify.error(err, 'Failed to load transfer request details');
       } finally {
         setLoadingInitialData(false);
       }
@@ -1442,7 +1442,7 @@ const StockTransferRequest = () => {
               valNum = 0;
             } else if (stockMax >= 0 && valNum > stockMax) {
               valNum = stockMax;
-              toast.error(`Transfer quantity cannot exceed available stock (${stockMax} ${row.unit || 'units'})`);
+              notify.warning(`Transfer quantity cannot exceed available stock (${stockMax} ${row.unit || 'units'})`);
             }
           }
 
@@ -1476,25 +1476,25 @@ const StockTransferRequest = () => {
   // Validation (Batch selection is optional for Draft Save/Update, but mandatory for Dispatch / In Transit)
   const validateForm = (isDispatch = false) => {
     if (isGroupUser && !selectedCompany) {
-      toast.error('Please select Company');
+      notify.warning('Please select Company');
       return false;
     }
     const actualFromOutlet = fromOutlet || (isOutletUser ? String(effectiveOutletId) : '');
     if (!actualFromOutlet) {
-      toast.error('Please select From Outlet');
+      notify.warning('Please select From Outlet');
       return false;
     }
     if (!toOutlet) {
-      toast.error('Please select To Outlet');
+      notify.warning('Please select To Outlet');
       return false;
     }
     if (String(actualFromOutlet) === String(toOutlet)) {
       if (!fromSubOutlet && !toSubOutlet) {
-        toast.error('Either From Sub-Unit or To Sub-Unit is mandatory when From Unit and To Unit are the same');
+        notify.warning('Either From Sub-Unit or To Sub-Unit is mandatory when From Unit and To Unit are the same');
         return false;
       }
       if (fromSubOutlet && toSubOutlet && String(fromSubOutlet) === String(toSubOutlet)) {
-        toast.error('From Sub-Unit and To Sub-Unit cannot be the same');
+        notify.warning('From Sub-Unit and To Sub-Unit cannot be the same');
         return false;
       }
     }
@@ -1503,7 +1503,7 @@ const StockTransferRequest = () => {
       const cleanVehicle = vehicleNumber.trim().replace(/[\s-]/g, '').toUpperCase();
       const vehicleRegex = /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$/i;
       if (!vehicleRegex.test(cleanVehicle)) {
-        toast.error('Please enter a valid vehicle registration number (e.g., GJ-01-AB-1234)');
+        notify.warning('Please enter a valid vehicle registration number (e.g., GJ-01-AB-1234)');
         return false;
       }
     }
@@ -1512,13 +1512,13 @@ const StockTransferRequest = () => {
       const cleanMobile = driverContact.trim().replace(/[\s-]/g, '');
       const mobileRegex = /^[6-9]\d{9}$/;
       if (!mobileRegex.test(cleanMobile)) {
-        toast.error('Please enter a valid 10-digit mobile number (starting with 6-9)');
+        notify.warning('Please enter a valid 10-digit mobile number (starting with 6-9)');
         return false;
       }
     }
 
     if (manifestItems.length === 0) {
-      toast.error('Add at least one raw material item to the transfer manifest');
+      notify.warning('Add at least one raw material item to the transfer manifest');
       return false;
     }
     for (const item of manifestItems) {
@@ -1528,14 +1528,14 @@ const StockTransferRequest = () => {
           : item.orderQty || 0
       );
       if (!qty || qty <= 0) {
-        toast.error(`Please enter a valid transfer quantity for ${item.itemName}`);
+        notify.warning(`Please enter a valid transfer quantity for ${item.itemName}`);
         return false;
       }
 
       if (item.currentStock !== undefined && item.currentStock !== null && Number(item.currentStock) >= 0) {
         const maxStock = Number(item.currentStock);
         if (qty > maxStock) {
-          toast.error(`Transfer quantity (${qty} ${item.unit}) cannot exceed available stock (${maxStock} ${item.unit}) for ${item.itemName}`);
+          notify.warning(`Transfer quantity (${qty} ${item.unit}) cannot exceed available stock (${maxStock} ${item.unit}) for ${item.itemName}`);
           return false;
         }
       }
@@ -1544,12 +1544,12 @@ const StockTransferRequest = () => {
       if (isDispatchMode) {
         const batches = Array.isArray(item.selectedBatches) ? item.selectedBatches : [];
         if (batches.length === 0) {
-          toast.error(`Please select batch(es) for ${item.itemName}. Batch selection is mandatory before dispatch.`);
+          notify.warning(`Please select batch(es) for ${item.itemName}. Batch selection is mandatory before dispatch.`);
           return false;
         }
         const totalBatchQty = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
         if (Math.abs(totalBatchQty - qty) > 0.0001) {
-          toast.error(
+          notify.error(
             `Total allocated batch quantity (${totalBatchQty} ${item.unit}) does not match requested transfer quantity (${qty} ${item.unit}) for ${item.itemName} before dispatch.`
           );
           return false;
@@ -1560,7 +1560,7 @@ const StockTransferRequest = () => {
         if (batches.length > 0) {
           const totalBatchQty = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
           if (Math.abs(totalBatchQty - qty) > 0.0001) {
-            toast.error(
+            notify.error(
               `Total allocated batch quantity (${totalBatchQty} ${item.unit}) does not match requested transfer quantity (${qty} ${item.unit}) for ${item.itemName}.`
             );
             return false;
@@ -1745,7 +1745,7 @@ const StockTransferRequest = () => {
 
           await dispatchTransfer(targetId, dispatchPayload);
 
-          toast.success(
+          notify.success(
             toSubOutlet
               ? 'Stock transfer dispatched directly to sub-unit successfully'
               : 'Intra-unit stock transfer dispatched directly successfully'
@@ -1759,13 +1759,13 @@ const StockTransferRequest = () => {
             dispatchErr?.response?.data?.msg ||
             dispatchErr?.message ||
             'Transfer saved, but automatic dispatch failed';
-          toast.error(errMsg);
+          notify.error(errMsg);
           navigate('/inventory/stock-transfer');
           return;
         }
       }
 
-      toast.success(
+      notify.success(
         isEditMode
           ? 'Stock transfer request updated successfully'
           : isDispatchMode
@@ -1779,7 +1779,7 @@ const StockTransferRequest = () => {
       );
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to save transfer request';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -1896,7 +1896,7 @@ const StockTransferRequest = () => {
 
       await dispatchTransfer(targetId, dispatchPayload);
 
-      toast.success('Stock transfer confirmed and dispatched successfully');
+      notify.success('Stock transfer confirmed and dispatched successfully');
       navigate(
         location.state?.fromApproval || isDispatchMode || location.pathname.includes('str-approval')
           ? '/inventory/str-approval'
@@ -1909,7 +1909,7 @@ const StockTransferRequest = () => {
         err?.response?.data?.msg ||
         err?.message ||
         'Failed to dispatch transfer request';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -1922,7 +1922,7 @@ const StockTransferRequest = () => {
 
   const handleAcceptTransfer = async () => {
     if (!transferId) {
-      toast.error('Invalid transfer ID');
+      notify.warning('Invalid transfer ID');
       return;
     }
     for (const item of manifestItems) {
@@ -1931,15 +1931,15 @@ const StockTransferRequest = () => {
       const rejQty = Number(item.rejectedQty || 0);
 
       if (item.acceptedQty === '' || isNaN(accQty) || accQty < 0) {
-        toast.error(`Please enter a valid accepted quantity for ${item.itemName}`);
+        notify.warning(`Please enter a valid accepted quantity for ${item.itemName}`);
         return;
       }
       if (rejQty < 0 || isNaN(rejQty)) {
-        toast.error(`Please enter a valid rejected quantity for ${item.itemName}`);
+        notify.warning(`Please enter a valid rejected quantity for ${item.itemName}`);
         return;
       }
       if (accQty + rejQty > transferQty) {
-        toast.error(
+        notify.error(
           `Sum of accepted (${accQty}) and rejected (${rejQty}) quantities cannot exceed transfer quantity (${transferQty} ${item.unit}) for ${item.itemName}`
         );
         return;
@@ -1964,11 +1964,11 @@ const StockTransferRequest = () => {
         })),
       };
       await receiveTransfer(transferId, payload);
-      toast.success('Stock transfer accepted and stock updated successfully');
+      notify.success('Stock transfer accepted and stock updated successfully');
       navigate('/inventory/transfer-receive-requests');
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to accept stock transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -1976,7 +1976,7 @@ const StockTransferRequest = () => {
 
   const handleOpenRejectModal = () => {
     if (!transferId) {
-      toast.error('Invalid transfer ID');
+      notify.warning('Invalid transfer ID');
       return;
     }
     setRejectionReason(remarks || '');
@@ -1985,11 +1985,11 @@ const StockTransferRequest = () => {
 
   const handleConfirmReject = async () => {
     if (!transferId) {
-      toast.error('Invalid transfer ID');
+      notify.warning('Invalid transfer ID');
       return;
     }
     if (!rejectionReason.trim()) {
-      toast.error('Please enter a mandatory reason for rejecting the stock transfer');
+      notify.warning('Please enter a mandatory reason for rejecting the stock transfer');
       return;
     }
 
@@ -2002,12 +2002,12 @@ const StockTransferRequest = () => {
         userId: currentUserId ? Number(currentUserId) : undefined,
       };
       await rejectTransfer(transferId, payload);
-      toast.success('Stock transfer rejected successfully');
+      notify.success('Stock transfer rejected successfully');
       setRejectModalOpen(false);
       navigate('/inventory/transfer-receive-requests');
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to reject stock transfer';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -2016,23 +2016,23 @@ const StockTransferRequest = () => {
   // Discrepancy Resolution Action
   const handleResolveDiscrepancy = async () => {
     if (!transferId) {
-      toast.error('Invalid transfer ID');
+      notify.warning('Invalid transfer ID');
       return;
     }
 
     if (manifestItems.length === 0) {
-      toast.error('No items to resolve discrepancy for');
+      notify.warning('No items to resolve discrepancy for');
       return;
     }
 
     for (const item of manifestItems) {
       const reason = (item.reasonCategory || item.reason || '').trim();
       if (!reason) {
-        toast.error(`Please provide a mandatory reason for ${item.itemName}`);
+        notify.warning(`Please provide a mandatory reason for ${item.itemName}`);
         return;
       }
       if (!item.discrepancyResolution) {
-        toast.error(`Please select a resolution decision for ${item.itemName}`);
+        notify.warning(`Please select a resolution decision for ${item.itemName}`);
         return;
       }
     }
@@ -2058,7 +2058,7 @@ const StockTransferRequest = () => {
       };
 
       await resolveTransferDiscrepancy(transferId, payload);
-      toast.success('Stock transfer discrepancy resolved and approved successfully');
+      notify.success('Stock transfer discrepancy resolved and approved successfully');
       navigate('/inventory/str-discrepancy-approval');
     } catch (err) {
       console.error('Failed to resolve stock transfer discrepancy:', err);
@@ -2066,7 +2066,7 @@ const StockTransferRequest = () => {
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         'Failed to resolve stock transfer discrepancy';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -2075,7 +2075,7 @@ const StockTransferRequest = () => {
   const openBatchVisualizerForItem = useCallback((row) => {
     const actualFrom = fromOutlet || (isOutletUser ? String(effectiveOutletId) : '');
     if (!actualFrom || !toOutlet) {
-      toast.info('Please select From Outlet and To Outlet to preview FIFO batch flow & select batches');
+      notify.info('Please select From Outlet and To Outlet to preview FIFO batch flow & select batches');
       return;
     }
     const qty = Number(
@@ -2084,7 +2084,7 @@ const StockTransferRequest = () => {
         : row.orderQty || 0
     );
     if (!qty || qty <= 0) {
-      toast.info('Please enter a transfer/requested quantity first');
+      notify.info('Please enter a transfer/requested quantity first');
       return;
     }
     const fromName = units.find((u) => String(u.id) === String(actualFrom))?.name || (isOutletUser ? 'Source Outlet' : 'Source Outlet');

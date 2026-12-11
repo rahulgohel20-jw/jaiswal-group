@@ -5,7 +5,7 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { usePagePermissions } from '@/utils/permissions';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 
 import { ProposalStepper } from './ProposalStepper';
 import { StepBasicDetails } from './steps/StepBasicDetails';
@@ -497,7 +497,7 @@ export const CreateProposal = () => {
           : null;
 
     if (!effectiveProposalTypeId) {
-      toast.error('Proposal type ID is required');
+      notify.warning('Proposal type ID is required');
       throw new Error('Proposal type ID is required');
     }
 
@@ -507,28 +507,28 @@ export const CreateProposal = () => {
 
     if (!isDraft) {
       if (!cleanPhone) {
-        toast.error('Mobile number is required');
+        notify.warning('Mobile number is required');
         throw new Error('Mobile number is required');
       }
       if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
-        toast.error('Please enter a valid 10-digit mobile number');
+        notify.warning('Please enter a valid 10-digit mobile number');
         throw new Error('Please enter a valid 10-digit mobile number');
       }
       if (!cleanEmail) {
-        toast.error('Email is required');
+        notify.warning('Email is required');
         throw new Error('Email is required');
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        toast.error('Please enter a valid email address');
+        notify.warning('Please enter a valid email address');
         throw new Error('Please enter a valid email address');
       }
     } else {
       if (cleanPhone && (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone))) {
-        toast.error('Please enter a valid 10-digit mobile number');
+        notify.warning('Please enter a valid 10-digit mobile number');
         throw new Error('Please enter a valid 10-digit mobile number');
       }
       if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        toast.error('Please enter a valid email address');
+        notify.warning('Please enter a valid email address');
         throw new Error('Please enter a valid email address');
       }
     }
@@ -579,7 +579,7 @@ export const CreateProposal = () => {
     const res = await saveProposal(payload);
     if (res?.data?.success === false) {
       const errMsg = res?.data?.msg || 'Failed to save proposal';
-      toast.error(errMsg);
+      notify.error(errMsg);
       throw new Error(errMsg);
     }
     const saved = res?.data?.data ?? res?.data;
@@ -960,7 +960,7 @@ export const CreateProposal = () => {
           await persistTerms(savedId);
         }
       }
-      toast.success(
+      notify.success(
         isSentForApproval ? 'Proposal saved successfully.' : 'Proposal saved as draft.'
       );
       navigate(isApprovalMode ? '/proposal/approval' : '/proposal');
@@ -968,7 +968,7 @@ export const CreateProposal = () => {
       console.error('Save failed:', err);
       // When validation fails, do not show 'saved locally' or navigate away
       if (!err?.message || err.message.includes('saved')) {
-        toast.error('Failed to save proposal draft.');
+        notify.error(err, 'Failed to save proposal draft.');
       }
     } finally {
       setSavingStep(false);
@@ -981,28 +981,28 @@ export const CreateProposal = () => {
     try {
       if (currentStep === 1) {
         const generatedId = await persistBasicDetails(false);
-        toast.success('Basic details saved.');
+        notify.success('Basic details saved.');
       } else if (currentStep === 2) {
         const idToUse = proposalId || (await persistBasicDetails(false));
         await persistAssets(idToUse);
-        toast.success('Assets configuration saved.');
+        notify.success('Assets configuration saved.');
       } else if (currentStep === 3) {
         const idToUse = proposalId || (await persistBasicDetails(false));
         await persistManpower(idToUse);
-        toast.success('Manpower configuration saved.');
+        notify.success('Manpower configuration saved.');
       } else if (currentStep === 4) {
         const idToUse = proposalId || (await persistBasicDetails(false));
         await persistOtherCosts(idToUse);
-        toast.success('Overhead expense allocation saved.');
+        notify.success('Overhead expense allocation saved.');
       } else if (currentStep === 5) {
         if (Number(shiftService.supplyDaysPerMonth) > 31) {
-          toast.error('Supply Days per Month cannot exceed 31.');
+          notify.warning('Supply Days per Month cannot exceed 31.');
           setSavingStep(false);
           return;
         }
         await persistShifts(proposalId);
         await persistBasicDetails(true);
-        toast.success('Shift & service configuration saved.');
+        notify.success('Shift & service configuration saved.');
       }
 
       // Advance to next step
@@ -1015,7 +1015,7 @@ export const CreateProposal = () => {
       if (currentStep === 1 || err?.message) {
         return;
       }
-      toast.error('Failed to save step progress.');
+      notify.error(err, 'Failed to save step progress.');
     } finally {
       setSavingStep(false);
     }
@@ -1080,13 +1080,13 @@ export const CreateProposal = () => {
         }
       }
 
-      toast.success('Proposal submitted for approval successfully!', {
+      notify.success('Proposal submitted for approval successfully!', {
         duration: 4000,
       });
       navigate('/proposal');
     } catch (err) {
       console.error('Submit for approval failed:', err);
-      toast.error(err?.message || 'Failed to submit proposal for approval.');
+      notify.error(err?.message || 'Failed to submit proposal for approval.');
     } finally {
       setSubmittingApproval(false);
     }
@@ -1102,13 +1102,13 @@ export const CreateProposal = () => {
       await persistShifts(finalId);
       await persistTerms(finalId);
 
-      toast.success('Proposal updated successfully!', {
+      notify.success('Proposal updated successfully!', {
         duration: 4000,
       });
       navigate(isApprovalMode ? '/proposal/approval' : '/proposal');
     } catch (err) {
       console.error('Update proposal failed:', err);
-      toast.error('Failed to update proposal. Please try again.');
+      notify.error(err, 'Failed to update proposal. Please try again.');
     } finally {
       setUpdatingProposal(false);
     }
@@ -1140,13 +1140,13 @@ export const CreateProposal = () => {
         }
       }
 
-      toast.success('Proposal updated and approved successfully!', {
+      notify.success('Proposal updated and approved successfully!', {
         duration: 4000,
       });
       navigate(isApprovalMode ? '/proposal/approval' : '/proposal');
     } catch (err) {
       console.error('Update and approve proposal failed:', err);
-      toast.error('Failed to approve proposal. Please try again.');
+      notify.error(err, 'Failed to approve proposal. Please try again.');
     } finally {
       setApprovingProposal(false);
     }

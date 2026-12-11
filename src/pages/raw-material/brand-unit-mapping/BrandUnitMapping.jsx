@@ -601,11 +601,11 @@ const BrandUnitMapping = () => {
 
   const handleSaveMapping = async () => {
     if (selectedBrands.length === 0) {
-      notify.error('Please select at least one Raw Material Brand.');
+      notify.warning('Please select at least one Raw Material Brand.');
       return;
     }
     if (!outletId) {
-      notify.error('Please select an Outlet.');
+      notify.warning('Please select an Outlet.');
       return;
     }
 

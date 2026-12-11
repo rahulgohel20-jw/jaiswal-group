@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from 'react';
 import { DropdownMenu } from '@radix-ui/react-dropdown-menu';
-import { RiCheckboxCircleFill } from '@remixicon/react';
 import {
   getCoreRowModel,
   getFilteredRowModel,
@@ -12,10 +11,9 @@ import {
 } from '@tanstack/react-table';
 import { EllipsisVertical, Filter, Search, Settings2, X } from 'lucide-react';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { toAbsoluteUrl } from '@/lib/helpers';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { Alert, AlertIcon, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -524,25 +522,7 @@ function ActionsCell({ row }) {
   const handleCopyId = () => {
     copyToClipboard(String(row.original.id));
     const message = `Client ID successfully copied: ${row.original.id}`;
-    toast.custom(
-      (t) => (
-        <Alert
-          variant="mono"
-          icon="success"
-          close={false}
-          onClose={() => toast.dismiss(t)}
-        >
-          <AlertIcon>
-            <RiCheckboxCircleFill />
-          </AlertIcon>
-          <AlertTitle>{message}</AlertTitle>
-        </Alert>
-      ),
-
-      {
-        position: 'top-center',
-      },
-    );
+    notify.success(message);
   };
 
   return (

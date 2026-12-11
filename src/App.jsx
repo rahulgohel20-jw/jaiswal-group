@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { AppRouting } from '@/routing/app-routing';
 import { HelmetProvider } from 'react-helmet-async';
 import { QueryClient, QueryClientProvider } from 'react-query';
@@ -26,7 +26,7 @@ export function App() {
       if (pendingToast) {
         sessionStorage.removeItem('pendingSwitchToast');
         setTimeout(() => {
-          toast.success(pendingToast, { duration: 4000 });
+          notify.success(pendingToast);
         }, 400);
       }
     }
@@ -43,13 +43,7 @@ export function App() {
                   <QueryProvider>
                     <LoadingBarContainer>
                       <BrowserRouter basename="/">
-                        <Toaster
-                          theme="light"
-                          richColors
-                          position="top-right"
-                          closeButton
-                          duration={2000}
-                        />
+                        <Toaster />
                         <GlobalLoader />
                         <ModulesProvider>
                           <AppRouting />

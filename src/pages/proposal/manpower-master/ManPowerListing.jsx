@@ -296,7 +296,7 @@ const ManpowerListing = () => {
       fetchManpower();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to update status');
+      notify.error(err, 'Failed to update status');
     } finally {
       setStatusSaving(false);
     }
@@ -324,7 +324,7 @@ const ManpowerListing = () => {
       fetchManpower();
     } catch (err) {
       console.error(err);
-      notify.error('Failed to delete manpower');
+      notify.error(err, 'Failed to delete manpower');
     } finally {
       setDeleteSaving(false);
     }

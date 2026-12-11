@@ -15,7 +15,6 @@ import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { getAllMenuPlans } from '@/services/apiServices';
 import { useOrgScope } from '@/hooks/useOrgScope';
@@ -150,7 +149,7 @@ function StatusPill({ status }) {
   return (
     <span
       title={meta.label}
-      className={`block truncate max-w-full text-xs font-semibold ${meta.textClass}`}
+      className={`block truncate max-w-[155px] text-xs font-semibold ${meta.textClass}`}
     >
       {meta.label}
     </span>
@@ -383,7 +382,7 @@ function MenuPlanApprovalList() {
       {
         id: 'sno',
         header: ({ column }) => (
-          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-gray-500 py-2 text-xs">
@@ -397,22 +396,22 @@ function MenuPlanApprovalList() {
         id: 'planCode',
         accessorFn: (row) => row.planCode,
         header: ({ column }) => (
-          <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.planCode} maxWidth="max-w-full" className="text-xs" />
+          <CodeCell code={row.original.planCode} maxWidth="max-w-[135px]" className="text-xs" />
         ),
         enableSorting: false,
-        size: 145,
+        size: 135,
       },
       {
         id: 'organizationName',
         accessorFn: (row) => row.organizationName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <TruncatedCell value={row.original.organizationName} widthClass="max-w-full" />
+          <TruncatedCell value={row.original.organizationName} widthClass="max-w-[140px]" />
         ),
         enableSorting: false,
         size: 140,
@@ -421,18 +420,18 @@ function MenuPlanApprovalList() {
         id: 'subOutletName',
         accessorFn: (row) => row.subOutletName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="SUB UNIT" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="SUB UNIT" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <TruncatedCell value={row.original.subOutletName || '-'} widthClass="max-w-full" />
+          <TruncatedCell value={row.original.subOutletName || '-'} widthClass="max-w-[120px]" />
         ),
         enableSorting: false,
-        size: 130,
+        size: 120,
       },
       {
         id: 'dateRange',
         header: ({ column }) => (
-          <DataGridColumnHeader title="DATE RANGE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="DATE RANGE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="text-gray-800 font-medium whitespace-nowrap text-xs">
@@ -442,50 +441,50 @@ function MenuPlanApprovalList() {
           </span>
         ),
         enableSorting: false,
-        size: 165,
+        size: 155,
       },
       {
         id: 'totalDays',
         accessorFn: (row) => row.totalDays,
         header: ({ column }) => (
-          <DataGridColumnHeader title="DAYS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="DAYS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <span className="text-xs font-semibold text-slate-800">
+          <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
             {row.original.totalDays} Days
           </span>
         ),
         enableSorting: false,
-        size: 80,
+        size: 70,
       },
       {
         id: 'avgFoodCostPerMeal',
         accessorFn: (row) => row.avgFoodCostPerMeal,
         header: ({ column }) => (
-          <DataGridColumnHeader title="AVG COST/MEAL" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="AVG COST/MEAL" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <span className="text-xs font-bold text-emerald-700">
+          <span className="text-xs font-bold text-emerald-700 whitespace-nowrap">
             ₹{Number(row.original.avgFoodCostPerMeal || 0).toFixed(2)}
           </span>
         ),
         enableSorting: false,
-        size: 115,
+        size: 110,
       },
       {
         id: 'status',
         accessorFn: (row) => row.status,
         header: ({ column }) => (
-          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <StatusPill status={row.original.status} />,
         enableSorting: false,
-        size: 190,
+        size: 155,
       },
       {
         id: 'action',
         header: ({ column }) => (
-          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => {
           const mp = row.original;
@@ -630,21 +629,22 @@ function MenuPlanApprovalList() {
             <DataGrid
               table={table}
               recordCount={totalElements || menuPlans.length}
-              className="rounded-2xl"
+              className="w-full rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                headerRow: '[&>th]:px-2',
+                bodyRow: '[&>td]:px-2',
+              }}
             >
-              <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable>
-                  <ScrollArea>
-                    <DataGridTable />
-                    <ScrollBar orientation="horizontal" />
-                  </ScrollArea>
+              <Card className="rounded-t-none border-t-0 rounded-2xl w-full shadow-none border-0">
+                <CardTable className="w-full overflow-x-auto">
+                  <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
                   <DataGridPagination />

@@ -55,7 +55,7 @@ export const AddDestinationModal = ({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!selectedUnitId) {
-      notify.error('Please select a Unit.');
+      notify.warning('Please select a Unit.');
       return;
     }
 

@@ -113,7 +113,7 @@ const CreateKitchenMenuItem = () => {
     const processImageFile = (file) => {
         if (!file) return;
         if (!file.type.startsWith("image/")) {
-            notify.error("Please upload a valid image file");
+            notify.warning("Please upload a valid image file");
             return;
         }
         setImageFile(file);
@@ -172,7 +172,7 @@ const CreateKitchenMenuItem = () => {
             setCategories(activeCategories);
         } catch (err) {
             console.error("Failed to load categories", err);
-            notify.error("Failed to load categories");
+            notify.error(err, "Failed to load categories");
             setCategories([]);
         } finally {
             setCategoryLoading(false);
@@ -227,7 +227,7 @@ const CreateKitchenMenuItem = () => {
             }
         } catch (err) {
             console.error(err);
-            notify.error("Failed to load Kitchen Menu Item");
+            notify.error(err, "Failed to load Kitchen Menu Item");
         }
     }, [id]);
 
@@ -239,11 +239,11 @@ const CreateKitchenMenuItem = () => {
 
     const handleSave = async (redirectOnSuccess = true) => {
         if (!form.nameEnglish.trim()) {
-            notify.error("Name required. Please enter name");
+            notify.warning("Name required. Please enter name");
             return false;
         }
         if (!selectedCategory) {
-            notify.error("Please select a Category");
+            notify.warning("Please select a Category");
             return false;
         }
 
@@ -272,7 +272,7 @@ const CreateKitchenMenuItem = () => {
             return true;
         } catch (err) {
             console.error("Save failed:", err?.response?.data ?? err);
-            notify.error(`Failed to ${isEdit ? "update" : "create"} Kitchen Menu Item`);
+            notify.error(err, `Failed to ${isEdit ? "update" : "create"} Kitchen Menu Item`);
             return false;
         } finally {
             setSaving(false);

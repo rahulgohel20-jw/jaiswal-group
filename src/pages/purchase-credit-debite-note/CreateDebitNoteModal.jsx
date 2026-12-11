@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { FileMinus, X, Loader2, Pencil, AlertCircle } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { formatCurrency } from '@/pages/purchase-order-requests/utils/taxUtils';
 
 export const CreateDebitNoteModal = ({
@@ -35,7 +35,7 @@ export const CreateDebitNoteModal = ({
 
     // Enforce revised rate cannot exceed invoiced rate
     if (numValue > originalRate) {
-      toast.error(`Revised rate cannot exceed the invoiced rate (₹${originalRate})`);
+      notify.warning(`Revised rate cannot exceed the invoiced rate (₹${originalRate})`);
       onItemChange(item.key, 'revisedRate', originalRate);
       return;
     }
@@ -50,7 +50,7 @@ export const CreateDebitNoteModal = ({
     );
 
     if (!hasValidReduction) {
-      toast.error('At least one item must have a revised rate lower than the invoiced rate to create a Debit Note.');
+      notify.warning('At least one item must have a revised rate lower than the invoiced rate to create a Debit Note.');
       return;
     }
 
@@ -64,7 +64,7 @@ export const CreateDebitNoteModal = ({
     );
 
     if (hasInvalidRate) {
-      toast.error('Please enter valid revised rates greater than 0 and lower than or equal to invoiced rates.');
+      notify.warning('Please enter valid revised rates greater than 0 and lower than or equal to invoiced rates.');
       return;
     }
 

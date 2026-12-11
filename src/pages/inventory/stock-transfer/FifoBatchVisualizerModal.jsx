@@ -15,7 +15,7 @@ import {
   Clock,
   Boxes,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { getBatchFlow, normalizeStockTransferItemType } from '@/services/apiServices';
 
 const formatDate = (dateStr) => {
@@ -236,7 +236,7 @@ const FifoBatchVisualizerModal = ({
     }
     if (calculatedAvailableStock > 0 && num > calculatedAvailableStock) {
       num = calculatedAvailableStock;
-      toast.error(`Transfer quantity cannot exceed available stock (${calculatedAvailableStock} ${effectiveUnit})`);
+      notify.warning(`Transfer quantity cannot exceed available stock (${calculatedAvailableStock} ${effectiveUnit})`);
     }
     setEditableQuantity(num);
   };
@@ -409,7 +409,7 @@ const FifoBatchVisualizerModal = ({
    */
   const handleAutoFifoAllocate = () => {
     if (targetRequiredQty <= 0) {
-      toast.info('Please enter a requested quantity greater than 0.');
+      notify.info('Please enter a requested quantity greater than 0.');
       return;
     }
 
@@ -430,11 +430,11 @@ const FifoBatchVisualizerModal = ({
     setAllocatedMap(newMap);
 
     if (toAllocate > 0) {
-      toast.warning(
+      notify.warning(
         `Only ${targetRequiredQty - toAllocate} ${effectiveUnit} available across all batches. Requested is ${targetRequiredQty} ${effectiveUnit}.`
       );
     } else {
-      toast.success(`Auto-allocated ${targetRequiredQty} ${effectiveUnit} via FEFO.`);
+      notify.success(`Auto-allocated ${targetRequiredQty} ${effectiveUnit} via FEFO.`);
     }
   };
 
@@ -450,7 +450,7 @@ const FifoBatchVisualizerModal = ({
     const available = getBatchAvailableQty(batch);
 
     if (available <= 0) {
-      toast.error('This batch has 0 available stock.');
+      notify.warning('This batch has 0 available stock.');
       return;
     }
 
@@ -468,7 +468,7 @@ const FifoBatchVisualizerModal = ({
     if (available >= targetRequiredQty) {
       setAllocatedMap({ [bId]: targetRequiredQty });
       const bLabel = batch.batchNumber || batch.batchCode || batch.referenceCode || bId;
-      toast.success(
+      notify.success(
         `Selected full ${targetRequiredQty} ${effectiveUnit} from Batch ${bLabel}`
       );
       return;
@@ -476,7 +476,7 @@ const FifoBatchVisualizerModal = ({
 
     // Already 100% full
     if (remainingNeeded <= 0) {
-      toast.info(
+      notify.info(
         `Required quantity (${targetRequiredQty} ${effectiveUnit}) is already fulfilled. Uncheck a batch first or select a batch with sufficient quantity.`
       );
       return;
@@ -503,7 +503,7 @@ const FifoBatchVisualizerModal = ({
 
     if (num > available) {
       num = available;
-      toast.error(`Cannot allocate more than batch available stock (${available} ${effectiveUnit})`);
+      notify.warning(`Cannot allocate more than batch available stock (${available} ${effectiveUnit})`);
     }
 
     const currentOthersTotal = Object.entries(allocatedMap).reduce((sum, [id, q]) => {
@@ -513,7 +513,7 @@ const FifoBatchVisualizerModal = ({
     if (currentOthersTotal + num > targetRequiredQty) {
       const maxAllowed = Math.max(0, targetRequiredQty - currentOthersTotal);
       num = maxAllowed;
-      toast.error(
+      notify.error(
         `Total allocation cannot exceed requested quantity (${targetRequiredQty} ${effectiveUnit}). Max allowed here is ${maxAllowed}.`
       );
     }
@@ -526,7 +526,7 @@ const FifoBatchVisualizerModal = ({
 
   const handleConfirmSave = () => {
     if (!isExactFulfillment) {
-      toast.error(
+      notify.error(
         `Total allocated quantity (${totalAllocated} ${effectiveUnit}) must exactly match requested quantity (${targetRequiredQty} ${effectiveUnit}).`
       );
       return;
@@ -556,7 +556,7 @@ const FifoBatchVisualizerModal = ({
     if (onSaveBatches) {
       onSaveBatches(selectedBatchesList, targetRequiredQty);
     }
-    toast.success(`Batches applied successfully for ${item?.itemName || itemName}`);
+    notify.success(`Batches applied successfully for ${item?.itemName || itemName}`);
     onClose();
   };
 

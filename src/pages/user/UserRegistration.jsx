@@ -1132,7 +1132,7 @@ useEffect(() => {
       notify.success('Permissions loaded for selected role');
     } catch (err) {
       console.error(err);
-      notify.error('Failed to load permissions for the selected role.');
+      notify.error(err, 'Failed to load permissions for the selected role.');
     } finally {
       setLoadingRoleRights(false);
     }

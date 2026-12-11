@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { ArrowLeft, Receipt, Trash2, Save, Loader2, Plus, FileCheck, FileText, Eye } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { formatCurrency, numberToWords } from '@/pages/purchase-order-requests/utils/taxUtils';
 import {
   createPurchaseInvoice,
@@ -84,7 +84,7 @@ const GenerateGrnInvoice = () => {
         })) : []);
       } catch (err) {
         console.error(err);
-        toast.error('Failed to load units');
+        notify.error(err, 'Failed to load units');
       } finally {
         setOutletsLoading(false);
       }
@@ -106,7 +106,7 @@ const GenerateGrnInvoice = () => {
         })) : []);
       } catch (err) {
         console.error(err);
-        toast.error('Failed to load vendors');
+        notify.error(err, 'Failed to load vendors');
       } finally {
         setVendorsLoading(false);
       }
@@ -225,7 +225,7 @@ const GenerateGrnInvoice = () => {
         }
       } catch (err) {
         console.error('Failed to load eligible GRN details:', err);
-        toast.error(
+        notify.error(
           err?.response?.data?.msg ||
           err?.response?.data?.message ||
           'Failed to load eligible GRN details'
@@ -249,7 +249,7 @@ const GenerateGrnInvoice = () => {
         const inv = res?.data?.data || res?.data;
 
         if (!inv) {
-          toast.error('Purchase invoice not found');
+          notify.warning('Purchase invoice not found');
           navigate('/purchase/invoice-listing');
           return;
         }
@@ -355,7 +355,7 @@ const GenerateGrnInvoice = () => {
         setRows(invoiceRows);
       } catch (err) {
         console.error('Failed to load purchase invoice:', err);
-        toast.error(
+        notify.error(
           err?.response?.data?.message ||
           err?.response?.data?.msg ||
           'Failed to load purchase invoice'
@@ -641,27 +641,27 @@ const GenerateGrnInvoice = () => {
 
   const handleGenerate = async (approve = false) => {
     if (!rows.length) {
-      toast.error('Please add at least one item');
+      notify.warning('Please add at least one item');
       return;
     }
 
     if (!billNumber.trim()) {
-      toast.error('Please enter vendor invoice number');
+      notify.warning('Please enter vendor invoice number');
       return;
     }
 
     if (!selectedVendorId) {
-      toast.error('Vendor is missing');
+      notify.warning('Vendor is missing');
       return;
     }
 
     if (!selectedOutletId) {
-      toast.error('Unit is missing');
+      notify.warning('Unit is missing');
       return;
     }
 
     if (vendorStateId == null || outletStateId == null) {
-      toast.error('Vendor or unit state is missing');
+      notify.warning('Vendor or unit state is missing');
       return;
     }
 
@@ -674,7 +674,7 @@ const GenerateGrnInvoice = () => {
         Number(r.rate) <= 0
     );
     if (invalidRateRow) {
-      toast.error(
+      notify.error(
         `Rate is mandatory and must be greater than 0 for "${invalidRateRow.itemName}". An invoice with a rate of 0 cannot be generated.`
       );
       return;
@@ -758,7 +758,7 @@ const GenerateGrnInvoice = () => {
         );
       }
 
-      toast.success(
+      notify.success(
         isEditMode
           ? 'Purchase invoice updated successfully'
           : 'Purchase invoice created and approved successfully'
@@ -766,7 +766,7 @@ const GenerateGrnInvoice = () => {
       navigate('/purchase/invoice-listing');
     } catch (err) {
       console.error(err);
-      toast.error(
+      notify.error(
         err?.response?.data?.message ||
         err?.response?.data?.msg ||
         `Failed to ${approve ? 'approve' : 'save'} purchase invoice`

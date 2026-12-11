@@ -322,7 +322,7 @@ export const ProductionPlanListing = () => {
         });
       } catch (err) {
         console.error('Failed to handle edit plan:', err);
-        notify.error('Failed to open production plan for editing.');
+        notify.error(err, 'Failed to open production plan for editing.');
         navigate(`/production/plans/edit/${planId}`, {
           state: { planId, id: planId, productionPlanId: planId, isEdit: true },
         });

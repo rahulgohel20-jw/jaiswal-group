@@ -150,7 +150,7 @@ const KitchenCaptainRecipeList = () => {
             await fetchRecipes();
         } catch (err) {
             console.error('Failed to delete recipe:', err);
-            notify.error('Failed to delete recipe.');
+            notify.error(err, 'Failed to delete recipe.');
         } finally {
             setDeleteSaving(false);
         }
@@ -226,7 +226,7 @@ const KitchenCaptainRecipeList = () => {
             await fetchRecipes();
         } catch (err) {
             console.error('Failed to sync recipes:', err);
-            notify.error('Failed to sync recipes.');
+            notify.error(err, 'Failed to sync recipes.');
         } finally {
             setSyncing(false);
         }
@@ -272,7 +272,7 @@ const KitchenCaptainRecipeList = () => {
             fetchRecipes();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update status.');
+            notify.error(err, 'Failed to update status.');
         } finally {
             setStatusSaving(false);
         }
@@ -287,7 +287,7 @@ const KitchenCaptainRecipeList = () => {
             setOpenRecipe(true);
         } catch (err) {
             console.error('Failed to fetch recipe details:', err);
-            notify.error('Failed to load recipe details.');
+            notify.error(err, 'Failed to load recipe details.');
         }
     };
 

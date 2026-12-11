@@ -363,7 +363,7 @@ const KitchenMenuItemListing = () => {
             fetchMenuItems();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to update status');
+            notify.error(err, 'Failed to update status');
         } finally {
             setStatusSaving(false);
         }
@@ -391,7 +391,7 @@ const KitchenMenuItemListing = () => {
             fetchMenuItems();
         } catch (err) {
             console.error(err);
-            notify.error('Failed to delete kitchen menu item');
+            notify.error(err, 'Failed to delete kitchen menu item');
         } finally {
             setDeleteSaving(false);
         }

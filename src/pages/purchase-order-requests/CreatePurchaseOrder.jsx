@@ -19,7 +19,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
@@ -989,11 +989,11 @@ const CreatePurchaseOrder = () => {
           setGstMap((prev) => ({ ...prev, [item.rawMaterialId]: prev[item.rawMaterialId] ?? defaultTax }));
         });
 
-        toast.success(`Vendor switched to ${vendorName}. Prices and tax rates recalculated.`);
+        notify.success(`Vendor switched to ${vendorName}. Prices and tax rates recalculated.`);
       }
     } catch (err) {
       console.error('Failed to fetch new vendor details', err);
-      toast.error('Failed to fetch vendor details.');
+      notify.error(err, 'Failed to fetch vendor details.');
     }
   };
 
@@ -1784,7 +1784,7 @@ const CreatePurchaseOrder = () => {
   const validateForm = () => {
     const failValidation = (message) => {
       setSubmitError('');
-      toast.error(message);
+      notify.error(message);
       return false;
     };
 

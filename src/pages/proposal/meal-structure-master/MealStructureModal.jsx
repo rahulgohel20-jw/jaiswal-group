@@ -139,7 +139,7 @@ export const MealStructureModal = ({
 
   const handleRemoveSlot = (index) => {
     if (slots.length === 1) {
-      notify.error('At least one slot is required in the structure.');
+      notify.warning('At least one slot is required in the structure.');
       return;
     }
     setSlots((prev) => prev.filter((_, idx) => idx !== index));

@@ -287,7 +287,7 @@ const CreateMenuItemConsumption = () => {
                 setUnitsCatalog(Array.isArray(uList) ? uList.filter((u) => u.isActive !== false) : []);
             } catch (err) {
                 console.error('Failed to load catalogs:', err);
-                notify.error('Failed to load menu items or units');
+                notify.error(err, 'Failed to load menu items or units');
             } finally {
                 if (active) setLoadingCatalogs(false);
             }
@@ -348,7 +348,7 @@ const CreateMenuItemConsumption = () => {
                 ]);
             } catch (err) {
                 console.error('Failed to load consumption config details:', err);
-                notify.error('Failed to load config details');
+                notify.error(err, 'Failed to load config details');
             } finally {
                 if (active) setFetchingEditData(false);
             }
@@ -397,7 +397,7 @@ const CreateMenuItemConsumption = () => {
 
     const handleApplyDefaultsToAll = () => {
         if (!defaultQuantity && !defaultUnitId) {
-            notify.error('Enter a default Quantity or Unit first');
+            notify.warning('Enter a default Quantity or Unit first');
             return;
         }
         setIndividualRows((prev) =>
@@ -422,7 +422,7 @@ const CreateMenuItemConsumption = () => {
 
     const handleSave = async () => {
         if (individualRows.length === 0) {
-            notify.error('No configuration entries to save.');
+            notify.warning('No configuration entries to save.');
             return;
         }
 
@@ -431,7 +431,7 @@ const CreateMenuItemConsumption = () => {
         );
 
         if (invalidEntry) {
-            notify.error('All individual rows must have a valid Quantity (> 0) and a selected Unit');
+            notify.warning('All individual rows must have a valid Quantity (> 0) and a selected Unit');
             return;
         }
 

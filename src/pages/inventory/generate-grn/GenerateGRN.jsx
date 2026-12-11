@@ -16,7 +16,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -334,7 +334,7 @@ const GenerateGRN = () => {
         const outletMatch = item.outletId && first.outletId ? item.outletId === first.outletId : item.outlet === first.outlet;
         const vendorMatch = item.vendorId && first.vendorId ? item.vendorId === first.vendorId : item.vendorName === first.vendorName;
         if (!outletMatch || !vendorMatch) {
-          toast.error('Only Purchase Orders from the same Unit and Vendor can be combined into a single GRN.');
+          notify.warning('Only Purchase Orders from the same Unit and Vendor can be combined into a single GRN.');
           return prev;
         }
       }
@@ -344,7 +344,7 @@ const GenerateGRN = () => {
 
   const handleBulkGenerateGRN = () => {
     if (selectedPos.length === 0) {
-      toast.error('Please select at least one Purchase Order.');
+      notify.warning('Please select at least one Purchase Order.');
       return;
     }
     const ids = selectedPos.map((p) => p.id);

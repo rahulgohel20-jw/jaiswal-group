@@ -14,7 +14,6 @@ import {
     XCircle,
     ArrowLeft,
     Loader2,
-    RotateCw,
     X,
     AlertCircle,
     AlertTriangle,
@@ -22,7 +21,10 @@ import {
     CheckSquare,
     Square,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     ChevronUp,
+    Info,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -368,6 +370,7 @@ const MenuRecipeCosting = () => {
 
     // Expanded destination collapsible state per item rowKey
     const [expandedItems, setExpandedItems] = useState({});
+    const [isDestinationInfoOpen, setIsDestinationInfoOpen] = useState(false);
 
     // Decision / Submit Confirmation Modal State
     const [decisionModal, setDecisionModal] = useState({
@@ -593,6 +596,16 @@ const MenuRecipeCosting = () => {
             setSelectedWeek(targetWeekNum);
         }
         applySelectDay(dayId);
+    };
+
+    const handleSelectWeek = (weekNum) => {
+        const clampedWeek = Math.max(1, Math.min(totalWeeksCount, Number(weekNum) || 1));
+        const newWeekFirstDay = allDaysList[(clampedWeek - 1) * 7];
+        if (newWeekFirstDay) {
+            handleSelectDay(newWeekFirstDay.id, clampedWeek);
+        } else {
+            setSelectedWeek(clampedWeek);
+        }
     };
 
     const handleSelectShift = (newMealTypeId) => {
@@ -1218,7 +1231,7 @@ const MenuRecipeCosting = () => {
                     0;
 
                 if (itemTotalPax <= 0) {
-                    notify.error('Please enter Actual PAX for the recipe before allocating destination PAX.');
+                    notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
                     return;
                 }
 
@@ -1245,7 +1258,7 @@ const MenuRecipeCosting = () => {
                 const qtyUnit = extractWeightUnitSymbol(currentSlotItem);
 
                 if (itemTotalQty <= 0) {
-                    notify.error('Please enter Total Planned Quantity for the recipe before allocating destination quantity.');
+                    notify.warning('Please enter Total Planned Quantity for the recipe before allocating destination quantity.');
                     return;
                 }
 
@@ -1649,14 +1662,14 @@ const MenuRecipeCosting = () => {
         const { slotKey, targetRowKey, item, newSource, fromDate, toDate } = rateDateModal;
 
         if (!fromDate) {
-            notify.error('From Date is required.');
+            notify.warning('From Date is required.');
             return;
         }
 
         const finalToDate = toDate || getTodayDateString();
 
         if (new Date(fromDate) > new Date(finalToDate)) {
-            notify.error('To Date cannot be earlier than From Date.');
+            notify.warning('To Date cannot be earlier than From Date.');
             return;
         }
 
@@ -2097,7 +2110,7 @@ const MenuRecipeCosting = () => {
         }
 
         if (slotGroups.length === 0) {
-            notify.error('Please add at least one recipe before saving the shift.');
+            notify.warning('Please add at least one recipe before saving the shift.');
             return false;
         }
 
@@ -2121,7 +2134,7 @@ const MenuRecipeCosting = () => {
         if (e?.stopPropagation) e.stopPropagation();
 
         if (!activeDay || !activeShift) {
-            notify.error('No active day or shift selected.');
+            notify.warning('No active day or shift selected.');
             return;
         }
 
@@ -2204,7 +2217,7 @@ const MenuRecipeCosting = () => {
         const shiftLabel = activeShift?.mealTypeName || 'Shift';
 
         if (scope === 'DAYS' && selectedDayIdsForApproval.length === 0) {
-            notify.error('Please select at least one submitted day checkbox on the left.');
+            notify.warning('Please select at least one submitted day checkbox on the left.');
             return;
         }
 
@@ -2264,7 +2277,7 @@ const MenuRecipeCosting = () => {
 
         // Mandatory reason check when rejecting
         if (action === 'REJECTED' && !rejectionReason.trim()) {
-            notify.error('Rejection reason is mandatory.');
+            notify.warning('Rejection reason is mandatory.');
             return;
         }
 
@@ -2407,11 +2420,7 @@ const MenuRecipeCosting = () => {
                             </span>
                         </div>
                     }
-                    description={
-                        isApprovalFlow
-                            ? 'Approve or reject shift-wise, multi-day, or the entire menu plan.'
-                            : 'Calculate recipe costs and allocate kitchen menu items across scheduled shift slots.'
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"
@@ -2444,177 +2453,245 @@ const MenuRecipeCosting = () => {
                 ) : (
                     <>
                         {/* Filter / Parameters Bar */}
-                        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-4 shadow-xs">
-                            <div
-                                className={`grid grid-cols-1 sm:grid-cols-2 ${isMultiWeek ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
-                                    } gap-3.5 items-end`}
-                            >
-                                <div>
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                                        Unit
-                                    </label>
-                                    <SearchableSelect
-                                        name="unit"
-                                        value={selectedOrgUnitId}
-                                        onChange={(e) => setSelectedOrgUnitId(e.target.value)}
-                                        options={units.map((u) => ({
-                                            value: String(u.id),
-                                            label: u.name || u.companyName,
-                                        }))}
-                                        placeholder="Select Unit"
-                                        disabled={true}
-                                        isClearable={false}
-                                    />
-                                </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-end">
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                                    Unit
+                                </label>
+                                <SearchableSelect
+                                    name="unit"
+                                    value={selectedOrgUnitId}
+                                    onChange={(e) => setSelectedOrgUnitId(e.target.value)}
+                                    options={units.map((u) => ({
+                                        value: String(u.id),
+                                        label: u.name || u.companyName,
+                                    }))}
+                                    placeholder="Select Unit"
+                                    disabled={true}
+                                    isClearable={false}
+                                />
+                            </div>
 
-                                <div>
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                                        Sub-Unit
-                                    </label>
-                                    <SearchableSelect
-                                        name="subUnit"
-                                        value={subUnitId}
-                                        onChange={(e) => setSubUnitId(e.target.value)}
-                                        options={filteredSubUnits.map((su) => ({
-                                            value: String(su.id),
-                                            label: su.name || su.subOutletName,
-                                        }))}
-                                        placeholder="Select Sub-Unit"
-                                        disabled={true}
-                                        isClearable={false}
-                                    />
-                                </div>
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                                    Sub-Unit
+                                </label>
+                                <SearchableSelect
+                                    name="subUnit"
+                                    value={subUnitId}
+                                    onChange={(e) => setSubUnitId(e.target.value)}
+                                    options={filteredSubUnits.map((su) => ({
+                                        value: String(su.id),
+                                        label: su.name || su.subOutletName,
+                                    }))}
+                                    placeholder="Select Sub-Unit"
+                                    disabled={true}
+                                    isClearable={false}
+                                />
+                            </div>
 
-                                <div>
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                                        Shift / Meal Type
-                                    </label>
-                                    <Select
-                                        value={selectedMealTypeId}
-                                        onValueChange={handleSelectShift}
-                                        disabled={activeDayShifts.length === 0}
-                                    >
-                                        <SelectTrigger className="h-10 w-full rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium">
-                                            <SelectValue placeholder="Select Shift" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {activeDayShifts.map((s) => {
-                                                const sStatus = (s.status || '').toUpperCase();
-                                                return (
-                                                    <SelectItem key={s.mealTypeId} value={String(s.mealTypeId)} className="text-xs">
-                                                        <span>
-                                                            {s.mealTypeName}
-                                                            {sStatus && sStatus !== 'DRAFT' ? ` (${sStatus})` : ''}
-                                                        </span>
-                                                    </SelectItem>
-                                                );
-                                            })}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                                    Shift / Meal Type
+                                </label>
+                                <Select
+                                    value={selectedMealTypeId}
+                                    onValueChange={handleSelectShift}
+                                    disabled={activeDayShifts.length === 0}
+                                >
+                                    <SelectTrigger className="h-10 w-full rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium">
+                                        <SelectValue placeholder="Select Shift" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {activeDayShifts.map((s) => {
+                                            const sStatus = (s.status || '').toUpperCase();
+                                            return (
+                                                <SelectItem key={s.mealTypeId} value={String(s.mealTypeId)} className="text-xs">
+                                                    <span>
+                                                        {s.mealTypeName}
+                                                        {sStatus && sStatus !== 'DRAFT' ? ` (${sStatus})` : ''}
+                                                    </span>
+                                                </SelectItem>
+                                            );
+                                        })}
+                                    </SelectContent>
+                                </Select>
+                            </div>
 
-                                <div>
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                                        Meal Structure
-                                    </label>
-                                    <div className="h-10 w-full px-3 bg-slate-50 border border-[#C3C6D1] rounded-xl flex items-center text-xs font-semibold text-slate-700 truncate">
-                                        {activeShift?.mealStructureName || 'No structure mapped'}
-                                    </div>
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                                    Meal Structure
+                                </label>
+                                <div className="h-10 w-full px-3 bg-white border border-[#C3C6D1] rounded-xl flex items-center text-xs font-semibold text-slate-700 truncate">
+                                    {activeShift?.mealStructureName || 'No structure mapped'}
                                 </div>
-
-                                {isMultiWeek && (
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                                            Menu Cycle
-                                        </label>
-                                        <Select
-                                            value={String(selectedWeek)}
-                                            onValueChange={(val) => {
-                                                const wNum = Number(val);
-                                                const newWeekFirstDay = allDaysList[(wNum - 1) * 7];
-                                                if (newWeekFirstDay) {
-                                                    handleSelectDay(newWeekFirstDay.id, wNum);
-                                                } else {
-                                                    setSelectedWeek(wNum);
-                                                }
-                                            }}
-                                        >
-                                            <SelectTrigger className="h-10 w-full rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-[#084E92]">
-                                                <div className="flex items-center gap-1.5">
-                                                    <RotateCw size={13} className="text-[#084E92]" />
-                                                    <SelectValue placeholder="Select Cycle" />
-                                                </div>
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {Array.from({ length: totalWeeksCount }, (_, i) => i + 1).map((w) => (
-                                                    <SelectItem key={w} value={String(w)} className="text-xs font-medium">
-                                                        Week {w}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                )}
                             </div>
                         </div>
 
-                        {/* Main Body — Equal Height Columns */}
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch h-max">
-                            {/* Left Days Sidebar (with Day Statuses & Checkboxes only for SUBMITTED days in Approval Mode) */}
-                            <div className="lg:col-span-3 flex flex-col lg:h-[67vh] max-h-[75vh]">
-                                {isApprovalFlow && submittedDayIds.length > 0 && (
-                                    <div className="flex items-center justify-between px-2 pb-2 shrink-0">
-                                        <button
-                                            type="button"
-                                            onClick={handleToggleSelectAllDays}
-                                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                                        >
-                                            {selectedDayIdsForApproval.length === submittedDayIds.length ? (
-                                                <CheckSquare size={14} />
-                                            ) : (
-                                                <Square size={14} />
-                                            )}
-                                            <span>
-                                                {selectedDayIdsForApproval.length === submittedDayIds.length
-                                                    ? 'Deselect All'
-                                                    : 'Select All Submitted'}
-                                            </span>
-                                        </button>
-                                        {selectedDayIdsForApproval.length > 0 && (
-                                            <span className="text-[11px] font-bold text-[#084E92] bg-blue-50 px-2 py-0.5 rounded-full">
-                                                {selectedDayIdsForApproval.length} selected
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-
-                                <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
-                                    {visibleDays.map((day) => {
-                                        const isSelected = day.id === selectedDayId;
-                                        const dayStatus = (day.status || '').toUpperCase();
-                                        const isDaySubmitted = dayStatus === 'SUBMITTED';
-                                        const isChecked = selectedDayIdsForApproval.includes(Number(day.id));
-                                        const dateObj = new Date(day.planDate);
-                                        const formattedDisplay = !isNaN(dateObj.getTime())
-                                            ? dateObj.toLocaleDateString('en-US', {
-                                                month: 'short',
-                                                day: 'numeric',
-                                                year: 'numeric',
-                                            })
-                                            : day.planDate;
-
-                                        return (
-                                            <div
-                                                key={day.id}
-                                                role="button"
-                                                tabIndex={0}
-                                                onClick={() => handleSelectDay(day.id)}
-                                                className={`w-full p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer shadow-xs ${isSelected
-                                                    ? 'bg-[#084E92] text-white border-[#084E92]'
-                                                    : 'bg-white text-slate-700 border-[#E7EAF0] hover:border-slate-300'
-                                                    }`}
+                        {/* Horizontal Day Selector Bar */}
+                        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-3 shadow-xs space-y-2.5">
+                            {(isMultiWeek || (isApprovalFlow && submittedDayIds.length > 0)) && (
+                                <div className="flex items-center justify-between gap-2 flex-wrap px-1 pb-2 border-b border-slate-100">
+                                    {isMultiWeek ? (
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSelectWeek(selectedWeek - 1)}
+                                                disabled={selectedWeek <= 1}
+                                                className="w-7 h-7 rounded-lg border border-[#E7EAF0] bg-white text-slate-600 hover:bg-slate-50 hover:text-[#084E92] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition cursor-pointer"
+                                                title="Previous Week"
                                             >
-                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                <ChevronLeft size={14} />
+                                            </button>
+
+                                            {Array.from({ length: totalWeeksCount }, (_, i) => i + 1).map((w) => {
+                                                const startDayNum = (w - 1) * 7 + 1;
+                                                const endDayNum = Math.min(w * 7, totalDaysCount);
+                                                const dayRangeLabel =
+                                                    startDayNum === endDayNum
+                                                        ? `Day ${startDayNum}`
+                                                        : `Days ${startDayNum}–${endDayNum}`;
+                                                const isActiveWeek = selectedWeek === w;
+
+                                                return (
+                                                    <button
+                                                        key={w}
+                                                        type="button"
+                                                        onClick={() => handleSelectWeek(w)}
+                                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${isActiveWeek
+                                                                ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
+                                                                : 'bg-slate-50 text-slate-600 border-[#E7EAF0] hover:bg-white hover:text-[#084E92]'
+                                                            }`}
+                                                    >
+                                                        <span>Week {w}</span>
+                                                        <span className={isActiveWeek ? 'text-white/80 font-medium' : 'text-slate-400 font-medium'}>
+                                                            ({dayRangeLabel})
+                                                        </span>
+                                                    </button>
+                                                );
+                                            })}
+
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSelectWeek(selectedWeek + 1)}
+                                                disabled={selectedWeek >= totalWeeksCount}
+                                                className="w-7 h-7 rounded-lg border border-[#E7EAF0] bg-white text-slate-600 hover:bg-slate-50 hover:text-[#084E92] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition cursor-pointer"
+                                                title="Next Week"
+                                            >
+                                                <ChevronRight size={14} />
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div />
+                                    )}
+
+                                    {isApprovalFlow && submittedDayIds.length > 0 && (
+                                        <div className="flex items-center gap-2 ml-auto">
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleSelectAllDays}
+                                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                                            >
+                                                {selectedDayIdsForApproval.length === submittedDayIds.length ? (
+                                                    <CheckSquare size={14} />
+                                                ) : (
+                                                    <Square size={14} />
+                                                )}
+                                                <span>
+                                                    {selectedDayIdsForApproval.length === submittedDayIds.length
+                                                        ? 'Deselect All'
+                                                        : 'Select All Submitted'}
+                                                </span>
+                                            </button>
+                                            {selectedDayIdsForApproval.length > 0 && (
+                                                <span className="text-[11px] font-bold text-[#084E92] bg-blue-50 px-2 py-0.5 rounded-full">
+                                                    {selectedDayIdsForApproval.length} selected
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div
+                                className={
+                                    visibleDays.length >= 5
+                                        ? 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2'
+                                        : 'flex items-center gap-2.5 flex-wrap'
+                                }
+                            >
+                                {visibleDays.map((day) => {
+                                    const isSelected = day.id === selectedDayId;
+                                    const dayStatus = (day.status || '').toUpperCase();
+                                    const isDaySubmitted = dayStatus === 'SUBMITTED';
+                                    const isChecked = selectedDayIdsForApproval.includes(Number(day.id));
+                                    const dateObj = new Date(day.planDate);
+                                    const isCompactWeek = visibleDays.length >= 5;
+                                    const fullDayLabel = day.dayOfWeekName || day.dayOfWeek || '';
+                                    const displayDayLabel = isCompactWeek
+                                        ? fullDayLabel.slice(0, 3).toUpperCase()
+                                        : fullDayLabel;
+                                    const formattedDisplay = !isNaN(dateObj.getTime())
+                                        ? dateObj.toLocaleDateString('en-US', {
+                                            month: 'short',
+                                            day: 'numeric',
+                                            ...(isCompactWeek ? {} : { year: 'numeric' }),
+                                        })
+                                        : day.planDate;
+
+                                    return (
+                                        <div
+                                            key={day.id}
+                                            role="button"
+                                            tabIndex={0}
+                                            title={`${fullDayLabel} — ${formattedDisplay}`}
+                                            onClick={() => handleSelectDay(day.id)}
+                                            className={`${isCompactWeek ? 'w-full px-2.5 py-2' : 'px-3 py-2'
+                                                } rounded-xl border text-left transition-all cursor-pointer ${isSelected
+                                                    ? 'bg-[#084E92] text-white border-[#084E92] shadow-xs'
+                                                    : 'bg-slate-50/60 hover:bg-white text-slate-700 border-[#E7EAF0] hover:border-slate-300'
+                                                }`}
+                                        >
+                                            {isCompactWeek ? (
+                                                <div className="space-y-1 min-w-0">
+                                                    <div className="flex items-center justify-between gap-1">
+                                                        <div className="flex items-center gap-1.5 min-w-0">
+                                                            {isApprovalFlow && isDaySubmitted && (
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={isChecked}
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    onChange={(e) => toggleDayCheckbox(e, day.id)}
+                                                                    className="w-3.5 h-3.5 rounded border-slate-300 accent-[#084E92] cursor-pointer shrink-0"
+                                                                    title="Select submitted day for batch approval/rejection"
+                                                                />
+                                                            )}
+                                                            <span className="font-bold text-xs leading-tight">
+                                                                {displayDayLabel}
+                                                            </span>
+                                                        </div>
+                                                        {dayStatus && (
+                                                            <span
+                                                                title={dayStatus}
+                                                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 max-w-[68px] truncate ${getStatusBadgeClasses(
+                                                                    dayStatus,
+                                                                    isSelected
+                                                                )}`}
+                                                            >
+                                                                {dayStatus}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div
+                                                        className={`flex items-center gap-1 text-[11px] font-medium ${isSelected ? 'text-white/85' : 'text-slate-500'
+                                                            }`}
+                                                    >
+                                                        <CalendarIcon size={11} className="shrink-0 opacity-80" />
+                                                        <span className="truncate">{formattedDisplay}</span>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="flex items-center gap-2.5">
                                                     {isApprovalFlow && isDaySubmitted && (
                                                         <input
                                                             type="checkbox"
@@ -2627,669 +2704,654 @@ const MenuRecipeCosting = () => {
                                                     )}
 
                                                     <div
-                                                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                                                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${isSelected
+                                                                ? 'bg-white/20 text-white'
+                                                                : 'bg-white text-slate-500 border border-slate-200/70'
                                                             }`}
                                                     >
-                                                        <CalendarIcon size={16} />
+                                                        <CalendarIcon size={14} />
                                                     </div>
 
                                                     <div className="min-w-0">
-                                                        <span className="font-bold text-xs block leading-tight truncate">
-                                                            {day.dayOfWeekName || day.dayOfWeek}
+                                                        <span className="font-bold text-xs block leading-tight whitespace-nowrap">
+                                                            {displayDayLabel}
                                                         </span>
                                                         <span
-                                                            className={`text-[11px] font-medium block truncate ${isSelected ? 'text-white/80' : 'text-slate-400'
+                                                            className={`text-[11px] font-medium block whitespace-nowrap ${isSelected ? 'text-white/80' : 'text-slate-400'
                                                                 }`}
                                                         >
                                                             {formattedDisplay}
                                                         </span>
                                                     </div>
-                                                </div>
 
-                                                {dayStatus && (
-                                                    <span
-                                                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${getStatusBadgeClasses(
-                                                            dayStatus,
-                                                            isSelected
-                                                        )}`}
-                                                    >
-                                                        {dayStatus}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
+                                                    {dayStatus && (
+                                                        <span
+                                                            className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${getStatusBadgeClasses(
+                                                                dayStatus,
+                                                                isSelected
+                                                            )}`}
+                                                        >
+                                                            {dayStatus}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Full-Width Meal Items Table Container */}
+                        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-4 shadow-xs flex flex-col min-w-0">
+                            <div className="flex items-center justify-between gap-3 shrink-0 pb-3">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                                        <UtensilsCrossed size={16} />
+                                    </div>
+                                    <div>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h3 className="text-sm font-bold text-slate-900">
+                                                {activeDay?.dayOfWeekName || 'Day'} – {activeShift?.mealTypeName || 'Shift'} Meal Items
+                                            </h3>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400">
+                                            Structure:{' '}
+                                            <strong className="text-slate-700">
+                                                {activeShift?.mealStructureName || '—'}
+                                            </strong>
+                                            {' | '}
+                                            Planned PAX:{' '}
+                                            <strong className="text-[#084E92]">{activeShift?.plannedPax || 0}</strong>
+                                        </p>
+                                    </div>
                                 </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setIsDestinationInfoOpen(true)}
+                                    title="How Destination Allocation Works"
+                                    className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50/70 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 hover:border-blue-200 flex items-center justify-center transition cursor-pointer shrink-0"
+                                >
+                                    <Info size={16} />
+                                </button>
                             </div>
 
-                            {/* Right Table Container — Equal Height, Sticky Header, Pinned Bottom Footer, No Horizontal Scroll */}
-                            <div className="lg:col-span-9 bg-white border border-[#E7EAF0] rounded-2xl p-4 shadow-xs flex flex-col lg:h-[67vh] min-h-62.5 min-w-0">
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 pb-3.5">
-                                    <div className="flex items-center gap-2.5">
-                                        <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center">
-                                            <UtensilsCrossed size={16} />
-                                        </div>
+                            {/* Day / Shift Rejection Reason Banner if Rejected */}
+                            {(activeShiftStatusLabel === 'REJECTED' || activeDayStatusLabel === 'REJECTED') &&
+                                (activeShift?.rejectionReason || activeDay?.rejectionReason) && (
+                                    <div className="mb-3 shrink-0 flex items-start gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                                        <AlertCircle size={14} className="shrink-0 mt-0.5 text-rose-600" />
                                         <div>
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <h3 className="text-sm font-bold text-slate-900">
-                                                    {activeDay?.dayOfWeekName || 'Day'} – {activeShift?.mealTypeName || 'Shift'} Meal Items
-                                                </h3>
-                                                {activeShiftStatusLabel && (
-                                                    <span
-                                                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${getStatusBadgeClasses(
-                                                            activeShiftStatusLabel
-                                                        )}`}
-                                                    >
-                                                        {activeShiftStatusLabel}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <p className="text-[11px] text-slate-400">
-                                                Structure:{' '}
-                                                <strong className="text-slate-700">
-                                                    {activeShift?.mealStructureName || '—'}
-                                                </strong>
-                                                {' | '}
-                                                Planned PAX:{' '}
-                                                <strong className="text-[#084E92]">{activeShift?.plannedPax || 0}</strong>
-                                            </p>
+                                            <span className="font-bold">Rejection Reason: </span>
+                                            <span>{activeShift?.rejectionReason || activeDay?.rejectionReason}</span>
                                         </div>
                                     </div>
+                                )}
 
-                                    
-                                </div>
-
-                                {/* Day / Shift Rejection Reason Banner if Rejected */}
-                                {(activeShiftStatusLabel === 'REJECTED' || activeDayStatusLabel === 'REJECTED') &&
-                                    (activeShift?.rejectionReason || activeDay?.rejectionReason) && (
-                                        <div className="mb-3 shrink-0 flex items-start gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                                            <AlertCircle size={14} className="shrink-0 mt-0.5 text-rose-600" />
-                                            <div>
-                                                <span className="font-bold">Rejection Reason: </span>
-                                                <span>{activeShift?.rejectionReason || activeDay?.rejectionReason}</span>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                {/* Vertical-Only Scrollable Recipe Table */}
-                                <div className="flex-1 min-h-0 border border-slate-100 rounded-xl overflow-y-auto overflow-x-auto w-full">
-                                    {loadingDaySchedule ? (
-                                        <div className="flex items-center justify-center gap-2 h-full py-12 text-slate-400 text-xs">
-                                            <Loader2 size={16} className="animate-spin text-[#084E92]" />
-                                            Loading day schedule…
-                                        </div>
-                                    ) : (
-                                        <table className="w-full text-xs table-fixed min-w-[850px]">
-                                            <thead className="sticky top-0 z-10">
-                                                <tr className="bg-slate-50 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
-                                                    <th className="py-2.5 px-2.5 text-left w-[10%]">Category</th>
-                                                    <th className="py-2.5 px-2.5 text-left w-[18%]">Meal Items</th>
-                                                    <th className="py-2.5 px-2 text-left w-[8%]">Actual<span className="block">Pax</span></th>
-                                                    <th className="py-2.5 px-2 text-left w-[11%]">
-                                                        Total Planned
-                                                        <span className="block">Qty</span>
-                                                    </th>
-
-                                                    <th className="py-2.5 px-2 text-left w-[9%]">
-                                                        Allocated
-                                                        <span className="block">Qty</span>
-                                                    </th>
-                                                    <th className="py-2.5 px-2 text-left w-[9%]">Portion</th>
-                                                    <th className="py-2.5 px-2 text-left w-[8%]">
-                                                        Cost /
-                                                        <span className="block">Portion (₹)</span>
-                                                    </th>
-                                                    <th className="py-2.5 px-2 text-left w-[15%]">Rate Source</th>
-                                                    <th className="py-2.5 px-2 text-center w-[12%]">Actions</th>
+                            {/* Recipe Table — Single Outer Card Border, Full Width */}
+                            <div className="max-h-[65vh] overflow-y-auto overflow-x-auto w-full">
+                                {loadingDaySchedule ? (
+                                    <div className="flex items-center justify-center gap-2 py-14 text-slate-400 text-xs">
+                                        <Loader2 size={16} className="animate-spin text-[#084E92]" />
+                                        Loading day schedule…
+                                    </div>
+                                ) : (
+                                    <table className="w-full text-xs table-auto">
+                                        <thead className="sticky top-0 z-10">
+                                            <tr className="bg-slate-50 border-y border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
+                                                <th className="py-2.5 px-2 text-left whitespace-nowrap">Category</th>
+                                                <th className="py-2.5 px-2 text-left whitespace-nowrap">Meal Items</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Actual Pax</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Planned Qty</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Allocated Qty</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Portion</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Cost / Portion (₹)</th>
+                                                <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Rate Source</th>
+                                                <th className="py-2.5 px-2 text-center whitespace-nowrap">Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {activeShiftSlots.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
+                                                        No slots configured for this shift.
+                                                    </td>
                                                 </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-slate-100">
-                                                {activeShiftSlots.length === 0 ? (
-                                                    <tr>
-                                                        <td colSpan={9} className="py-12 text-center text-slate-400 text-xs">
-                                                            No slots configured for this shift.
-                                                        </td>
-                                                    </tr>
-                                                ) : (
-                                                    activeShiftSlots.map((slot) => {
-                                                        const slotKey = slot.mealStructureDetailId || slot.daySlotId;
-                                                        const recipes = slotRecipes[slotKey] || EMPTY_ARRAY;
-                                                        const categoryLabel =
-                                                            slot.kitchenMenuCategoryName || slot.mealSlotName || 'Category';
+                                            ) : (
+                                                activeShiftSlots.map((slot) => {
+                                                    const slotKey = slot.mealStructureDetailId || slot.daySlotId;
+                                                    const recipes = slotRecipes[slotKey] || EMPTY_ARRAY;
+                                                    const categoryLabel =
+                                                        slot.kitchenMenuCategoryName || slot.mealSlotName || 'Category';
 
-                                                        if (recipes.length === 0) {
-                                                            return (
-                                                                <tr
-                                                                    key={`empty-slot-${slotKey}`}
-                                                                    className="hover:bg-slate-50/50 bg-slate-50/20"
-                                                                >
+                                                    if (recipes.length === 0) {
+                                                        return (
+                                                            <tr
+                                                                key={`empty-slot-${slotKey}`}
+                                                                className="hover:bg-slate-50/50 bg-slate-50/20"
+                                                            >
+                                                                <td className="py-3 px-2">
+                                                                    <span className="inline-block max-w-[120px] truncate text-xs font-semibold text-[#084E92]">
+                                                                        {categoryLabel}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="py-3 px-2 text-slate-400 italic whitespace-nowrap">Not Added</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-1.5 text-slate-400">-</td>
+                                                                <td className="py-3 px-2 text-center">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenAddForSlot(slotKey)}
+                                                                        className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                                                        title={`Add recipe for ${categoryLabel}`}
+                                                                    >
+                                                                        <Plus size={15} />
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    }
+
+                                                    return recipes.map((item) => {
+                                                        const isDateSource = REQUIRES_DATE_BASIS.includes(item.rateSource);
+                                                        const isExpanded = Boolean(expandedItems[item.rowKey]);
+                                                        const itemDestinations = Array.isArray(item.destinations)
+                                                            ? item.destinations
+                                                            : EMPTY_ARRAY;
+                                                        const hasDestinations = itemDestinations.length > 0;
+                                                        const allocatedQtySum = itemDestinations.reduce(
+                                                            (sum, d) => sum + (Number(d.plannedQty) || 0),
+                                                            0
+                                                        );
+
+                                                        const itemTotalPax =
+                                                            Number(item.actualPax) ||
+                                                            Number(item.plannedPax) ||
+                                                            Number(activeShift?.plannedPax) ||
+                                                            Number(activeShift?.expectedPax) ||
+                                                            0;
+                                                        const allocatedPaxSum = itemDestinations.reduce(
+                                                            (sum, d) => sum + (Number(d.plannedPax) || 0),
+                                                            0
+                                                        );
+                                                        const remainingPax = Math.max(0, itemTotalPax - allocatedPaxSum);
+
+                                                        const itemTotalQty =
+                                                            Number(item.totalPlannedQty) || Number(item.plannedQty) || 0;
+                                                        const remainingQty = Math.max(
+                                                            0,
+                                                            Number((itemTotalQty - allocatedQtySum).toFixed(3))
+                                                        );
+
+                                                        const itemQtyUnit = extractWeightUnitSymbol(item);
+
+                                                        return (
+                                                            <React.Fragment key={item.rowKey}>
+                                                                <tr className="hover:bg-slate-50/50">
                                                                     <td className="py-3 px-2.5">
-                                                                        <span className="inline-block max-w-full truncate px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
-                                                                            {categoryLabel}
+                                                                        <span
+                                                                            title={item.categoryName || categoryLabel}
+                                                                            className="inline-block max-w-[120px] truncate text-xs font-semibold text-[#084E92]"
+                                                                        >
+                                                                            {item.categoryName || categoryLabel}
                                                                         </span>
                                                                     </td>
-                                                                    <td className="py-3 px-2.5 text-slate-400 italic">Not Added</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-slate-400">-</td>
-                                                                    <td className="py-3 px-2 text-center">
+
+                                                                    <td className="py-3 px-2.5">
                                                                         <button
                                                                             type="button"
-                                                                            onClick={() => handleOpenAddForSlot(slotKey)}
-                                                                            className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
-                                                                            title={`Add recipe for ${categoryLabel}`}
+                                                                            onClick={() => handleToggleItemExpand(slotKey, item)}
+                                                                            className="group flex items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer focus:outline-none"
+                                                                            title="Click to toggle Destination Allocation"
                                                                         >
-                                                                            <Plus size={15} />
-                                                                        </button>
-                                                                    </td>
-                                                                </tr>
-                                                            );
-                                                        }
-
-                                                        return recipes.map((item) => {
-                                                            const isDateSource = REQUIRES_DATE_BASIS.includes(item.rateSource);
-                                                            const isExpanded = Boolean(expandedItems[item.rowKey]);
-                                                            const itemDestinations = Array.isArray(item.destinations)
-                                                                ? item.destinations
-                                                                : EMPTY_ARRAY;
-                                                            const hasDestinations = itemDestinations.length > 0;
-                                                            const allocatedQtySum = itemDestinations.reduce(
-                                                                (sum, d) => sum + (Number(d.plannedQty) || 0),
-                                                                0
-                                                            );
-
-                                                            const itemTotalPax =
-                                                                Number(item.actualPax) ||
-                                                                Number(item.plannedPax) ||
-                                                                Number(activeShift?.plannedPax) ||
-                                                                Number(activeShift?.expectedPax) ||
-                                                                0;
-                                                            const allocatedPaxSum = itemDestinations.reduce(
-                                                                (sum, d) => sum + (Number(d.plannedPax) || 0),
-                                                                0
-                                                            );
-                                                            const remainingPax = Math.max(0, itemTotalPax - allocatedPaxSum);
-
-                                                            const itemTotalQty =
-                                                                Number(item.totalPlannedQty) || Number(item.plannedQty) || 0;
-                                                            const remainingQty = Math.max(
-                                                                0,
-                                                                Number((itemTotalQty - allocatedQtySum).toFixed(3))
-                                                            );
-
-                                                            const itemQtyUnit = extractWeightUnitSymbol(item);
-
-                                                            return (
-                                                                <React.Fragment key={item.rowKey}>
-                                                                    <tr className="hover:bg-slate-50/50">
-                                                                        <td className="py-3 px-2.5">
-                                                                            <span
-                                                                                title={item.categoryName || categoryLabel}
-                                                                                className="inline-block max-w-full truncate px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200"
-                                                                            >
-                                                                                {item.categoryName || categoryLabel}
-                                                                            </span>
-                                                                        </td>
-
-                                                                        <td className="py-3 px-2.5">
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleToggleItemExpand(slotKey, item)}
-                                                                                className="group flex items-center gap-2 text-left w-full bg-transparent border-0 p-0 cursor-pointer focus:outline-none"
-                                                                                title="Click to toggle Destination Allocation"
-                                                                            >
-                                                                                <MenuItemThumbnail
-                                                                                    src={item.imageUrl}
-                                                                                    alt={item.itemName}
-                                                                                />
-                                                                                <div className="flex items-center gap-1 min-w-0 flex-1">
-                                                                                    <span className="font-bold text-slate-900 text-xs leading-snug line-clamp-2 group-hover:text-[#084E92] transition-colors">
-                                                                                        {item.itemName}
-                                                                                    </span>
-                                                                                    <span className="text-slate-400 group-hover:text-[#084E92] transition-colors shrink-0">
-                                                                                        {isExpanded ? (
-                                                                                            <ChevronUp size={13} />
-                                                                                        ) : (
-                                                                                            <ChevronDown size={13} />
-                                                                                        )}
-                                                                                    </span>
-                                                                                </div>
-                                                                            </button>
-                                                                        </td>
-
-                                                                        <td className="py-3 px-2">
-                                                                            <input
-                                                                                type="text"
-                                                                                inputMode="decimal"
-                                                                                value={item.actualPax ?? ''}
-                                                                                onChange={(e) =>
-                                                                                    handleActualPaxChange(slotKey, item.rowKey, e.target.value, item)
-                                                                                }
-                                                                                placeholder="0"
-                                                                                className="w-14 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                                                            <MenuItemThumbnail
+                                                                                src={item.imageUrl}
+                                                                                alt={item.itemName}
                                                                             />
-                                                                        </td>
-
-                                                                        {/* Total Planned Quantity (Editable) */}
-                                                                        <td className="py-3 px-2">
-                                                                            <div className="flex items-center gap-1">
-                                                                                <input
-                                                                                    type="text"
-                                                                                    inputMode="decimal"
-                                                                                    value={item.totalPlannedQty ?? ''}
-                                                                                    onChange={(e) =>
-                                                                                        handleTotalPlannedQtyChange(
-                                                                                            slotKey,
-                                                                                            item.rowKey,
-                                                                                            e.target.value,
-                                                                                            item
-                                                                                        )
-                                                                                    }
-                                                                                    placeholder="0"
-                                                                                    className="w-12 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
-                                                                                />
-                                                                                <span className="text-[11px] font-medium text-slate-600 shrink-0">
-                                                                                    {itemQtyUnit}
+                                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                                <span
+                                                                                    title={item.itemName}
+                                                                                    className="font-bold text-slate-900 text-xs whitespace-nowrap group-hover:text-[#084E92] transition-colors"
+                                                                                >
+                                                                                    {item.itemName}
                                                                                 </span>
-                                                                            </div>
-                                                                        </td>
-
-
-
-                                                                        {/* Allocated Quantity (Sum of selected destinations' plannedQty) */}
-                                                                        <td className="py-3 px-2">
-                                                                            <span className="text-xs font-bold text-slate-800">
-                                                                                {Number.isInteger(allocatedQtySum)
-                                                                                    ? allocatedQtySum
-                                                                                    : allocatedQtySum.toFixed(2)}{' '}
-                                                                                {itemQtyUnit}
-                                                                            </span>
-                                                                        </td>
-
-                                                                        <td className="py-3 px-2">
-                                                                            <div className="flex items-center gap-1">
-                                                                                <input
-                                                                                    type="text"
-                                                                                    inputMode="decimal"
-                                                                                    value={item.portionQuantity ?? ''}
-                                                                                    onChange={(e) =>
-                                                                                        handlePortionQuantityChange(
-                                                                                            slotKey,
-                                                                                            item.rowKey,
-                                                                                            e.target.value,
-                                                                                            item
-                                                                                        )
-                                                                                    }
-                                                                                    placeholder="0"
-                                                                                    className="w-12 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
-                                                                                />
-                                                                                <span className="text-[11px] font-medium text-slate-600 shrink-0">
-                                                                                    {getShortUnit(
-                                                                                        item.perPersonConsumptionUnitSymbol ||
-                                                                                        item.portionUnitSymbol ||
-                                                                                        item.portionUnitName ||
-                                                                                        'g'
+                                                                                <span className="text-slate-400 group-hover:text-[#084E92] transition-colors shrink-0">
+                                                                                    {isExpanded ? (
+                                                                                        <ChevronUp size={13} />
+                                                                                    ) : (
+                                                                                        <ChevronDown size={13} />
                                                                                     )}
                                                                                 </span>
                                                                             </div>
-                                                                        </td>
+                                                                        </button>
+                                                                    </td>
 
-                                                                        <td className="py-3 px-2">
-                                                                            <span className="inline-block px-2 py-1 text-[11px] font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg">
-                                                                                ₹{Number(item.costPerPortion || 0).toFixed(2)}
+                                                                    <td className="py-3 px-2">
+                                                                        <input
+                                                                            type="text"
+                                                                            inputMode="decimal"
+                                                                            value={item.actualPax ?? ''}
+                                                                            onChange={(e) =>
+                                                                                handleActualPaxChange(slotKey, item.rowKey, e.target.value, item)
+                                                                            }
+                                                                            placeholder="0"
+                                                                            className="w-12 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                                                        />
+                                                                    </td>
+
+                                                                    {/* Total Planned Quantity (Editable) */}
+                                                                    <td className="py-3 px-2">
+                                                                        <div className="flex items-center gap-1 whitespace-nowrap">
+                                                                            <input
+                                                                                type="text"
+                                                                                inputMode="decimal"
+                                                                                value={item.totalPlannedQty ?? ''}
+                                                                                onChange={(e) =>
+                                                                                    handleTotalPlannedQtyChange(
+                                                                                        slotKey,
+                                                                                        item.rowKey,
+                                                                                        e.target.value,
+                                                                                        item
+                                                                                    )
+                                                                                }
+                                                                                placeholder="0"
+                                                                                className="w-12 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                                                            />
+                                                                            <span className="text-[11px] font-medium text-slate-600 shrink-0">
+                                                                                {itemQtyUnit}
                                                                             </span>
-                                                                        </td>
+                                                                        </div>
+                                                                    </td>
 
-                                                                        <td className="py-3 px-2">
-                                                                            <div className="flex flex-col gap-1 w-full">
-                                                                                <Select
-                                                                                    value={item.rateSource || 'LAST_PURCHASE'}
-                                                                                    onValueChange={(val) =>
-                                                                                        handleRateSourceChange(slotKey, item.rowKey, val, item)
-                                                                                    }
-                                                                                >
-                                                                                    <SelectTrigger className="h-7 w-full px-2 text-[11px] rounded-lg border-slate-200 bg-white">
-                                                                                        <SelectValue placeholder="Source" />
-                                                                                    </SelectTrigger>
-                                                                                    <SelectContent>
-                                                                                        {PRICING_BASIS_OPTIONS.map((opt) => (
-                                                                                            <SelectItem
-                                                                                                key={opt.value}
-                                                                                                value={opt.value}
-                                                                                                className="text-xs"
-                                                                                            >
-                                                                                                {opt.label}
-                                                                                            </SelectItem>
-                                                                                        ))}
-                                                                                    </SelectContent>
-                                                                                </Select>
 
-                                                                                {isDateSource && (
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={() => handleOpenRateDateModal(slotKey, item)}
-                                                                                        className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition text-left w-full cursor-pointer ${item.rateFromDate
-                                                                                            ? 'bg-blue-50 text-[#084E92] border-blue-200'
-                                                                                            : 'bg-amber-50 text-amber-700 border-amber-200'
-                                                                                            }`}
-                                                                                    >
-                                                                                        <div className="flex items-center gap-1 truncate min-w-0">
-                                                                                            <CalendarIcon size={10} className="shrink-0" />
-                                                                                            <span className="truncate">
-                                                                                                {item.rateFromDate
-                                                                                                    ? `${formatDateDisplay(
-                                                                                                        item.rateFromDate
-                                                                                                    )} - ${formatDateDisplay(item.rateToDate) || 'Today'
-                                                                                                    }`
-                                                                                                    : 'Set Dates *'}
-                                                                                            </span>
-                                                                                        </div>
-                                                                                        <Pencil size={9} className="shrink-0 opacity-70" />
-                                                                                    </button>
+
+                                                                    {/* Allocated Quantity (Sum of selected destinations' plannedQty) */}
+                                                                    <td className="py-3 px-2 whitespace-nowrap">
+                                                                        <span className="text-xs font-bold text-slate-800">
+                                                                            {Number.isInteger(allocatedQtySum)
+                                                                                ? allocatedQtySum
+                                                                                : allocatedQtySum.toFixed(2)}{' '}
+                                                                            {itemQtyUnit}
+                                                                        </span>
+                                                                    </td>
+
+                                                                    <td className="py-3 px-2">
+                                                                        <div className="flex items-center gap-1 whitespace-nowrap">
+                                                                            <input
+                                                                                type="text"
+                                                                                inputMode="decimal"
+                                                                                value={item.portionQuantity ?? ''}
+                                                                                onChange={(e) =>
+                                                                                    handlePortionQuantityChange(
+                                                                                        slotKey,
+                                                                                        item.rowKey,
+                                                                                        e.target.value,
+                                                                                        item
+                                                                                    )
+                                                                                }
+                                                                                placeholder="0"
+                                                                                className="w-12 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                                                            />
+                                                                            <span className="text-[11px] font-medium text-slate-600 shrink-0">
+                                                                                {getShortUnit(
+                                                                                    item.perPersonConsumptionUnitSymbol ||
+                                                                                    item.portionUnitSymbol ||
+                                                                                    item.portionUnitName ||
+                                                                                    'g'
                                                                                 )}
-                                                                            </div>
-                                                                        </td>
+                                                                            </span>
+                                                                        </div>
+                                                                    </td>
 
-                                                                        <td className="py-3 px-2">
-                                                                            <div className="flex items-center justify-center gap-1.5 shrink-0">
+                                                                    <td className="py-3 px-2 whitespace-nowrap">
+                                                                        <span className="inline-block px-2 py-1 text-[11px] font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg">
+                                                                            ₹{Number(item.costPerPortion || 0).toFixed(2)}
+                                                                        </span>
+                                                                    </td>
+
+                                                                    <td className="py-3 px-2">
+                                                                        <div className="flex flex-col gap-1 w-[138px]">
+                                                                            <Select
+                                                                                value={item.rateSource || 'LAST_PURCHASE'}
+                                                                                onValueChange={(val) =>
+                                                                                    handleRateSourceChange(slotKey, item.rowKey, val, item)
+                                                                                }
+                                                                            >
+                                                                                <SelectTrigger className="h-7 w-full px-2 text-[11px] rounded-lg border-slate-200 bg-white">
+                                                                                    <SelectValue placeholder="Source" />
+                                                                                </SelectTrigger>
+                                                                                <SelectContent>
+                                                                                    {PRICING_BASIS_OPTIONS.map((opt) => (
+                                                                                        <SelectItem
+                                                                                            key={opt.value}
+                                                                                            value={opt.value}
+                                                                                            className="text-xs"
+                                                                                        >
+                                                                                            {opt.label}
+                                                                                        </SelectItem>
+                                                                                    ))}
+                                                                                </SelectContent>
+                                                                            </Select>
+
+                                                                            {isDateSource && (
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => handleOpenEditForSlot(slotKey, item)}
-                                                                                    className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
-                                                                                    title="Edit Recipe in Slot"
+                                                                                    onClick={() => handleOpenRateDateModal(slotKey, item)}
+                                                                                    className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition text-left w-full cursor-pointer ${item.rateFromDate
+                                                                                        ? 'bg-blue-50 text-[#084E92] border-blue-200'
+                                                                                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                                        }`}
                                                                                 >
-                                                                                    <Pencil size={14} />
+                                                                                    <div className="flex items-center gap-1 truncate min-w-0">
+                                                                                        <CalendarIcon size={10} className="shrink-0" />
+                                                                                        <span className="truncate">
+                                                                                            {item.rateFromDate
+                                                                                                ? `${formatDateDisplay(
+                                                                                                    item.rateFromDate
+                                                                                                )} - ${formatDateDisplay(item.rateToDate) || 'Today'
+                                                                                                }`
+                                                                                                : 'Set Dates *'}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <Pencil size={9} className="shrink-0 opacity-70" />
                                                                                 </button>
+                                                                            )}
+                                                                        </div>
+                                                                    </td>
 
+                                                                    <td className="py-3 px-3">
+                                                                        <div className="flex items-center justify-center gap-1.5 shrink-0">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleOpenEditForSlot(slotKey, item)}
+                                                                                className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
+                                                                                title="Edit Recipe in Slot"
+                                                                            >
+                                                                                <Pencil size={14} />
+                                                                            </button>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setSelectedSnapshotItem(item)}
+                                                                                className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
+                                                                                title="View Recipe Snapshot"
+                                                                            >
+                                                                                <Eye size={14} />
+                                                                            </button>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleRemoveItem(slotKey, item.rowKey)}
+                                                                                className="p-1 text-red-400 hover:text-red-700 hover:bg-rose-50 rounded transition cursor-pointer shrink-0"
+                                                                                title="Delete Item"
+                                                                            >
+                                                                                <Trash2 size={14} />
+                                                                            </button>
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+
+                                                                {/* Collapsible Destination Allocation Section */}
+                                                                {isExpanded && (
+                                                                    <tr className="bg-slate-50/40">
+                                                                        <td colSpan={9} className="px-3 py-2.5">
+                                                                            <div className="bg-white border border-blue-100 rounded-xl overflow-hidden shadow-2xs">
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => setSelectedSnapshotItem(item)}
-                                                                                    className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer shrink-0"
-                                                                                    title="View Recipe Snapshot"
+                                                                                    onClick={() => handleToggleItemExpand(slotKey, item)}
+                                                                                    className="w-full flex items-center justify-between px-3.5 py-2 bg-slate-50/70 border-b border-slate-100 text-left cursor-pointer"
                                                                                 >
-                                                                                    <Eye size={14} />
-                                                                                </button>
+                                                                                    <div className="flex items-center gap-3 flex-wrap">
+                                                                                        <span className="text-xs font-bold text-slate-800">
+                                                                                            Destination Allocation
+                                                                                        </span>
 
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => handleRemoveItem(slotKey, item.rowKey)}
-                                                                                    className="p-1 text-red-400 hover:text-red-700 hover:bg-rose-50 rounded transition cursor-pointer shrink-0"
-                                                                                    title="Delete Item"
-                                                                                >
-                                                                                    <Trash2 size={14} />
-                                                                                </button>
-                                                                            </div>
-                                                                        </td>
-                                                                    </tr>
-
-                                                                    {/* Collapsible Destination Allocation Section */}
-                                                                    {isExpanded && (
-                                                                        <tr className="bg-slate-50/40">
-                                                                            <td colSpan={9} className="px-3 py-2.5">
-                                                                                <div className="bg-white border border-blue-100 rounded-xl overflow-hidden shadow-2xs">
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={() => handleToggleItemExpand(slotKey, item)}
-                                                                                        className="w-full flex items-center justify-between px-3.5 py-2 bg-slate-50/70 border-b border-slate-100 text-left cursor-pointer"
-                                                                                    >
-                                                                                        <div className="flex items-center gap-3 flex-wrap">
-                                                                                            <div className="flex items-center gap-2">
-                                                                                                <span className="w-2 h-2 rounded-full bg-[#084E92]" />
-                                                                                                <span className="text-xs font-bold text-slate-800">
-                                                                                                    Destination Allocation
-                                                                                                </span>
-                                                                                            </div>
-
-                                                                                            {hasDestinations && (
-                                                                                                <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium flex-wrap">
-                                                                                                    <span
-                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                                : 'border-slate-200'
-                                                                                                            }`}
-                                                                                                    >
-                                                                                                        PAX:{' '}
-                                                                                                        <strong
-                                                                                                            className={
-                                                                                                                allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                    ? 'text-rose-700 font-bold'
-                                                                                                                    : 'text-slate-800'
-                                                                                                            }
-                                                                                                        >
-                                                                                                            {allocatedPaxSum}
-                                                                                                        </strong>{' '}
-                                                                                                        / {itemTotalPax || 0}
-                                                                                                        <span
-                                                                                                            className={`ml-1 font-semibold ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                    ? 'text-rose-600 font-bold'
-                                                                                                                    : 'text-[#084E92]'
-                                                                                                                }`}
-                                                                                                        >
-                                                                                                            (Rem: {remainingPax})
-                                                                                                        </span>
+                                                                                        {hasDestinations && (
+                                                                                            <div className="flex items-center gap-2.5 text-xs font-medium flex-wrap">
+                                                                                                <div
+                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${
+                                                                                                        allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                            ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                                                                            : 'border-slate-200 text-slate-600'
+                                                                                                    }`}
+                                                                                                >
+                                                                                                    <span className="text-[11px] font-bold uppercase text-slate-400">
+                                                                                                        PAX
+                                                                                                    </span>
+                                                                                                    <span className="font-bold text-slate-900">
+                                                                                                        {allocatedPaxSum} / {itemTotalPax || 0}
                                                                                                     </span>
                                                                                                     <span
-                                                                                                        className={`px-2 py-0.5 rounded-md bg-white border ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                ? 'border-rose-300 text-rose-600 bg-rose-50'
-                                                                                                                : 'border-slate-200'
-                                                                                                            }`}
+                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                                                                                                            allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                                ? 'bg-rose-100 text-rose-700'
+                                                                                                                : 'bg-blue-50 text-[#084E92]'
+                                                                                                        }`}
                                                                                                     >
-                                                                                                        Qty:{' '}
-                                                                                                        <strong
-                                                                                                            className={
-                                                                                                                allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                    ? 'text-rose-700 font-bold'
-                                                                                                                    : 'text-slate-800'
-                                                                                                            }
-                                                                                                        >
-                                                                                                            {Number.isInteger(allocatedQtySum)
-                                                                                                                ? allocatedQtySum
-                                                                                                                : allocatedQtySum.toFixed(2)}
-                                                                                                        </strong>{' '}
-                                                                                                        / {itemTotalQty || 0} {itemQtyUnit}
-                                                                                                        <span
-                                                                                                            className={`ml-1 font-semibold ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                    ? 'text-rose-600 font-bold'
-                                                                                                                    : 'text-[#084E92]'
-                                                                                                                }`}
-                                                                                                        >
-                                                                                                            (Rem: {remainingQty} {itemQtyUnit})
-                                                                                                        </span>
+                                                                                                        Rem: {remainingPax}
                                                                                                     </span>
                                                                                                 </div>
-                                                                                            )}
-                                                                                        </div>
-                                                                                        <ChevronUp size={14} className="text-slate-500" />
-                                                                                    </button>
-
-                                                                                    {!hasDestinations ? (
-                                                                                        <div className="p-4 text-center text-xs text-slate-400">
-                                                                                            No destination allocations for this item.
-                                                                                        </div>
-                                                                                    ) : (
-                                                                                        <table className="w-full text-xs table-fixed">
-                                                                                            <thead>
-                                                                                                <tr className="bg-slate-50/40 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
-                                                                                                    <th className="py-2 px-3 text-left w-[30%]">
-                                                                                                        DESTINATION OUTLET
-                                                                                                    </th>
-                                                                                                    <th className="py-2 px-3 text-left w-[22%]">
-                                                                                                        SUB-LOCATION
-                                                                                                    </th>
-                                                                                                    <th className="py-2 px-3 text-left w-[18%]">
-                                                                                                        PLANNED PAX
-                                                                                                    </th>
-                                                                                                    <th className="py-2 px-3 text-left w-[22%]">
-                                                                                                        PLANNED QUANTITY
-                                                                                                    </th>
-                                                                                                    <th className="py-2 px-3 text-center w-[8%]">
-                                                                                                        ACTION
-                                                                                                    </th>
-                                                                                                </tr>
-                                                                                            </thead>
-                                                                                            <tbody className="divide-y divide-slate-100">
-                                                                                                {itemDestinations.map((dest) => (
-                                                                                                    <tr
-                                                                                                        key={dest.destKey}
-                                                                                                        className="transition-colors hover:bg-slate-50/50 bg-white"
+                                                                                                <div
+                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${
+                                                                                                        allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                            ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                                                                            : 'border-slate-200 text-slate-600'
+                                                                                                    }`}
+                                                                                                >
+                                                                                                    <span className="text-[11px] font-bold uppercase text-slate-400">
+                                                                                                        Qty
+                                                                                                    </span>
+                                                                                                    <span className="font-bold text-slate-900">
+                                                                                                        {Number.isInteger(allocatedQtySum)
+                                                                                                            ? allocatedQtySum
+                                                                                                            : allocatedQtySum.toFixed(2)}{' '}
+                                                                                                        / {itemTotalQty || 0} {itemQtyUnit}
+                                                                                                    </span>
+                                                                                                    <span
+                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                                                                                                            allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                                ? 'bg-rose-100 text-rose-700'
+                                                                                                                : 'bg-blue-50 text-[#084E92]'
+                                                                                                        }`}
                                                                                                     >
-                                                                                                        <td className="py-2 px-3 font-bold text-slate-900 truncate">
-                                                                                                            {dest.unitName}
-                                                                                                        </td>
+                                                                                                        Rem: {remainingQty} {itemQtyUnit}
+                                                                                                    </span>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    <ChevronUp size={14} className="text-slate-500" />
+                                                                                </button>
 
-                                                                                                        <td className="py-2 px-3 text-slate-500 truncate">
-                                                                                                            {dest.subUnitName || '—'}
-                                                                                                        </td>
+                                                                                {!hasDestinations ? (
+                                                                                    <div className="p-4 text-center text-xs text-slate-400">
+                                                                                        No destination allocations for this item.
+                                                                                    </div>
+                                                                                ) : (
+                                                                                    <table className="w-full text-xs table-fixed">
+                                                                                        <thead>
+                                                                                            <tr className="bg-slate-50/40 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
+                                                                                                <th className="py-2 px-3 text-left w-[30%]">
+                                                                                                    DESTINATION OUTLET
+                                                                                                </th>
+                                                                                                <th className="py-2 px-3 text-left w-[22%]">
+                                                                                                    SUB-LOCATION
+                                                                                                </th>
+                                                                                                <th className="py-2 px-3 text-left w-[18%]">
+                                                                                                    PLANNED PAX
+                                                                                                </th>
+                                                                                                <th className="py-2 px-3 text-left w-[22%]">
+                                                                                                    PLANNED QUANTITY
+                                                                                                </th>
+                                                                                                <th className="py-2 px-3 text-center w-[8%]">
+                                                                                                    ACTION
+                                                                                                </th>
+                                                                                            </tr>
+                                                                                        </thead>
+                                                                                        <tbody className="divide-y divide-slate-100">
+                                                                                            {itemDestinations.map((dest) => (
+                                                                                                <tr
+                                                                                                    key={dest.destKey}
+                                                                                                    className="transition-colors hover:bg-slate-50/50 bg-white"
+                                                                                                >
+                                                                                                    <td className="py-2 px-3 font-bold text-slate-900 truncate">
+                                                                                                        {dest.unitName}
+                                                                                                    </td>
 
-                                                                                                        <td className="py-2 px-3">
+                                                                                                    <td className="py-2 px-3 text-slate-500 truncate">
+                                                                                                        {dest.subUnitName || '—'}
+                                                                                                    </td>
+
+                                                                                                    <td className="py-2 px-3">
+                                                                                                        <input
+                                                                                                            type="text"
+                                                                                                            inputMode="numeric"
+                                                                                                            value={dest.plannedPax}
+                                                                                                            onChange={(e) =>
+                                                                                                                handleDestinationInputChange(
+                                                                                                                    slotKey,
+                                                                                                                    item.rowKey,
+                                                                                                                    item,
+                                                                                                                    dest,
+                                                                                                                    'plannedPax',
+                                                                                                                    e.target.value
+                                                                                                                )
+                                                                                                            }
+                                                                                                            placeholder="0"
+                                                                                                            className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                        />
+                                                                                                    </td>
+
+                                                                                                    <td className="py-2 px-3">
+                                                                                                        <div className="flex items-center gap-1.5">
                                                                                                             <input
                                                                                                                 type="text"
-                                                                                                                inputMode="numeric"
-                                                                                                                value={dest.plannedPax}
+                                                                                                                inputMode="decimal"
+                                                                                                                value={dest.plannedQty}
                                                                                                                 onChange={(e) =>
                                                                                                                     handleDestinationInputChange(
                                                                                                                         slotKey,
                                                                                                                         item.rowKey,
                                                                                                                         item,
                                                                                                                         dest,
-                                                                                                                        'plannedPax',
+                                                                                                                        'plannedQty',
                                                                                                                         e.target.value
                                                                                                                     )
                                                                                                                 }
                                                                                                                 placeholder="0"
-                                                                                                                className="w-20 h-7 px-2 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                                className="w-20 h-8 px-2.5 text-xs font-bold text-slate-900 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
                                                                                                             />
-                                                                                                        </td>
-
-                                                                                                        <td className="py-2 px-3">
-                                                                                                            <div className="flex items-center gap-1.5">
-                                                                                                                <input
-                                                                                                                    type="text"
-                                                                                                                    inputMode="decimal"
-                                                                                                                    value={dest.plannedQty}
-                                                                                                                    onChange={(e) =>
-                                                                                                                        handleDestinationInputChange(
-                                                                                                                            slotKey,
-                                                                                                                            item.rowKey,
-                                                                                                                            item,
-                                                                                                                            dest,
-                                                                                                                            'plannedQty',
-                                                                                                                            e.target.value
-                                                                                                                        )
-                                                                                                                    }
-                                                                                                                    placeholder="0"
-                                                                                                                    className="w-16 h-7 px-2 text-xs font-bold text-slate-900 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                            <span className="text-xs font-medium text-slate-600">
+                                                                                                                {itemQtyUnit}
+                                                                                                            </span>
+                                                                                                            {dest.loadingCost && (
+                                                                                                                <Loader2
+                                                                                                                    size={12}
+                                                                                                                    className="animate-spin text-[#084E92]"
                                                                                                                 />
-                                                                                                                <span className="text-xs font-medium text-slate-600">
-                                                                                                                    {itemQtyUnit}
-                                                                                                                </span>
-                                                                                                                {dest.loadingCost && (
-                                                                                                                    <Loader2
-                                                                                                                        size={12}
-                                                                                                                        className="animate-spin text-[#084E92]"
-                                                                                                                    />
-                                                                                                                )}
-                                                                                                            </div>
-                                                                                                        </td>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    </td>
 
-                                                                                                        <td className="py-2 px-3 text-center">
-                                                                                                            <button
-                                                                                                                type="button"
-                                                                                                                onClick={() =>
-                                                                                                                    handleRemoveDestination(
-                                                                                                                        slotKey,
-                                                                                                                        item.rowKey,
-                                                                                                                        dest.destKey
-                                                                                                                    )
-                                                                                                                }
-                                                                                                                className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
-                                                                                                                title="Delete Destination"
-                                                                                                            >
-                                                                                                                <Trash2 size={13} />
-                                                                                                            </button>
-                                                                                                        </td>
-                                                                                                    </tr>
-                                                                                                ))}
-                                                                                            </tbody>
-                                                                                        </table>
-                                                                                    )}
-                                                                                </div>
-                                                                            </td>
-                                                                        </tr>
-                                                                    )}
-                                                                </React.Fragment>
-                                                            );
-                                                        });
-                                                    })
-                                                )}
-                                            </tbody>
-                                        </table>
+                                                                                                    <td className="py-2 px-3 text-center">
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            onClick={() =>
+                                                                                                                handleRemoveDestination(
+                                                                                                                    slotKey,
+                                                                                                                    item.rowKey,
+                                                                                                                    dest.destKey
+                                                                                                                )
+                                                                                                            }
+                                                                                                            className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
+                                                                                                            title="Delete Destination"
+                                                                                                        >
+                                                                                                            <Trash2 size={13} />
+                                                                                                        </button>
+                                                                                                    </td>
+                                                                                                </tr>
+                                                                                            ))}
+                                                                                        </tbody>
+                                                                                    </table>
+                                                                                )}
+                                                                            </div>
+                                                                        </td>
+                                                                    </tr>
+                                                                )}
+                                                            </React.Fragment>
+                                                        );
+                                                    });
+                                                })
+                                            )}
+                                        </tbody>
+                                    </table>
+                                )}
+                            </div>
+
+                            {/* Shift Card Footer */}
+                            <div className="mt-4 flex items-center justify-end gap-2.5 pt-3.5 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    disabled={savingShift || loadingDaySchedule}
+                                    onClick={handleSaveShiftDraft}
+                                    className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-[#C3C6D1] bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2 justify-center shadow-2xs"
+                                >
+                                    {savingShift ? (
+                                        <>
+                                            <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                                            Saving Shift...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <RefreshCw size={14} className="text-[#084E92]" />
+                                            Save Shift (Draft)
+                                        </>
                                     )}
-                                </div>
+                                </button>
 
-                                {/* Shift Card Footer — Pinned to Bottom */}
-                                <div className="mt-auto shrink-0 flex items-center justify-end gap-2.5 pt-3.5 border-t border-slate-100">
-                                    <button
-                                        type="button"
-                                        disabled={savingShift || loadingDaySchedule}
-                                        onClick={handleSaveShiftDraft}
-                                        className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-[#C3C6D1] bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2 justify-center shadow-2xs"
-                                    >
-                                        {savingShift ? (
-                                            <>
-                                                <Loader2 size={14} className="animate-spin text-[#084E92]" />
-                                                Saving Shift...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <RefreshCw size={14} className="text-[#084E92]" />
-                                                Save Shift (Draft)
-                                            </>
-                                        )}
-                                    </button>
-
-                                    {isApprovalFlow && (
-                                        canActionActiveShift ? (
-                                            approvalMode === 'REJECTED' ? (
-                                                <button
-                                                    type="button"
-                                                    disabled={!activeShift || loadingDaySchedule}
-                                                    onClick={() => openDecisionModal('SHIFT', 'REJECTED')}
-                                                    className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 transition disabled:opacity-60 flex items-center gap-1.5"
-                                                >
-                                                    <XCircle size={14} />
-                                                    Reject {activeShift?.mealTypeName || 'Shift'}
-                                                </button>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={!activeShift || loadingDaySchedule}
-                                                    onClick={() => openDecisionModal('SHIFT', 'APPROVED')}
-                                                    className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-60 flex items-center gap-1.5"
-                                                >
-                                                    <CheckCircle2 size={14} />
-                                                    Approve {activeShift?.mealTypeName || ''} Shift
-                                                </button>
-                                            )
-                                        ) : (
-                                            <span
-                                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border ${getStatusBadgeClasses(
-                                                    activeShiftStatusLabel
-                                                )}`}
+                                {isApprovalFlow && (
+                                    canActionActiveShift ? (
+                                        approvalMode === 'REJECTED' ? (
+                                            <button
+                                                type="button"
+                                                disabled={!activeShift || loadingDaySchedule}
+                                                onClick={() => openDecisionModal('SHIFT', 'REJECTED')}
+                                                className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 transition disabled:opacity-60 flex items-center gap-1.5"
                                             >
-                                                {activeShiftStatusLabel === 'APPROVED' ? (
-                                                    <CheckCircle2 size={14} />
-                                                ) : activeShiftStatusLabel === 'REJECTED' ? (
-                                                    <XCircle size={14} />
-                                                ) : null}
-                                                {activeShift?.mealTypeName || 'Shift'} is {activeShiftStatusLabel}
-                                            </span>
+                                                <XCircle size={14} />
+                                                Reject {activeShift?.mealTypeName || 'Shift'}
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                disabled={!activeShift || loadingDaySchedule}
+                                                onClick={() => openDecisionModal('SHIFT', 'APPROVED')}
+                                                className="px-5 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-60 flex items-center gap-1.5"
+                                            >
+                                                <CheckCircle2 size={14} />
+                                                Approve {activeShift?.mealTypeName || ''} Shift
+                                            </button>
                                         )
-                                    )}
-                                </div>
+                                    ) : (
+                                        <span
+                                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold border ${getStatusBadgeClasses(
+                                                activeShiftStatusLabel
+                                            )}`}
+                                        >
+                                            {activeShiftStatusLabel === 'APPROVED' ? (
+                                                <CheckCircle2 size={14} />
+                                            ) : activeShiftStatusLabel === 'REJECTED' ? (
+                                                <XCircle size={14} />
+                                            ) : null}
+                                            {activeShift?.mealTypeName || 'Shift'} is {activeShiftStatusLabel}
+                                        </span>
+                                    )
+                                )}
                             </div>
                         </div>
 
@@ -3308,10 +3370,10 @@ const MenuRecipeCosting = () => {
                                     </div>
                                 </div>
 
-                                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                                {/* <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
                                     <CheckCircle size={14} className="text-emerald-600" />
                                     All menu items have valid rates.
-                                </div>
+                                </div> */}
                             </div>
 
                             {/* Action Buttons on Bottom Right */}
@@ -3676,6 +3738,61 @@ const MenuRecipeCosting = () => {
                     }
                     onCostingCalculated={handleCostingCalculatedFromSidebar}
                 />
+
+                {isDestinationInfoOpen && (
+                    <div
+                        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
+                        onClick={() => setIsDestinationInfoOpen(false)}
+                    >
+                        <div
+                            className="bg-white rounded-2xl shadow-2xl border border-slate-100 w-full max-w-md overflow-hidden"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
+                                        <Info size={16} />
+                                    </div>
+                                    <h3 className="text-sm font-bold text-slate-900">
+                                        How Destination Allocation Works
+                                    </h3>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsDestinationInfoOpen(false)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                                >
+                                    <X size={16} />
+                                </button>
+                            </div>
+                            <div className="p-5 space-y-2.5 text-xs text-slate-600 leading-relaxed">
+                                <ol className="space-y-2 list-decimal pl-4">
+                                    <li>
+                                        Click any <strong>Meal Item</strong> row to expand its mapped destination Units and sub-units.
+                                    </li>
+                                    <li>
+                                        Enter <strong>Planned PAX</strong> or <strong>Planned Quantity</strong> for each destination — the counterpart value auto-calculates using the recipe&apos;s portion size.
+                                    </li>
+                                    <li>
+                                        Total allocated PAX and Quantity cannot exceed the item&apos;s <strong>Actual PAX</strong> and <strong>Planned Qty</strong>.
+                                    </li>
+                                    <li>
+                                        Allocated quantities sum automatically in the <strong>Allocated Qty</strong> column.
+                                    </li>
+                                </ol>
+                            </div>
+                            <div className="px-5 py-3 bg-slate-50/70 border-t border-slate-100 flex justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsDestinationInfoOpen(false)}
+                                    className="px-4 py-1.5 text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063d73] rounded-xl transition cursor-pointer"
+                                >
+                                    Got it
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         </Container>
     );

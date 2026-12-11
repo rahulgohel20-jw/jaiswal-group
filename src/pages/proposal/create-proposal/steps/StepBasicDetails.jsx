@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { ArrowRight, Save, Loader2 } from 'lucide-react';
+import { notify } from '@/utils/toast';
 import {
   getAllStates,
   getOutletsLookup,
@@ -396,11 +397,11 @@ export const StepBasicDetails = ({
     if (Object.keys(err).length > 0) {
       setErrors((prev) => ({ ...prev, ...err }));
       if (err.clientEmail) {
-        toast.error(err.clientEmail);
+        notify.warning(err.clientEmail);
       } else if (err.clientPhone) {
-        toast.error(err.clientPhone);
+        notify.warning(err.clientPhone);
       } else if (err.proposalType) {
-        toast.error(err.proposalType);
+        notify.warning(err.proposalType);
       }
       return;
     }
