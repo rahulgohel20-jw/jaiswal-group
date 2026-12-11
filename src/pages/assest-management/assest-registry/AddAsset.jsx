@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { useParams, useNavigate, useLocation } from 'react-router';
 import {
   ArrowLeft,
   Boxes,
@@ -283,7 +283,10 @@ const handleQuantityKeyDown = (e) => {
 };
 const AddAsset = () => {
   const { id: assetIdParam } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
+  const fromUnassigned = Boolean(location.state?.fromUnassigned);
+  const returnPath = fromUnassigned ? '/unassigned-assets' : '/assets/all-assets';
   const isEditMode = !!assetIdParam;
   const { canAdd, canEdit, canView } = usePagePermissions('Assets');
 
@@ -1118,7 +1121,7 @@ const AddAsset = () => {
         setForm(initialFormState);
         setAmcActive(false);
         setErrors({});
-        navigate('/assets/all-assets');
+        navigate(returnPath);
       }
     } catch (err) {
       notify.error('Failed to save asset')
@@ -1141,11 +1144,11 @@ const AddAsset = () => {
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => navigate('/assets/all-assets')}
+                onClick={() => navigate(returnPath)}
                 className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
               >
                 <ArrowLeft className="w-4 h-4" />
-                Back to Assets
+                {fromUnassigned ? 'Back to Unassigned Assets' : 'Back to Assets'}
               </button>
               <button
                 type="button"

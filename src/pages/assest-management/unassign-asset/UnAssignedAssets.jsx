@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
+  Eye,
   Filter,
   Loader2,
   RefreshCw,
-  MapPin,
   Plus,
+  SquarePen,
+  Trash2,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import {
@@ -26,6 +28,8 @@ import { PageHeader } from "@/components/common/PageHeader";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { SearchBar } from "@/components/common/SearchBar";
+import DeleteConfirmModal from "@/utils/DeleteConfirmModal";
+import AssetPreviewDetail from "../assest-registry/AssetPreviewDetail";
 import {
   Select,
   SelectContent,
@@ -33,21 +37,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { getUnassignedAssets } from "../../../services/apiServices";
+import { deleteAsset, getAssetCategories, getStatuses, getUnassignedAssets } from "../../../services/apiServices";
 
 const STATUS_COLORS = {
-  "IN USE": "bg-blue-50 text-blue-700 border-blue-200",
-  AVAILABLE: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  MAINTENANCE: "bg-amber-50 text-amber-700 border-amber-200",
-  SCRAP: "bg-red-50 text-red-700 border-red-200",
-  DAMAGED: "bg-rose-50 text-rose-700 border-rose-200",
+  "IN USE": "text-blue-700",
+  AVAILABLE: "text-emerald-700",
+  MAINTENANCE: "text-amber-600",
+  SCRAP: "text-red-600",
+  DAMAGED: "text-rose-600",
 };
 
 const CONDITION_COLORS = {
-  NEW: "text-emerald-600 bg-emerald-50 border-emerald-200",
-  GOOD: "text-blue-600 bg-blue-50 border-blue-200",
-  FAIR: "text-amber-600 bg-amber-50 border-amber-200",
-  POOR: "text-red-600 bg-red-50 border-red-200",
+  NEW: "text-emerald-600",
+  GOOD: "text-blue-600",
+  FAIR: "text-amber-600",
+  POOR: "text-red-600",
 };
 
 const TruncatedCell = ({
@@ -87,9 +91,11 @@ const formatCurrency = (val) => {
 
 const UnassignedAssets = () => {
   const navigate = useNavigate();
-  const { canView, canAdd, canEdit } = usePagePermissions("Unassigned Assets");
+  const { canView, canAdd, canEdit, canDelete } = usePagePermissions("Unassigned Assets");
 
   const [assets, setAssets] = useState([]);
+  const [allCategories, setAllCategories] = useState([]);
+  const [allStatuses, setAllStatuses] = useState([]);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -99,7 +105,11 @@ const UnassignedAssets = () => {
   const [sorting, setSorting] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [selectedAsset, setSelectedAsset] = useState(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteSaving, setDeleteSaving] = useState(false);
 
   const normalizeAsset = useCallback((item) => ({
     id: item.id,
@@ -142,15 +152,62 @@ const UnassignedAssets = () => {
     fetchAssets();
   }, [fetchAssets]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const fetchFilterOptions = async () => {
+      const [catRes, statusRes] = await Promise.allSettled([
+        getAssetCategories(),
+        getStatuses(),
+      ]);
+      if (cancelled) return;
+      if (catRes.status === "fulfilled") {
+        setAllCategories(extractAssetsArray(catRes.value));
+      } else {
+        console.error("Failed to fetch asset categories:", catRes.reason);
+      }
+      if (statusRes.status === "fulfilled") {
+        setAllStatuses(extractAssetsArray(statusRes.value));
+      } else {
+        console.error("Failed to fetch asset statuses:", statusRes.reason);
+      }
+    };
+    fetchFilterOptions();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const categoryOptions = useMemo(() => {
+    const namesFromApi = allCategories
+      .map((c) => c?.categoryName ?? c?.name)
+      .filter((c) => c && String(c).trim() && String(c).trim() !== "—");
+    const namesFromAssets = assets
+      .map((a) => a.categoryName)
+      .filter((c) => c && String(c).trim() && String(c).trim() !== "—");
     const unique = Array.from(
-      new Set(assets.map((a) => a.categoryName).filter((c) => c && c !== "—"))
-    );
+      new Set([...namesFromApi, ...namesFromAssets].map((c) => String(c).trim()))
+    ).sort((a, b) => a.localeCompare(b));
     return [
       { value: "all", label: "All Categories" },
       ...unique.map((cat) => ({ value: cat, label: cat })),
     ];
-  }, [assets]);
+  }, [allCategories, assets]);
+
+  const statusOptions = useMemo(() => {
+    const namesFromApi = allStatuses
+      .map((s) => s?.statusName ?? s?.name)
+      .filter((s) => s && String(s).trim() && String(s).trim() !== "—");
+    const namesFromAssets = assets
+      .map((a) => a.statusName)
+      .filter((s) => s && String(s).trim() && String(s).trim() !== "—" && s !== "UNASSIGNED");
+    const unique = Array.from(
+      new Set([...namesFromApi, ...namesFromAssets].map((s) => String(s).trim().toUpperCase()))
+    ).sort((a, b) => a.localeCompare(b));
+    return [
+      { value: "all", label: "All Status" },
+      ...unique.map((st) => ({ value: st, label: st })),
+    ];
+  }, [allStatuses, assets]);
 
   const filteredData = useMemo(() => {
     return assets.filter((item) => {
@@ -161,10 +218,14 @@ const UnassignedAssets = () => {
         item.categoryName.toLowerCase().includes(q);
 
       const matchesCategory =
-        categoryFilter === "all" || item.categoryName === categoryFilter;
+        !categoryFilter ||
+        categoryFilter === "all" ||
+        item.categoryName.trim().toLowerCase() === categoryFilter.trim().toLowerCase();
 
       const matchesStatus =
-        statusFilter === "all" || item.statusName === statusFilter;
+        !statusFilter ||
+        statusFilter === "all" ||
+        item.statusName.trim().toUpperCase() === statusFilter.trim().toUpperCase();
 
       return matchesSearch && matchesCategory && matchesStatus;
     });
@@ -173,6 +234,37 @@ const UnassignedAssets = () => {
   useEffect(() => {
     setPagination((p) => ({ ...p, pageIndex: 0 }));
   }, [search, categoryFilter, statusFilter]);
+
+  const openDeleteConfirm = useCallback((row) => {
+    setDeleteTarget({ id: row.id, itemLabel: row.itemName });
+    setShowDeleteConfirm(true);
+  }, []);
+
+  const closeDeleteConfirm = useCallback(() => {
+    if (deleteSaving) return;
+    setShowDeleteConfirm(false);
+    setDeleteTarget(null);
+  }, [deleteSaving]);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleteSaving(true);
+    try {
+      await deleteAsset(deleteTarget.id);
+      setShowDeleteConfirm(false);
+      setDeleteTarget(null);
+      await fetchAssets();
+    } catch (err) {
+      console.error("Failed to delete asset:", err);
+      setError(
+        err?.response?.data?.message ||
+          err?.response?.data?.msg ||
+          "Failed to delete asset"
+      );
+    } finally {
+      setDeleteSaving(false);
+    }
+  };
 
   // Column definitions with checkbox column
   const columns = useMemo(
@@ -204,7 +296,7 @@ const UnassignedAssets = () => {
           </div>
         ),
         enableSorting: false,
-        size: 40,
+        size: 36,
       },
       {
         id: "sno",
@@ -212,16 +304,16 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="S.NO"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
           <span className="text-gray-500 py-2 text-xs font-medium">
-            {String(row.index + 1).padStart(2, "0")}
+            {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, "0")}
           </span>
         ),
         enableSorting: false,
-        size: 55,
+        size: 44,
       },
       {
         id: "assetCode",
@@ -230,16 +322,16 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="ASSET ID"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
-          <span className="font-semibold text-xs text-[#084E92]">
+          <span className="font-semibold text-xs text-[#084E92] whitespace-nowrap">
             {row.original.assetCode}
           </span>
         ),
         enableSorting: true,
-        size: 110,
+        size: 95,
       },
       {
         id: "itemName",
@@ -248,24 +340,24 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="ITEM NAME"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
-          <div className="flex flex-col py-1">
+          <div className="flex flex-col py-1 max-w-[140px]">
             <TruncatedCell
               value={row.original.itemName}
               className="font-medium text-gray-900 text-xs"
             />
             {row.original.subCategoryName && (
-              <span className="text-[11px] text-gray-400 truncate">
+              <span className="text-[11px] text-gray-400 truncate" title={row.original.subCategoryName}>
                 {row.original.subCategoryName}
               </span>
             )}
           </div>
         ),
         enableSorting: true,
-        size: 220,
+        size: 160,
       },
       {
         id: "categoryName",
@@ -274,17 +366,18 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="CATEGORY"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
           <TruncatedCell
             value={row.original.categoryName}
+            widthClass="max-w-[110px]"
             className="text-gray-700 text-xs"
           />
         ),
         enableSorting: false,
-        size: 170,
+        size: 120,
       },
       {
         id: "statusName",
@@ -293,23 +386,20 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="STATUS"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! whitespace-nowrap"
           />
         ),
         cell: ({ row }) => {
           const status = row.original.statusName;
-          const style =
-            STATUS_COLORS[status] || "bg-gray-100 text-gray-600 border-gray-200";
+          const style = STATUS_COLORS[status] || "text-gray-600";
           return (
-            <span
-              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold tracking-wide border ${style}`}
-            >
+            <span className={`text-xs font-semibold whitespace-nowrap ${style}`}>
               {status}
             </span>
           );
         },
         enableSorting: false,
-        size: 110,
+        size: 80,
       },
       {
         id: "conditionName",
@@ -318,23 +408,20 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="CONDITION"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap"
           />
         ),
         cell: ({ row }) => {
           const cond = row.original.conditionName;
-          const style =
-            CONDITION_COLORS[cond] || "text-gray-600 bg-gray-50 border-gray-200";
+          const style = CONDITION_COLORS[cond] || "text-gray-600";
           return (
-            <span
-              className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium border ${style}`}
-            >
+            <span className={`text-xs font-semibold whitespace-nowrap ${style}`}>
               {cond}
             </span>
           );
         },
         enableSorting: true,
-        size: 110,
+        size: 95,
       },
       {
         id: "currentValue",
@@ -343,16 +430,16 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="VALUE"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
-          <span className="font-medium text-xs text-gray-800">
+          <span className="font-medium text-xs text-gray-800 whitespace-nowrap">
             {formatCurrency(row.original.currentValue ?? row.original.purchaseCost)}
           </span>
         ),
         enableSorting: true,
-        size: 110,
+        size: 80,
       },
       {
         id: "assetType",
@@ -361,20 +448,70 @@ const UnassignedAssets = () => {
           <DataGridColumnHeader
             title="ASSET TYPE"
             column={column}
-            className="my-2 text-xs"
+            className="my-1.5 text-[11px]! whitespace-nowrap"
           />
         ),
         cell: ({ row }) => (
           <TruncatedCell
             value={row.original.assetType}
+            widthClass="max-w-[90px]"
             className="text-gray-500 text-xs"
           />
         ),
         enableSorting: false,
-        size: 140,
+        size: 100,
+      },
+      {
+        id: "actions",
+        header: () => (
+          <span className="text-[11px] font-bold text-[#43474F] uppercase whitespace-nowrap">
+            Actions
+          </span>
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAsset(row.original.originalData || row.original);
+                setShowDetails(true);
+              }}
+              className="text-gray-500 hover:text-green-600 cursor-pointer p-0.5"
+              title="View asset"
+            >
+              <Eye size={16} />
+            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(`/assets/edit-asset/${row.original.id}`, {
+                    state: { fromUnassigned: true },
+                  })
+                }
+                className="text-gray-500 hover:text-blue-600 cursor-pointer p-0.5"
+                title="Edit asset"
+              >
+                <SquarePen size={16} />
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => openDeleteConfirm(row.original)}
+                className="text-red-300 hover:text-red-600 cursor-pointer p-0.5"
+                title="Delete asset"
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
+          </div>
+        ),
+        enableSorting: false,
+        size: 95,
       },
     ],
-    []
+    [canEdit, canDelete, navigate, openDeleteConfirm, pagination.pageIndex, pagination.pageSize]
   );
 
   const table = useReactTable({
@@ -395,9 +532,17 @@ const UnassignedAssets = () => {
     return Object.keys(rowSelection).filter((id) => rowSelection[id]);
   }, [rowSelection]);
 
+  const selectedAssetRows = useMemo(() => {
+    const idSet = new Set(selectedAssetIds.map(String));
+    return assets.filter((a) => idSet.has(String(a.id)));
+  }, [assets, selectedAssetIds]);
+
   const handleAssignAssetClick = () => {
     navigate('/assets/assign-asset', {
-      state: { preSelectedAssetIds: selectedAssetIds },
+      state: {
+        preSelectedAssetIds: selectedAssetIds,
+        preSelectedAssets: selectedAssetRows.map((a) => a.originalData || a),
+      },
     });
   };
 
@@ -472,21 +617,11 @@ const UnassignedAssets = () => {
                 <SelectValue placeholder="All Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all" className="text-xs">
-                  All Status
-                </SelectItem>
-                <SelectItem value="IN USE" className="text-xs">
-                  IN USE
-                </SelectItem>
-                <SelectItem value="AVAILABLE" className="text-xs">
-                  AVAILABLE
-                </SelectItem>
-                <SelectItem value="MAINTENANCE" className="text-xs">
-                  MAINTENANCE
-                </SelectItem>
-                <SelectItem value="SCRAP" className="text-xs">
-                  SCRAP
-                </SelectItem>
+                {statusOptions.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                    {opt.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -502,17 +637,21 @@ const UnassignedAssets = () => {
             <DataGrid
               table={table}
               recordCount={filteredData.length}
-              className="rounded-2xl"
+              className="rounded-2xl w-full"
               tableLayout={{
                 dense: true,
-                width: "fixed",
+                width: "auto",
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
+              tableClassNames={{
+                headerRow: "[&>th]:px-1.5",
+                bodyRow: "[&>td]:px-1.5",
+              }}
             >
-              <Card className="rounded-t-none border-t-0 rounded-2xl">
-                <CardTable className="w-full overflow-x-auto">
+              <Card className="rounded-t-none border-t-0 rounded-2xl w-full shadow-none">
+                <CardTable className="w-full overflow-x-hidden">
                   <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
@@ -523,6 +662,30 @@ const UnassignedAssets = () => {
           )}
         </div>
       </div>
+
+      {showDetails && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/40 z-40 backdrop-blur-sm"
+            onClick={() => setShowDetails(false)}
+          />
+          <div className="fixed right-0 top-0 h-screen w-100 bg-white z-50">
+            <AssetPreviewDetail
+              asset={selectedAsset}
+              onClose={() => setShowDetails(false)}
+            />
+          </div>
+        </>
+      )}
+
+      <DeleteConfirmModal
+        isOpen={showDeleteConfirm}
+        onClose={closeDeleteConfirm}
+        onConfirm={confirmDelete}
+        itemLabel={deleteTarget?.itemLabel}
+        saving={deleteSaving}
+        title="Delete Asset"
+      />
     </Container>
   );
 };

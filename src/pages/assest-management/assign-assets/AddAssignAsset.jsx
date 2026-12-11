@@ -344,6 +344,8 @@ const AddAssignAsset = () => {
   const { id } = useParams();
   const location = useLocation();
   const preSelectedIds = location.state?.preSelectedAssetIds;
+  const preSelectedAssetObjs = location.state?.preSelectedAssets;
+  const preselectedAppliedRef = useRef(false);
   const isEditMode = Boolean(id);
   const { canAdd, canEdit, canView } = usePagePermissions('Assigned Asset');
   const {
@@ -378,6 +380,8 @@ const AddAssignAsset = () => {
 
   // ---- Dynamic data: assets, organizations, employees, users, departments ----
   const [assets, setAssets] = useState([]);
+  const assetsRef = useRef([]);
+  assetsRef.current = assets;
   const [assetPage, setAssetPage] = useState(0);
   const [hasMoreAssets, setHasMoreAssets] = useState(true);
   const [loadingAssetsMore, setLoadingAssetsMore] = useState(false);
@@ -620,16 +624,77 @@ const AddAssignAsset = () => {
 
   // Handle location.state preselected assets in create mode
   useEffect(() => {
-    if (isEditMode) return;
-    if (preSelectedIds && preSelectedIds.length > 0 && assets.length > 0) {
-      const matched = assets
-        .filter((a) => preSelectedIds.map(String).includes(String(a.id)))
-        .map(extractAssetFields);
-      if (matched.length > 0) {
-        setSelectedAssets(matched);
+    if (isEditMode || preselectedAppliedRef.current) return;
+    const hasIds = Array.isArray(preSelectedIds) && preSelectedIds.length > 0;
+    const hasObjs = Array.isArray(preSelectedAssetObjs) && preSelectedAssetObjs.length > 0;
+    if (!hasIds && !hasObjs) return;
+
+    let cancelled = false;
+
+    const resolvePreselected = async () => {
+      const stateMap = new Map(
+        (hasObjs ? preSelectedAssetObjs : []).map((item) => {
+          const formatted = extractAssetFields(item);
+          return [String(formatted.id), formatted];
+        })
+      );
+
+      // Show state-passed assets immediately, then enrich with full asset details via getAssetById
+      const targetIds = hasIds
+        ? preSelectedIds.map(String)
+        : Array.from(stateMap.keys());
+
+      const immediate = targetIds.map((aId) => stateMap.get(aId)).filter(Boolean);
+      if (immediate.length > 0) {
+        setSelectedAssets(immediate);
+        setActiveAssetId(String(immediate[0].id));
+        setAssets((prev) => {
+          const existingIds = new Set(prev.map((a) => String(a.id)));
+          const missing = immediate.filter((item) => !existingIds.has(String(item.id)));
+          return missing.length > 0 ? [...missing, ...prev] : prev;
+        });
       }
-    }
-  }, [assets, preSelectedIds, isEditMode]);
+
+      const fetchedList = await Promise.all(
+        targetIds.map(async (aId) => {
+          try {
+            const res = await getAssetById(aId);
+            const data = res?.data?.data ?? res?.data ?? res;
+            if (data) return extractAssetFields(data);
+          } catch {
+            // Fall back to preSelectedAssets or loaded assets below
+          }
+          const fallback = stateMap.get(aId);
+          if (fallback) return fallback;
+          const loaded = assetsRef.current.find((a) => String(a.id) === aId);
+          return loaded ? extractAssetFields(loaded) : null;
+        })
+      );
+
+      if (cancelled) return;
+      preselectedAppliedRef.current = true;
+
+      const resolved = fetchedList.filter(Boolean);
+      if (resolved.length > 0) {
+        setSelectedAssets(resolved);
+        setActiveAssetId(String(resolved[0].id));
+        setAssets((prev) => {
+          const existingIds = new Set(prev.map((a) => String(a.id)));
+          const missing = resolved.filter((item) => !existingIds.has(String(item.id)));
+          const updated = prev.map((a) => {
+            const match = resolved.find((r) => String(r.id) === String(a.id));
+            return match ? { ...a, ...match } : a;
+          });
+          return missing.length > 0 ? [...missing, ...updated] : updated;
+        });
+      }
+    };
+
+    resolvePreselected();
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditMode, preSelectedIds, preSelectedAssetObjs]);
 
   useEffect(() => {
     if (selectedAssets.length === 0) {
