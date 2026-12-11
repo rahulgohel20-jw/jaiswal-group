@@ -16,10 +16,12 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router';
 import {
+  addDepartmentMaster,
+  addRoleMaster,
   getActiveCompany,
   getAllActiveSubLocations,
   getAllActiveSubOutlets,
-  getAllCountries,                                         
+  getAllCountries,
   getAllDepartmentMaster,
   getAllRoleMasterByUserId,
   getCitiesByState,
@@ -46,6 +48,10 @@ import {
 } from './utils/Employeemappers';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import { LocationMasterModals } from '../location/QuickAddIcon';
+import AddDepartmentModal from '../department/AddDepartmentModal';
+import AddRoleModal from '../user-rights/roles/AddRoleModal';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -55,8 +61,8 @@ const errorInputCls =
   'w-full border border-red-400 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
   'placeholder-gray-400 outline-none transition focus:border-red-400 focus:ring-1 focus:ring-red-300';
 
-const Label = ({ children, required }) => (
-  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+  <label className={`block text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500 ml-0.5">*</span>}
   </label>
@@ -364,6 +370,12 @@ const UserRegistration = () => {
   const [loadingCountries, setLoadingCountries] = useState(false);
   const [loadingStates, setLoadingStates] = useState(false);
   const [loadingCities, setLoadingCities] = useState(false);
+  const [showStateModal, setShowStateModal] = useState(false);
+  const [showCityModal, setShowCityModal] = useState(false);
+  const [showDeptModal, setShowDeptModal] = useState(false);
+  const [savingDept, setSavingDept] = useState(false);
+  const [showRoleModal, setShowRoleModal] = useState(false);
+  const [savingRole, setSavingRole] = useState(false);
 
   // Departments from /api/department/getall
   const [departments, setDepartments] = useState([]);
@@ -492,58 +504,52 @@ useEffect(() => {
   }, []);
 
   // Fetch departments from new Department Master API (/api/department/getall)
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDepartments = async () => {
-      setLoadingDepartments(true);
-      try {
-        const res = await getAllDepartmentMaster();
-        if (!cancelled) {
-          const list = extractList(res).map((d) => ({
-            id: d.id,
-            name: d.name ?? d.departmentName ?? '',
-          }));
-          setDepartments(list);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setDepartments([]);
-      } finally {
-        if (!cancelled) setLoadingDepartments(false);
-      }
-    };
-    fetchDepartments();
-    return () => {
-      cancelled = true;
-    };
+  const fetchDepartments = useCallback(async () => {
+    setLoadingDepartments(true);
+    try {
+      const res = await getAllDepartmentMaster();
+      const list = extractList(res).map((d) => ({
+        id: d.id,
+        name: d.name ?? d.departmentName ?? '',
+      }));
+      setDepartments(list);
+      return list;
+    } catch (err) {
+      console.error(err);
+      setDepartments([]);
+      return [];
+    } finally {
+      setLoadingDepartments(false);
+    }
   }, []);
 
-  // Fetch roles from Role Master API (/api/rolemaster/getall)
   useEffect(() => {
-    let cancelled = false;
-    const fetchRoles = async () => {
-      setLoadingRoles(true);
-      try {
-        const res = await getAllRoleMasterByUserId(getUserIdFromToken());
-        if (!cancelled) {
-          const list = extractList(res).map((r) => ({
-            id: r.id,
-            name: r.name ?? r.roleName ?? '',
-          }));
-          setRoles(list);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) setRoles([]);
-      } finally {
-        if (!cancelled) setLoadingRoles(false);
-      }
-    };
-    fetchRoles();
-    return () => {
-      cancelled = true;
-    };
+    fetchDepartments();
+  }, [fetchDepartments]);
+
+  // Fetch roles from Role Master API (/api/rolemaster/getall)
+  const fetchRoles = useCallback(async () => {
+    setLoadingRoles(true);
+    try {
+      const res = await getAllRoleMasterByUserId(getUserIdFromToken());
+      const list = extractList(res).map((r) => ({
+        id: r.id,
+        name: r.name ?? r.roleName ?? '',
+      }));
+      setRoles(list);
+      return list;
+    } catch (err) {
+      console.error(err);
+      setRoles([]);
+      return [];
+    } finally {
+      setLoadingRoles(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchRoles();
+  }, [fetchRoles]);
 
   // Fetch module pages definition for permissions grid
   useEffect(() => {
@@ -1168,6 +1174,121 @@ useEffect(() => {
     set('cityId', value);
   };
 
+  const handleStateCreated = async (createdInfo) => {
+    const targetCountryId = createdInfo?.countryId
+      ? String(createdInfo.countryId)
+      : form.countryId;
+    if (!targetCountryId) return;
+
+    if (String(targetCountryId) !== String(form.countryId || targetCountryId)) return;
+
+    try {
+      const res = await getStatesByCountry(targetCountryId);
+      const list = extractList(res);
+      setStates(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setForm((f) => ({
+          ...f,
+          countryId: f.countryId || targetCountryId,
+          stateId: String(created.id),
+          cityId: '',
+        }));
+        setCities([]);
+        setErrors((prev) => ({
+          ...prev,
+          countryId: undefined,
+          stateId: undefined,
+          cityId: undefined,
+        }));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCityCreated = async (createdInfo) => {
+    const targetStateId = createdInfo?.stateId
+      ? String(createdInfo.stateId)
+      : form.stateId;
+    if (!targetStateId || String(targetStateId) !== String(form.stateId)) return;
+
+    try {
+      const res = await getCitiesByState(targetStateId);
+      const list = extractList(res);
+      setCities(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        set('cityId', String(created.id));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleSaveDepartment = async (deptPayload) => {
+    const name = (deptPayload.name ?? deptPayload.departmentName ?? '').trim();
+    const description = (deptPayload.description ?? '').trim();
+    if (!name) return;
+
+    setSavingDept(true);
+    try {
+      const res = await addDepartmentMaster({
+        name,
+        description: description || undefined,
+      });
+      notify.success('Department added successfully');
+      const created = res?.data?.data ?? res?.data;
+      const refreshed = await fetchDepartments();
+      const matched = findCreatedMasterItem(refreshed, {
+        id: created?.id ?? null,
+        name: created?.name ?? name,
+      });
+      if (matched?.id != null) {
+        const deptIdStr = String(matched.id);
+        set('deptId', deptIdStr);
+        set('departmentId', deptIdStr);
+      }
+      setShowDeptModal(false);
+    } catch (err) {
+      console.error(err);
+      notify.error(err?.response?.data?.message || 'Failed to add department.');
+    } finally {
+      setSavingDept(false);
+    }
+  };
+
+  const handleSaveRole = async (rolePayload) => {
+    const name = (rolePayload.name ?? '').trim();
+    const description = (rolePayload.description ?? '').trim();
+    if (!name) return;
+
+    setSavingRole(true);
+    try {
+      const res = await addRoleMaster({
+        name,
+        description,
+        userId: getUserIdFromToken(),
+      });
+      notify.success('Role added successfully');
+      const created = res?.data?.data ?? res?.data;
+      const refreshed = await fetchRoles();
+      const matched = findCreatedMasterItem(refreshed, {
+        id: created?.id ?? null,
+        name: created?.name ?? name,
+      });
+      if (matched?.id != null) {
+        handleRoleChange(String(matched.id));
+      }
+      setShowRoleModal(false);
+    } catch (err) {
+      console.error(err);
+      notify.error(err?.response?.data?.message || 'Failed to add role.');
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
   // --- Permissions Matrix Checkbox Logic ---
   const allPageIds = useMemo(
     () =>
@@ -1705,7 +1826,13 @@ useEffect(() => {
                   {/* Row 5 — Department (Mandatory), Role (Optional), Designation (Mandatory) */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <Label required>Department</Label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <Label required className="mb-0">Department</Label>
+                        <QuickAddIcon
+                          title="Add Department"
+                          onClick={() => setShowDeptModal(true)}
+                        />
+                      </div>
                       <SearchableSelect
                         name="deptId"
                         value={form.deptId || form.departmentId}
@@ -1722,7 +1849,13 @@ useEffect(() => {
                     </div>
 
                     <div>
-                      <Label>Role</Label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <Label className="mb-0">Role</Label>
+                        <QuickAddIcon
+                          title="Add Role"
+                          onClick={() => setShowRoleModal(true)}
+                        />
+                      </div>
                       <SearchableSelect
                         name="roleId"
                         value={form.roleId}
@@ -1996,7 +2129,13 @@ useEffect(() => {
                         />
                       </div>
                       <div>
-                        <Label>State</Label>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <Label className="mb-0">State</Label>
+                          <QuickAddIcon
+                            title="Add State"
+                            onClick={() => setShowStateModal(true)}
+                          />
+                        </div>
                         <SearchableSelect
                           name="stateId"
                           value={form.stateId}
@@ -2015,7 +2154,13 @@ useEffect(() => {
                     </div>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <div>
-                        <Label>City</Label>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <Label className="mb-0">City</Label>
+                          <QuickAddIcon
+                            title="Add City"
+                            onClick={() => setShowCityModal(true)}
+                          />
+                        </div>
                         <SearchableSelect
                           name="cityId"
                           value={form.cityId}
@@ -2124,6 +2269,33 @@ useEffect(() => {
             }}
           />
         )}
+
+        <LocationMasterModals
+          showStateModal={showStateModal}
+          onCloseStateModal={() => setShowStateModal(false)}
+          onStateSuccess={handleStateCreated}
+          defaultCountryId={form.countryId}
+          showCityModal={showCityModal}
+          onCloseCityModal={() => setShowCityModal(false)}
+          onCitySuccess={handleCityCreated}
+          defaultStateId={form.stateId}
+        />
+
+        <AddDepartmentModal
+          isOpen={showDeptModal}
+          onClose={() => setShowDeptModal(false)}
+          onSave={handleSaveDepartment}
+          saving={savingDept}
+          initialData={null}
+        />
+
+        <AddRoleModal
+          isOpen={showRoleModal}
+          onClose={() => setShowRoleModal(false)}
+          onSave={handleSaveRole}
+          saving={savingRole}
+          initialData={null}
+        />
       </div>
     </Container>
   );

@@ -659,6 +659,7 @@ const ManpowerListing = () => {
           initialData={selectedManpower}
           currentOrgId={currentOrgId}
           stateOptions={states}
+          onStateCreated={(updatedStates) => setStates(updatedStates)}
           onSuccess={fetchManpower}
         />
 

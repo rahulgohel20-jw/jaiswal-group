@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Copy,
   Layers,
-  Plus,
   ShieldAlert,
   Star,
   Tags,
@@ -16,6 +15,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import { QuickAddIcon } from '@/components/common/QuickAddIcon';
 import { Input } from '@/components/ui/input';
 import {
   addRawMaterialItem,
@@ -892,105 +892,93 @@ const AddRawMaterialItemModal = () => {
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Sub Category
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        name="rawMaterialSubCatId"
-                        value={form.rawMaterialSubCatId}
-                        onChange={(e) => {
-                          const subCatId = String(e.target.value);
-                          set('rawMaterialSubCatId', subCatId);
-                          const foundSub = allSubCategories.find((s) => String(s.id) === subCatId);
-                          const targetCatId = foundSub?.categoryId || foundSub?.rawMaterialCatId;
-                          if (targetCatId) {
-                            const catIdStr = String(targetCatId);
-                            set('rawMaterialCatId', catIdStr);
-                            fetchBrands(catIdStr);
-                            const foundCat = allCategories.find((c) => String(c.id) === catIdStr);
-                            const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
-                            if (targetTypeId) {
-                              set('rawMaterialCatTypeId', String(targetTypeId));
-                            }
-                          }
-                        }}
-                        options={subCategories.map((item) => ({
-                          value: String(item.id),
-                          label: item.nameEnglish,
-                        }))}
-                        placeholder={
-                          loadingSubCategories
-                            ? 'Loading...'
-                            : 'Select Sub Category'
-                        }
-                        disabled={isViewOnly || loadingSubCategories}
-                      />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Sub Category
+                    </label>
                     {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsSubCategoryModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                      <QuickAddIcon
                         title="Add Sub Category"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        onClick={() => setIsSubCategoryModalOpen(true)}
+                      />
                     )}
                   </div>
+                  <SearchableSelect
+                    name="rawMaterialSubCatId"
+                    value={form.rawMaterialSubCatId}
+                    onChange={(e) => {
+                      const subCatId = String(e.target.value);
+                      set('rawMaterialSubCatId', subCatId);
+                      const foundSub = allSubCategories.find((s) => String(s.id) === subCatId);
+                      const targetCatId = foundSub?.categoryId || foundSub?.rawMaterialCatId;
+                      if (targetCatId) {
+                        const catIdStr = String(targetCatId);
+                        set('rawMaterialCatId', catIdStr);
+                        fetchBrands(catIdStr);
+                        const foundCat = allCategories.find((c) => String(c.id) === catIdStr);
+                        const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
+                        if (targetTypeId) {
+                          set('rawMaterialCatTypeId', String(targetTypeId));
+                        }
+                      }
+                    }}
+                    options={subCategories.map((item) => ({
+                      value: String(item.id),
+                      label: item.nameEnglish,
+                    }))}
+                    placeholder={
+                      loadingSubCategories
+                        ? 'Loading...'
+                        : 'Select Sub Category'
+                    }
+                    disabled={isViewOnly || loadingSubCategories}
+                  />
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Category <span className="text-red-500">*</span>
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        disabled={isViewOnly || loadingCategories}
-                        name="rawMaterialCatId"
-                        value={form.rawMaterialCatId}
-                        onChange={(e) => {
-                          const categoryId = String(e.target.value);
-                          set('rawMaterialCatId', categoryId);
-                          setForm((prev) => ({
-                            ...prev,
-                            rawMaterialCatId: categoryId,
-                            brandId: '',
-                            brandMappings: [],
-                          }));
-                          fetchBrands(categoryId);
-                          fetchSubCategoriesForCategory(categoryId);
-                          const foundCat = allCategories.find((c) => String(c.id) === categoryId);
-                          const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
-                          if (targetTypeId) {
-                            set('rawMaterialCatTypeId', String(targetTypeId));
-                          }
-                        }}
-                        options={categories.map((item) => ({
-                          value: String(item.id),
-                          label: item.nameEnglish,
-                        }))}
-                        placeholder={
-                          loadingCategories
-                            ? 'Loading...'
-                            : 'Select Category'
-                        }
-                        error={!!errors.rawMaterialCatId}
-                      />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Category <span className="text-red-500">*</span>
+                    </label>
                     {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsCategoryModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                      <QuickAddIcon
                         title="Add Category"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        onClick={() => setIsCategoryModalOpen(true)}
+                      />
                     )}
                   </div>
+                  <SearchableSelect
+                    disabled={isViewOnly || loadingCategories}
+                    name="rawMaterialCatId"
+                    value={form.rawMaterialCatId}
+                    onChange={(e) => {
+                      const categoryId = String(e.target.value);
+                      set('rawMaterialCatId', categoryId);
+                      setForm((prev) => ({
+                        ...prev,
+                        rawMaterialCatId: categoryId,
+                        brandId: '',
+                        brandMappings: [],
+                      }));
+                      fetchBrands(categoryId);
+                      fetchSubCategoriesForCategory(categoryId);
+                      const foundCat = allCategories.find((c) => String(c.id) === categoryId);
+                      const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
+                      if (targetTypeId) {
+                        set('rawMaterialCatTypeId', String(targetTypeId));
+                      }
+                    }}
+                    options={categories.map((item) => ({
+                      value: String(item.id),
+                      label: item.nameEnglish,
+                    }))}
+                    placeholder={
+                      loadingCategories
+                        ? 'Loading...'
+                        : 'Select Category'
+                    }
+                    error={!!errors.rawMaterialCatId}
+                  />
                   {errors.rawMaterialCatId && (
                     <p className="text-red-500 text-xs mt-1">{errors.rawMaterialCatId}</p>
                   )}
@@ -1000,146 +988,128 @@ const AddRawMaterialItemModal = () => {
               {/* Row 2: Type, Unit, and Brand */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Type <span className="text-red-500">*</span>
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        disabled={isViewOnly}
-                        name="rawMaterialCatTypeId"
-                        value={form.rawMaterialCatTypeId}
-                        onChange={(e) => {
-                          const typeId = String(e.target.value);
-                          set('rawMaterialCatTypeId', typeId);
-                          fetchCategories(typeId);
-                        }}
-                        options={types.map((item) => ({
-                          value: String(item.id),
-                          label: item.nameEnglish,
-                        }))}
-                        placeholder="Select Type"
-                        error={!!errors.rawMaterialCatTypeId}
-                      />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Type <span className="text-red-500">*</span>
+                    </label>
                     {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsTypeModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                      <QuickAddIcon
                         title="Add Type"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        onClick={() => setIsTypeModalOpen(true)}
+                      />
                     )}
                   </div>
+                  <SearchableSelect
+                    disabled={isViewOnly}
+                    name="rawMaterialCatTypeId"
+                    value={form.rawMaterialCatTypeId}
+                    onChange={(e) => {
+                      const typeId = String(e.target.value);
+                      set('rawMaterialCatTypeId', typeId);
+                      fetchCategories(typeId);
+                    }}
+                    options={types.map((item) => ({
+                      value: String(item.id),
+                      label: item.nameEnglish,
+                    }))}
+                    placeholder="Select Type"
+                    error={!!errors.rawMaterialCatTypeId}
+                  />
                   {errors.rawMaterialCatTypeId && (
                     <p className="text-red-500 text-xs mt-1">{errors.rawMaterialCatTypeId}</p>
                   )}
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Unit <span className="text-red-500">*</span>
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        disabled={isViewOnly}
-                        name="unitId"
-                        value={form.unitId}
-                        onChange={(e) => set('unitId', String(e.target.value))}
-                        options={units.map((item) => ({
-                          value: String(item.id),
-                          label: item.nameEnglish,
-                        }))}
-                        placeholder="Select Unit"
-                        error={!!errors.unitId}
-                      />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Unit <span className="text-red-500">*</span>
+                    </label>
                     {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsUnitModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                      <QuickAddIcon
                         title="Add Unit"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        onClick={() => setIsUnitModalOpen(true)}
+                      />
                     )}
                   </div>
+                  <SearchableSelect
+                    disabled={isViewOnly}
+                    name="unitId"
+                    value={form.unitId}
+                    onChange={(e) => set('unitId', String(e.target.value))}
+                    options={units.map((item) => ({
+                      value: String(item.id),
+                      label: item.nameEnglish,
+                    }))}
+                    placeholder="Select Unit"
+                    error={!!errors.unitId}
+                  />
                   {errors.unitId && (
                     <p className="text-red-500 text-xs mt-1">{errors.unitId}</p>
                   )}
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Primary / Default Brand
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        disabled={isViewOnly}
-                        name="brandId"
-                        value={form.brandId}
-                        onChange={(e) => {
-                          const nextBrandId = String(e.target.value);
-                          setForm((prev) => {
-                            if (!nextBrandId) {
-                              return {
-                                ...prev,
-                                brandId: '',
-                                brandMappings: (prev.brandMappings || []).map((bm) => ({
-                                  ...bm,
-                                  isDefault: false,
-                                })),
-                              };
-                            }
-                            const foundOpt = brands.find((b) => String(b.id) === nextBrandId);
-                            const existsInMap = (prev.brandMappings || []).some(
-                              (bm) => String(bm.brandId) === nextBrandId
-                            );
-                            const nextMappings = existsInMap
-                              ? (prev.brandMappings || []).map((bm) => ({
-                                ...bm,
-                                isDefault: String(bm.brandId) === nextBrandId,
-                              }))
-                              : [
-                                ...(prev.brandMappings || []).map((bm) => ({
-                                  ...bm,
-                                  isDefault: false,
-                                })),
-                                createEmptyBrandMapping(
-                                  foundOpt || { id: Number(nextBrandId), name: `Brand #${nextBrandId}` },
-                                  true
-                                ),
-                              ];
-                            return {
-                              ...prev,
-                              brandId: nextBrandId,
-                              brandMappings: nextMappings,
-                            };
-                          });
-                        }}
-                        options={brands.map((item) => ({
-                          value: String(item.id),
-                          label: item.name,
-                        }))}
-                        placeholder="Select Primary Brand"
-                      />
-                    </div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Primary / Default Brand
+                    </label>
                     {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsBrandModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                      <QuickAddIcon
                         title="Add Brand"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        onClick={() => setIsBrandModalOpen(true)}
+                      />
                     )}
                   </div>
+                  <SearchableSelect
+                    disabled={isViewOnly}
+                    name="brandId"
+                    value={form.brandId}
+                    onChange={(e) => {
+                      const nextBrandId = String(e.target.value);
+                      setForm((prev) => {
+                        if (!nextBrandId) {
+                          return {
+                            ...prev,
+                            brandId: '',
+                            brandMappings: (prev.brandMappings || []).map((bm) => ({
+                              ...bm,
+                              isDefault: false,
+                            })),
+                          };
+                        }
+                        const foundOpt = brands.find((b) => String(b.id) === nextBrandId);
+                        const existsInMap = (prev.brandMappings || []).some(
+                          (bm) => String(bm.brandId) === nextBrandId
+                        );
+                        const nextMappings = existsInMap
+                          ? (prev.brandMappings || []).map((bm) => ({
+                            ...bm,
+                            isDefault: String(bm.brandId) === nextBrandId,
+                          }))
+                          : [
+                            ...(prev.brandMappings || []).map((bm) => ({
+                              ...bm,
+                              isDefault: false,
+                            })),
+                            createEmptyBrandMapping(
+                              foundOpt || { id: Number(nextBrandId), name: `Brand #${nextBrandId}` },
+                              true
+                            ),
+                          ];
+                        return {
+                          ...prev,
+                          brandId: nextBrandId,
+                          brandMappings: nextMappings,
+                        };
+                      });
+                    }}
+                    options={brands.map((item) => ({
+                      value: String(item.id),
+                      label: item.name,
+                    }))}
+                    placeholder="Select Primary Brand"
+                  />
                 </div>
               </div>
             </div>
@@ -1213,30 +1183,24 @@ const AddRawMaterialItemModal = () => {
               </div>
 
               {!isViewOnly && (
-                <div className="flex items-end gap-2">
-                  <div className="flex-1 min-w-0">
-                    <BrandMultiSelect
-                      label="Select Brands for this Raw Material"
-                      placeholder="Choose one or more brands..."
-                      disabledPlaceholder="Select a category first to load brands"
-                      options={brands}
-                      selected={(form.brandMappings || []).map((bm) => ({
-                        id: bm.brandId,
-                        name: bm.brandName,
-                      }))}
-                      onChange={handleSelectedBrandsChange}
-                      disabled={!form.rawMaterialCatId}
+                <BrandMultiSelect
+                  label="Select Brands for this Raw Material"
+                  placeholder="Choose one or more brands..."
+                  disabledPlaceholder="Select a category first to load brands"
+                  options={brands}
+                  selected={(form.brandMappings || []).map((bm) => ({
+                    id: bm.brandId,
+                    name: bm.brandName,
+                  }))}
+                  onChange={handleSelectedBrandsChange}
+                  disabled={!form.rawMaterialCatId}
+                  headerAction={
+                    <QuickAddIcon
+                      title="Create New Brand"
+                      onClick={() => setIsBrandModalOpen(true)}
                     />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsBrandModalOpen(true)}
-                    className="w-10 h-10.5 border border-[#C3C6D1] rounded-xl hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
-                    title="Create New Brand"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
+                  }
+                />
               )}
 
               {errors.brandMappings && (

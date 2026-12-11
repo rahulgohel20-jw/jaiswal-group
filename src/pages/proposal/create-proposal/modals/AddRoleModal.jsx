@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, Plus, Loader2, Users, MapPin, AlertCircle } from 'lucide-react';
 import { getAllStates, getActiveManpowerByState } from '@/services/apiServices';
 import ManPowerModal from '@/pages/proposal/manpower-master/ManPowerModal';
+import { QuickAddIcon } from '@/components/common/QuickAddIcon';
 import { extractArray } from '../types';
 
 const cleanStateName = (name) => {
@@ -248,54 +249,46 @@ export const AddRoleModal = ({
               )}
             </div>
 
-            {/* Role Dropdown from Manpower Master + '+' button to open master modal */}
+            {/* Role Dropdown from Manpower Master + QuickAddIcon to open master modal */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <label className="text-xs font-semibold text-gray-700">
                   Role Title <span className="text-red-500">*</span>
                 </label>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  {loadingRoles ? (
-                    <div className="w-full h-10 px-3 flex items-center gap-2 rounded-xl border border-[#C3C6D1] bg-gray-50 text-xs text-gray-500">
-                      <Loader2 size={14} className="animate-spin text-[#084E92]" />
-                      <span>Loading roles for {resolvedStateName || 'selected state'}...</span>
-                    </div>
-                  ) : (
-                    <select
-                      value={selectedRoleId}
-                      onChange={handleRoleChange}
-                      disabled={!stateId || masterRoles.length === 0}
-                      className={`w-full h-10 px-3 text-xs font-semibold rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20 transition disabled:bg-gray-50 disabled:text-gray-400 ${
-                        errors.role ? 'border-red-500' : 'border-[#C3C6D1]'
-                      }`}
-                    >
-                      <option value="" disabled>
-                        {!stateId
-                          ? 'Select State in Step 1 first'
-                          : masterRoles.length > 0
-                          ? 'Select Role from Master'
-                          : `No master roles found for ${resolvedStateName || 'this state'}`}
-                      </option>
-                      {masterRoles.map((r) => (
-                        <option key={r.id} value={String(r.id)}>
-                          {r.name || r.roleName} (₹{Number(r.basicSalary || 0).toLocaleString('en-IN')})
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                <button
-                  type="button"
+                <QuickAddIcon
+                  title="Add new manpower role in Master"
                   onClick={() => setIsMasterModalOpen(true)}
                   disabled={!stateId}
-                  title="Add new manpower role in Master"
-                  className="w-10 h-10 shrink-0 flex items-center justify-center rounded-xl bg-blue-50 text-[#084E92] hover:bg-[#084E92] hover:text-white border border-blue-200 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
-                >
-                  <Plus size={16} className="stroke-[2.5]" />
-                </button>
+                />
               </div>
+              {loadingRoles ? (
+                <div className="w-full h-10 px-3 flex items-center gap-2 rounded-xl border border-[#C3C6D1] bg-gray-50 text-xs text-gray-500">
+                  <Loader2 size={14} className="animate-spin text-[#084E92]" />
+                  <span>Loading roles for {resolvedStateName || 'selected state'}...</span>
+                </div>
+              ) : (
+                <select
+                  value={selectedRoleId}
+                  onChange={handleRoleChange}
+                  disabled={!stateId || masterRoles.length === 0}
+                  className={`w-full h-10 px-3 text-xs font-semibold rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20 transition disabled:bg-gray-50 disabled:text-gray-400 ${
+                    errors.role ? 'border-red-500' : 'border-[#C3C6D1]'
+                  }`}
+                >
+                  <option value="" disabled>
+                    {!stateId
+                      ? 'Select State in Step 1 first'
+                      : masterRoles.length > 0
+                      ? 'Select Role from Master'
+                      : `No master roles found for ${resolvedStateName || 'this state'}`}
+                  </option>
+                  {masterRoles.map((r) => (
+                    <option key={r.id} value={String(r.id)}>
+                      {r.name || r.roleName} (₹{Number(r.basicSalary || 0).toLocaleString('en-IN')})
+                    </option>
+                  ))}
+                </select>
+              )}
               {errors.role && <p className="text-[11px] text-red-500 mt-1">{errors.role}</p>}
             </div>
 

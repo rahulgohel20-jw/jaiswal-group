@@ -65,14 +65,20 @@ const AddCategoryModal = ({ isOpen, onClose, onSaved, initialData }) => {
         active: form.status === 'Active',
       };
 
+      let res;
       if (isEditMode) {
-        await updateAssetCategory({ id: initialData.id, ...payload });
+        res = await updateAssetCategory({ id: initialData.id, ...payload });
       } else {
-        await createAssetCategory({ ...payload, createdBy: 0 });
+        res = await createAssetCategory({ ...payload, createdBy: 0 });
       }
 
+      const created = res?.data?.data ?? res?.data;
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.({
+        id: created?.id ?? initialData?.id ?? null,
+        name: created?.name ?? payload.name,
+        data: created ?? null,
+      });
       onClose?.();
     } catch (err) {
       console.error(err);
@@ -88,7 +94,7 @@ const AddCategoryModal = ({ isOpen, onClose, onSaved, initialData }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-3 p-4 border-b flex-shrink-0">

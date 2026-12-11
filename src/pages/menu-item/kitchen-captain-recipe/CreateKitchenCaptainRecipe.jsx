@@ -27,6 +27,9 @@ import {
 } from "../../../services/apiServices";
 import { formatToDDMMYYYY } from "@/utils/dateUtils";
 import SearchableSelect from "../../../utils/SearchableSelect";
+import { QuickAddIcon, findCreatedMasterItem } from "@/components/common/QuickAddIcon";
+import QuickAddRawMaterialModal from "../item-recipe/QuickAddRawMaterialModal";
+import AddRawMaterialUnit from "../../raw-material/raw-material-unit-master/AddRawMaterialUnit";
 
 const PRICING_METHOD_OPTIONS = [
   { value: "LAST_PURCHASE", label: "Last Purchase" },
@@ -115,6 +118,8 @@ const CreateKitchenCaptainRecipe = ({
   const selectedRawItemIdRef = useRef("");
   const [unitOptions, setUnitOptions] = useState([]);
   const [subOutletOptions, setSubOutletOptions] = useState([]);
+  const [isAddRawMaterialOpen, setIsAddRawMaterialOpen] = useState(false);
+  const [isAddUnitOpen, setIsAddUnitOpen] = useState(false);
 
   // Auto-calculated recipe total rate based on ingredients
   const calculatedTotalRate = useMemo(() => {
@@ -302,16 +307,17 @@ const CreateKitchenCaptainRecipe = ({
     try {
       const res = await getAllRawMaterialUnits();
       const list = res?.data?.data?.["Unit Details"] || [];
-      setUnitOptions(
-        list.map((item) => ({
-          value: String(item.id),
-          label: item.nameEnglish || "",
-          symbol: item.symbolEnglish || "",
-          status: item.isActive ? "Active" : "Inactive",
-        }))
-      );
+      const mapped = list.map((item) => ({
+        value: String(item.id),
+        label: item.nameEnglish || "",
+        symbol: item.symbolEnglish || "",
+        status: item.isActive ? "Active" : "Inactive",
+      }));
+      setUnitOptions(mapped);
+      return mapped;
     } catch (err) {
       console.error("Failed to load units:", err);
+      return [];
     }
   }, []);
 
@@ -914,7 +920,17 @@ const CreateKitchenCaptainRecipe = ({
                   <ErrorText>{errors.weight}</ErrorText>
                 </div>
                 <div>
-                  <label className={label}>Recipe Unit*</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                      Recipe Unit*
+                    </label>
+                    {!isViewOnly && (
+                      <QuickAddIcon
+                        title="Add Unit"
+                        onClick={() => setIsAddUnitOpen(true)}
+                      />
+                    )}
+                  </div>
                   <SearchableSelect
                     name="unitId"
                     value={form.unitId}
@@ -1025,9 +1041,15 @@ const CreateKitchenCaptainRecipe = ({
                 <div className="bg-linear-to-r from-blue-50 to-indigo-50 border border-blue-100 rounded-xl p-4">
                   <div className="grid grid-cols-1 md:grid-cols-[2fr_90px_90px_100px_110px_auto] gap-3 items-end">
                     <div>
-                      <label className="block text-xs font-semibold text-[#084E92] uppercase mb-1">
-                        Raw Material
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-semibold text-[#084E92] uppercase">
+                          Raw Material
+                        </label>
+                        <QuickAddIcon
+                          title="Add New Raw Material"
+                          onClick={() => setIsAddRawMaterialOpen(true)}
+                        />
+                      </div>
                       <SearchableSelect
                         name="rawItemId"
                         value={quick.rawItemId}
@@ -1271,6 +1293,70 @@ const CreateKitchenCaptainRecipe = ({
           )}
         </div>
       </div>
+
+      <QuickAddRawMaterialModal
+        isOpen={isAddRawMaterialOpen}
+        onClose={() => setIsAddRawMaterialOpen(false)}
+        zIndex="z-[55]"
+        onSuccess={async (created) => {
+          await fetchRawMaterials(1, "");
+          if (created?.id != null) {
+            const createdIdStr = String(created.id);
+            const unitObj = unitOptions.find((u) => String(u.value) === String(created.unitId));
+            const newOpt = {
+              value: createdIdStr,
+              label: created.nameEnglish || created.name || "",
+              unitId: created.unitId,
+              unitName: unitObj?.label || "",
+              rate: 0,
+              vendorPriceConfigs: [],
+            };
+            rawMaterialCacheRef.current.set(createdIdStr, newOpt);
+            setRawMaterialOptions((prev) =>
+              prev.some((o) => String(o.value) === createdIdStr) ? prev : [newOpt, ...prev]
+            );
+            const targetOutlet = isOutletUser
+              ? String(effectiveOutletId || getOrgIdFromToken() || "")
+              : form.outletId;
+            setQuick((prev) => ({
+              ...prev,
+              rawItemId: createdIdStr,
+              unitId: created.unitId ? String(created.unitId) : "",
+              unitName: unitObj?.label || "",
+              rate: "",
+            }));
+            if (targetOutlet) {
+              const fetchedRate = await fetchEffectiveRateForRawMaterial(
+                createdIdStr,
+                targetOutlet,
+                pricingMethod,
+                toDate
+              );
+              setQuick((prev) =>
+                String(prev.rawItemId) === createdIdStr
+                  ? { ...prev, rate: fetchedRate != null && fetchedRate > 0 ? String(fetchedRate) : "" }
+                  : prev
+              );
+            }
+          }
+        }}
+      />
+
+      <AddRawMaterialUnit
+        isOpen={isAddUnitOpen}
+        onClose={() => setIsAddUnitOpen(false)}
+        zIndex="z-[60]"
+        onSaved={async (createdInfo) => {
+          const refreshed = await fetchUnits();
+          const matched = findCreatedMasterItem(refreshed, createdInfo);
+          if (matched?.value != null) {
+            setForm((prev) => ({ ...prev, unitId: String(matched.value) }));
+            if (errors.unitId) {
+              setErrors((prev) => ({ ...prev, unitId: "" }));
+            }
+          }
+        }}
+      />
     </div>
   );
 };

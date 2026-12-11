@@ -54,6 +54,7 @@ import UnitConversionModal from "./UnitConversionModal"; // <-- Import the exter
 import QuickAddRawMaterialModal from "./QuickAddRawMaterialModal";
 import { PageHeader } from "@/components/common/PageHeader";
 import { formatRemarks } from "@/utils/textUtils";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 
 const inputCls =
     "w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white " +
@@ -109,8 +110,8 @@ const PRICING_METHOD_OPTIONS = [
     { value: "HIGHEST_PRICE", label: "Max (Highest Price)" },
 ];
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = "mb-1.5" }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -3325,52 +3326,46 @@ const CreateItemRecipe = () => {
                                     <>
                                         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
                                             <div className="md:col-span-4">
-                                                <Label>Raw Material Item</Label>
-                                                <div className="flex gap-2">
-                                                    <div className="flex-1">
-                                                        <SearchableSelect
-                                                            name="rawMaterial"
-                                                            value={selectedRawMaterial}
-                                                            onChange={(e) => {
-                                                                const rawMaterialId = e?.target?.value ?? e?.value ?? e ?? "";
-                                                                setSelectedRawMaterial(rawMaterialId);
-                                                                const material = rawMaterialCatalog.find(
-                                                                    (item) => String(item.id) === String(rawMaterialId)
-                                                                );
-                                                                const unitId = material?.unitId ? String(material.unitId) : "";
-                                                                setSelectedRawMaterialUnit(unitId);
-                                                                if (rawMaterialId && unitId) {
-                                                                    fetchRateForRawMaterial(rawMaterialId, unitId);
-                                                                } else {
-                                                                    setRawMaterialRate("");
-                                                                }
-                                                            }}
-                                                            options={availableRawMaterials.map((m) => ({
-                                                                value: String(m.id),
-                                                                label: m.name,
-                                                            }))}
-                                                            placeholder={
-                                                                rawMaterialLoading && rawMaterialCatalog.length === 0
-                                                                    ? "Loading Raw Materials..."
-                                                                    : "Select Raw Material"
-                                                            }
-                                                            disabled={false}
-                                                            loading={rawMaterialLoading}
-                                                            hasMore={hasMoreRawMaterials}
-                                                            loadingMore={loadingMoreRawMaterials}
-                                                            onLoadMore={handleLoadMoreRawMaterials}
-                                                            onSearch={handleRawMaterialSearch}
-                                                        />
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setIsAddRawMaterialModalOpen(true)}
-                                                        className="w-10 h-10 bg-[#084E92] hover:bg-[#063b6f] rounded-lg cursor-pointer text-white flex items-center justify-center shrink-0 transition"
+                                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                                    <Label className="mb-0">Raw Material Item</Label>
+                                                    <QuickAddIcon
                                                         title="Add New Raw Material"
-                                                    >
-                                                        <Plus size={18} />
-                                                    </button>
+                                                        onClick={() => setIsAddRawMaterialModalOpen(true)}
+                                                    />
                                                 </div>
+                                                <SearchableSelect
+                                                    name="rawMaterial"
+                                                    value={selectedRawMaterial}
+                                                    onChange={(e) => {
+                                                        const rawMaterialId = e?.target?.value ?? e?.value ?? e ?? "";
+                                                        setSelectedRawMaterial(rawMaterialId);
+                                                        const material = rawMaterialCatalog.find(
+                                                            (item) => String(item.id) === String(rawMaterialId)
+                                                        );
+                                                        const unitId = material?.unitId ? String(material.unitId) : "";
+                                                        setSelectedRawMaterialUnit(unitId);
+                                                        if (rawMaterialId && unitId) {
+                                                            fetchRateForRawMaterial(rawMaterialId, unitId);
+                                                        } else {
+                                                            setRawMaterialRate("");
+                                                        }
+                                                    }}
+                                                    options={availableRawMaterials.map((m) => ({
+                                                        value: String(m.id),
+                                                        label: m.name,
+                                                    }))}
+                                                    placeholder={
+                                                        rawMaterialLoading && rawMaterialCatalog.length === 0
+                                                            ? "Loading Raw Materials..."
+                                                            : "Select Raw Material"
+                                                    }
+                                                    disabled={false}
+                                                    loading={rawMaterialLoading}
+                                                    hasMore={hasMoreRawMaterials}
+                                                    loadingMore={loadingMoreRawMaterials}
+                                                    onLoadMore={handleLoadMoreRawMaterials}
+                                                    onSearch={handleRawMaterialSearch}
+                                                />
                                             </div>
 
                                             <div className="md:col-span-2">

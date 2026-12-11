@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Image, Layers, Menu, Plus, UploadCloud, Save, ArrowLeft, X } from "lucide-react";
+import { ChevronDown, Image, Layers, Menu, UploadCloud, Save, ArrowLeft, X } from "lucide-react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import {
     addKitchenMenuItem,
@@ -10,7 +10,7 @@ import {
 import { notify } from "@/utils/toast";
 import { Container } from "@/components/common/container";
 import { PageHeader } from "@/components/common/PageHeader";
-import { HeaderActionButton } from "@/components/common/HeaderActionButton";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import KitchenCreateMenuCategory from "../kitchen-menu-category/KitchenCreateMenuCategory";
 
@@ -18,8 +18,8 @@ const inputCls =
     'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
     'placeholder-gray-400 outline-none transition focus:border-blue-400 focus:ring-1 focus:ring-blue-300 hover:border-gray-300';
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = "mb-1.5" }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -350,35 +350,30 @@ const CreateKitchenMenuItem = () => {
                         <div className="px-6 py-6 space-y-5">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                                 <div>
-                                    <Label required>Category</Label>
-                                    <div className="flex items-center gap-2">
-                                        <div className="flex-1 min-w-0">
-                                            <SearchableSelect
-                                                name="category"
-                                                value={selectedCategory ? String(selectedCategory) : ""}
-                                                onChange={(e) => {
-                                                    const value = e?.target?.value ?? e?.value ?? "";
-                                                    setSelectedCategory(value);
-                                                    setSelectedSubCategory("");
-                                                }}
-                                                options={categoryOptions}
-                                                placeholder={
-                                                    categoryLoading
-                                                        ? "Loading categories..."
-                                                        : "Select Category"
-                                                }
-                                                disabled={categoryLoading}
-                                                isClearable={true}
-                                            />
-                                        </div>
-                                        <HeaderActionButton
-                                            onClick={() => setOpenCategory(true)}
-                                            icon={Plus}
-                                            label="Add"
-                                            className="h-10 px-3"
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label required className="mb-0">Category</Label>
+                                        <QuickAddIcon
                                             title="Add Category"
+                                            onClick={() => setOpenCategory(true)}
                                         />
                                     </div>
+                                    <SearchableSelect
+                                        name="category"
+                                        value={selectedCategory ? String(selectedCategory) : ""}
+                                        onChange={(e) => {
+                                            const value = e?.target?.value ?? e?.value ?? "";
+                                            setSelectedCategory(value);
+                                            setSelectedSubCategory("");
+                                        }}
+                                        options={categoryOptions}
+                                        placeholder={
+                                            categoryLoading
+                                                ? "Loading categories..."
+                                                : "Select Category"
+                                        }
+                                        disabled={categoryLoading}
+                                        isClearable={true}
+                                    />
                                 </div>
                             </div>
                         </div>
@@ -395,7 +390,6 @@ const CreateKitchenMenuItem = () => {
                     />
                     {openSections.image && (
                         <div className="px-6 py-6">
-                            <Label>Upload Image</Label>
                             <input
                                 ref={imageInputRef}
                                 type="file"

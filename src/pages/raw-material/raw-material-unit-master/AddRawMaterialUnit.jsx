@@ -37,7 +37,7 @@ const rangeTypeLabel = {
   StepWiseRange: 'Step Wise Range',
 };
 
-const AddRawMaterialUnit = ({ isOpen, onClose, onSaved, initialData, isViewOnly = false }) => {
+const AddRawMaterialUnit = ({ isOpen, onClose, onSaved, initialData, isViewOnly = false, zIndex = 'z-50' }) => {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -230,14 +230,25 @@ const AddRawMaterialUnit = ({ isOpen, onClose, onSaved, initialData, isViewOnly 
     const payload = buildPayload();
 
     if (isEditMode) {
-      await updateUnitMaster(
+      const res = await updateUnitMaster(
         initialData.id,
         payload,
       );
-
+      return {
+        id: initialData.id,
+        name: form.name.trim(),
+        symbol: form.symbol.trim(),
+        data: res?.data?.data ?? null,
+      };
     } else {
-      await addUnitMaster(payload);
-
+      const res = await addUnitMaster(payload);
+      const created = res?.data?.data;
+      return {
+        id: created?.id ?? created?.unitId ?? null,
+        name: created?.nameEnglish ?? created?.name ?? form.name.trim(),
+        symbol: created?.symbolEnglish ?? created?.symbol ?? form.symbol.trim(),
+        data: created ?? null,
+      };
     }
   };
 
@@ -254,9 +265,9 @@ const AddRawMaterialUnit = ({ isOpen, onClose, onSaved, initialData, isViewOnly 
     setFieldErrors({});
 
     try {
-      await save();
+      const savedInfo = await save();
       setForm(emptyForm);
-      onSaved?.();
+      onSaved?.(savedInfo);
       onClose?.();
     } catch (err) {
       console.error(err);
@@ -279,7 +290,7 @@ const AddRawMaterialUnit = ({ isOpen, onClose, onSaved, initialData, isViewOnly 
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <div className={`fixed inset-0 bg-black/50 flex items-center justify-center ${zIndex} p-4`}>
       <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mx-4 flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 p-4 border-b shrink-0">

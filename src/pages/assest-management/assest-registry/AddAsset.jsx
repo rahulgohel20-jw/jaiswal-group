@@ -12,13 +12,15 @@ import {
   ShieldCheck,
   Wrench,
   Save,
-  CirclePlus,
   ImagePlus,
   X,
 } from 'lucide-react';
-import { Button } from 'react-aria-components';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 import AddCategoryModal from '../categories/AddCategoryModal';
 import AddSubCategoryModal from '../sub-categories/AddSubCategoryModal';
+import ConditionModal from '../conditions/ConditionModal';
+import StatusModal from '../status/StatusModal';
+import AssetUnitLocationModal from '../asset-location/AssetUnitLocationModal';
 import {
   getAssetCategories,
   getSubCategoriesByCategory,
@@ -29,6 +31,8 @@ import {
   updateAsset,
   getActiveConditions,
   getActiveStatuses,
+  createCondition,
+  createStatus,
   getOrganizationByType,
   getAssetUnitLocationsByOrganization,
   createAssignAsset,
@@ -45,7 +49,7 @@ const CUSTODIAN_TYPE_OPTIONS = [
   { value: 'DEPT', label: 'Department' },
 ];
 import { useOrgScope } from '@/hooks/useOrgScope';
-import { getOrgIdFromToken } from '@/utils/auth';
+import { getOrgIdFromToken, getUserIdFromToken } from '@/utils/auth';
 import AddAssetTypeModal from '../assets-type/AddAssetTypeModal';
 import AddAssetBrandModal from '../asset-brand/AddAssetBrandModal';
 import { notify } from "@/utils/toast";
@@ -70,8 +74,8 @@ const frequencyOptions = [
   { value: "YEARLY", label: "Yearly" },
 ];
 
-const Label = ({ children, required, hint }) => (
-  <label className="flex items-center gap-1 text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, hint, className = "mb-1.5" }) => (
+  <label className={`flex items-center gap-1 text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500">*</span>}
     {hint && (
@@ -322,6 +326,15 @@ const AddAsset = () => {
   const [showAddSubCategoryModal, setShowAddSubCategoryModal] = useState(false);
   const [showAddAssetTypeCategoryModal, setShowAssetTypeCategoryModal] = useState(false);
   const [showAddAssetBrandCategoryModal, setShowAddAssetBrandCategoryModal] = useState(false);
+  const [showConditionModal, setShowConditionModal] = useState(false);
+  const [conditionForm, setConditionForm] = useState({ name: '', status: 'Active' });
+  const [conditionError, setConditionError] = useState(null);
+  const [savingCondition, setSavingCondition] = useState(false);
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [statusForm, setStatusForm] = useState({ name: '', description: '', active: true });
+  const [statusError, setStatusError] = useState(null);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
 
   const [conditions, setConditions] = useState([]);
   const [conditionsLoading, setConditionsLoading] = useState(true);
@@ -618,8 +631,10 @@ const AddAsset = () => {
       );
 
       setConditions(activeConditions);
+      return activeConditions;
     } catch (err) {
       console.error(err);
+      return [];
     } finally {
       setConditionsLoading(false);
     }
@@ -634,10 +649,79 @@ const AddAsset = () => {
       );
 
       setStatuses(activeStatuses);
+      return activeStatuses;
     } catch (err) {
       console.error(err);
+      return [];
     } finally {
       setStatusesLoading(false);
+    }
+  };
+
+  const handleSaveCondition = async () => {
+    if (!conditionForm.name.trim()) {
+      setConditionError('Condition name is required');
+      return;
+    }
+    setSavingCondition(true);
+    setConditionError(null);
+    try {
+      const payload = {
+        name: conditionForm.name.trim(),
+        status: conditionForm.status,
+        active: conditionForm.status === 'Active',
+      };
+      const res = await createCondition(payload);
+      const created = res?.data?.data ?? res?.data;
+      const refreshed = await fetchConditions();
+      const matched = findCreatedMasterItem(refreshed, {
+        id: created?.id ?? null,
+        name: created?.name ?? payload.name,
+      });
+      if (matched) {
+        set('condition', String(matched.id));
+        setErrors((prev) => ({ ...prev, condition: undefined }));
+      }
+      setShowConditionModal(false);
+    } catch (err) {
+      setConditionError(err?.message || 'Failed to save condition');
+      notify.error('Failed to save condition');
+    } finally {
+      setSavingCondition(false);
+    }
+  };
+
+  const handleSaveStatus = async () => {
+    if (!statusForm.name.trim()) {
+      setStatusError('Status name is required');
+      return;
+    }
+    setSavingStatus(true);
+    setStatusError(null);
+    try {
+      const payload = {
+        active: statusForm.active,
+        createdBy: Number(getUserIdFromToken() || 1),
+        name: statusForm.name.trim(),
+        ...(statusForm.description?.trim() ? { description: statusForm.description.trim() } : {}),
+      };
+      const res = await createStatus(payload);
+      const created = res?.data?.data ?? res?.data;
+      const refreshed = await fetchStatuses();
+      const matched = findCreatedMasterItem(refreshed, {
+        id: created?.id ?? null,
+        name: created?.name ?? payload.name,
+      });
+      if (matched) {
+        set('status', String(matched.id));
+        setErrors((prev) => ({ ...prev, status: undefined }));
+      }
+      setShowStatusModal(false);
+    } catch (err) {
+      setStatusError(err?.message || 'Failed to save status');
+      notify.error('Failed to save status');
+    } finally {
+      setSavingStatus(false);
     }
   };
 
@@ -692,35 +776,36 @@ const AddAsset = () => {
   }, [isGroupUser, isCompanyUser, isOutletUser, scopedUnits, selfOrg, effectiveOutletId]);
 
   // Fetch locations under selected unit
-  useEffect(() => {
-    if (!form.unitId) {
+  const fetchLocationsForUnit = useCallback(async (unitIdVal) => {
+    if (!unitIdVal) {
       setLocations([]);
-      return;
+      return [];
     }
 
-    const fetchLocations = async () => {
-      setLoadingLocations(true);
-      try {
-        const res = await getAssetUnitLocationsByOrganization(form.unitId);
-        const list = unwrapList(res);
-        setLocations(
-          list
-            .filter((l) => l.active !== false && l.isActive !== false)
-            .map((l) => ({
-              value: String(l.id),
-              label: l.locationName || l.name || `Location #${l.id}`,
-            }))
-        );
-      } catch (err) {
-        console.error('Failed to load locations:', err);
-        setLocations([]);
-      } finally {
-        setLoadingLocations(false);
-      }
-    };
+    setLoadingLocations(true);
+    try {
+      const res = await getAssetUnitLocationsByOrganization(unitIdVal);
+      const list = unwrapList(res);
+      const mapped = list
+        .filter((l) => l.active !== false && l.isActive !== false)
+        .map((l) => ({
+          value: String(l.id),
+          label: l.locationName || l.name || `Location #${l.id}`,
+        }));
+      setLocations(mapped);
+      return mapped;
+    } catch (err) {
+      console.error('Failed to load locations:', err);
+      setLocations([]);
+      return [];
+    } finally {
+      setLoadingLocations(false);
+    }
+  }, []);
 
-    fetchLocations();
-  }, [form.unitId]);
+  useEffect(() => {
+    fetchLocationsForUnit(form.unitId);
+  }, [form.unitId, fetchLocationsForUnit]);
 
   // ---- HRMS Users & Departments for Custodian ----
   const [hrmsUsers, setHrmsUsers] = useState([]);
@@ -1208,11 +1293,12 @@ const AddAsset = () => {
 
               <div className="grid sm:grid-cols-3 gap-4">
                 <div className="flex flex-col justify-end">
-                  <div className="flex gap-2 justify-between mb-3">
-                    <Label required>Category</Label>
-                    <Button className="cursor-pointer" onPress={() => setShowAddCategoryModal(true)}>
-                      <CirclePlus />
-                    </Button>
+                  <div className="flex items-center gap-2 justify-between mb-1.5">
+                    <Label required className="mb-0">Category</Label>
+                    <QuickAddIcon
+                      title="Add Category"
+                      onClick={() => setShowAddCategoryModal(true)}
+                    />
                   </div>
                   <SearchableSelect
                     name="category"
@@ -1227,11 +1313,12 @@ const AddAsset = () => {
                 </div>
 
                 <div className="flex flex-col justify-end">
-                  <div className="flex justify-between gap-2 mb-3">
-                    <Label required>Sub Category</Label>
-                    <Button className="cursor-pointer" onPress={() => setShowAddSubCategoryModal(true)}>
-                      <CirclePlus />
-                    </Button>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">Sub Category</Label>
+                    <QuickAddIcon
+                      title="Add Sub Category"
+                      onClick={() => setShowAddSubCategoryModal(true)}
+                    />
                   </div>
                   <SearchableSelect
                     name="subCategory"
@@ -1246,11 +1333,12 @@ const AddAsset = () => {
                 </div>
 
                 <div className="flex flex-col justify-end">
-                  <div className="flex justify-between gap-2 mb-3">
-                    <Label required>Asset Type</Label>
-                    <Button className="cursor-pointer" onPress={() => setShowAssetTypeCategoryModal(true)}>
-                      <CirclePlus />
-                    </Button>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">Asset Type</Label>
+                    <QuickAddIcon
+                      title="Add Asset Type"
+                      onClick={() => setShowAssetTypeCategoryModal(true)}
+                    />
                   </div>
                   <SearchableSelect
                     name="assetType"
@@ -1294,11 +1382,12 @@ const AddAsset = () => {
                   <ErrorText message={errors.itemName} />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <Label>Brand</Label>
-                    <Button className="cursor-pointer" onPress={() => setShowAddAssetBrandCategoryModal(true)}>
-                      <CirclePlus />
-                    </Button>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label className="mb-0">Brand</Label>
+                    <QuickAddIcon
+                      title="Add Asset Brand"
+                      onClick={() => setShowAddAssetBrandCategoryModal(true)}
+                    />
                   </div>
                   <SearchableSelect
                     name="brand"
@@ -1553,7 +1642,17 @@ const AddAsset = () => {
             <div className="px-6 py-6">
               <div className="grid lg:grid-cols-5 md:grid-cols-3 gap-4">
                 <div>
-                  <Label required>Condition</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">Condition</Label>
+                    <QuickAddIcon
+                      title="Add Condition"
+                      onClick={() => {
+                        setConditionForm({ name: '', status: 'Active' });
+                        setConditionError(null);
+                        setShowConditionModal(true);
+                      }}
+                    />
+                  </div>
                   <SearchableSelect
                     value={form.condition}
                     onChange={(e) => set('condition', e.target.value)}
@@ -1565,7 +1664,17 @@ const AddAsset = () => {
                   <ErrorText message={errors.condition} />
                 </div>
                 <div>
-                  <Label required>Status</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label required className="mb-0">Status</Label>
+                    <QuickAddIcon
+                      title="Add Status"
+                      onClick={() => {
+                        setStatusForm({ name: '', description: '', active: true });
+                        setStatusError(null);
+                        setShowStatusModal(true);
+                      }}
+                    />
+                  </div>
                   <SearchableSelect
                     value={form.status}
                     onChange={(e) => set('status', e.target.value)}
@@ -1659,7 +1768,13 @@ const AddAsset = () => {
 
                 {/* Location Dropdown */}
                 <div>
-                  <Label>Location</Label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <Label className="mb-0">Location</Label>
+                    <QuickAddIcon
+                      title="Add Unit Location"
+                      onClick={() => setShowLocationModal(true)}
+                    />
+                  </div>
                   <SearchableSelect
                     name="assetUnitLocationId"
                     value={form.assetUnitLocationId}
@@ -1803,6 +1918,54 @@ const AddAsset = () => {
           onClose={() => setShowAddAssetBrandCategoryModal(false)}
           onSaved={fetchAssetBrand}
           initialData={null}
+        />
+
+        <ConditionModal
+          mode={showConditionModal ? 'add' : null}
+          formData={conditionForm}
+          loading={false}
+          error={conditionError}
+          saving={savingCondition}
+          onChange={setConditionForm}
+          onClose={() => setShowConditionModal(false)}
+          onSave={handleSaveCondition}
+        />
+
+        <StatusModal
+          mode={showStatusModal ? 'add' : null}
+          formData={statusForm}
+          loading={false}
+          error={statusError}
+          saving={savingStatus}
+          onChange={setStatusForm}
+          onClose={() => setShowStatusModal(false)}
+          onSave={handleSaveStatus}
+        />
+
+        <AssetUnitLocationModal
+          isOpen={showLocationModal}
+          onClose={() => setShowLocationModal(false)}
+          units={units}
+          defaultOrganizationId={form.unitId}
+          onSuccess={async (createdInfo) => {
+            const targetUnitId = createdInfo?.organizationId
+              ? String(createdInfo.organizationId)
+              : form.unitId;
+            if (!targetUnitId) return;
+            if (!form.unitId) {
+              set('unitId', targetUnitId);
+            }
+            if (String(targetUnitId) === String(form.unitId || targetUnitId)) {
+              const refreshed = await fetchLocationsForUnit(targetUnitId);
+              const created = findCreatedMasterItem(
+                refreshed.map((l) => ({ id: l.value, name: l.label })),
+                createdInfo
+              );
+              if (created) {
+                set('assetUnitLocationId', String(created.id));
+              }
+            }
+          }}
         />
 
         {showQrPreview && (

@@ -2129,28 +2129,21 @@ const CreatePurchaseOrder = () => {
                     <label className="text-xs font-medium text-[#475569] mb-1 block">
                       Vendor Name <span className="text-red-500">*</span>
                     </label>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <SearchableSelect
-                          name="vendorId"
-                          value={commonVendorId}
-                          onChange={(e) => handleGlobalVendorChange(e.target.value)}
-                          options={mappedVendors.map((v) => ({
-                            value: String(v.id),
-                            label: v.name,
-                          }))}
-                          placeholder={vendorsLoading ? 'Loading vendors...' : 'Select vendor...'}
-                          disabled={vendorsLoading || isReadOnly || isSwitchingVendor}
-                        />
-                        {isSwitchingVendor ? (
-                          <Loader2 size={16} className="absolute right-8 top-1/2 -translate-y-1/2 text-[#084E92] animate-spin pointer-events-none" />
-                        ) : null}
-                      </div>
-                      {!isReadOnly && (
-                        <button className="w-9 h-9 rounded-lg border border-[#E2E8F0] bg-[#EFF6FF] flex items-center justify-center hover:bg-[#DBEAFE] shrink-0">
-                          <Plus size={16} className="text-[#0B5CAD]" />
-                        </button>
-                      )}
+                    <div className="relative">
+                      <SearchableSelect
+                        name="vendorId"
+                        value={commonVendorId}
+                        onChange={(e) => handleGlobalVendorChange(e.target.value)}
+                        options={mappedVendors.map((v) => ({
+                          value: String(v.id),
+                          label: v.name,
+                        }))}
+                        placeholder={vendorsLoading ? 'Loading vendors...' : 'Select vendor...'}
+                        disabled={vendorsLoading || isReadOnly || isSwitchingVendor}
+                      />
+                      {isSwitchingVendor ? (
+                        <Loader2 size={16} className="absolute right-8 top-1/2 -translate-y-1/2 text-[#084E92] animate-spin pointer-events-none" />
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -2201,28 +2194,21 @@ const CreatePurchaseOrder = () => {
                     <label className="text-xs font-medium text-[#475569] mb-1 block">
                       Vendor Name <span className="text-red-500">*</span>
                     </label>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <SearchableSelect
-                          name="vendorId"
-                          value={commonVendorId}
-                          onChange={(e) => handleGlobalVendorChange(e.target.value)}
-                          options={mappedVendors.map((v) => ({
-                            value: String(v.id),
-                            label: v.name,
-                          }))}
-                          placeholder={vendorsLoading ? 'Loading vendors...' : 'Select vendor...'}
-                          disabled={vendorsLoading || isRejectMode}
-                        />
-                        {isSwitchingVendor ? (
-                          <Loader2 size={16} className="absolute right-8 top-1/2 -translate-y-1/2 text-[#084E92] animate-spin pointer-events-none" />
-                        ) : null}
-                      </div>
-                      {!isReadOnly && (
-                        <button className="w-9 h-9 rounded-lg border border-[#E2E8F0] bg-[#EFF6FF] flex items-center justify-center hover:bg-[#DBEAFE] shrink-0">
-                          <Plus size={16} className="text-[#0B5CAD]" />
-                        </button>
-                      )}
+                    <div className="relative">
+                      <SearchableSelect
+                        name="vendorId"
+                        value={commonVendorId}
+                        onChange={(e) => handleGlobalVendorChange(e.target.value)}
+                        options={mappedVendors.map((v) => ({
+                          value: String(v.id),
+                          label: v.name,
+                        }))}
+                        placeholder={vendorsLoading ? 'Loading vendors...' : 'Select vendor...'}
+                        disabled={vendorsLoading || isRejectMode}
+                      />
+                      {isSwitchingVendor ? (
+                        <Loader2 size={16} className="absolute right-8 top-1/2 -translate-y-1/2 text-[#084E92] animate-spin pointer-events-none" />
+                      ) : null}
                     </div>
                   </div>
 

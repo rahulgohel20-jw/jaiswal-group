@@ -24,6 +24,8 @@ import {
 } from '@/components/ui/select';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { notify } from '@/utils/toast';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import MealTypeModal from '../meal-type-master/MealTypeModal';
 import {
   getAllMealTypes,
   getAllMealSlots,
@@ -73,6 +75,7 @@ const AddMealStructure = () => {
   const [mealTypes, setMealTypes] = useState([]);
   const [mealSlots, setMealSlots] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
+  const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
 
   // Drag and Drop tracking
   const [draggedRowIndex, setDraggedRowIndex] = useState(null);
@@ -522,9 +525,15 @@ const AddMealStructure = () => {
 
               {/* Meal Type */}
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                  Meal Type <span className="text-red-500">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    Meal Type <span className="text-red-500">*</span>
+                  </label>
+                  <QuickAddIcon
+                    title="Add Meal Type"
+                    onClick={() => setIsAddMealTypeOpen(true)}
+                  />
+                </div>
                 <SearchableSelect
                   name="mealTypeId"
                   value={formData.mealTypeId}
@@ -784,6 +793,29 @@ const AddMealStructure = () => {
           </div>
         </div>
       </div>
+
+      <MealTypeModal
+        isOpen={isAddMealTypeOpen}
+        onClose={() => setIsAddMealTypeOpen(false)}
+        zIndex="z-[60]"
+        onSuccess={async (createdType) => {
+          const activeOrg = formData.outletId || effectiveOutletId || 18;
+          try {
+            const typesRes = await getAllMealTypes(activeOrg);
+            const list = extractArray(typesRes);
+            setMealTypes(list);
+            const matched = findCreatedMasterItem(list, createdType);
+            if (matched?.id != null) {
+              setFormData((prev) => ({ ...prev, mealTypeId: String(matched.id) }));
+              if (errors.mealTypeId) {
+                setErrors((prev) => ({ ...prev, mealTypeId: '' }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to reload meal types:', err);
+          }
+        }}
+      />
     </Container>
   );
 };

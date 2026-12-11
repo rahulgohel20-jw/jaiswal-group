@@ -981,8 +981,12 @@ export const deleteRawMaterialBrandById = (id) => {
 
 //STATE API
 let statesCachePromise = null;
-export const getAllStates = () => {
-  if (!statesCachePromise) {
+export const invalidateStatesCache = () => {
+  statesCachePromise = null;
+};
+
+export const getAllStates = (forceRefresh = false) => {
+  if (forceRefresh || !statesCachePromise) {
     statesCachePromise = GET('/state/getall').catch((err) => {
       statesCachePromise = null;
       throw err;
@@ -991,17 +995,23 @@ export const getAllStates = () => {
   return statesCachePromise;
 };
 
-export const addState = (payload) => {
-  return POST('/state/create', payload)
-}
+export const addState = async (payload) => {
+  const res = await POST('/state/create', payload);
+  invalidateStatesCache();
+  return res;
+};
 
-export const updateState = (id, payload) => {
-  return PUT(`/state/update?id=${id}`, payload)
-}
+export const updateState = async (id, payload) => {
+  const res = await PUT(`/state/update?id=${id}`, payload);
+  invalidateStatesCache();
+  return res;
+};
 
-export const deleteStateById = (id) => {
-  return DELETE(`/state/delete?id=${id}`);
-}
+export const deleteStateById = async (id) => {
+  const res = await DELETE(`/state/delete?id=${id}`);
+  invalidateStatesCache();
+  return res;
+};
 
 //City API
 export const getAllCities = () => {

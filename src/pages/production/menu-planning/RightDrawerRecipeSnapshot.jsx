@@ -30,8 +30,11 @@ import {
   getAllRawMaterialItems,
   getAllRawMaterialCategory,
   getRawMaterialByCategory,
+  getAllRawMaterialUnits,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
+import { QuickAddIcon } from '@/components/common/QuickAddIcon';
+import QuickAddRawMaterialModal from '../../menu-item/item-recipe/QuickAddRawMaterialModal';
 
 const resolveItemImage = (item) => {
   if (Array.isArray(item?.files) && item.files.length > 0) {
@@ -101,6 +104,7 @@ const RightDrawerRecipeSnapshot = ({
 
   // Additional RM form state
   const [showAddRM, setShowAddRM] = useState(false);
+  const [isQuickAddRMModalOpen, setIsQuickAddRMModalOpen] = useState(false);
   const [newRMCatId, setNewRMCatId] = useState('');
   const [newRMId, setNewRMId] = useState('');
   const [newRMName, setNewRMName] = useState('');
@@ -1295,9 +1299,15 @@ const RightDrawerRecipeSnapshot = ({
                     </div>
 
                     <div className="sm:col-span-7">
-                      <label className="text-[10px] font-semibold text-gray-600 block mb-1">
-                        Raw Material <span className="text-rose-500">*</span>
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-[10px] font-semibold text-gray-600 block">
+                          Raw Material <span className="text-rose-500">*</span>
+                        </label>
+                        <QuickAddIcon
+                          title="Add New Raw Material"
+                          onClick={() => setIsQuickAddRMModalOpen(true)}
+                        />
+                      </div>
                       <SearchableSelect
                         value={newRMId}
                         loading={loadingCategoryRM}
@@ -1893,6 +1903,58 @@ const RightDrawerRecipeSnapshot = ({
           </div>
         </div>
       )}
+
+      <QuickAddRawMaterialModal
+        isOpen={isQuickAddRMModalOpen}
+        onClose={() => setIsQuickAddRMModalOpen(false)}
+        zIndex="z-[65]"
+        onSuccess={async (created) => {
+          if (!created?.id) return;
+          let uomName = 'kg';
+          try {
+            const uRes = await getAllRawMaterialUnits();
+            const uList = uRes?.data?.data?.['Unit Details'] || [];
+            const uMatched = uList.find((u) => String(u.id) === String(created.unitId));
+            if (uMatched) {
+              uomName = uMatched.symbolEnglish || uMatched.nameEnglish || 'kg';
+            }
+          } catch {
+            // fallback uom
+          }
+          const newItem = {
+            id: created.id,
+            rawMaterialId: created.id,
+            name: created.nameEnglish || created.name,
+            rawMaterialName: created.nameEnglish || created.name,
+            catId: Number(created.rawMaterialCatId) || 0,
+            rawMaterialCatId: Number(created.rawMaterialCatId) || 0,
+            uomId: Number(created.unitId) || 0,
+            unitId: Number(created.unitId) || 0,
+            uomName,
+            unitName: uomName,
+            rate: 0,
+          };
+          setLocalRawMaterials((prev) =>
+            prev.some((m) => String(m.id || m.rawMaterialId) === String(created.id))
+              ? prev
+              : [newItem, ...prev]
+          );
+          if (newRMCatId && String(newRMCatId) === String(created.rawMaterialCatId)) {
+            setBackendCategoryItems((prev) =>
+              prev.some((m) => String(m.id || m.rawMaterialId) === String(created.id))
+                ? prev
+                : [newItem, ...prev]
+            );
+          } else if (newRMCatId && String(newRMCatId) !== String(created.rawMaterialCatId)) {
+            setNewRMCatId('');
+          }
+          setNewRMId(String(created.id));
+          setNewRMName(newItem.name);
+          setNewRMUnitId(newItem.uomId);
+          setNewRMUom(uomName);
+          setNewRMRate(0);
+        }}
+      />
     </div>
   );
 };

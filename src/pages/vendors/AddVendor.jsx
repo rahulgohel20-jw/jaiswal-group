@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getUserIdFromToken } from '@/utils/auth';
 import { notify, getApiErrorMessage } from '@/utils/toast';
 import { formatRemarks } from '@/utils/textUtils';
 import {
@@ -28,13 +27,10 @@ import { useLocation, useNavigate } from 'react-router';
 import {
   getAllCountries,
   getAllActiveDeducteeTypes,
-  getAllDepartmentMaster,
-  getAllRoleMasterByUserId,
   getCitiesByState,
   getOrganizationByType,
   getPages,
   getStatesByCountry,
-  getUserRightsByRole,
   saveVendor,
   updateVendor,
   getVendorById,
@@ -72,6 +68,9 @@ import {
 import SearchableSelect from '../../utils/SearchableSelect';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import { LocationMasterModals } from '../location/QuickAddIcon';
+import DeducteeTypeModal from './DeducteeTypeModal';
 
 const ACTIONS = [
   { key: 'add', label: 'Add' },
@@ -138,8 +137,8 @@ const inputCls =
 
 const errorInputCls = 'border-red-300 focus:border-red-400 focus:ring-red-200';
 
-const Label = ({ children, required }) => (
-  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = 'mb-1.5' }) => (
+  <label className={`block text-sm font-medium text-gray-700 ${className}`}>
     {children}
     {required && <span className="text-red-500 ml-0.5">*</span>}
   </label>
@@ -406,6 +405,8 @@ const AddressFields = ({
   loadingCities,
   disabled = false,
   errors = {},
+  onAddState,
+  onAddCity,
 }) => (
   <div className="space-y-4">
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -424,7 +425,16 @@ const AddressFields = ({
         <ErrorText error={errors.countryId} />
       </div>
       <div>
-        <Label required>State</Label>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <Label required className="mb-0">State</Label>
+          {onAddState && (
+            <QuickAddIcon
+              title="Add State"
+              onClick={onAddState}
+              disabled={disabled}
+            />
+          )}
+        </div>
         <SearchableSelect
           name="state"
           value={address.stateId}
@@ -465,7 +475,16 @@ const AddressFields = ({
 
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <Label required>City</Label>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <Label required className="mb-0">City</Label>
+          {onAddCity && (
+            <QuickAddIcon
+              title="Add City"
+              onClick={onAddCity}
+              disabled={disabled}
+            />
+          )}
+        </div>
         <SearchableSelect
           name="city"
           value={address.cityId}
@@ -628,17 +647,12 @@ const VendorRegistration = () => {
 
   // Which address the map picker modal is currently editing.
   const [mapPickerTarget, setMapPickerTarget] = useState(null); // 'commonAddress' | null
+  const [showStateModal, setShowStateModal] = useState(false);
+  const [showCityModal, setShowCityModal] = useState(false);
+  const [showDeducteeModal, setShowDeducteeModal] = useState(false);
 
   const [form, setForm] = useState(DEFAULT_FORM);
   const [savedTermsContent, setSavedTermsContent] = useState('');
-
-  // Departments from /api/department/getall
-  const [departments, setDepartments] = useState([]);
-  const [loadingDepartments, setLoadingDepartments] = useState(false);
-
-  // Roles from /api/roles/getallbyuserid
-  const [roles, setRoles] = useState([]);
-  const [loadingRoles, setLoadingRoles] = useState(false);
 
   // Deductee types from /api/deductee-type/get-all-active
   const [deducteeTypes, setDeducteeTypes] = useState([]);
@@ -648,7 +662,6 @@ const VendorRegistration = () => {
   const [pagesByModule, setPagesByModule] = useState({});
   const [checks, setChecks] = useState({});
   const [loadingPages, setLoadingPages] = useState(false);
-  const [loadingRoleRights, setLoadingRoleRights] = useState(false);
 
   // Once the user manually edits Company Name, stop auto-syncing it from
   // Vendor Name.
@@ -711,92 +724,30 @@ const VendorRegistration = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId]);
 
-  // Fetch departments from Department Master
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDepartments = async () => {
-      setLoadingDepartments(true);
-      try {
-        const res = await getAllDepartmentMaster();
-        if (!cancelled) {
-          const list = extractList(res).map((d) => ({
-            id: d.id,
-            name: d.name ?? d.departmentName ?? '',
-          }));
-          setDepartments(list);
-        }
-      } catch (err) {
-        console.error('Failed to load departments:', err);
-        if (!cancelled) setDepartments([]);
-      } finally {
-        if (!cancelled) setLoadingDepartments(false);
-      }
-    };
-    fetchDepartments();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // Fetch active deductee types for TDS dropdown
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDeducteeTypes = async () => {
-      setLoadingDeducteeTypes(true);
-      try {
-        const res = await getAllActiveDeducteeTypes();
-        if (!cancelled) {
-          const list = extractList(res).map((item) => ({
-            id: item.id,
-            name: item.name ?? item.deducteeTypeName ?? '',
-            code: item.code ?? '',
-          }));
-          setDeducteeTypes(list);
-        }
-      } catch (err) {
-        console.error('Failed to load deductee types:', err);
-        if (!cancelled) setDeducteeTypes([]);
-      } finally {
-        if (!cancelled) setLoadingDeducteeTypes(false);
-      }
-    };
-    fetchDeducteeTypes();
-    return () => {
-      cancelled = true;
-    };
+  const fetchDeducteeTypes = React.useCallback(async () => {
+    setLoadingDeducteeTypes(true);
+    try {
+      const res = await getAllActiveDeducteeTypes();
+      const list = extractList(res).map((item) => ({
+        id: item.id,
+        name: item.name ?? item.deducteeTypeName ?? '',
+        code: item.code ?? '',
+      }));
+      setDeducteeTypes(list);
+      return list;
+    } catch (err) {
+      console.error('Failed to load deductee types:', err);
+      setDeducteeTypes([]);
+      return [];
+    } finally {
+      setLoadingDeducteeTypes(false);
+    }
   }, []);
 
-  // Fetch roles for logged in user
   useEffect(() => {
-    let cancelled = false;
-    const fetchRoles = async () => {
-      setLoadingRoles(true);
-      try {
-        const userId = getUserIdFromToken();
-        if (!userId) {
-          if (!cancelled) setRoles([]);
-          return;
-        }
-        const res = await getAllRoleMasterByUserId(userId);
-        if (!cancelled) {
-          const list = extractList(res).map((r) => ({
-            id: r.id,
-            name: r.name ?? r.roleName ?? '',
-          }));
-          setRoles(list);
-        }
-      } catch (err) {
-        console.error('Failed to load roles:', err);
-        if (!cancelled) setRoles([]);
-      } finally {
-        if (!cancelled) setLoadingRoles(false);
-      }
-    };
-    fetchRoles();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    fetchDeducteeTypes();
+  }, [fetchDeducteeTypes]);
 
   // Fetch module pages definition for permissions grid
   useEffect(() => {
@@ -1238,27 +1189,6 @@ const VendorRegistration = () => {
     });
   };
 
-  // --- Role selection and auto-loading permissions ---
-  const handleRoleChange = async (value) => {
-    const roleId = typeof value === 'object' && value?.target ? value.target.value : value;
-    setField('roleId', roleId);
-    setErrorFor('roleId', '');
-    if (!roleId) return;
-
-    setLoadingRoleRights(true);
-    try {
-      const res = await getUserRightsByRole(roleId);
-      const rightsMap = normalizeExistingRights(res);
-      setChecks(rightsMap);
-      notify.success('Permissions loaded for selected role');
-    } catch (err) {
-      console.error('Failed to fetch role user rights:', err);
-      notify.error('Failed to load permissions for the selected role.');
-    } finally {
-      setLoadingRoleRights(false);
-    }
-  };
-
   // --- Organization (fetched by type = GROUP, assigned directly — no UI) ---
   const [loadingOrganizations, setLoadingOrganizations] = useState(false);
 
@@ -1407,6 +1337,63 @@ const VendorRegistration = () => {
     const cityId = e.target.value;
     setAddressField('commonAddress', 'cityId', cityId);
     setAddressErrorFor('commonAddress', 'cityId', validateRequired(cityId, 'City'));
+  };
+
+  const handleCommonStateCreated = async (createdInfo) => {
+    const targetCountryId = createdInfo?.countryId
+      ? String(createdInfo.countryId)
+      : form.commonAddress.countryId;
+    if (!targetCountryId) return;
+
+    if (!form.commonAddress.countryId) {
+      setAddressField('commonAddress', 'countryId', targetCountryId);
+      setAddressErrorFor('commonAddress', 'countryId', '');
+    }
+
+    if (String(targetCountryId) === String(form.commonAddress.countryId || targetCountryId)) {
+      try {
+        const res = await getStatesByCountry(targetCountryId);
+        const list = extractList(res);
+        setCommonStates(list);
+        const created = findCreatedMasterItem(list, createdInfo);
+        if (created) {
+          setForm((prev) => ({
+            ...prev,
+            commonAddress: {
+              ...prev.commonAddress,
+              countryId: prev.commonAddress.countryId || targetCountryId,
+              stateId: String(created.id),
+              cityId: '',
+            },
+          }));
+          setCommonCities([]);
+          setAddressErrorFor('commonAddress', 'stateId', '');
+          setAddressErrorFor('commonAddress', 'cityId', '');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleCommonCityCreated = async (createdInfo) => {
+    const targetStateId = createdInfo?.stateId
+      ? String(createdInfo.stateId)
+      : form.commonAddress.stateId;
+    if (!targetStateId || String(targetStateId) !== String(form.commonAddress.stateId)) return;
+
+    try {
+      const res = await getCitiesByState(targetStateId);
+      const list = extractList(res);
+      setCommonCities(list);
+      const created = findCreatedMasterItem(list, createdInfo);
+      if (created) {
+        setAddressField('commonAddress', 'cityId', String(created.id));
+        setAddressErrorFor('commonAddress', 'cityId', '');
+      }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const runValidation = () => {
@@ -1746,47 +1733,6 @@ const VendorRegistration = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <Label>Department</Label>
-                <SearchableSelect
-                  name="deptId"
-                  value={form.deptId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setField('deptId', val);
-                  }}
-                  options={departments.map((d) => ({
-                    value: d.id,
-                    label: d.name,
-                  }))}
-                  placeholder={loadingDepartments ? 'Loading...' : 'Select Department (optional)'}
-                  disabled={loadingDepartments}
-                />
-              </div>
-
-              <div>
-                <Label>Role</Label>
-                <SearchableSelect
-                  name="roleId"
-                  value={form.roleId}
-                  onChange={handleRoleChange}
-                  options={roles.map((r) => ({
-                    value: r.id,
-                    label: r.name,
-                  }))}
-                  placeholder={
-                    loadingRoles
-                      ? 'Loading...'
-                      : loadingRoleRights
-                      ? 'Loading permissions...'
-                      : 'Select Role (optional)'
-                  }
-                  disabled={loadingRoles || loadingRoleRights}
-                />
-              </div>
-            </div>
-
           </div>
         )}
       </SectionCard>
@@ -1953,6 +1899,8 @@ const VendorRegistration = () => {
               loadingStates={loadingCommonStates}
               cities={commonCities}
               loadingCities={loadingCommonCities}
+              onAddState={() => setShowStateModal(true)}
+              onAddCity={() => setShowCityModal(true)}
               errors={{
                 countryId: errors['commonAddress.countryId'],
                 stateId: errors['commonAddress.stateId'],
@@ -2320,7 +2268,13 @@ const VendorRegistration = () => {
                 </div>
                 {form.tdsApplicability === 'Yes' && (
                   <div>
-                    <Label required>Deductee Type</Label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <Label required className="mb-0">Deductee Type</Label>
+                      <QuickAddIcon
+                        title="Add Deductee Type"
+                        onClick={() => setShowDeducteeModal(true)}
+                      />
+                    </div>
                     <SearchableSelect
                       name="deducteeTypeId"
                       value={form.deducteeTypeId}
@@ -2861,6 +2815,31 @@ const VendorRegistration = () => {
           }}
         />
       )}
+
+      <LocationMasterModals
+        showStateModal={showStateModal}
+        onCloseStateModal={() => setShowStateModal(false)}
+        onStateSuccess={handleCommonStateCreated}
+        defaultCountryId={form.commonAddress.countryId}
+        showCityModal={showCityModal}
+        onCloseCityModal={() => setShowCityModal(false)}
+        onCitySuccess={handleCommonCityCreated}
+        defaultStateId={form.commonAddress.stateId}
+      />
+
+      <DeducteeTypeModal
+        isOpen={showDeducteeModal}
+        onClose={() => setShowDeducteeModal(false)}
+        onSaved={async (createdInfo) => {
+          const refreshed = await fetchDeducteeTypes();
+          const matched = findCreatedMasterItem(refreshed, createdInfo);
+          if (matched?.id != null) {
+            setField('deducteeTypeId', String(matched.id));
+            setErrorFor('deducteeTypeId', '');
+          }
+        }}
+        initialData={null}
+      />
     </div>
     </Container>
   );

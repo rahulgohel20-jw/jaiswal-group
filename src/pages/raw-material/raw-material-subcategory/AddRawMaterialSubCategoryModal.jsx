@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Layers, Save, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 
 import { notify, getApiErrorMessage } from '@/utils/toast';
 import { getUserIdFromToken } from '@/utils/auth';
@@ -15,6 +16,7 @@ import {
 } from '@/services/apiServices';
 import SearchableSelect from '../../../utils/SearchableSelect';
 import {  saveOrUpdateRawMaterialSubCategory } from '../../../services/apiServices';
+import AddRawMaterialCategoryModal from '../row-material-categories/AddRowMaterialCategoryModel';
 
 
 const emptyForm = {
@@ -32,6 +34,7 @@ const AddRawMaterialSubCategoryModal = ({
 
     const [categories, setCategories] = useState([]);
     const [loadingCategories, setLoadingCategories] = useState(false);
+    const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
 
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
@@ -39,46 +42,53 @@ const AddRawMaterialSubCategoryModal = ({
 
     const isEditMode = Boolean(initialData?.id);
 
+    const fetchCategories = useCallback(async () => {
+        setLoadingCategories(true);
+
+        try {
+            const res = await getAllRawMaterialCategory();
+
+            const raw =
+                res?.data?.data?.['Raw Material Category Details'] ??
+                res?.data?.data ??
+                [];
+
+            const mapped = Array.isArray(raw)
+                ? raw
+                    .filter(
+                        (category) =>
+                            category?.id &&
+                            category?.nameEnglish &&
+                            category?.isActive !== false
+                    )
+                    .map((category) => ({
+                        value: category.id,
+                        label: category.nameEnglish,
+                    }))
+                : [];
+            setCategories(mapped);
+            return mapped;
+        } catch (err) {
+            console.error('Failed to fetch raw material categories:', err);
+            setCategories([]);
+            return [];
+        } finally {
+            setLoadingCategories(false);
+        }
+    }, []);
 
     useEffect(() => {
         if (!isOpen) return;
-
-        const fetchCategories = async () => {
-            setLoadingCategories(true);
-
-            try {
-                const res = await getAllRawMaterialCategory();
-
-                const raw =
-                    res?.data?.data?.['Raw Material Category Details'] ??
-                    res?.data?.data ??
-                    [];
-
-                setCategories(
-                    Array.isArray(raw)
-                        ? raw
-                            .filter(
-                                (category) =>
-                                    category?.id &&
-                                    category?.nameEnglish &&
-                                    category?.isActive !== false
-                            )
-                            .map((category) => ({
-                                value: category.id,
-                                label: category.nameEnglish,
-                            }))
-                        : []
-                );
-            } catch (err) {
-                console.error('Failed to fetch raw material categories:', err);
-                setCategories([]);
-            } finally {
-                setLoadingCategories(false);
-            }
-        };
-
         fetchCategories();
-    }, [isOpen]);
+    }, [isOpen, fetchCategories]);
+
+    const handleCategoryCreated = async (createdInfo) => {
+        const refreshed = await fetchCategories();
+        const created = findCreatedMasterItem(refreshed, createdInfo);
+        if (created?.value != null) {
+            set('rawMaterialCatId', created.value);
+        }
+    };
 
     useEffect(() => {
         if (!isOpen) return;
@@ -185,6 +195,7 @@ const AddRawMaterialSubCategoryModal = ({
     };
 
     return (
+        <>
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-lg shadow-xl w-full max-w-xl mx-4 flex flex-col max-h-[90vh]">
 
@@ -257,9 +268,16 @@ const AddRawMaterialSubCategoryModal = ({
 
                         {/* Category */}
                         <div>
-                            <Label>
-                                Category <span className="text-red-500">*</span>
-                            </Label>
+                            <div className="flex items-center justify-between gap-2">
+                                <Label>
+                                    Category <span className="text-red-500">*</span>
+                                </Label>
+                                <QuickAddIcon
+                                    title="Add Category"
+                                    disabled={saving}
+                                    onClick={() => setIsCategoryModalOpen(true)}
+                                />
+                            </div>
 
                             <div className="[&_input]:h-9! mt-1">
                                 <SearchableSelect
@@ -316,6 +334,14 @@ const AddRawMaterialSubCategoryModal = ({
                 </div>
             </div>
         </div>
+
+        <AddRawMaterialCategoryModal
+            isOpen={isCategoryModalOpen}
+            onClose={() => setIsCategoryModalOpen(false)}
+            onSaved={handleCategoryCreated}
+            initialData={null}
+        />
+        </>
     );
 };
 

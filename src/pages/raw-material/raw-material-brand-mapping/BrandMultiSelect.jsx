@@ -15,6 +15,7 @@ const BrandMultiSelect = ({
   loading = false,
   disabled = false,
   required = false,
+  headerAction = null,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -80,11 +81,14 @@ const BrandMultiSelect = ({
         <label className="text-xs font-semibold text-[#1B1B1F] block">
           {label} {required && <span className="text-rose-500">*</span>}
         </label>
-        {selected.length > 0 && (
-          <span className="text-[11px] font-semibold text-[#084E92] bg-[#EFF4FF] px-1.5 py-0.5 rounded-md">
-            {selected.length} selected
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {selected.length > 0 && (
+            <span className="text-[11px] font-semibold text-[#084E92] bg-[#EFF4FF] px-1.5 py-0.5 rounded-md">
+              {selected.length} selected
+            </span>
+          )}
+          {headerAction}
+        </div>
       </div>
 
       <div

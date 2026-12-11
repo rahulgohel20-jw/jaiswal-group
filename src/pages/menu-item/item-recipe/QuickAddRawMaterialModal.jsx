@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Layers, Plus, X } from "lucide-react";
+import { Layers, X } from "lucide-react";
 import SearchableSelect from "../../../utils/SearchableSelect";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 import {
   addRawMaterialItem,
   getAllRawMaterialCategory,
@@ -28,7 +29,7 @@ const emptyForm = {
   unitId: "",
 };
 
-const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
+const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess, zIndex = "z-[55]" }) => {
   const [form, setForm] = useState(emptyForm);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -232,7 +233,7 @@ const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-45 flex items-center justify-center bg-black/50 px-4">
+    <div className={`fixed inset-0 ${zIndex} flex items-center justify-center bg-black/50 px-4`}>
       <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4.5">
@@ -280,39 +281,33 @@ const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
 
           {/* Field 2: Raw Material Type */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Raw Material Type <span className="text-red-500">*</span>
-            </label>
-            <div className="flex gap-2 items-center">
-              <div className="flex-1 min-w-0">
-                <SearchableSelect
-                  name="rawMaterialCatTypeId"
-                  value={form.rawMaterialCatTypeId}
-                  onChange={(e) => {
-                    const typeId = String(e.target.value);
-                    handleChange("rawMaterialCatTypeId", typeId);
-                    handleChange("rawMaterialCatId", "");
-                  }}
-                  options={types.map((item) => ({
-                    value: String(item.id),
-                    label: item.nameEnglish || item.name || `Type #${item.id}`,
-                  }))}
-                  placeholder={
-                    loadingTypes ? "Loading types..." : "Select Type"
-                  }
-                  hasError={!!errors.rawMaterialCatTypeId}
-                  disabled={loadingTypes}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsTypeModalOpen(true)}
-                className="w-10 h-10 border border-gray-200 rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#084E92] shrink-0 transition cursor-pointer"
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                Raw Material Type <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
                 title="Add New Material Type"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+                onClick={() => setIsTypeModalOpen(true)}
+              />
             </div>
+            <SearchableSelect
+              name="rawMaterialCatTypeId"
+              value={form.rawMaterialCatTypeId}
+              onChange={(e) => {
+                const typeId = String(e.target.value);
+                handleChange("rawMaterialCatTypeId", typeId);
+                handleChange("rawMaterialCatId", "");
+              }}
+              options={types.map((item) => ({
+                value: String(item.id),
+                label: item.nameEnglish || item.name || `Type #${item.id}`,
+              }))}
+              placeholder={
+                loadingTypes ? "Loading types..." : "Select Type"
+              }
+              hasError={!!errors.rawMaterialCatTypeId}
+              disabled={loadingTypes}
+            />
             {errors.rawMaterialCatTypeId && (
               <p className="text-red-500 text-xs mt-1">
                 {errors.rawMaterialCatTypeId}
@@ -322,42 +317,36 @@ const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
 
           {/* Field 3: Raw Material Category */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Raw Material Category <span className="text-red-500">*</span>
-            </label>
-            <div className="flex gap-2 items-center">
-              <div className="flex-1 min-w-0">
-                <SearchableSelect
-                  name="rawMaterialCatId"
-                  value={form.rawMaterialCatId}
-                  onChange={(e) =>
-                    handleChange("rawMaterialCatId", String(e.target.value))
-                  }
-                  options={categories.map((item) => ({
-                    value: String(item.id),
-                    label: item.nameEnglish || item.name || `Category #${item.id}`,
-                  }))}
-                  placeholder={
-                    !form.rawMaterialCatTypeId
-                      ? "Select type first"
-                      : loadingCategories
-                      ? "Loading categories..."
-                      : "Select Category"
-                  }
-                  hasError={!!errors.rawMaterialCatId}
-                  disabled={!form.rawMaterialCatTypeId || loadingCategories}
-                />
-              </div>
-              <button
-                type="button"
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                Raw Material Category <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
+                title="Add New Category"
                 disabled={!form.rawMaterialCatTypeId}
                 onClick={() => setIsCategoryModalOpen(true)}
-                className="w-10 h-10 border border-gray-200 rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#084E92] shrink-0 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Add New Category"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+              />
             </div>
+            <SearchableSelect
+              name="rawMaterialCatId"
+              value={form.rawMaterialCatId}
+              onChange={(e) =>
+                handleChange("rawMaterialCatId", String(e.target.value))
+              }
+              options={categories.map((item) => ({
+                value: String(item.id),
+                label: item.nameEnglish || item.name || `Category #${item.id}`,
+              }))}
+              placeholder={
+                !form.rawMaterialCatTypeId
+                  ? "Select type first"
+                  : loadingCategories
+                  ? "Loading categories..."
+                  : "Select Category"
+              }
+              hasError={!!errors.rawMaterialCatId}
+              disabled={!form.rawMaterialCatTypeId || loadingCategories}
+            />
             {errors.rawMaterialCatId && (
               <p className="text-red-500 text-xs mt-1">
                 {errors.rawMaterialCatId}
@@ -367,35 +356,29 @@ const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
 
           {/* Field 4: Unit */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Unit <span className="text-red-500">*</span>
-            </label>
-            <div className="flex gap-2 items-center">
-              <div className="flex-1 min-w-0">
-                <SearchableSelect
-                  name="unitId"
-                  value={form.unitId}
-                  onChange={(e) => handleChange("unitId", String(e.target.value))}
-                  options={units.map((item) => ({
-                    value: String(item.id),
-                    label: item.nameEnglish || item.unitName || item.name || `Unit #${item.id}`,
-                  }))}
-                  placeholder={
-                    loadingUnits ? "Loading units..." : "Select Unit"
-                  }
-                  hasError={!!errors.unitId}
-                  disabled={loadingUnits}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsUnitModalOpen(true)}
-                className="w-10 h-10 border border-gray-200 rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#084E92] shrink-0 transition cursor-pointer"
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                Unit <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
                 title="Add New Unit"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+                onClick={() => setIsUnitModalOpen(true)}
+              />
             </div>
+            <SearchableSelect
+              name="unitId"
+              value={form.unitId}
+              onChange={(e) => handleChange("unitId", String(e.target.value))}
+              options={units.map((item) => ({
+                value: String(item.id),
+                label: item.nameEnglish || item.unitName || item.name || `Unit #${item.id}`,
+              }))}
+              placeholder={
+                loadingUnits ? "Loading units..." : "Select Unit"
+              }
+              hasError={!!errors.unitId}
+              disabled={loadingUnits}
+            />
             {errors.unitId && (
               <p className="text-red-500 text-xs mt-1">{errors.unitId}</p>
             )}
@@ -475,6 +458,7 @@ const QuickAddRawMaterialModal = ({ isOpen, onClose, onSuccess }) => {
         <AddRawMaterialUnit
           isOpen={isUnitModalOpen}
           onClose={() => setIsUnitModalOpen(false)}
+          zIndex="z-[60]"
           onSaved={async () => {
             const updated = await fetchUnits();
             if (updated.length > 0) {

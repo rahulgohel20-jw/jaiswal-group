@@ -11,6 +11,8 @@ import {
 } from '@/services/apiServices';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { extractArray, toInputDate } from '../types';
+import AddStateModel from '@/pages/location/state-master/AddStateModel';
+import { QuickAddIcon, findCreatedMasterItem } from '@/pages/location/QuickAddIcon';
 
 const cleanStateName = (name) => {
   if (!name) return '';
@@ -36,6 +38,7 @@ export const StepBasicDetails = ({
 
   const [states, setStates] = useState([]);
   const [loadingStates, setLoadingStates] = useState(false);
+  const [showStateModal, setShowStateModal] = useState(false);
 
   const [outlets, setOutlets] = useState([]);
   const [loadingOutlets, setLoadingOutlets] = useState(false);
@@ -655,9 +658,15 @@ export const StepBasicDetails = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* State */}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              State <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-gray-700">
+                State <span className="text-red-500">*</span>
+              </label>
+              <QuickAddIcon
+                title="Add State"
+                onClick={() => setShowStateModal(true)}
+              />
+            </div>
             <SearchableSelect
               name="stateId"
               value={data.stateId || ''}
@@ -798,6 +807,44 @@ export const StepBasicDetails = ({
           </button>
         </div>
       </div>
+      <AddStateModel
+        open={showStateModal}
+        onClose={() => setShowStateModal(false)}
+        onSuccess={async (createdInfo) => {
+          setLoadingStates(true);
+          try {
+            const res = await getAllStates(true);
+            const raw = extractArray(res);
+            const mapped = raw.map((st) => ({
+              id: String(st.id ?? st.stateId ?? st.value),
+              name: cleanStateName(st.name || st.stateName || st.label || `State #${st.id ?? st.value}`),
+            }));
+            setStates(mapped);
+            const created = findCreatedMasterItem(mapped, createdInfo);
+            if (created) {
+              onChange({
+                stateId: created.id,
+                stateName: created.name || '',
+                organizationId: '',
+                organizationName: '',
+                unitName: '',
+                unitCode: '',
+                cityName: '',
+                cityId: '',
+                subOutletId: '',
+                subOutletName: '',
+              });
+              if (errors.stateId) {
+                setErrors((prev) => ({ ...prev, stateId: '' }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to refresh states:', err);
+          } finally {
+            setLoadingStates(false);
+          }
+        }}
+      />
     </div>
   );
 };

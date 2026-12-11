@@ -24,6 +24,7 @@ import CopyRecipeModal from "./CopyRecipeModal";
 import AddRawMaterialItemModal from "../../raw-material/raw-material-item-master/AddRawMaterialItemModal";
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import { formatRemarks } from "@/utils/textUtils";
+import { QuickAddIcon } from "@/components/common/QuickAddIcon";
 
 const inputCls =
     'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -33,8 +34,8 @@ const errorInputCls =
     'w-full border border-red-400 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
     'placeholder-gray-400 outline-none transition focus:border-red-400 focus:ring-1 focus:ring-red-300';
 
-const Label = ({ children, required }) => (
-    <label className="block text-sm font-medium text-gray-700 mb-1.5">
+const Label = ({ children, required, className = "mb-1.5" }) => (
+    <label className={`block text-sm font-medium text-gray-700 ${className}`}>
         {children}
         {required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
@@ -1663,56 +1664,48 @@ const CreateMenuItem = () => {
                         <div className="px-6 py-6">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <Label required>Category</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="category"
-                                                value={selectedCategory}
-                                                onChange={(e) => {
-                                                    setSelectedCategory(e.target.value);
-                                                    setSelectedSubCategory("");
-                                                }}
-                                                options={categories.map((c) => ({
-                                                    value: String(c.id),
-                                                    label: c.nameEnglish,
-                                                }))}
-                                                placeholder="Select Category"
-                                            />
-                                        </div>
-                                        <button
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label required className="mb-0">Category</Label>
+                                        <QuickAddIcon
+                                            title="Add Category"
                                             onClick={() => setOpenCategory(true)}
-                                            className="w-10 h-10 bg-[#084E92] cursor-pointer rounded-lg text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                        />
                                     </div>
+                                    <SearchableSelect
+                                        name="category"
+                                        value={selectedCategory}
+                                        onChange={(e) => {
+                                            setSelectedCategory(e.target.value);
+                                            setSelectedSubCategory("");
+                                        }}
+                                        options={categories.map((c) => ({
+                                            value: String(c.id),
+                                            label: c.nameEnglish,
+                                        }))}
+                                        placeholder="Select Category"
+                                    />
                                 </div>
                                 <div>
-                                    <Label>Sub Category</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="subCategory"
-                                                value={selectedSubCategory}
-                                                onChange={(e) => setSelectedSubCategory(e.target.value)}
-                                                options={filteredSubCategories.map((s) => ({
-                                                    value: String(s.id),
-                                                    label: s.name,
-                                                }))}
-                                                placeholder={
-                                                    selectedCategory ? "Select Sub Category" : "First Select Category"
-                                                }
-                                                disabled={!selectedCategory}
-                                            />
-                                        </div>
-                                        <button
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label className="mb-0">Sub Category</Label>
+                                        <QuickAddIcon
+                                            title="Add Sub Category"
                                             onClick={() => setSubOpenCategory(true)}
-                                            className="w-10 h-10 bg-[#084E92] cursor-pointer rounded-lg text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                        />
                                     </div>
+                                    <SearchableSelect
+                                        name="subCategory"
+                                        value={selectedSubCategory}
+                                        onChange={(e) => setSelectedSubCategory(e.target.value)}
+                                        options={filteredSubCategories.map((s) => ({
+                                            value: String(s.id),
+                                            label: s.name,
+                                        }))}
+                                        placeholder={
+                                            selectedCategory ? "Select Sub Category" : "First Select Category"
+                                        }
+                                        disabled={!selectedCategory}
+                                    />
                                 </div>
                             </div>
                         </div>
@@ -1729,7 +1722,6 @@ const CreateMenuItem = () => {
                     />
                     {openSections.image && (
                         <div className="px-6 py-6">
-                            <Label>Upload Image</Label>
                             <input
                                 type="file"
                                 id="menuImage"
@@ -1850,42 +1842,35 @@ const CreateMenuItem = () => {
                         <div className="px-6 py-6">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                                 <div>
-                                    <Label>Raw Material Item</Label>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1">
-                                            <SearchableSelect
-                                                name="rawMaterial"
-                                                value={selectedRawMaterial}
-                                                onChange={(e) => {
-                                                    const rawMaterialId = e.target.value;
-                                                    setSelectedRawMaterial(rawMaterialId);
-                                                    const material = rawMaterialCatalog.find(
-                                                        (item) => String(item.id) === String(rawMaterialId)
-                                                    );
-                                                    const unitId = material?.unitId;
-                                                    setSelectedRawMaterialUnit(unitId ? String(unitId) : "");
-                                                }}
-                                                options={availableRawMaterials.map((m) => ({
-                                                    value: String(m.id),
-                                                    label: m.name,
-                                                }))}
-                                                placeholder={
-                                                    rawMaterialLoading
-                                                        ? "Loading Raw Materials..."
-                                                        : "Select Raw Material"
-                                                }
-                                                disabled={rawMaterialLoading}
-                                            />
-                                        </div>
-                                        <Link to={'/material/items/add'}>
-                                        <button
-                                            type="button"
-                                            className="w-10 h-10 bg-[#084E92] rounded-lg cursor-pointer text-white flex items-center justify-center shrink-0"
-                                        >
-                                            <Plus size={18} />
-                                        </button>
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <Label className="mb-0">Raw Material Item</Label>
+                                        <Link to="/material/items/add" title="Add Raw Material">
+                                            <QuickAddIcon title="Add Raw Material" />
                                         </Link>
                                     </div>
+                                    <SearchableSelect
+                                        name="rawMaterial"
+                                        value={selectedRawMaterial}
+                                        onChange={(e) => {
+                                            const rawMaterialId = e.target.value;
+                                            setSelectedRawMaterial(rawMaterialId);
+                                            const material = rawMaterialCatalog.find(
+                                                (item) => String(item.id) === String(rawMaterialId)
+                                            );
+                                            const unitId = material?.unitId;
+                                            setSelectedRawMaterialUnit(unitId ? String(unitId) : "");
+                                        }}
+                                        options={availableRawMaterials.map((m) => ({
+                                            value: String(m.id),
+                                            label: m.name,
+                                        }))}
+                                        placeholder={
+                                            rawMaterialLoading
+                                                ? "Loading Raw Materials..."
+                                                : "Select Raw Material"
+                                        }
+                                        disabled={rawMaterialLoading}
+                                    />
                                 </div>
 
                                 <div>

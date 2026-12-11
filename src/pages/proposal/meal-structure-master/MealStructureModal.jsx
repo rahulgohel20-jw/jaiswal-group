@@ -9,6 +9,8 @@ import {
 } from '../../../services/apiServices';
 import { getOrgIdFromToken } from '@/utils/auth';
 import { getAuth } from '@/auth/lib/helpers';
+import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
+import MealTypeModal from '../meal-type-master/MealTypeModal';
 
 const extractArray = (res) => {
   if (!res) return [];
@@ -56,6 +58,7 @@ export const MealStructureModal = ({
   const [mealTypes, setMealTypes] = useState([]);
   const [mealSlots, setMealSlots] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
+  const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -234,6 +237,7 @@ export const MealStructureModal = ({
   };
 
   return (
+    <>
     <div className={`fixed inset-0 ${zIndex} flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in zoom-in-95 duration-150`}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-100 flex flex-col max-h-[92vh]">
         {/* Header */}
@@ -290,9 +294,15 @@ export const MealStructureModal = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                    Meal Type <span className="text-red-500">*</span>
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-semibold text-gray-700">
+                      Meal Type <span className="text-red-500">*</span>
+                    </label>
+                    <QuickAddIcon
+                      title="Add Meal Type"
+                      onClick={() => setIsAddMealTypeOpen(true)}
+                    />
+                  </div>
                   <select
                     value={formData.mealTypeId}
                     onChange={(e) => {
@@ -323,9 +333,6 @@ export const MealStructureModal = ({
                     <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
                       Structure Slots &amp; Categories <span className="text-red-500">*</span>
                     </label>
-                    <p className="text-[11px] text-gray-500">
-                      Define the slots (courses) and kitchen categories included in this meal structure
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -475,6 +482,29 @@ export const MealStructureModal = ({
         </div>
       </div>
     </div>
+
+    <MealTypeModal
+      isOpen={isAddMealTypeOpen}
+      onClose={() => setIsAddMealTypeOpen(false)}
+      zIndex="z-[70]"
+      onSuccess={async (createdType) => {
+        try {
+          const typesRes = await getAllMealTypes(effectiveOrgId);
+          const list = extractArray(typesRes);
+          setMealTypes(list);
+          const matched = findCreatedMasterItem(list, createdType);
+          if (matched?.id != null) {
+            setFormData((prev) => ({ ...prev, mealTypeId: String(matched.id) }));
+            if (errors.mealTypeId) {
+              setErrors((prev) => ({ ...prev, mealTypeId: '' }));
+            }
+          }
+        } catch (err) {
+          console.error('Failed to reload meal types:', err);
+        }
+      }}
+    />
+    </>
   );
 };
 
