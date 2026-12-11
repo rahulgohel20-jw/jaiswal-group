@@ -1,16 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link2, Loader2 } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { usePagePermissions } from '@/utils/permissions';
 import { getUserIdFromToken } from '@/utils/auth';
@@ -22,7 +16,7 @@ import {
   getRawMaterialByCategory,
   getRawMaterialCategoryBrandsByCategoryId,
 } from '@/services/apiServices';
-import BrandMultiSelect from './BrandMultiSelect';
+import AssignBrandsModal from './AssignBrandsModal';
 import RawMaterialSelectionTable from './RawMaterialSelectionTable';
 import ManageBrandsDrawer from './ManageBrandsDrawer';
 import {
@@ -55,7 +49,6 @@ const AssignBrandsToRawMaterials = () => {
   const [brands, setBrands] = useState([]);
   const [loadingBrands, setLoadingBrands] = useState(false);
   const [brandsError, setBrandsError] = useState(null);
-  const [selectedBrands, setSelectedBrands] = useState([]);
 
   // Raw Materials (for selected category)
   const [rawMaterials, setRawMaterials] = useState([]);
@@ -64,8 +57,8 @@ const AssignBrandsToRawMaterials = () => {
   const [selectedMaterialIds, setSelectedMaterialIds] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Allocation confirmation & request state
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  // Assign Brands modal & request state
+  const [assignOpen, setAssignOpen] = useState(false);
   const [allocating, setAllocating] = useState(false);
 
   // Manage Brands drawer
@@ -226,25 +219,23 @@ const AssignBrandsToRawMaterials = () => {
   const handleCategoryChange = (e) => {
     const nextCatId = String(e?.target?.value ?? '');
     setSelectedCategoryId(nextCatId);
-    setSelectedBrands([]);
     setSelectedMaterialIds([]);
     setSearchTerm('');
     loadCategoryData(nextCatId);
   };
 
-  const canAllocate =
-    !allocating &&
-    Boolean(selectedCategoryId) &&
-    selectedBrands.length > 0 &&
-    selectedMaterialIds.length > 0;
+  const canOpenAssign =
+    !allocating && Boolean(selectedCategoryId) && selectedMaterialIds.length > 0;
 
-  const handleConfirmAllocate = async () => {
-    if (!canAllocate) return;
+  const handleAssignSubmit = async ({ brands: selectedBrands, defaultBrandId }) => {
+    if (allocating || !selectedCategoryId) return;
+    if (selectedBrands.length === 0 || selectedMaterialIds.length === 0) return;
     setAllocating(true);
 
     const payload = buildAssignPayload({
       rawMaterialIds: selectedMaterialIds,
       brandIds: selectedBrands.map((b) => b.id),
+      defaultBrandId: defaultBrandId || null,
       userId: getUserIdFromToken(),
     });
 
@@ -257,7 +248,7 @@ const AssignBrandsToRawMaterials = () => {
         if (/already\s*mapped|already\s*exists/i.test(msg)) {
           notify.info(msg);
           setSelectedMaterialIds([]);
-          setConfirmOpen(false);
+          setAssignOpen(false);
           await loadCategoryData(selectedCategoryId);
           return;
         }
@@ -275,14 +266,14 @@ const AssignBrandsToRawMaterials = () => {
       }
 
       setSelectedMaterialIds([]);
-      setConfirmOpen(false);
+      setAssignOpen(false);
       await loadCategoryData(selectedCategoryId);
     } catch (err) {
       const msg = getApiErrorMessage(err, 'Failed to assign brands to raw materials.');
       if (/already\s*mapped|already\s*exists|duplicate/i.test(msg)) {
         notify.info(msg);
         setSelectedMaterialIds([]);
-        setConfirmOpen(false);
+        setAssignOpen(false);
         await loadCategoryData(selectedCategoryId);
       } else {
         console.error('Assign brands failed:', err);
@@ -302,6 +293,11 @@ const AssignBrandsToRawMaterials = () => {
     [categories]
   );
 
+  const selectedMaterials = useMemo(() => {
+    const idSet = new Set(selectedMaterialIds.map(Number));
+    return rawMaterials.filter((rm) => idSet.has(Number(rm.id)));
+  }, [rawMaterials, selectedMaterialIds]);
+
   const selectedCategoryName = useMemo(
     () => categories.find((c) => c.value === selectedCategoryId)?.name || '',
     [categories, selectedCategoryId]
@@ -318,7 +314,37 @@ const AssignBrandsToRawMaterials = () => {
       <div className="pt-2 pb-8 mx-auto space-y-5">
         <PageHeader
           title="Assign Brands to Raw Materials"
-          description="Select a category, pick one or more brands, check raw materials, and allocate brands in single or bulk."
+          description="Pick a category, select raw materials, then assign brands in single or bulk."
+          actions={
+            showAllocateControls ? (
+              <div className="flex items-center gap-2.5">
+                {!canOpenAssign && (
+                  <span className="hidden md:inline text-xs text-gray-500">
+                    {selectedCategoryId
+                      ? 'Select raw materials to assign brands'
+                      : 'Select a category to begin'}
+                  </span>
+                )}
+                <span
+                  title={
+                    canOpenAssign
+                      ? `Assign brands to ${selectedMaterialIds.length} selected raw material(s)`
+                      : 'Select raw materials to assign brands'
+                  }
+                >
+                  <HeaderActionButton
+                    icon={Link2}
+                    onClick={() => setAssignOpen(true)}
+                    disabled={!canOpenAssign}
+                  >
+                    {selectedMaterialIds.length > 0
+                      ? `Assign Brands (${selectedMaterialIds.length})`
+                      : 'Assign Brands'}
+                  </HeaderActionButton>
+                </span>
+              </div>
+            ) : null
+          }
         />
 
         <PageErrorAlert
@@ -332,55 +358,23 @@ const AssignBrandsToRawMaterials = () => {
           className="mb-2"
         />
 
-        {/* Top Filter & Allocation Bar */}
+        {/* Listing Filter */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-2xs">
-          <div className="flex flex-col lg:flex-row lg:items-end gap-3.5">
-            <div className="w-full lg:w-72">
-              <label
-                htmlFor="category-select"
-                className="text-xs font-semibold text-[#1B1B1F] mb-1 block"
-              >
-                Category <span className="text-rose-500">*</span>
-              </label>
-              <SearchableSelect
-                name="categoryId"
-                value={selectedCategoryId}
-                onChange={handleCategoryChange}
-                options={categoryOptions}
-                placeholder={loadingCategories ? 'Loading categories...' : 'Select Category...'}
-                loading={loadingCategories}
-              />
-            </div>
-
-            <div className="flex-1 min-w-0">
-              <BrandMultiSelect
-                label="Brands"
-                required
-                options={brands}
-                selected={selectedBrands}
-                onChange={setSelectedBrands}
-                loading={loadingBrands}
-                disabled={!selectedCategoryId}
-              />
-            </div>
-
-            {showAllocateControls && (
-              <div className="shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setConfirmOpen(true)}
-                  disabled={!canAllocate}
-                  className="h-10.5 px-5 bg-[#084E92] hover:bg-[#073e77] text-white rounded-xl inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full lg:w-auto"
-                >
-                  {allocating ? (
-                    <Loader2 size={15} className="animate-spin" />
-                  ) : (
-                    <Link2 size={15} />
-                  )}
-                  <span>{allocating ? 'Allocating...' : 'Allocate'}</span>
-                </button>
-              </div>
-            )}
+          <div className="w-full sm:w-80">
+            <label
+              htmlFor="category-select"
+              className="text-xs font-semibold text-[#1B1B1F] mb-1 block"
+            >
+              Category <span className="text-rose-500">*</span>
+            </label>
+            <SearchableSelect
+              name="categoryId"
+              value={selectedCategoryId}
+              onChange={handleCategoryChange}
+              options={categoryOptions}
+              placeholder={loadingCategories ? 'Loading categories...' : 'Select Category...'}
+              loading={loadingCategories}
+            />
           </div>
         </div>
 
@@ -397,68 +391,20 @@ const AssignBrandsToRawMaterials = () => {
         />
       </div>
 
-      {/* Allocation Confirmation Dialog */}
-      <Dialog
-        open={confirmOpen}
+      {/* Assign Brands Modal */}
+      <AssignBrandsModal
+        open={assignOpen}
         onOpenChange={(open) => {
-          if (!open && !allocating) setConfirmOpen(false);
+          if (!open && !allocating) setAssignOpen(false);
         }}
-      >
-        <DialogContent className="max-w-md rounded-2xl p-6 bg-white">
-          <DialogTitle className="text-base font-bold text-gray-900">
-            Confirm Brand Allocation
-          </DialogTitle>
-          <DialogDescription className="text-sm text-gray-600 mt-1">
-            Assign <strong>{selectedBrands.length}</strong> brand(s) to{' '}
-            <strong>{selectedMaterialIds.length}</strong> raw material(s)
-            {selectedCategoryName ? ` in "${selectedCategoryName}"` : ''}?
-          </DialogDescription>
-
-          <div className="mt-3 space-y-2 text-xs">
-            <div>
-              <span className="font-semibold text-gray-500 block mb-1">
-                Selected Brands:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {selectedBrands.map((b) => (
-                  <span
-                    key={b.id}
-                    className="px-2 py-0.5 rounded-md bg-[#EFF4FF] text-[#084E92] font-medium"
-                  >
-                    {b.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 mt-6">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setConfirmOpen(false)}
-              disabled={allocating}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={handleConfirmAllocate}
-              disabled={allocating}
-              className="bg-[#084E92] hover:bg-[#073e77] text-white cursor-pointer"
-            >
-              {allocating ? (
-                <>
-                  <Loader2 size={14} className="animate-spin mr-1.5" />
-                  Allocating...
-                </>
-              ) : (
-                'Confirm Allocate'
-              )}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        categoryName={selectedCategoryName}
+        selectedMaterials={selectedMaterials}
+        brands={brands}
+        loadingBrands={loadingBrands}
+        brandsError={brandsError}
+        saving={allocating}
+        onSubmit={handleAssignSubmit}
+      />
 
       {/* Manage Mapped Brands Drawer */}
       <ManageBrandsDrawer

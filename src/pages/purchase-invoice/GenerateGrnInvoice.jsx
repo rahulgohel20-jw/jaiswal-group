@@ -19,6 +19,7 @@ import { getUserIdFromToken } from '../../utils/auth';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
@@ -195,6 +196,9 @@ const GenerateGrnInvoice = () => {
             purchaseOrderDetailId: detail.purchaseOrderDetailId,
             purchaseOrderId: detail.purchaseOrderId,
             rawMaterialId: detail.rawMaterialId,
+            // Carried forward from the GRN line: number or null
+            brandId: readBrandId(detail),
+            brandName: readBrandName(detail),
             itemName: detail.rawMaterialName || `Item #${detail.rawMaterialId}`,
             unitId,
             unitName,
@@ -332,6 +336,9 @@ const GenerateGrnInvoice = () => {
               purchaseOrderDetailId: detail.purchaseOrderDetailId,
               purchaseOrderId: detail.purchaseOrderId,
               rawMaterialId: detail.rawMaterialId,
+              // Saved brand on the invoice line: number or null
+              brandId: readBrandId(detail),
+              brandName: readBrandName(detail),
               itemName: detail.rawMaterialName || detail.itemName || itemDetails?.nameEnglish || `Item #${detail.rawMaterialId}`,
               unitId,
               unitName,
@@ -689,6 +696,7 @@ const GenerateGrnInvoice = () => {
         return {
           grnDetailId: r.grnDetailId,
           purchaseOrderDetailId: r.purchaseOrderDetailId,
+          brandId: toBrandIdPayload(r.brandId),
           unitId: Number(r.unitId) || 0,
           unitPrice: Number(r.rate) || 0,
           invoiceQuantity: Number(r.qty) || 0,
@@ -972,6 +980,25 @@ const GenerateGrnInvoice = () => {
                       <td className="px-3 py-2.5 min-w-0">
                         <div className="font-medium text-[#084E92] truncate" title={row.itemName}>
                           {row.itemName}
+                        </div>
+                        <div className="mt-1 min-w-[140px]">
+                          <BrandDropdown
+                            name={`brand-${row.key}`}
+                            rawMaterialId={row.rawMaterialId}
+                            outletId={selectedOutletId}
+                            value={row.brandId}
+                            savedBrandName={row.brandName}
+                            className="h-8 text-xs"
+                            onChange={(brandId, brand) =>
+                              setRows(prev =>
+                                prev.map(r =>
+                                  r.key === row.key
+                                    ? { ...r, brandId, brandName: brand?.name || (brandId ? r.brandName : '') }
+                                    : r
+                                )
+                              )
+                            }
+                          />
                         </div>
                       </td>
 

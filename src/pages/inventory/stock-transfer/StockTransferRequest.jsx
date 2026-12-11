@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
   Trash2,
@@ -20,6 +20,7 @@ import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router';
 import {
@@ -33,6 +34,7 @@ import {
   approveTransfer,
   dispatchTransfer,
   getCurrentStockListGet,
+  getCurrentStockBrandWise,
   getCompanyById,
   resolveTransferDiscrepancy,
 } from '@/services/apiServices';
@@ -152,6 +154,70 @@ const normalizeSubUnit = (item) => ({
 });
 
 let rowIdCounter = 1;
+
+// Brand of a transfer line for dispatch: prefer the saved transfer item's brand, else the manifest row's.
+const pickTransferItemBrandId = (serverItem, manifestItem) =>
+  serverItem && (Object.prototype.hasOwnProperty.call(serverItem, 'brandId') || serverItem.brand)
+    ? readBrandId(serverItem)
+    : toBrandIdPayload(manifestItem?.brandId);
+
+// ---- Per-line, brand-aware available stock ----
+// Key identifying the stock a line shows: source scope + item + brand (null = Without Brand).
+const lineStockKey = (orgId, subOutletId, itemId, brandId) =>
+  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(itemId) || 0}|${brandId === null ? 'none' : Number(brandId) || 0}`;
+
+const stockListFromResponse = (res) => {
+  const data = res?.data?.data ?? res?.data ?? [];
+  if (Array.isArray(data)) return data;
+  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+};
+
+const stockQtyOf = (s) => {
+  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
+  if (s?.currentStock != null) return Number(s.currentStock);
+  if (s?.availableStock != null) return Number(s.availableStock);
+  if (s?.stock != null) return Number(s.stock);
+  if (s?.quantity != null) return Number(s.quantity);
+  return 0;
+};
+
+const brandStockInFlight = new Map();
+
+/**
+ * Available stock of one item for one brand in the source scope.
+ * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
+ * Concurrent requests for the same item+brand+scope are deduped.
+ */
+const fetchItemBrandStock = ({ itemId, brandId, organizationId, subOutletId, itemType = 'RAW_MATERIAL' }) => {
+  const key = `${itemType}|${lineStockKey(organizationId, subOutletId, itemId, brandId)}`;
+  if (brandStockInFlight.has(key)) return brandStockInFlight.get(key);
+  const withoutBrand = brandId === null;
+  const params = {
+    itemIds: [Number(itemId)],
+    itemType,
+    organizationId: Number(organizationId),
+    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
+    brandId: withoutBrand ? 0 : Number(brandId),
+  };
+  const request = (withoutBrand ? getCurrentStockBrandWise({ ...params, itemId: Number(itemId) }) : getCurrentStockListGet(params))
+    .then((res) => {
+      let rows = stockListFromResponse(res).filter(
+        (s) => Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id) === Number(itemId)
+      );
+      // The server filters by brand; if it still returns rows for several brands, keep the requested one.
+      if (new Set(rows.map(readBrandId)).size > 1) {
+        const target = withoutBrand ? null : Number(brandId);
+        rows = rows.filter((s) => readBrandId(s) === target);
+      }
+      return { stock: rows.reduce((sum, s) => sum + stockQtyOf(s), 0), row: rows[0] || null };
+    })
+    .finally(() => brandStockInFlight.delete(key));
+  brandStockInFlight.set(key, request);
+  return request;
+};
 
 const getCurrentDate = () => new Date().toISOString().split('T')[0];
 
@@ -645,7 +711,8 @@ const StockTransferRequest = () => {
               if (matchedStock) {
                 return {
                   ...row,
-                  currentStock: Number(matchedStock.currentStock ?? 0),
+                  // Lines with a brand get their stock from the brand-aware per-line fetch.
+                  currentStock: row.brandId !== undefined ? row.currentStock : Number(matchedStock.currentStock ?? 0),
                   unit: row.unit && row.unit !== 'Units' ? row.unit : (matchedStock.unitName || matchedStock.unitSymbol || row.unit),
                   unitId: row.unitId || matchedStock.unitId,
                   selectedBatches: [],
@@ -657,7 +724,7 @@ const StockTransferRequest = () => {
               if (matchedRaw) {
                 return {
                   ...row,
-                  currentStock: matchedRaw.currentStock ?? 0,
+                  currentStock: row.brandId !== undefined ? row.currentStock : matchedRaw.currentStock ?? 0,
                   unit: row.unit && row.unit !== 'Units' ? row.unit : matchedRaw.unit,
                   unitId: row.unitId || matchedRaw.unitId,
                   selectedBatches: [],
@@ -682,7 +749,7 @@ const StockTransferRequest = () => {
                 return matchedRaw
                   ? {
                       ...row,
-                      currentStock: matchedRaw.currentStock ?? 0,
+                      currentStock: row.brandId !== undefined ? row.currentStock : matchedRaw.currentStock ?? 0,
                       selectedBatches: [],
                       batchNumber: '',
                       expiryDate: '',
@@ -1119,6 +1186,8 @@ const StockTransferRequest = () => {
                   expiryDate: item.expiryDate || '',
                   remarks: item.remarks || '',
                   selectedBatches: existingBatches,
+                  brandId: readBrandId(item),
+                  brandName: readBrandName(item),
                 };
               })
             );
@@ -1155,7 +1224,7 @@ const StockTransferRequest = () => {
             return {
               ...row,
               currentStock:
-                matchedItem.currentStock !== undefined && matchedItem.currentStock !== null
+                row.brandId === undefined && matchedItem.currentStock !== undefined && matchedItem.currentStock !== null
                   ? matchedItem.currentStock
                   : row.currentStock,
               itemName: row.itemName && !row.itemName.startsWith('Item #') ? row.itemName : matchedItem.itemName,
@@ -1168,6 +1237,47 @@ const StockTransferRequest = () => {
       );
     }
   }, [items]);
+
+  // Brand-aware available stock per line: whenever a line's item / brand (or the source scope)
+  // changes, fetch that item's stock for the line's brand. Lines whose brand is still loading
+  // (undefined) keep the item-level stock from the bulk fetches.
+  const lineStockRequestRef = useRef({}); // rowId -> stock key requested last
+  const stockSourceOrgId = fromOutlet || (isOutletUser ? effectiveOutletId : '');
+  useEffect(() => {
+    // Receive / discrepancy screens don't show or validate against source stock.
+    if (!stockSourceOrgId || isReceiveMode || isDiscrepancyApprovalMode) return;
+    manifestItems.forEach((line) => {
+      if (line.brandId === undefined || !line.itemId) return;
+      const key = lineStockKey(stockSourceOrgId, fromSubOutlet, line.itemId, line.brandId);
+      if (line.brandStockKey === key || lineStockRequestRef.current[line.rowId] === key) return;
+      lineStockRequestRef.current[line.rowId] = key;
+      fetchItemBrandStock({
+        itemId: line.itemId,
+        brandId: line.brandId,
+        organizationId: stockSourceOrgId,
+        subOutletId: fromSubOutlet,
+      })
+        .then(({ stock, row: stockRow }) => {
+          if (lineStockRequestRef.current[line.rowId] !== key) return; // superseded by a newer brand / scope
+          setManifestItems((prev) =>
+            prev.map((r) =>
+              r.rowId === line.rowId && r.itemId === line.itemId && r.brandId === line.brandId
+                ? {
+                    ...r,
+                    currentStock: stock,
+                    brandStockKey: key,
+                    unit: r.unit && r.unit !== 'Units' ? r.unit : stockRow?.unitName || stockRow?.unitSymbol || r.unit,
+                    unitId: r.unitId || stockRow?.unitId || r.unitId,
+                  }
+                : r
+            )
+          );
+        })
+        .catch((err) => {
+          console.warn('Failed to fetch brand-wise stock for item:', line.itemId, err);
+        });
+    });
+  }, [manifestItems, stockSourceOrgId, fromSubOutlet, isReceiveMode, isDiscrepancyApprovalMode]);
 
   // Options - Scope based outlets (strictly company outlets for company user, company-filtered for group user, same parent company for outlet user)
   const companyOptions = useMemo(() => {
@@ -1294,6 +1404,8 @@ const StockTransferRequest = () => {
           expiryDate: '',
           remarks: '',
           selectedBatches: [],
+          brandId: undefined,
+          brandName: '',
         },
       ];
     });
@@ -1325,7 +1437,8 @@ const StockTransferRequest = () => {
                 row.rowId === newRowId
                   ? {
                       ...row,
-                      currentStock: Number(matchedStock.currentStock ?? 0),
+                      // Once the line has a brand, the brand-aware per-line fetch owns its stock.
+                      currentStock: row.brandId !== undefined ? row.currentStock : Number(matchedStock.currentStock ?? 0),
                       unit: row.unit && row.unit !== 'Units' ? row.unit : (matchedStock.unitName || matchedStock.unitSymbol || row.unit),
                       unitId: row.unitId || matchedStock.unitId,
                     }
@@ -1590,6 +1703,7 @@ const StockTransferRequest = () => {
           id: transferItemId,
           itemId: rawItemId,
           itemType: 'RAW_MATERIAL',
+          brandId: toBrandIdPayload(item.brandId),
           unitId: Number(item.unitId || 0),
           requestedQuantity: reqQty,
           batchNumber: primaryBatch?.batchNumber || item.batchNumber || '',
@@ -1694,6 +1808,7 @@ const StockTransferRequest = () => {
 
             return {
               transferItemId,
+              brandId: pickTransferItemBrandId(matchedServerItem, manifestItem),
               dispatchedQuantity,
               batchNumber: primaryBatch?.batchNumber || manifestItem.batchNumber || '',
               expiryDate: primaryBatch?.expiryDate || manifestItem.expiryDate || '',
@@ -1841,6 +1956,7 @@ const StockTransferRequest = () => {
 
         return {
           transferItemId,
+          brandId: pickTransferItemBrandId(matchedServerItem, manifestItem),
           dispatchedQuantity,
           batchNumber: primaryBatch?.batchNumber || manifestItem.batchNumber || '',
           expiryDate: primaryBatch?.expiryDate || manifestItem.expiryDate || '',
@@ -2269,6 +2385,52 @@ const StockTransferRequest = () => {
         size: isDiscrepancyApprovalMode ? 100 : 220,
       },
       {
+        id: 'brand',
+        accessorFn: (row) => row.brandName || '',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="BRAND" column={column} className="text-[#43474F] font-bold uppercase text-[11px] truncate" />
+        ),
+        cell: ({ row }) => {
+          const brandReadOnly = isReceiveMode || isDispatchMode || isDiscrepancyApprovalMode || isViewOnly;
+          const sourceOutletId = fromOutlet || (isOutletUser ? effectiveOutletId : '');
+          return (
+            <div className={brandReadOnly ? '' : 'min-w-[150px]'}>
+              <BrandDropdown
+                rawMaterialId={row.original.itemId}
+                outletId={Number(sourceOutletId) || undefined}
+                subOutletId={Number(fromSubOutlet) || undefined}
+                value={row.original.brandId}
+                savedBrandName={row.original.brandName}
+                readOnly={brandReadOnly}
+                autoSelectDefault={!brandReadOnly}
+                onChange={(brandId, brand) =>
+                  setManifestItems((prev) =>
+                    prev.map((r) =>
+                      r.rowId !== row.original.rowId
+                        ? r
+                        : r.brandId === brandId
+                        ? { ...r, brandName: brand?.name || r.brandName || '' }
+                        : {
+                            // Brand changed: batches picked earlier belong to the old brand's stock.
+                            // Available stock is refetched for the new brand by the per-line stock effect.
+                            ...r,
+                            brandId,
+                            brandName: brand?.name || '',
+                            selectedBatches: [],
+                            batchNumber: '',
+                            expiryDate: '',
+                          }
+                    )
+                  )
+                }
+              />
+            </div>
+          );
+        },
+        enableSorting: false,
+        size: isDiscrepancyApprovalMode ? 90 : 150,
+      },
+      {
         id: 'orderQty',
         accessorFn: (row) => Number(row.orderQty || 0),
         header: ({ column }) => (
@@ -2562,6 +2724,7 @@ const StockTransferRequest = () => {
     isViewOnly,
     openBatchVisualizerForItem,
     fromOutlet,
+    fromSubOutlet,
     toOutlet,
     isOutletUser,
     effectiveOutletId,
@@ -3210,6 +3373,7 @@ const StockTransferRequest = () => {
             toOrganizationId={selectedVisualizerItem.toOrganizationId || (toOutlet ? Number(toOutlet) : undefined)}
             toSubOutletId={selectedVisualizerItem.toSubOutletId || (toSubOutlet ? Number(toSubOutlet) : undefined)}
             toSubLocationId={selectedVisualizerItem.toSubLocationId || (toSubLocation ? Number(toSubLocation) : undefined)}
+            brandId={toBrandIdPayload(selectedVisualizerItem.brandId) ?? undefined}
             itemName={selectedVisualizerItem.itemName}
             fromOutletName={selectedVisualizerItem.fromOutletName}
             toOutletName={selectedVisualizerItem.toOutletName}

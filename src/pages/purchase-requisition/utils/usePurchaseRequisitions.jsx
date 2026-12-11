@@ -13,6 +13,7 @@ import {
 } from '@/services/apiServices';
 import { PR_STATUS, getStatusLabel } from './prStatus';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
+import { readBrandId } from '@/components/common/BrandDropdown';
 
 /* ---------------- payload builders ---------------- */
 
@@ -73,6 +74,8 @@ export const buildUpdatePayload = ({
     quantity: d.quantity,
     rawMaterialId: d.rawMaterialId,
     rawMaterialName: d.rawMaterialName,
+    // number or null ("Without Brand"); handles both form lines and raw API items
+    brandId: readBrandId(d),
     uomId: d.uomId,
     uomName: d.uomName,
   })),

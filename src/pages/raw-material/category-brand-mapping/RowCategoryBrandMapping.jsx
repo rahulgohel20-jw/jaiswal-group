@@ -1,18 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import {
   getCoreRowModel,
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import {
-  ChevronDown,
-  ChevronRight,
-  Link2,
-  Search,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -23,258 +16,17 @@ import { Container } from '@/components/common/container';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageHeader } from '@/components/common/PageHeader';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
+import { getApiErrorMessage, notify } from '@/utils/toast';
 import {
-  assignBrandsToCategories,
   deleteRawMaterialCategoryBrandById,
   getAllActiveRawMaterialBrand,
   getAllRawMaterialCategory,
   getAllRawMaterialCategoryBrands,
 } from '../../../services/apiServices';
-import { getUserIdFromToken } from '../../../utils/auth';
 import { useNavigate } from 'react-router';
 import SearchableSelect from '../../../utils/SearchableSelect';
-
-// ---- Multi-select combobox: type directly in the field, no need to open first ----
-const MultiSelectDropdown = ({
-  label,
-  placeholder,
-  options,
-  selected,
-  onChange,
-  loading,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const wrapperRef = useRef(null);
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setOpen(false);
-        setQuery('');
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const filteredOptions = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return options;
-    return options.filter((o) => (o.name ?? '').toLowerCase().includes(term));
-  }, [options, query]);
-
-  const isSelected = (id) => selected.some((s) => s.id === id);
-
-  const toggleOption = (option) => {
-    if (isSelected(option.id)) {
-      onChange(selected.filter((s) => s.id !== option.id));
-    } else {
-      onChange([...selected, option]);
-    }
-    setQuery('');
-    inputRef.current?.focus();
-  };
-
-  const removeOption = (id) => {
-    onChange(selected.filter((s) => s.id !== id));
-  };
-
-  return (
-    <div ref={wrapperRef} className="relative w-full">
-      {label && (
-        <label className="text-sm font-medium text-[#1B1B1F] mb-1.5 block">
-          {label}
-        </label>
-      )}
-
-      <div
-        onClick={() => {
-          setOpen(true);
-          inputRef.current?.focus();
-        }}
-        className="min-h-11 w-full border border-[#C3C6D1] rounded-lg px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 cursor-text bg-white"
-      >
-        {selected.map((item) => (
-          <span
-            key={item.id}
-            className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-1 rounded-md"
-          >
-            {item.name}
-            <X
-              size={12}
-              className="cursor-pointer hover:text-red-500"
-              onClick={(e) => {
-                e.stopPropagation();
-                removeOption(item.id);
-              }}
-            />
-          </span>
-        ))}
-
-        <input
-          ref={inputRef}
-          value={query}
-          onFocus={() => setOpen(true)}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          placeholder={selected.length === 0 ? placeholder : ''}
-          className="flex-1 min-w-[80px] text-sm outline-none py-1"
-        />
-
-        <ChevronDown size={16} className="ml-auto text-gray-400 shrink-0" />
-      </div>
-
-      {open && (
-        <div className="absolute z-20 mt-1 w-full bg-white border border-[#C3C6D1] rounded-lg shadow-lg max-h-64 overflow-y-auto">
-          {loading && (
-            <p className="px-3 py-2 text-sm text-gray-400">Loading...</p>
-          )}
-
-          {!loading && filteredOptions.length === 0 && (
-            <p className="px-3 py-2 text-sm text-gray-400">No results found.</p>
-          )}
-
-          {!loading &&
-            filteredOptions.map((option) => (
-              <label
-                key={option.id}
-                className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-[#F4F7FF] cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={isSelected(option.id)}
-                  onChange={() => toggleOption(option)}
-                  className="accent-[#084E92]"
-                />
-                {option.name}
-              </label>
-            ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
-// ---- Single-select combobox: type directly in the field, no need to open first ----
-const SingleSelectSearchDropdown = ({
-  label,
-  placeholder,
-  options,
-  selected,
-  onChange,
-  loading,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const wrapperRef = useRef(null);
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setOpen(false);
-        setQuery('');
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const filteredOptions = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return options;
-    return options.filter((o) => (o.name ?? '').toLowerCase().includes(term));
-  }, [options, query]);
-
-  const handleSelect = (option) => {
-    onChange(option);
-    setOpen(false);
-    setQuery('');
-  };
-
-  const clearSelection = (e) => {
-    e.stopPropagation();
-    onChange(null);
-    setQuery('');
-    inputRef.current?.focus();
-  };
-
-  return (
-    <div ref={wrapperRef} className="relative w-full">
-      {label && (
-        <label className="text-sm font-medium text-[#1B1B1F] mb-1.5 block">
-          {label}
-        </label>
-      )}
-
-      <div
-        onClick={() => {
-          setOpen(true);
-          inputRef.current?.focus();
-        }}
-        className="min-h-11 w-full border border-[#C3C6D1] rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 cursor-text bg-white"
-      >
-        {selected && !open && (
-          <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-1 rounded-md">
-            {selected.name}
-            <X
-              size={12}
-              className="cursor-pointer hover:text-red-500"
-              onClick={clearSelection}
-            />
-          </span>
-        )}
-
-        {(!selected || open) && (
-          <input
-            ref={inputRef}
-            value={query}
-            onFocus={() => setOpen(true)}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setOpen(true);
-            }}
-            placeholder={selected ? selected.name : placeholder}
-            className="flex-1 min-w-[80px] text-sm outline-none py-1"
-          />
-        )}
-
-        <ChevronDown size={16} className="ml-auto text-gray-400 shrink-0" />
-      </div>
-
-      {open && (
-        <div className="absolute z-20 mt-1 w-full bg-white border border-[#C3C6D1] rounded-lg shadow-lg max-h-64 overflow-y-auto">
-          {loading && (
-            <p className="px-3 py-2 text-sm text-gray-400">Loading...</p>
-          )}
-
-          {!loading && filteredOptions.length === 0 && (
-            <p className="px-3 py-2 text-sm text-gray-400">No results found.</p>
-          )}
-
-          {!loading &&
-            filteredOptions.map((option) => (
-              <div
-                key={option.id}
-                onClick={() => handleSelect(option)}
-                className={`px-3 py-2 text-sm hover:bg-[#F4F7FF] cursor-pointer ${
-                  selected?.id === option.id
-                    ? 'bg-[#F4F7FF] font-medium text-[#084E92]'
-                    : ''
-                }`}
-              >
-                {option.name}
-              </div>
-            ))}
-        </div>
-      )}
-    </div>
-  );
-};
+import CategoryBrandMappingModal from './CategoryBrandMappingModal';
 
 const RowCategoryBrandMapping = () => {
   const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Category Brand Mapping');
@@ -284,9 +36,9 @@ const RowCategoryBrandMapping = () => {
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [brandsLoading, setBrandsLoading] = useState(false);
 
-  const [selectedCategory, setSelectedCategory] = useState(null); // single, not array
-  const [selectedBrands, setSelectedBrands] = useState([]);
-  const [configuring, setConfiguring] = useState(false);
+  // Add / Edit modal: editingMapping = null -> Add, grouped row -> Edit
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingMapping, setEditingMapping] = useState(null);
 
   const [mappings, setMappings] = useState([]); // grouped-by-category, see loadMappings
   const [mappingsLoading, setMappingsLoading] = useState(false);
@@ -365,6 +117,9 @@ const RowCategoryBrandMapping = () => {
       setMappings(groupMappings(flatRows));
     } catch (err) {
       console.error(err);
+      notify.error(
+        getApiErrorMessage(err, 'Failed to load category brand mappings.'),
+      );
     } finally {
       setMappingsLoading(false);
     }
@@ -441,25 +196,26 @@ const RowCategoryBrandMapping = () => {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   }, [searchText, categoryFilter, brandFilter]);
 
-  const handleConfigure = async () => {
-    if (!selectedCategory || selectedBrands.length === 0) return;
-
-    setConfiguring(true);
-    try {
-      await assignBrandsToCategories({
-        categoryIds: [selectedCategory.id],
-        brandIds: selectedBrands.map((b) => b.id),
-        userId: getUserIdFromToken(),
-      });
-      setSelectedCategory(null);
-      setSelectedBrands([]);
-      await loadMappings();
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setConfiguring(false);
-    }
+  const openAddModal = () => {
+    setEditingMapping(null);
+    setModalOpen(true);
   };
+
+  const openEditModal = (row) => {
+    setEditingMapping(row);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+  };
+
+  const handleModalSaved = async () => {
+    setModalOpen(false);
+    await loadMappings();
+  };
+
+  const hasActiveFilters = Boolean(searchText || categoryFilter || brandFilter);
 
   // Opens the confirm modal for removing a single brand from a category.
   const openDeleteConfirm = (category, brand) => {
@@ -579,14 +335,27 @@ const RowCategoryBrandMapping = () => {
           />
         ),
         cell: ({ row }) => (
-          canDelete ? (
-            <Trash2
-              size={18}
-              className="text-red-300 cursor-pointer hover:text-red-700"
-              onClick={() => openRowDeleteConfirm(row.original)}
-              title="Delete Mapping"
-            />
-          ) : null
+          <div className="flex items-center gap-3">
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => openEditModal(row.original)}
+                title="Edit Mapping"
+                aria-label="Edit Mapping"
+                className="text-[#084E92]/60 hover:text-[#084E92] cursor-pointer"
+              >
+                <Pencil size={16} />
+              </button>
+            )}
+            {canDelete && (
+              <Trash2
+                size={18}
+                className="text-red-300 cursor-pointer hover:text-red-700"
+                onClick={() => openRowDeleteConfirm(row.original)}
+                title="Delete Mapping"
+              />
+            )}
+          </div>
         ),
         enableSorting: false,
         size: 100,
@@ -616,51 +385,17 @@ const RowCategoryBrandMapping = () => {
         <PageHeader
           title="Category Brand Mapping"
           description=""
+          actions={
+            (canAdd || canEdit) && (
+              <HeaderActionButton icon={Plus} onClick={openAddModal}>
+                Add Mapping
+              </HeaderActionButton>
+            )
+          }
         />
 
-        {/* Configure Mapping & Search / Filters in one single row */}
+        {/* Search / Filters */}
         <div className="mt-4 flex flex-col xl:flex-row items-stretch xl:items-center gap-3">
-          {(canAdd || canEdit) && (
-            <>
-              <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <div className="flex-1 min-w-[170px]">
-                  <SingleSelectSearchDropdown
-                    placeholder="Select Category..."
-                    options={categories}
-                    selected={selectedCategory}
-                    onChange={setSelectedCategory}
-                    loading={optionsLoading}
-                  />
-                </div>
-
-                <div className="flex-1 min-w-[200px]">
-                  <MultiSelectDropdown
-                    placeholder="Select Brands..."
-                    options={brands}
-                    selected={selectedBrands}
-                    onChange={setSelectedBrands}
-                    loading={brandsLoading}
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleConfigure}
-                  disabled={
-                    configuring || !selectedCategory || selectedBrands.length === 0
-                  }
-                  className="h-11 px-4 bg-[#084E92] text-white rounded-lg flex gap-1.5 items-center justify-center cursor-pointer hover:bg-[#073e77] transition disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 text-sm font-medium"
-                >
-                  <Link2 size={16} />
-                  {configuring ? 'Configuring...' : 'Configure'}
-                </button>
-              </div>
-
-              <div className="hidden xl:block w-px h-8 bg-[#E5E7EB] shrink-0" />
-            </>
-          )}
-
-          {/* Search + filters */}
           <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             {/* <div className="relative border border-[#C3C6D1] rounded-lg h-11 flex items-center flex-1 min-w-[170px] bg-white">
               <Search
@@ -708,6 +443,15 @@ const RowCategoryBrandMapping = () => {
           <DataGrid
             table={table}
             recordCount={filteredMappings.length}
+            isLoading={mappingsLoading}
+            loadingMessage="Loading mappings..."
+            emptyMessage={
+              hasActiveFilters
+                ? 'No mappings match the selected filters.'
+                : canAdd || canEdit
+                  ? 'No category brand mappings yet. Click "Add Mapping" to create one.'
+                  : 'No category brand mappings yet.'
+            }
             className="rounded-2xl"
             tableLayout={{
               dense: true,
@@ -731,6 +475,18 @@ const RowCategoryBrandMapping = () => {
           </DataGrid>
         </div>
       </div>
+
+      <CategoryBrandMappingModal
+        open={modalOpen}
+        onClose={closeModal}
+        mapping={editingMapping}
+        categories={categories}
+        brands={brands}
+        categoriesLoading={optionsLoading}
+        brandsLoading={brandsLoading}
+        existingMappings={mappings}
+        onSaved={handleModalSaved}
+      />
 
       <DeleteConfirmModal
         isOpen={showDeleteConfirm}

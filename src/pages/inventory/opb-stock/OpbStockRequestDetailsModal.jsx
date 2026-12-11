@@ -13,6 +13,7 @@ import {
     DialogContent,
 } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const FieldCard = ({ icon: Icon, label, value }) => (
     <div className="flex-1 min-w-45 border border-[#E2E8F0] rounded-xl px-4 py-3">
@@ -219,6 +220,22 @@ const OpbStockRequestDetailsModal = ({
                                         {request.unitSymbol
                                             ? ` (${request.unitSymbol})`
                                             : ''}
+                                    </span>
+
+                                </div>
+
+                                {/* Brand */}
+                                <div className="flex items-center justify-between px-4 py-3 border-t border-[#E2E8F0]">
+
+                                    <span className="text-xs text-gray-500">
+                                        Brand
+                                    </span>
+
+                                    <span className="text-sm font-semibold text-[#0F172A]">
+                                        {readBrandName(request) ||
+                                            (readBrandId(request)
+                                                ? `Brand #${readBrandId(request)}`
+                                                : 'Without Brand')}
                                     </span>
 
                                 </div>

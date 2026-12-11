@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
+import BrandDropdown, { toBrandIdPayload, readBrandId } from '@/components/common/BrandDropdown';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
 import { useNavigate } from 'react-router';
 import { useOrgScope } from '@/hooks/useOrgScope';
@@ -22,6 +23,7 @@ import {
   getAllRawMaterialItems,
   saveAdjustment,
   getCurrentStockListGet,
+  getCurrentStockBrandWise,
 } from '@/services/apiServices';
 import { getOrgIdFromToken, getUserIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
@@ -35,6 +37,67 @@ import {
 } from '@/components/ui/dialog';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+
+// ---- Per-line, brand-aware actual stock ----
+// Key identifying the stock a row shows: scope + item + brand (null = Without Brand).
+const lineStockKey = (orgId, subOutletId, subLocationId, itemId, brandId) =>
+  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(subLocationId) || 0}|${Number(itemId) || 0}|${
+    brandId === null ? 'none' : Number(brandId) || 0
+  }`;
+
+const stockListFromResponse = (res) => {
+  const data = res?.data?.data ?? res?.data ?? [];
+  if (Array.isArray(data)) return data;
+  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+};
+
+const stockQtyOf = (s) => {
+  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
+  if (s?.currentStock != null) return Number(s.currentStock);
+  if (s?.availableStock != null) return Number(s.availableStock);
+  if (s?.stock != null) return Number(s.stock);
+  if (s?.quantity != null) return Number(s.quantity);
+  return 0;
+};
+
+const brandStockInFlight = new Map();
+
+/**
+ * Stock of one item for one brand in the selected scope.
+ * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
+ * Concurrent requests for the same item+brand+scope are deduped.
+ */
+const fetchItemBrandStock = ({ itemId, brandId, organizationId, subOutletId, subLocationId }) => {
+  const key = lineStockKey(organizationId, subOutletId, subLocationId, itemId, brandId);
+  if (brandStockInFlight.has(key)) return brandStockInFlight.get(key);
+  const withoutBrand = brandId === null;
+  const params = {
+    itemIds: [Number(itemId)],
+    itemType: 'RAW_MATERIAL',
+    organizationId: Number(organizationId),
+    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
+    ...(subLocationId ? { subLocationId: Number(subLocationId) } : {}),
+    brandId: withoutBrand ? 0 : Number(brandId),
+  };
+  const request = (withoutBrand ? getCurrentStockBrandWise({ ...params, itemId: Number(itemId) }) : getCurrentStockListGet(params))
+    .then((res) => {
+      let rows = stockListFromResponse(res).filter(
+        (s) => Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id) === Number(itemId)
+      );
+      // The server filters by brand; if it still returns rows for several brands, keep the requested one.
+      if (new Set(rows.map(readBrandId)).size > 1) {
+        const target = withoutBrand ? null : Number(brandId);
+        rows = rows.filter((s) => readBrandId(s) === target);
+      }
+      return { stock: rows.reduce((sum, s) => sum + stockQtyOf(s), 0), row: rows[0] || null };
+    })
+    .finally(() => brandStockInFlight.delete(key));
+  brandStockInFlight.set(key, request);
+  return request;
+};
 
 const extractStockInfo = (item) => {
   const stockObj = item?.currentStock;
@@ -398,7 +461,8 @@ const CreateManualAdjustment = () => {
           if (matching) {
             return {
               ...r,
-              actualStock: matching.actualStock,
+              // Rows with a brand get their stock from the brand-aware per-row fetch.
+              actualStock: r.brandId !== undefined ? r.actualStock : matching.actualStock,
               unit: matching.unit || r.unit,
               unitId: matching.unitId || r.unitId,
               unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matching.unitRate,
@@ -418,6 +482,47 @@ const CreateManualAdjustment = () => {
   useEffect(() => {
     fetchItems();
   }, [fetchItems]);
+
+  /* Brand-aware actual stock per row: whenever a row's brand (or the outlet / sub-outlet / sub-location)
+     changes, fetch that item's stock for the row's brand. Rows whose brand is still loading (undefined)
+     keep the item-level stock from the bulk fetches. */
+  const rowStockRequestRef = useRef({}); // item id -> stock key requested last
+  const stockOrgId = outlet || (isOutletUser ? effectiveOutletId : '') || getOrgIdFromToken() || '';
+  useEffect(() => {
+    if (!stockOrgId) return;
+    rows.forEach((line) => {
+      if (line.brandId === undefined || !line.id) return;
+      const key = lineStockKey(stockOrgId, subOutlet, subLocation, line.id, line.brandId);
+      if (line.brandStockKey === key || rowStockRequestRef.current[line.id] === key) return;
+      rowStockRequestRef.current[line.id] = key;
+      fetchItemBrandStock({
+        itemId: line.id,
+        brandId: line.brandId,
+        organizationId: stockOrgId,
+        subOutletId: subOutlet,
+        subLocationId: subLocation,
+      })
+        .then(({ stock, row: stockRow }) => {
+          if (rowStockRequestRef.current[line.id] !== key) return; // superseded by a newer brand / scope
+          setRows((prev) =>
+            prev.map((r) =>
+              r.id === line.id && r.brandId === line.brandId
+                ? {
+                    ...r,
+                    actualStock: stock,
+                    brandStockKey: key,
+                    unit: r.unit || stockRow?.unitName || stockRow?.unitSymbol,
+                    unitId: r.unitId || stockRow?.unitId,
+                  }
+                : r
+            )
+          );
+        })
+        .catch((err) => {
+          console.warn('Failed to fetch brand-wise stock for item:', line.id, err);
+        });
+    });
+  }, [rows, stockOrgId, subOutlet, subLocation]);
 
   /* Dynamic stock recalculation when source organization, sub-outlet, or sub-location changes */
   const handleSourceOrgChange = async (targetOrgId, targetSubOutletId, targetSubLocationId) => {
@@ -532,7 +637,7 @@ const CreateManualAdjustment = () => {
               if (matchedStock) {
                 return {
                   ...r,
-                  actualStock: Number(matchedStock.currentStock ?? 0),
+                  actualStock: r.brandId !== undefined ? r.actualStock : Number(matchedStock.currentStock ?? 0),
                   unit: matchedStock.unitName || matchedStock.unitSymbol || r.unit,
                   unitId: matchedStock.unitId || r.unitId,
                 };
@@ -541,7 +646,7 @@ const CreateManualAdjustment = () => {
               if (matchedRaw) {
                 return {
                   ...r,
-                  actualStock: matchedRaw.actualStock,
+                  actualStock: r.brandId !== undefined ? r.actualStock : matchedRaw.actualStock,
                   unit: matchedRaw.unit || r.unit,
                   unitId: matchedRaw.unitId || r.unitId,
                   unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matchedRaw.unitRate,
@@ -555,7 +660,7 @@ const CreateManualAdjustment = () => {
           setRows((prevRows) =>
             prevRows.map((r) => {
               const matchedRaw = mapped.find((m) => Number(m.id) === Number(r.id));
-              return matchedRaw ? { ...r, actualStock: matchedRaw.actualStock } : r;
+              return matchedRaw && r.brandId === undefined ? { ...r, actualStock: matchedRaw.actualStock } : r;
             })
           );
         }
@@ -666,6 +771,8 @@ const CreateManualAdjustment = () => {
       unitRate: item.unitRate !== undefined && item.unitRate !== null ? item.unitRate : '',
       physicalStock: '',
       remarks: '',
+      brandId: undefined,
+      brandName: '',
     };
 
     setRows((prev) => {
@@ -676,6 +783,7 @@ const CreateManualAdjustment = () => {
 
   /* Remove an item from adjustment manifest */
   const handleRemoveItem = (id) => {
+    delete rowStockRequestRef.current[id]; // re-adding the item must fetch its brand stock again
     setRows((prev) => prev.filter((row) => row.id !== id));
   };
 
@@ -781,6 +889,7 @@ const CreateManualAdjustment = () => {
             rawMaterialId: Number(row.id),
             itemId: Number(row.id),
             itemType: 'RAW_MATERIAL',
+            brandId: toBrandIdPayload(row.brandId),
             unitId: Number(row.unitId || 0),
             unitRate: Number(row.unitRate || 0),
             currentStock: actualStockVal,
@@ -997,6 +1106,7 @@ const CreateManualAdjustment = () => {
                 <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                   <th className="px-6 py-3.5">ITEM NAME</th>
                   <th className="px-4 py-3.5">CATEGORY</th>
+                  <th className="px-4 py-3.5 min-w-[160px]">BRAND</th>
                   <th className="px-4 py-3.5">UNIT</th>
                   <th className="px-4 py-3.5">ACTUAL STOCK</th>
                   <th className="px-4 py-3.5 min-w-[120px]">UNIT RATE (₹)</th>
@@ -1009,7 +1119,7 @@ const CreateManualAdjustment = () => {
               <tbody className="divide-y divide-[#F1F5F9]">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-12 text-center text-gray-400">
+                    <td colSpan={10} className="px-6 py-12 text-center text-gray-400">
                       {!category
                         ? 'Select a category above and search items to start adjusting stock.'
                         : 'No items added to adjustment manifest yet. Use "SEARCH ITEM" above to add items.'}
@@ -1024,6 +1134,22 @@ const CreateManualAdjustment = () => {
                           <p className="font-bold text-[#0F172A] text-xs">{row.itemName}</p>
                         </td>
                         <td className="px-4 py-3.5 text-gray-600 font-medium">{row.category || '—'}</td>
+                        <td className="px-4 py-3.5">
+                          <BrandDropdown
+                            rawMaterialId={row.id}
+                            outletId={Number(outlet || (isOutletUser ? effectiveOutletId : '')) || undefined}
+                            subOutletId={Number(subOutlet) || undefined}
+                            value={row.brandId}
+                            savedBrandName={row.brandName}
+                            onChange={(brandId, brand) =>
+                              setRows((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, brandId, brandName: brand?.name || '' } : r
+                                )
+                              )
+                            }
+                          />
+                        </td>
                         <td className="px-4 py-3.5">
                           <UnitBadge unit={row.unit} />
                         </td>

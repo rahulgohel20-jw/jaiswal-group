@@ -36,6 +36,7 @@ import { notify } from '@/utils/toast';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { formatBytes } from '@/hooks/use-file-upload';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -363,6 +364,9 @@ const GenerateGRNDetail = () => {
           purchaseOrderId: d.purchaseOrderId || normalizedPo.id,
           poCode: d.poCode || normalizedPo.poCode,
           rawMaterialId: d.rawMaterialId,
+          // Carried forward from the PO line: number or null (never undefined, so no default auto-select)
+          brandId: readBrandId(d),
+          brandName: readBrandName(d),
           itemName: d.rawMaterialName || d.itemName || `Item #${d.rawMaterialId || index + 1}`,
           itemCode: d.rawMaterialCode || d.hsnCode || `RM-${d.rawMaterialId || index + 1}`,
           uomName: d.uomName || d.unitName || d.uom || 'Unit',
@@ -546,6 +550,16 @@ const GenerateGRNDetail = () => {
     );
   };
 
+  const handleItemBrandChange = (itemId, brandId, brand) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === itemId
+          ? { ...item, brandId: toBrandIdPayload(brandId), brandName: brand?.name || '' }
+          : item
+      )
+    );
+  };
+
   const handleCopyItem = (itemToCopy) => {
     const newItem = {
       ...itemToCopy,
@@ -554,6 +568,8 @@ const GenerateGRNDetail = () => {
       purchaseOrderId: itemToCopy.purchaseOrderId,
       poCode: itemToCopy.poCode,
       rawMaterialId: itemToCopy.rawMaterialId,
+      brandId: toBrandIdPayload(itemToCopy.brandId),
+      brandName: itemToCopy.brandName || '',
       itemName: itemToCopy.itemName,
       itemCode: itemToCopy.itemCode,
       uomName: itemToCopy.uomName,
@@ -739,6 +755,7 @@ const GenerateGRNDetail = () => {
       return {
         acceptedQuantity: apprQty,
         purchaseOrderDetailId: Number(item.purchaseOrderDetailId || item.id || 0),
+        brandId: toBrandIdPayload(item.brandId),
         returnGrnDetailId: itemReturnGrnDetailId,
         returnReplacementStatus: retQty > 0 ? (item.returnReplacementStatus || 'RETURN_REQUESTED') : null,
         returnedQuantity: retQty,
@@ -1155,6 +1172,7 @@ const GenerateGRNDetail = () => {
                     <th className="text-left px-1.5 py-1.5 w-20 whitespace-nowrap">PO Code</th>
                   )}
                   <th className="text-left px-2 py-1.5 w-full min-w-[140px] whitespace-nowrap">Item Description</th>
+                  <th className="text-left px-1.5 py-1.5 w-32 min-w-[140px] whitespace-nowrap" title="Brand delivered (carried from PO; change if vendor delivered a different brand)">Brand</th>
                   <th className="text-center px-1 py-1.5 w-10 whitespace-nowrap">Unit</th>
                   <th className="text-right px-1 py-1.5 w-14 whitespace-nowrap">Ordered</th>
                   <th className="text-right px-1 py-1.5 w-14 whitespace-nowrap" title="Quantity already received in previous GRNs (read-only)">
@@ -1201,7 +1219,7 @@ const GenerateGRNDetail = () => {
               <tbody>
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={(po?.poIds && po.poIds.length > 1 ? 1 : 0) + 12} className="px-4 py-8 text-center text-gray-400">
+                    <td colSpan={(po?.poIds && po.poIds.length > 1 ? 1 : 0) + 13} className="px-4 py-8 text-center text-gray-400">
                       No items found on this order.
                     </td>
                   </tr>
@@ -1298,6 +1316,17 @@ const GenerateGRNDetail = () => {
                             </p>
                           ) : null}
                         </div>
+                      </td>
+                      <td className="px-1.5 py-1 text-left w-32 min-w-[140px]">
+                        <BrandDropdown
+                          rawMaterialId={item.rawMaterialId}
+                          outletId={po?.outletId || po?.orgId}
+                          subOutletId={selectedSubOutletId || undefined}
+                          value={item.brandId}
+                          savedBrandName={item.brandName}
+                          onChange={(brandId, brand) => handleItemBrandChange(item.id, brandId, brand)}
+                          readOnly={Boolean(item.isCompleted)}
+                        />
                       </td>
                       <td className="px-1 py-1 text-center w-10">
                         <span className="inline-block text-[10px] font-semibold text-gray-700 bg-gray-100 px-1 py-0.5 rounded whitespace-nowrap">

@@ -15,6 +15,7 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
 import { formatRemarks } from '@/utils/textUtils';
+import BrandDropdown, { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
 
 const FONT_IMPORT_URL =
   "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap";
@@ -65,6 +66,8 @@ const mapItem = (d) => ({
   id: d.id ?? 0,
   rawMaterialId: d.rawMaterialId,
   name: d.rawMaterialName || d.name || '',
+  brandId: readBrandId(d),
+  brandName: readBrandName(d),
   uomId: d.uomId,
   unit: d.uomName || d.unit || '',
   allowedUnits: d.allowedUnits || [],
@@ -227,6 +230,8 @@ export default function ApprovalView({
         availableStock: getAvailableStock(raw),
         stockUnit,
         quantity: 1,
+        brandId: undefined,
+        brandName: '',
       },
     ]);
   };
@@ -291,6 +296,7 @@ export default function ApprovalView({
       id: it.id ?? 0,
       rawMaterialId: it.rawMaterialId,
       rawMaterialName: it.name,
+      brandId: toBrandIdPayload(it.brandId),
       uomId: it.uomId,
       uomName: it.unit,
       quantity: Number(it.quantity) || 0,
@@ -519,7 +525,35 @@ export default function ApprovalView({
                               <Package size={18} />
                             </div>
                           )}
-                          <div className="text-[#101828] font-semibold">{it.name}</div>
+                          <div>
+                            <div className="text-[#101828] font-semibold">{it.name}</div>
+                            {isReject || !canEdit ? (
+                              <div className="text-xs text-[#667085] mt-0.5">
+                                Brand: {it.brandName || (it.brandId ? `Brand #${it.brandId}` : 'Without Brand')}
+                              </div>
+                            ) : (
+                              <div className="mt-1 w-[200px]">
+                                <BrandDropdown
+                                  name={`brand-${it.rawMaterialId}`}
+                                  rawMaterialId={it.rawMaterialId}
+                                  outletId={requisition?.outletId}
+                                  subOutletId={requisition?.subOutletId}
+                                  value={it.brandId}
+                                  savedBrandName={it.brandName}
+                                  className="h-8 text-xs"
+                                  onChange={(brandId, brand) =>
+                                    setItems((prev) =>
+                                      prev.map((x) =>
+                                        Number(x.rawMaterialId) === Number(it.rawMaterialId)
+                                          ? { ...x, brandId, brandName: brand?.name || (brandId ? x.brandName : '') }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
                     })()}

@@ -62,6 +62,7 @@ const FifoBatchVisualizerModal = ({
   toOrganizationId,
   toSubOutletId,
   toSubLocationId,
+  brandId,
   itemName = 'Item',
   fromOutletName = 'Source Outlet',
   toOutletName = 'Destination Outlet',
@@ -159,6 +160,8 @@ const FifoBatchVisualizerModal = ({
             ...(fromSubLocationId != null && fromSubLocationId !== '' ? { fromSubLocationId: Number(fromSubLocationId) } : {}),
             ...(toSubOutletId != null && toSubOutletId !== '' ? { toSubOutletId: Number(toSubOutletId) } : {}),
             ...(toSubLocationId != null && toSubLocationId !== '' ? { toSubLocationId: Number(toSubLocationId) } : {}),
+            // Restrict batches to the line's brand. "Without Brand" (null) / not chosen sends nothing.
+            ...(Number(brandId) > 0 ? { brandId: Number(brandId) } : {}),
           };
 
           const res = await getBatchFlow(params);
@@ -190,6 +193,7 @@ const FifoBatchVisualizerModal = ({
     fromSubOutletId,
     toOrganizationId,
     toSubOutletId,
+    brandId,
   ]);
 
   const targetRequiredQty = useMemo(() => {

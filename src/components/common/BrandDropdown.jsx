@@ -1,0 +1,332 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import SearchableSelect from '@/utils/SearchableSelect';
+import { getAllActiveRawMaterialBrand, getRawMaterialBrandsByScope } from '@/services/apiServices';
+
+/**
+ * Shared Brand selector for raw-material line items.
+ *
+ * Value contract (used by every form that sends `brandId`):
+ *   - `undefined` → brand not chosen yet. Once brands load, the raw material's
+ *                    default brand (if any) is auto-selected via `onChange`.
+ *   - `null`      → "Without Brand" (sent to the API as `brandId: null`).
+ *   - number > 0  → selected brand id.
+ *
+ * When the raw material on a line changes, set the line's `brandId` back to
+ * `undefined` so the new material's default brand is pre-selected.
+ *
+ * Brands come from GET /rawmaterialbrandmapping/getbyrawmaterial, scoped by
+ * outletId / subOutletId so restricted brands are excluded by the server.
+ */
+
+export const WITHOUT_BRAND_VALUE = '__WITHOUT_BRAND__';
+
+/** Normalizes any UI brand value to the API shape: positive number or null. */
+export const toBrandIdPayload = (val) => {
+  if (val === null || val === undefined || val === '' || val === WITHOUT_BRAND_VALUE) return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Reads a saved brandId from an API line item (edit / convert flows). Returns number or null. */
+export const readBrandId = (item) =>
+  toBrandIdPayload(item?.brandId ?? item?.brand?.id ?? null);
+
+/** Reads a saved brand name from an API line item, if the backend sends one. */
+export const readBrandName = (item) =>
+  item?.brandName || item?.brand?.name || item?.brand?.brandName || '';
+
+const brandCache = new Map();
+const EMPTY_BRANDS = [];
+
+const cacheKey = (rawMaterialId, outletId, subOutletId) =>
+  `${Number(rawMaterialId) || 0}|${Number(outletId) || 0}|${Number(subOutletId) || 0}`;
+
+// Flattens entries that are raw-material objects carrying their own brandMappings[].
+const flattenMappings = (list) =>
+  list.flatMap((m) => {
+    if (m && !m.brandId && !m.brand && Array.isArray(m.brandMappings)) return m.brandMappings;
+    if (m && !m.brandId && !m.brand && Array.isArray(m.brands)) return m.brands;
+    return [m];
+  });
+
+/**
+ * Reads the brand-mapping list from /rawmaterialbrandmapping/getbyrawmaterial whatever
+ * the envelope: a plain array, `content`, `brandMappings`, `brands`, or a named key
+ * such as `data.data['Raw Material Brand Mapping Details']`.
+ */
+const extractList = (res) => {
+  const data = res?.data?.data ?? res?.data;
+  if (Array.isArray(data)) return flattenMappings(data);
+  if (!data || typeof data !== 'object') return [];
+  for (const key of ['content', 'brandMappings', 'brands', 'items']) {
+    if (Array.isArray(data[key])) return flattenMappings(data[key]);
+  }
+  if (data.brandId || data.brand) return [data];
+  const firstArray = Object.values(data).find((v) => Array.isArray(v));
+  return firstArray ? flattenMappings(firstArray) : [];
+};
+
+const normalizeBrands = (res) => {
+  const seen = new Set();
+  return extractList(res)
+    .map((m) => ({
+      id: Number(m?.brandId ?? m?.brand?.id ?? 0),
+      name: m?.brandName || m?.brand?.name || m?.name || '',
+      isDefault: Boolean(m?.isDefault),
+      isActive: m?.isActive === undefined || m?.isActive === null ? true : Boolean(m.isActive),
+    }))
+    .filter((b) => {
+      if (!(b.id > 0) || !b.isActive || seen.has(b.id)) return false;
+      seen.add(b.id);
+      return true;
+    })
+    .map((b) => ({ ...b, name: b.name || `Brand #${b.id}` }));
+};
+
+/** Fetches (and caches) the brands available for a raw material in the given scope. */
+export const fetchRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => {
+  if (!(Number(rawMaterialId) > 0)) return Promise.resolve([]);
+  const key = cacheKey(rawMaterialId, outletId, subOutletId);
+  if (!brandCache.has(key)) {
+    const p = getRawMaterialBrandsByScope(rawMaterialId, outletId, subOutletId)
+      .then(normalizeBrands)
+      .catch((err) => {
+        brandCache.delete(key);
+        throw err;
+      });
+    brandCache.set(key, p);
+  }
+  return brandCache.get(key);
+};
+
+/** Returns the default brand id for a raw material in scope, or null. */
+export const fetchDefaultBrandId = async (rawMaterialId, outletId, subOutletId) => {
+  const brands = await fetchRawMaterialBrands(rawMaterialId, outletId, subOutletId);
+  return brands.find((b) => b.isDefault)?.id ?? null;
+};
+
+export const clearBrandCache = () => brandCache.clear();
+
+export const useRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => {
+  const key = cacheKey(rawMaterialId, outletId, subOutletId);
+  const [state, setState] = useState({ key: null, brands: [], loading: false, error: null });
+
+  useEffect(() => {
+    let active = true;
+    if (!(Number(rawMaterialId) > 0)) {
+      setState({ key, brands: [], loading: false, error: null });
+      return undefined;
+    }
+    setState((prev) => ({ ...prev, loading: true, error: null }));
+    fetchRawMaterialBrands(rawMaterialId, outletId, subOutletId)
+      .then((brands) => active && setState({ key, brands, loading: false, error: null }))
+      .catch((error) => active && setState({ key, brands: [], loading: false, error }));
+    return () => {
+      active = false;
+    };
+  }, [key, rawMaterialId, outletId, subOutletId]);
+
+  // Until the fetch for the current key settles, report loading so callers never
+  // act on brands that belong to a previous raw material / scope.
+  const isCurrent = state.key === key;
+  const brands = isCurrent ? state.brands : EMPTY_BRANDS;
+
+  const defaultBrandId = useMemo(() => brands.find((b) => b.isDefault)?.id ?? null, [brands]);
+
+  return {
+    brands,
+    loading: !isCurrent || state.loading,
+    error: isCurrent ? state.error : null,
+    defaultBrandId,
+  };
+};
+
+/**
+ * @param {object}   props
+ * @param {number}   props.rawMaterialId
+ * @param {number}  [props.outletId]
+ * @param {number}  [props.subOutletId]
+ * @param {number|null|undefined} props.value  see value contract above
+ * @param {(brandId: number|null, brand: object|null) => void} props.onChange
+ * @param {string}  [props.savedBrandName]  label for a saved brand no longer in the list (edit mode)
+ * @param {boolean} [props.autoSelectDefault=true]
+ * @param {boolean} [props.disabled]
+ * @param {boolean} [props.readOnly]  render plain text instead of a select
+ */
+const BrandDropdown = ({
+  rawMaterialId,
+  outletId,
+  subOutletId,
+  value,
+  onChange,
+  savedBrandName = '',
+  autoSelectDefault = true,
+  disabled = false,
+  readOnly = false,
+  hasError = false,
+  name = 'brandId',
+  placeholder,
+  className = '',
+}) => {
+  const { brands, loading, error, defaultBrandId } = useRawMaterialBrands(
+    rawMaterialId,
+    outletId,
+    subOutletId
+  );
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Pre-select the raw material's default brand when the line has no brand chosen yet.
+  useEffect(() => {
+    if (!autoSelectDefault || loading || error || value !== undefined) return;
+    if (!(Number(rawMaterialId) > 0)) return;
+    const def = brands.find((b) => b.id === defaultBrandId) || null;
+    onChangeRef.current?.(def ? def.id : null, def);
+  }, [autoSelectDefault, loading, error, value, rawMaterialId, brands, defaultBrandId]);
+
+  const options = useMemo(() => {
+    const list = [
+      { value: WITHOUT_BRAND_VALUE, label: 'Without Brand' },
+      ...brands.map((b) => ({
+        value: String(b.id),
+        label: b.isDefault ? `${b.name} (Default)` : b.name,
+      })),
+    ];
+    const selectedId = toBrandIdPayload(value);
+    if (selectedId && !brands.some((b) => b.id === selectedId)) {
+      list.push({ value: String(selectedId), label: savedBrandName || `Brand #${selectedId}` });
+    }
+    return list;
+  }, [brands, value, savedBrandName]);
+
+  const selectValue =
+    value === undefined ? '' : value === null ? WITHOUT_BRAND_VALUE : String(value);
+
+  if (readOnly) {
+    const label = options.find((o) => o.value === selectValue)?.label;
+    return <span className="text-sm text-gray-800">{label || savedBrandName || 'Without Brand'}</span>;
+  }
+
+  const handleChange = (e) => {
+    const raw = e?.target?.value ?? '';
+    const brandId = toBrandIdPayload(raw);
+    onChange?.(brandId, brandId ? brands.find((b) => b.id === brandId) || null : null);
+  };
+
+  return (
+    <SearchableSelect
+      name={name}
+      value={selectValue}
+      onChange={handleChange}
+      options={options}
+      placeholder={
+        placeholder ||
+        (!(Number(rawMaterialId) > 0)
+          ? 'Select material first'
+          : loading
+            ? 'Loading brands...'
+            : 'Select Brand')
+      }
+      loading={loading}
+      disabled={disabled || !(Number(rawMaterialId) > 0)}
+      hasError={hasError}
+      isClearable={false}
+      className={className}
+    />
+  );
+};
+
+/** Brand id for a filter / query param: positive number, 0 ("Without Brand" where supported) or undefined (all brands). */
+export const toBrandFilterParam = (val) => {
+  if (val === null || val === undefined || val === '') return undefined;
+  if (val === WITHOUT_BRAND_VALUE) return 0;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
+let allBrandsPromise = null;
+const fetchAllActiveBrands = () => {
+  if (!allBrandsPromise) {
+    allBrandsPromise = getAllActiveRawMaterialBrand()
+      .then((res) => {
+        const seen = new Set();
+        return extractList(res)
+          .map((b) => ({
+            id: Number(b?.brandId ?? b?.id ?? 0),
+            name: b?.nameEnglish || b?.brandName || b?.name || '',
+          }))
+          .filter((b) => b.id > 0 && !seen.has(b.id) && seen.add(b.id))
+          .map((b) => ({ ...b, name: b.name || `Brand #${b.id}` }));
+      })
+      .catch((err) => {
+        allBrandsPromise = null;
+        throw err;
+      });
+  }
+  return allBrandsPromise;
+};
+
+/**
+ * Brand filter for list / report screens (stock ledger, barcode list, stock queries).
+ * With one `rawMaterialId` it lists that material's mapped brands (scoped by outlet);
+ * otherwise it lists all active brands. Empty selection = "All Brands".
+ *
+ * `value` / `onChange` use strings: '' = all, WITHOUT_BRAND_VALUE = without brand, '12' = brand id.
+ * Convert to the API with `toBrandFilterParam(value)`.
+ */
+export const BrandFilterSelect = ({
+  rawMaterialId,
+  outletId,
+  subOutletId,
+  value = '',
+  onChange,
+  allowWithoutBrand = false,
+  placeholder = 'All Brands',
+  disabled = false,
+  className = '',
+}) => {
+  const scoped = useRawMaterialBrands(rawMaterialId, outletId, subOutletId);
+  const [allBrands, setAllBrands] = useState(EMPTY_BRANDS);
+  const [allLoading, setAllLoading] = useState(false);
+  const useScoped = Number(rawMaterialId) > 0;
+
+  useEffect(() => {
+    if (useScoped) return undefined;
+    let active = true;
+    setAllLoading(true);
+    fetchAllActiveBrands()
+      .then((list) => active && setAllBrands(list))
+      .catch(() => active && setAllBrands(EMPTY_BRANDS))
+      .finally(() => active && setAllLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [useScoped]);
+
+  const brands = useScoped ? scoped.brands : allBrands;
+  const loading = useScoped ? scoped.loading : allLoading;
+
+  const options = useMemo(
+    () => [
+      ...(allowWithoutBrand ? [{ value: WITHOUT_BRAND_VALUE, label: 'Without Brand' }] : []),
+      ...brands.map((b) => ({ value: String(b.id), label: b.name })),
+    ],
+    [brands, allowWithoutBrand]
+  );
+
+  return (
+    <SearchableSelect
+      name="brandFilter"
+      value={value}
+      onChange={(e) => onChange?.(e?.target?.value ?? '')}
+      options={options}
+      placeholder={loading ? 'Loading brands...' : placeholder}
+      loading={loading}
+      disabled={disabled}
+      className={className}
+    />
+  );
+};
+
+export default BrandDropdown;

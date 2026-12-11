@@ -4,6 +4,7 @@ import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
+import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useNavigate } from 'react-router';
 import { getAllRawMaterialCategory, getAllRawMaterialItems, saveOpb } from '@/services/apiServices';
@@ -394,6 +395,8 @@ const OpbStockCreateRequest = () => {
             price: item.price ?? 0,
             expiryDate: item.expiryDate || '',
             batchNumber: '',
+            brandId: undefined,
+            brandName: '',
         };
     };
 
@@ -470,6 +473,7 @@ const OpbStockCreateRequest = () => {
                     expiryDate: row.expiryDate || '',
                     itemId: Number(row.itemId),
                     itemType: 'RAW_MATERIAL',
+                    brandId: toBrandIdPayload(row.brandId),
                     // minStockAlert: Number(row.minQty) || 0,
                     quantity: Number(row.opb) || 1,
                     remarks: '',
@@ -723,6 +727,9 @@ const OpbStockCreateRequest = () => {
                                         Item Name
                                     </th>
                                     <th className="px-3 py-3 text-left font-medium">
+                                        Brand
+                                    </th>
+                                    <th className="px-3 py-3 text-left font-medium">
                                         Unit
                                     </th>
                                     <th className="px-3 py-3 text-left font-medium">
@@ -750,7 +757,7 @@ const OpbStockCreateRequest = () => {
                                 {selectedItems.length === 0 ? (
                                     <tr>
                                         <td
-                                            colSpan={9}
+                                            colSpan={10}
                                             className="px-6 py-8 text-center text-gray-400"
                                         >
                                             No items selected yet — search and add items above.
@@ -768,6 +775,25 @@ const OpbStockCreateRequest = () => {
 
                                             <td className="px-3 py-3 text-[#084E92] font-medium">
                                                 {row.itemName}
+                                            </td>
+
+                                            <td className="px-3 py-3 min-w-[160px]">
+                                                <BrandDropdown
+                                                    rawMaterialId={row.itemId}
+                                                    outletId={Number(outlet || effectiveOutletId) || undefined}
+                                                    subOutletId={Number(subOutlet) || undefined}
+                                                    value={row.brandId}
+                                                    savedBrandName={row.brandName}
+                                                    onChange={(brandId, brand) =>
+                                                        setSelectedItems((prev) =>
+                                                            prev.map((r) =>
+                                                                r.rowId === row.rowId
+                                                                    ? { ...r, brandId, brandName: brand?.name || '' }
+                                                                    : r
+                                                            )
+                                                        )
+                                                    }
+                                                />
                                             </td>
 
                                             <td className="px-3 py-3">

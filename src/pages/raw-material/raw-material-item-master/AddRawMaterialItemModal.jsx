@@ -50,7 +50,6 @@ const emptyForm = {
   rawMaterialSubCatId: '',
   status: 'Active',
   unitId: '',
-  brandId: '',
   brandMappings: [],
   supplierRate: '',
   dailyConsumption: '',
@@ -60,11 +59,10 @@ const emptyForm = {
   minOrder: '',
   sequence: '',
   weightPer100Pax: '',
+  isGeneralFix: false,
   hsnCode: '',
   tax: '',
   isCessApplicable: false,
-  isUsedBy: false,
-  isGeneralFix: false,
   isApplyCal: false,
   file: null,
   imageUrl: '',
@@ -143,14 +141,19 @@ const normalizeBrand = (data) => {
   return { id, name };
 };
 
+const toBool = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
 const normalizeBrandMappingEntry = (m) => {
   const brandId = Number(m?.brandId ?? m?.brand?.id ?? 0);
   return {
     id: m?.id ? Number(m.id) : 0,
     brandId,
     brandName: m?.brandName || m?.brand?.name || m?.name || (brandId ? `Brand #${brandId}` : ''),
-    isDefault: Boolean(m?.isDefault),
+    // No primary brand: every associated brand is treated as default.
+    isDefault: true,
     isActive: m?.isActive === undefined || m?.isActive === null ? true : Boolean(m.isActive),
+    // Brand-wise flags, bound from the API per brand mapping.
+    isUsedBy: toBool(m?.isUsedBy),
     minStock: m?.minStock !== null && m?.minStock !== undefined && m?.minStock !== '' ? String(m.minStock) : '',
     maxStock: m?.maxStock !== null && m?.maxStock !== undefined && m?.maxStock !== '' ? String(m.maxStock) : '',
     minOrder: m?.minOrder !== null && m?.minOrder !== undefined && m?.minOrder !== '' ? String(m.minOrder) : '',
@@ -174,12 +177,14 @@ const normalizeBrandMappingEntry = (m) => {
   };
 };
 
-const createEmptyBrandMapping = (brandObj, isDefault = false) => ({
+const createEmptyBrandMapping = (brandObj) => ({
   id: 0,
   brandId: Number(brandObj?.id ?? brandObj?.brandId ?? 0),
   brandName: brandObj?.name || brandObj?.brandName || `Brand #${brandObj?.id}`,
-  isDefault: Boolean(isDefault),
+  isDefault: true,
   isActive: true,
+  // Defaults come from the brand's API data when provided (no hardcoded defaults).
+  isUsedBy: toBool(brandObj?.isUsedBy),
   minStock: '',
   maxStock: '',
   minOrder: '',
@@ -441,7 +446,11 @@ const AddRawMaterialItemModal = () => {
     try {
       const res = await getRawMaterialCategoryBrandsByCategoryId(categoryId);
       const brandData = res?.data?.data?.['Raw Material Brand Details'] || [];
-      let brandList = brandData.map((item) => ({ id: item.brandId, name: item.brandName }));
+      let brandList = brandData.map((item) => ({
+        id: item.brandId,
+        name: item.brandName,
+        isUsedBy: item.isUsedBy,
+      }));
       if (
         editBrand?.id != null &&
         editBrand?.name &&
@@ -512,16 +521,13 @@ const AddRawMaterialItemModal = () => {
       : [];
 
     if (mappedList.length === 0 && brand?.id != null) {
-      mappedList = [createEmptyBrandMapping(brand, true)];
+      mappedList = [createEmptyBrandMapping(brand)];
     }
 
-    const defaultEntry = mappedList.find((bm) => bm.isDefault) || mappedList[0];
-    const resolvedBrandId =
-      brand?.id != null && brand?.id !== ''
-        ? String(brand.id)
-        : defaultEntry?.brandId
-          ? String(defaultEntry.brandId)
-          : '';
+    // Edit mode: show every associated brand's block pre-filled and expanded.
+    setExpandedBrandIds(
+      mappedList.reduce((acc, bm) => ({ ...acc, [String(bm.brandId)]: true }), {})
+    );
 
     setForm({
       nameEnglish: editData.nameEnglish || '',
@@ -529,7 +535,6 @@ const AddRawMaterialItemModal = () => {
       rawMaterialCatId: String(category?.id ?? ''),
       rawMaterialSubCatId: String(subCategory?.id ?? ''),
       unitId: String(unit?.id ?? ''),
-      brandId: resolvedBrandId,
       brandMappings: mappedList,
       supplierRate: editData.supplierRate ?? '',
       dailyConsumption: editData.dailyConsumption ?? '',
@@ -539,11 +544,10 @@ const AddRawMaterialItemModal = () => {
       minOrder: editData.minOrder ?? '',
       sequence: editData.sequence ?? '',
       weightPer100Pax: editData.weightPer100Pax ?? '',
+      isGeneralFix: Boolean(editData.isGeneralFix === true || editData.isGeneralFix === 'true' || editData.isGeneralFix === 1),
       hsnCode: editData.hsnCode ?? '',
       tax: editData.tax ?? '',
       isCessApplicable: Boolean(editData.isCessApplicable || Number(editData.cess) > 0),
-      isUsedBy: Boolean(editData.isUsedBy || editData.useByDate),
-      isGeneralFix: Boolean(editData.isGeneralFix === true || editData.isGeneralFix === 'true' || editData.isGeneralFix === 1),
       isApplyCal: Boolean(editData.isApplyCal === true || editData.isApplyCal === 'true' || editData.isApplyCal === 1),
       file: null,
       imageUrl: latestImage,
@@ -641,47 +645,40 @@ const AddRawMaterialItemModal = () => {
 
   const imagePreview = form.file ? URL.createObjectURL(form.file) : form.imageUrl;
 
+  const expandBrandBlocks = (brandIds) => {
+    if (!brandIds.length) return;
+    setExpandedBrandIds((prev) => {
+      const next = { ...prev };
+      brandIds.forEach((id) => {
+        next[String(id)] = true;
+      });
+      return next;
+    });
+  };
+
+  // Adds a full Brand Mapping block for each newly selected brand; existing blocks keep their values.
   const handleSelectedBrandsChange = (nextBrandList) => {
+    const existingIds = new Set((form.brandMappings || []).map((bm) => String(bm.brandId)));
+    const addedIds = [];
     setForm((prev) => {
       const existingByBrandId = new Map(
         (prev.brandMappings || []).map((bm) => [String(bm.brandId), bm])
       );
-      const nextMappings = (nextBrandList || []).map((b, idx) => {
+      const seen = new Set();
+      const nextMappings = [];
+      (nextBrandList || []).forEach((b) => {
         const key = String(b.id);
-        const existing = existingByBrandId.get(key);
-        if (existing) return existing;
-        const shouldBeDefault =
-          (prev.brandMappings || []).length === 0 && idx === 0 && !prev.brandId;
-        return createEmptyBrandMapping(b, shouldBeDefault);
+        if (seen.has(key)) return; // same brand must not be added twice
+        seen.add(key);
+        nextMappings.push(existingByBrandId.get(key) || createEmptyBrandMapping(b));
       });
-
-      const hasDefault = nextMappings.some((m) => m.isDefault);
-      if (!hasDefault && nextMappings.length > 0 && prev.brandId) {
-        const match = nextMappings.find((m) => String(m.brandId) === String(prev.brandId));
-        if (match) match.isDefault = true;
-      }
-
-      const defaultEntry = nextMappings.find((m) => m.isDefault) || nextMappings[0];
-      const nextBrandId = defaultEntry ? String(defaultEntry.brandId) : '';
-
-      return {
-        ...prev,
-        brandId: nextBrandId,
-        brandMappings: nextMappings,
-      };
+      return { ...prev, brandMappings: nextMappings };
     });
+    (nextBrandList || []).forEach((b) => {
+      if (!existingIds.has(String(b.id))) addedIds.push(b.id);
+    });
+    expandBrandBlocks(addedIds);
     setErrors((prev) => ({ ...prev, brandMappings: '' }));
-  };
-
-  const handleSetDefaultBrandMapping = (brandId) => {
-    setForm((prev) => ({
-      ...prev,
-      brandId: String(brandId),
-      brandMappings: (prev.brandMappings || []).map((bm) => ({
-        ...bm,
-        isDefault: String(bm.brandId) === String(brandId),
-      })),
-    }));
   };
 
   const updateBrandMappingField = (brandId, key, value) => {
@@ -694,27 +691,14 @@ const AddRawMaterialItemModal = () => {
     setErrors((prev) => ({ ...prev, brandMappings: '' }));
   };
 
+  // Removes only this brand's block.
   const removeBrandMappingRow = (brandId) => {
-    setForm((prev) => {
-      const filtered = (prev.brandMappings || []).filter(
+    setForm((prev) => ({
+      ...prev,
+      brandMappings: (prev.brandMappings || []).filter(
         (bm) => String(bm.brandId) !== String(brandId)
-      );
-      let nextBrandId = prev.brandId;
-      if (String(prev.brandId) === String(brandId)) {
-        const first = filtered[0];
-        if (first) {
-          first.isDefault = true;
-          nextBrandId = String(first.brandId);
-        } else {
-          nextBrandId = '';
-        }
-      }
-      return {
-        ...prev,
-        brandId: nextBrandId,
-        brandMappings: filtered,
-      };
-    });
+      ),
+    }));
   };
 
   const copyMasterDefaultsToBrand = (brandId) => {
@@ -754,19 +738,16 @@ const AddRawMaterialItemModal = () => {
       formData.append('unitId', Number(form.unitId));
 
       const mappings = form.brandMappings || [];
-      const defaultMapping = mappings.find((bm) => bm.isDefault) || mappings[0];
-      const effectiveBrandId = form.brandId !== '' ? form.brandId : defaultMapping?.brandId ?? '';
-      if (effectiveBrandId !== '') {
-        formData.append('brandId', Number(effectiveBrandId));
-      }
 
       mappings.forEach((bm, idx) => {
         if (bm.id && Number(bm.id) > 0) {
           formData.append(`brandMappings[${idx}].id`, Number(bm.id));
         }
         formData.append(`brandMappings[${idx}].brandId`, Number(bm.brandId));
-        formData.append(`brandMappings[${idx}].isDefault`, Boolean(bm.isDefault));
+        // No primary brand: every associated brand is sent as default.
+        formData.append(`brandMappings[${idx}].isDefault`, true);
         formData.append(`brandMappings[${idx}].isActive`, bm.isActive !== false);
+        formData.append(`brandMappings[${idx}].isUsedBy`, Boolean(bm.isUsedBy));
         if (bm.minStock !== '' && bm.minStock !== null && bm.minStock !== undefined) {
           formData.append(`brandMappings[${idx}].minStock`, Number(bm.minStock));
         }
@@ -804,10 +785,11 @@ const AddRawMaterialItemModal = () => {
       if (form.supplierRate !== '') formData.append('supplierRate', Number(form.supplierRate));
       if (form.dailyConsumption !== '') formData.append('dailyConsumption', form.dailyConsumption);
       if (form.sequence !== '') formData.append('sequence', Number(form.sequence));
-      if (form.weightPer100Pax !== '') formData.append('weightPer100Pax', Number(form.weightPer100Pax));
-      if (form.opbStock !== '') formData.append('opbStock', Number(form.opbStock));
-      formData.append('isUsedBy', Boolean(form.isUsedBy));
+      if (form.isGeneralFix && form.weightPer100Pax !== '') {
+        formData.append('weightPer100Pax', Number(form.weightPer100Pax));
+      }
       formData.append('isGeneralFix', Boolean(form.isGeneralFix));
+      if (form.opbStock !== '') formData.append('opbStock', Number(form.opbStock));
       formData.append('isApplyCal', Boolean(form.isApplyCal));
       formData.append('userId', userId);
 
@@ -957,7 +939,6 @@ const AddRawMaterialItemModal = () => {
                           setForm((prev) => ({
                             ...prev,
                             rawMaterialCatId: categoryId,
-                            brandId: '',
                             brandMappings: [],
                           }));
                           fetchBrands(categoryId);
@@ -1073,96 +1054,16 @@ const AddRawMaterialItemModal = () => {
                   )}
                 </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    Primary / Default Brand
-                  </label>
-                  <div className="flex gap-1.5 items-center">
-                    <div className="flex-1 min-w-0">
-                      <SearchableSelect
-                        disabled={isViewOnly}
-                        name="brandId"
-                        value={form.brandId}
-                        onChange={(e) => {
-                          const nextBrandId = String(e.target.value);
-                          setForm((prev) => {
-                            if (!nextBrandId) {
-                              return {
-                                ...prev,
-                                brandId: '',
-                                brandMappings: (prev.brandMappings || []).map((bm) => ({
-                                  ...bm,
-                                  isDefault: false,
-                                })),
-                              };
-                            }
-                            const foundOpt = brands.find((b) => String(b.id) === nextBrandId);
-                            const existsInMap = (prev.brandMappings || []).some(
-                              (bm) => String(bm.brandId) === nextBrandId
-                            );
-                            const nextMappings = existsInMap
-                              ? (prev.brandMappings || []).map((bm) => ({
-                                ...bm,
-                                isDefault: String(bm.brandId) === nextBrandId,
-                              }))
-                              : [
-                                ...(prev.brandMappings || []).map((bm) => ({
-                                  ...bm,
-                                  isDefault: false,
-                                })),
-                                createEmptyBrandMapping(
-                                  foundOpt || { id: Number(nextBrandId), name: `Brand #${nextBrandId}` },
-                                  true
-                                ),
-                              ];
-                            return {
-                              ...prev,
-                              brandId: nextBrandId,
-                              brandMappings: nextMappings,
-                            };
-                          });
-                        }}
-                        options={brands.map((item) => ({
-                          value: String(item.id),
-                          label: item.name,
-                        }))}
-                        placeholder="Select Primary Brand"
-                      />
-                    </div>
-                    {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setIsBrandModalOpen(true)}
-                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
-                        title="Add Brand"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
               </div>
             </div>
 
-            {/* Section 2: General Configuration */}
+            {/* Section 2: General Configuration (item-level) */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs space-y-4">
               <h3 className="text-sm font-semibold text-[#00376C] border-b border-gray-100 pb-2.5">
                 General Configuration
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
-                <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center min-h-14.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-gray-700">Is Use By?</span>
-                    <SmallToggle
-                      disabled={isViewOnly}
-                      checked={form.isUsedBy}
-                      onChange={() => set('isUsedBy', !form.isUsedBy)}
-                      label="Is use by"
-                    />
-                  </div>
-                </div>
-
                 <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center min-h-14.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-gray-700">Is General Fix?</span>
@@ -1292,16 +1193,6 @@ const AddRawMaterialItemModal = () => {
                           >
                             <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
                               <input
-                                type="radio"
-                                name="defaultBrandMappingRadio"
-                                checked={bm.isDefault}
-                                onChange={() => handleSetDefaultBrandMapping(bm.brandId)}
-                                className="accent-[#084E92]"
-                              />
-                              Set Default
-                            </label>
-                            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
-                              <input
                                 type="checkbox"
                                 checked={bm.isActive}
                                 onChange={(e) =>
@@ -1333,6 +1224,21 @@ const AddRawMaterialItemModal = () => {
 
                       {isExpanded && (
                       <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4 bg-white">
+                        {/* Brand-wise configuration */}
+                        <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-gray-700">Is Use By?</span>
+                              <SmallToggle
+                                disabled={isViewOnly}
+                                checked={Boolean(bm.isUsedBy)}
+                                onChange={() => updateBrandMappingField(bm.brandId, 'isUsedBy', !bm.isUsedBy)}
+                                label={`Is use by (${bm.brandName})`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
                         {/* Stock Inventory */}
                         <div className="border border-gray-100 rounded-xl p-3 space-y-2.5 bg-gray-50/40">
                           <h4 className="text-xs font-semibold text-[#00376C] flex items-center gap-1.5">
@@ -1645,7 +1551,6 @@ const AddRawMaterialItemModal = () => {
                 set('rawMaterialCatTypeId', String(norm.id));
                 set('rawMaterialCatId', '');
                 set('rawMaterialSubCatId', '');
-                set('brandId', '');
                 await fetchCategories(norm.id);
               }
             }}
@@ -1694,16 +1599,10 @@ const AddRawMaterialItemModal = () => {
                   const exists = (prev.brandMappings || []).some((bm) => Number(bm.brandId) === bId);
                   const nextMappings = exists
                     ? prev.brandMappings
-                    : [
-                      ...(prev.brandMappings || []),
-                      createEmptyBrandMapping(norm, (prev.brandMappings || []).length === 0),
-                    ];
-                  return {
-                    ...prev,
-                    brandId: prev.brandId || String(norm.id),
-                    brandMappings: nextMappings,
-                  };
+                    : [...(prev.brandMappings || []), createEmptyBrandMapping(norm)];
+                  return { ...prev, brandMappings: nextMappings };
                 });
+                expandBrandBlocks([norm.id]);
               }
             }}
           />

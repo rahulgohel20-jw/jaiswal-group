@@ -23,6 +23,7 @@ import {
   RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
 } from '@/utils/rawMaterialPagination';
 import SearchableSelect from '@/utils/SearchableSelect';
+import { BrandFilterSelect, toBrandFilterParam } from '@/components/common/BrandDropdown';
 import { Card, CardTable, CardFooter } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -164,6 +165,7 @@ const GeneralStockLedger = () => {
   const [dateRangeOpen, setDateRangeOpen] = useState(false);
   const [referenceType, setReferenceType] = useState('');
   const [transactionType, setTransactionType] = useState('');
+  const [brandFilter, setBrandFilter] = useState('');
 
   // Loading states
   const [loadingCompanies, setLoadingCompanies] = useState(false);
@@ -452,6 +454,12 @@ const GeneralStockLedger = () => {
     }
   }, [selectedCategoryIds, hasMoreRawMaterials, loadingRawMaterials, rawMaterialPage]);
 
+  // Brand options depend on the selected raw material, so reset the brand filter when it changes.
+  const selectedRawMaterialKey = selectedRawMaterialIds.join(',');
+  useEffect(() => {
+    setBrandFilter('');
+  }, [selectedRawMaterialKey]);
+
   // Clear committed ledger results when required filters are cleared
   useEffect(() => {
     if (!outlet || (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0)) {
@@ -482,6 +490,7 @@ const GeneralStockLedger = () => {
       itemType: activeItemType,
       referenceType: activeReferenceType,
       transactionType: activeTransactionType,
+      brandFilter: activeBrandFilter,
       fromDate: activeFromDate,
       toDate: activeToDate,
       search: activeSearch,
@@ -518,6 +527,8 @@ const GeneralStockLedger = () => {
       if (activeSubLocation) base.subLocationId = Number(activeSubLocation);
       if (activeReferenceType) base.referenceType = activeReferenceType;
       if (activeTransactionType) base.transactionType = activeTransactionType;
+      const brandParam = toBrandFilterParam(activeBrandFilter);
+      if (brandParam !== undefined) base.brandId = brandParam;
       if (activeSearch) base.search = activeSearch;
       return base;
     };
@@ -684,6 +695,7 @@ const GeneralStockLedger = () => {
       itemType,
       referenceType,
       transactionType,
+      brandFilter,
       fromDate: appliedDateRange.from,
       toDate: appliedDateRange.to,
       search: searchInput.trim(),
@@ -1251,6 +1263,16 @@ const GeneralStockLedger = () => {
                 setTransactionType(e.target.value);
               }}
               placeholder="All Transaction Types"
+            />
+          </div>
+
+          <div className="w-full md:w-52 shrink-0">
+            <BrandFilterSelect
+              rawMaterialId={selectedRawMaterialIds.length === 1 ? selectedRawMaterialIds[0] : undefined}
+              outletId={outlet || undefined}
+              subOutletId={subOutlet || undefined}
+              value={brandFilter}
+              onChange={setBrandFilter}
             />
           </div>
 

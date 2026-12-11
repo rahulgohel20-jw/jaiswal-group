@@ -1001,6 +1001,12 @@ const PurchaseInvoiceDetailsModal = () => {
                                                                 {itemName}
                                                             </p>
 
+                                                            {(item.brandName || item.brand?.name) && (
+                                                                <p className="mt-1 text-[10px] text-gray-500">
+                                                                    Brand: {item.brandName || item.brand?.name}
+                                                                </p>
+                                                            )}
+
                                                             {item.grnCode && (
                                                                 <p className="mt-1 text-[10px] text-gray-400">
                                                                     GRN: {item.grnCode}

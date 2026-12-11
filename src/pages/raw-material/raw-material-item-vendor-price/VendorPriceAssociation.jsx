@@ -50,6 +50,7 @@ import {
     RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
 } from '@/utils/rawMaterialPagination';
 import { formatRemarks } from '@/utils/textUtils';
+import BrandDropdown, { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
 
 const formatDateForBackend = (dateStr) => {
     if (!dateStr) return '';
@@ -367,6 +368,8 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                     rawMaterialName: materialName || s.rawMaterialNameEnglish || '',
                     supplierId: sId,
                     name: vendorName,
+                    brandId: readBrandId(op.brandId != null ? op : s),
+                    brandName: readBrandName(op.brandId != null ? op : s),
                     outletIds: outletOrgId ? [outletOrgId] : [],
                     outletNames: backendOutletName ? [backendOutletName] : [],
                     outletPricing: outletOrgId
@@ -432,6 +435,8 @@ const extractRowsFromMaterial = (item, isApproval, isView, appVendorId, appConfi
                 rawMaterialName: materialName || s.rawMaterialNameEnglish || '',
                 supplierId: sId,
                 name: vendorName,
+                brandId: readBrandId(s),
+                brandName: readBrandName(s),
                 outletIds,
                 outletNames: fallbackName ? [fallbackName] : [],
                 outletPricing: outletIds.reduce((acc, oid) => {
@@ -1085,6 +1090,8 @@ const VendorPriceAssociation = () => {
                     rawMaterialName: matName,
                     supplierId: vIdStr,
                     name: supplier?.fullName || supplier?.name || 'Unknown Supplier',
+                    brandId: undefined,
+                    brandName: '',
                     outletIds: defaultOutletIds,
                     outletNames: isOutletUser && currentOutletName && isMappedToUserOutlet
                         ? [currentOutletName]
@@ -1129,6 +1136,16 @@ const VendorPriceAssociation = () => {
             });
             return next;
         });
+    };
+
+    const updateSupplierBrand = (rowId, brandId, brand) => {
+        setSupplierRows((prev) =>
+            prev.map((r) =>
+                r.rowId === rowId
+                    ? { ...r, brandId, brandName: brand?.name || (brandId ? r.brandName : '') }
+                    : r
+            )
+        );
     };
 
     const updateSupplierOutlets = (rowId, newOutletIds) => {
@@ -1498,7 +1515,7 @@ const VendorPriceAssociation = () => {
         const duplicateErrs = {};
         effectiveRows.forEach((row) => {
             (row.outletIds || []).forEach((outId) => {
-                const pairKey = `${row.rawMaterialId}__${row.supplierId}__${outId}`;
+                const pairKey = `${row.rawMaterialId}__${row.supplierId}__${toBrandIdPayload(row.brandId) ?? 'NB'}__${outId}`;
                 if (vendorOutletPairs.has(pairKey)) {
                     duplicateErrs[row.rowId] = 'Duplicate vendor-outlet mapping found for this raw material.';
                 }
@@ -1518,19 +1535,21 @@ const VendorPriceAssociation = () => {
             const materialVendorGroups = {};
             effectiveRows.forEach((row) => {
                 const matId = Number(row.rawMaterialId);
-                const vId = Number(row.supplierId);
+                // Group by vendor + brand: each bulk request carries a single brandId.
+                const vKey = `${Number(row.supplierId)}__${toBrandIdPayload(row.brandId) ?? ''}`;
 
                 if (!materialVendorGroups[matId]) materialVendorGroups[matId] = {};
-                if (!materialVendorGroups[matId][vId]) materialVendorGroups[matId][vId] = [];
+                if (!materialVendorGroups[matId][vKey]) materialVendorGroups[matId][vKey] = [];
 
-                materialVendorGroups[matId][vId].push(row);
+                materialVendorGroups[matId][vKey].push(row);
             });
 
             const requests = [];
 
             Object.entries(materialVendorGroups).forEach(([matId, vendorMap]) => {
-                Object.entries(vendorMap).forEach(([vId, rows]) => {
+                Object.entries(vendorMap).forEach(([, rows]) => {
                     const primaryRow = rows[0];
+                    const vId = Number(primaryRow.supplierId);
 
                     const outletPrices = rows.flatMap((r) =>
                         getRowOutletEntries(r).map((entry) => ({
@@ -1548,6 +1567,7 @@ const VendorPriceAssociation = () => {
                         vendorId: Number(vId),
                         userId: currentUserId,
                         rawMaterialIds: [Number(matId)],
+                        brandId: toBrandIdPayload(primaryRow.brandId),
                         price: firstOutletPrice.price ?? (Number(primaryRow.price) || 0),
                         fromDate: firstOutletPrice.fromDate || formatDateForBackend(primaryRow.from),
                         toDate: firstOutletPrice.toDate || formatDateForBackend(primaryRow.to),
@@ -1777,6 +1797,7 @@ const VendorPriceAssociation = () => {
                                         <tr>
                                             <th className="text-left px-4 py-2.5 font-medium min-w-[130px] whitespace-nowrap">Raw Material</th>
                                             <th className="text-left px-4 py-2.5 font-medium min-w-[140px] whitespace-nowrap">Vendor Name</th>
+                                            <th className="text-left px-4 py-2.5 font-medium min-w-[170px] whitespace-nowrap">Brand</th>
                                             <th className="text-left px-4 py-2.5 font-medium min-w-[180px] whitespace-nowrap">Units</th>
                                             <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">From</th>
                                             <th className="text-left px-4 py-2.5 font-medium min-w-[130px] w-[130px] whitespace-nowrap">To</th>
@@ -1808,6 +1829,16 @@ const VendorPriceAssociation = () => {
                                                     </td>
 
                                                     <td className="px-4 py-2.5 font-medium">{row.name}</td>
+                                                    <td className="px-4 py-2.5 min-w-[170px]">
+                                                        <BrandDropdown
+                                                            rawMaterialId={row.rawMaterialId}
+                                                            outletId={visibleOutletIds.length === 1 ? visibleOutletIds[0] : undefined}
+                                                            value={row.brandId}
+                                                            savedBrandName={row.brandName}
+                                                            readOnly={isViewOnly || isApprovalMode}
+                                                            onChange={(brandId, brand) => updateSupplierBrand(row.rowId, brandId, brand)}
+                                                        />
+                                                    </td>
                                                     <td className="px-4 py-2.5 min-w-55">
                                                         {isOutletUser && row.isNotMappedForUser ? (
                                                             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 text-red-700 text-xs font-medium border border-red-200">

@@ -27,6 +27,7 @@ import { getOrgIdFromToken, getUserIdFromToken, getUsernameFromToken } from '@/u
 import { getTodayInputDate } from '@/utils/GetCurrentToday';
 import { formatRemarks } from '@/utils/textUtils';
 import { PR_STATUS } from '@/pages/purchase-requisition/utils/prStatus';
+import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import {
   getAllMenuPlans,
   getMenuPlanById,
@@ -259,6 +260,8 @@ const StoreIndent = () => {
 
   // State: Purchase Requisition Modal
   const [isPrModalOpen, setIsPrModalOpen] = useState(false);
+  // Brand chosen per selected row in the PR modal, keyed by rowKey: { brandId, brandName }.
+  const [prBrandMap, setPrBrandMap] = useState({});
   const [prRequiredDate, setPrRequiredDate] = useState('');
   const [prRemarks, setPrRemarks] = useState('');
   const [generatingPr, setGeneratingPr] = useState(false);
@@ -1156,6 +1159,7 @@ const StoreIndent = () => {
           quantity: Number(item.shortageQty),
           rawMaterialId: Number(item.rawMaterialId),
           rawMaterialName: item.rawMaterialName,
+          brandId: toBrandIdPayload(prBrandMap[item.rowKey]?.brandId ?? item.brandId),
           uomId: Number(item.uomId),
           uomName: item.uomName || item.uom,
         })),
@@ -2249,6 +2253,7 @@ const StoreIndent = () => {
                       <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
                         <tr>
                           <th className="py-2 px-3">Raw Material</th>
+                          <th className="py-2 px-3 min-w-[180px]">Brand</th>
                           <th className="py-2 px-3 text-right">Shortage Qty</th>
                           <th className="py-2 px-3 text-center">Unit</th>
                         </tr>
@@ -2258,6 +2263,23 @@ const StoreIndent = () => {
                           <tr key={item.rowKey}>
                             <td className="py-2 px-3 font-semibold text-slate-800">
                               {item.rawMaterialName}
+                            </td>
+                            <td className="py-2 px-3 min-w-[180px]">
+                              <BrandDropdown
+                                name={`brand-${item.rowKey}`}
+                                rawMaterialId={item.rawMaterialId}
+                                outletId={planOrgId}
+                                subOutletId={planSubOutletId || undefined}
+                                value={prBrandMap[item.rowKey]?.brandId}
+                                savedBrandName={prBrandMap[item.rowKey]?.brandName}
+                                className="h-8 text-xs"
+                                onChange={(brandId, brand) =>
+                                  setPrBrandMap((prev) => ({
+                                    ...prev,
+                                    [item.rowKey]: { brandId, brandName: brand?.name || '' },
+                                  }))
+                                }
+                              />
                             </td>
                             <td className="py-2 px-3 text-right font-bold text-[#084E92]">
                               {Number(item.shortageQty) || 0}

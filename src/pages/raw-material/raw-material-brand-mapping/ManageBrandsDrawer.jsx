@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
-import { getRawMaterialById } from '@/services/apiServices';
+import { getRawMaterialById, setDefaultRawMaterialBrand } from '@/services/apiServices';
 import { getUserIdFromToken } from '@/utils/auth';
 import { getApiErrorMessage, notify } from '@/utils/toast';
 import {
@@ -82,6 +82,7 @@ const ManageBrandsDrawer = ({
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [settingDefaultId, setSettingDefaultId] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
   const rawMaterialId = rawMaterial?.id;
@@ -226,6 +227,26 @@ const ManageBrandsDrawer = ({
     }
   };
 
+  const handleSetDefault = async (brandRow) => {
+    if (!rawMaterialId || !brandRow?.brandId || settingDefaultId) return;
+    setSettingDefaultId(brandRow.brandId);
+    try {
+      const res = await setDefaultRawMaterialBrand(rawMaterialId, brandRow.brandId);
+      if (res?.data?.success === false) {
+        notify.error(res?.data?.msg || res?.data?.message || 'Failed to set default brand.');
+        return;
+      }
+      notify.success(`"${brandRow.brandName}" set as default brand.`);
+      await loadDetails();
+      onChanged?.();
+    } catch (err) {
+      console.error('Failed to set default brand:', err);
+      notify.error(err, 'Failed to set default brand.');
+    } finally {
+      setSettingDefaultId(null);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget?.id) return;
     setDeleting(true);
@@ -348,6 +369,21 @@ const ManageBrandsDrawer = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {!isEditing && !brand.isDefault && brand.brandId > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetDefault(brand)}
+                              disabled={Boolean(settingDefaultId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 text-xs font-medium text-emerald-700 transition cursor-pointer disabled:opacity-50"
+                            >
+                              {settingDefaultId === brand.brandId ? (
+                                <Loader2 size={12} className="animate-spin" />
+                              ) : (
+                                <Star size={12} />
+                              )}
+                              <span>Set Default</span>
+                            </button>
+                          )}
                           {!isEditing && (
                             <button
                               type="button"

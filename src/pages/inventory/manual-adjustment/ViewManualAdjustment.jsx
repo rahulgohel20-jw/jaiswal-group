@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 import { useParams, useNavigate, Link } from 'react-router';
 import {
   ArrowLeft,
@@ -325,6 +326,8 @@ const ViewManualAdjustment = () => {
             itemType: it.itemType || 'RAW_MATERIAL',
             sku: it.sku || it.itemCode || '',
             unitName: it.unitName || it.unitSymbol || it.unit || 'Units',
+            brandId: readBrandId(it),
+            brandName: readBrandName(it),
             adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
             currentStock: curStock,
             afterAdjustmentStock: afterStock,
@@ -357,6 +360,8 @@ const ViewManualAdjustment = () => {
               itemType: adjustment.itemType || 'RAW_MATERIAL',
               sku: adjustment.sku || adjustment.itemCode || '',
               unitName: adjustment.unitName || adjustment.unitSymbol || adjustment.unit || 'Units',
+              brandId: readBrandId(adjustment),
+              brandName: readBrandName(adjustment),
               adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
               currentStock: actual,
               afterAdjustmentStock: physical,
@@ -543,6 +548,7 @@ const ViewManualAdjustment = () => {
               <thead>
                 <tr className="bg-gray-50/70 text-[10px] uppercase tracking-wide text-gray-400">
                   <th className="text-left font-semibold px-5 py-3">Item Name</th>
+                  <th className="text-left font-semibold px-4 py-3">Brand</th>
                   <th className="text-center font-semibold px-4 py-3">Adjustment Type</th>
                   <th className="text-right font-semibold px-4 py-3">ST Before Adj</th>
                   <th className="text-right font-semibold px-4 py-3">ST After Adj</th>
@@ -554,7 +560,7 @@ const ViewManualAdjustment = () => {
               <tbody>
                 {itemsList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-5 py-14 text-center text-gray-400">
+                    <td colSpan={8} className="px-5 py-14 text-center text-gray-400">
                       <div className="flex flex-col items-center gap-2">
                         <Package className="w-6 h-6 text-gray-300" />
                         No adjustment items found on this voucher.
@@ -576,6 +582,9 @@ const ViewManualAdjustment = () => {
                             {item.sku && <span>•</span>}
                             <span>{item.itemType}</span>
                           </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-left text-xs text-gray-700">
+                          {item.brandName || (item.brandId ? `Brand #${item.brandId}` : 'Without Brand')}
                         </td>
                         <td className="px-4 py-3.5 text-center">
                           <span

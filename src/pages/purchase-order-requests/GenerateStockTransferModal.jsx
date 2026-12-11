@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeftRight,
   GitFork,
@@ -13,6 +13,7 @@ import {
 import {
   saveTransfer,
   getCurrentStockListGet,
+  getCurrentStockBrandWise,
   getAllRawMaterialItems,
   getAllRawMaterialUnits,
 } from '@/services/apiServices';
@@ -21,6 +22,56 @@ import { notify } from '@/utils/toast';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { getOrgIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
+import BrandDropdown, { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
+
+// ---- Per-line, brand-aware available stock ----
+// Key identifying the stock a line shows: source scope + item + brand (null = Without Brand).
+const lineStockKey = (orgId, subOutletId, subLocationId, itemId, brandId) =>
+  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(subLocationId) || 0}|${Number(itemId) || 0}|${
+    brandId === null ? 'none' : Number(brandId) || 0
+  }`;
+
+const stockListFromResponse = (res) => {
+  const data = res?.data?.data ?? res?.data ?? [];
+  if (Array.isArray(data)) return data;
+  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+};
+
+const stockQtyOf = (s) => {
+  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
+  return Number(s?.currentStock ?? s?.availableStock ?? s?.stock ?? s?.actualStock ?? 0);
+};
+
+/**
+ * Available stock of one item for one brand at the source.
+ * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
+ */
+const fetchItemBrandStock = async ({ itemId, brandId, organizationId, subOutletId, subLocationId }) => {
+  const withoutBrand = brandId === null;
+  const params = {
+    itemIds: [Number(itemId)],
+    itemType: 'RAW_MATERIAL',
+    organizationId: Number(organizationId),
+    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
+    ...(subLocationId ? { subLocationId: Number(subLocationId) } : {}),
+    brandId: withoutBrand ? 0 : Number(brandId),
+  };
+  const res = withoutBrand
+    ? await getCurrentStockBrandWise({ ...params, itemId: Number(itemId) })
+    : await getCurrentStockListGet(params);
+  let rows = stockListFromResponse(res).filter(
+    (s) => Number(s.itemId ?? s.rawMaterialId ?? s.id) === Number(itemId)
+  );
+  // The server filters by brand; if it still returns rows for several brands, keep the requested one.
+  if (new Set(rows.map(readBrandId)).size > 1) {
+    const target = withoutBrand ? null : Number(brandId);
+    rows = rows.filter((s) => readBrandId(s) === target);
+  }
+  return rows.reduce((sum, s) => sum + stockQtyOf(s), 0);
+};
 
 export const GenerateStockTransferModal = ({
   isOpen,
@@ -67,6 +118,9 @@ export const GenerateStockTransferModal = ({
 
   // Stock map & status states
   const [stockMap, setStockMap] = useState({});
+  // Brand-aware stock per (source scope + item + brand): { [lineStockKey]: { stock, loading } }
+  const [brandStockMap, setBrandStockMap] = useState({});
+  const brandStockRequestedRef = useRef(new Set());
   const [loadingStock, setLoadingStock] = useState(false);
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -133,12 +187,17 @@ export const GenerateStockTransferModal = ({
             uomId: resolvedUnitId,
             transferQuantity: item.transferQuantity || item.orderedQty || 1,
             remarks: item.remarks || item.itemRemarks || '',
+            // Brand is carried from the PO line (null = Without Brand)
+            brandId: readBrandId(item),
+            brandName: readBrandName(item),
           };
         })
       );
       setOpenRemarkRowIds({});
       setRemarks('');
       setErrors({});
+      setBrandStockMap({});
+      brandStockRequestedRef.current = new Set();
 
       // From Outlet is initialized to the outlet for which PO is generated
       if (currentOutletId) {
@@ -425,6 +484,33 @@ export const GenerateStockTransferModal = ({
     };
   }, [isOpen, fromOutletId, fromSubOutletId, fromSubLocationId, itemIdsKey]);
 
+  // Per-line stock for the line's brand: one request per distinct item + brand at the source,
+  // cached for the modal session. Lines whose brand is still loading (undefined) use the bulk stockMap.
+  useEffect(() => {
+    if (!isOpen || !fromOutletId) return;
+    items.forEach((it) => {
+      const rawId = it.rawMaterialId || it.itemId || it.id;
+      if (!rawId || it.brandId === undefined) return;
+      const key = lineStockKey(fromOutletId, fromSubOutletId, fromSubLocationId, rawId, it.brandId);
+      if (brandStockRequestedRef.current.has(key)) return;
+      brandStockRequestedRef.current.add(key);
+      setBrandStockMap((prev) => ({ ...prev, [key]: { stock: null, loading: true } }));
+      fetchItemBrandStock({
+        itemId: rawId,
+        brandId: it.brandId,
+        organizationId: fromOutletId,
+        subOutletId: fromSubOutletId,
+        subLocationId: fromSubLocationId,
+      })
+        .then((stock) => setBrandStockMap((prev) => ({ ...prev, [key]: { stock, loading: false } })))
+        .catch((err) => {
+          console.warn('Failed to load brand-wise stock in GenerateStockTransferModal:', err);
+          brandStockRequestedRef.current.delete(key);
+          setBrandStockMap((prev) => ({ ...prev, [key]: { stock: null, loading: false } }));
+        });
+    });
+  }, [isOpen, items, fromOutletId, fromSubOutletId, fromSubLocationId]);
+
   const handleQtyChange = (itemId, val) => {
     setItems((prev) =>
       prev.map((it) => (it.id === itemId ? { ...it, transferQuantity: val } : it))
@@ -512,6 +598,7 @@ export const GenerateStockTransferModal = ({
             id: rawItemId,
             itemId: rawItemId,
             itemType: 'RAW_MATERIAL',
+            brandId: toBrandIdPayload(it.brandId),
             unitId: resolvedUnitId,
             requestedQuantity: Number(it.transferQuantity || it.orderedQty || 0),
             batchNumber: it.batchNumber || '',
@@ -870,8 +957,17 @@ export const GenerateStockTransferModal = ({
                   const unitDisplay = parentUnitDisplay;
                   const stockUnitDisplay = parentUnitDisplay;
 
+                  // Stock for the line's brand when one is chosen; otherwise the item-level stock.
+                  const brandStockEntry =
+                    fromOutletId && item.brandId !== undefined
+                      ? brandStockMap[lineStockKey(fromOutletId, fromSubOutletId, fromSubLocationId, rawId, item.brandId)]
+                      : undefined;
+                  const brandStockPending =
+                    Boolean(fromOutletId) && item.brandId !== undefined && (!brandStockEntry || brandStockEntry.loading);
                   const currentStockNum =
-                    stockInfo !== undefined && stockInfo !== null
+                    brandStockEntry && brandStockEntry.stock !== null
+                      ? brandStockEntry.stock
+                      : stockInfo !== undefined && stockInfo !== null
                       ? (typeof stockInfo === 'object' ? stockInfo.currentStock : Number(stockInfo))
                       : item.availableStock != null
                       ? Number(item.availableStock)
@@ -918,6 +1014,29 @@ export const GenerateStockTransferModal = ({
                               {unitDisplay}
                             </strong>
                           </span>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-600">
+                            Brand:
+                            <span className="w-[180px]">
+                              <BrandDropdown
+                                name={`brand-${item.id}`}
+                                rawMaterialId={rawId}
+                                outletId={fromOutletId}
+                                subOutletId={fromSubOutletId}
+                                value={item.brandId}
+                                savedBrandName={item.brandName}
+                                className="h-8 text-xs"
+                                onChange={(brandId, brand) =>
+                                  setItems((prev) =>
+                                    prev.map((x) =>
+                                      x.id === item.id
+                                        ? { ...x, brandId, brandName: brand?.name || (brandId ? x.brandName : '') }
+                                        : x
+                                    )
+                                  )
+                                }
+                              />
+                            </span>
+                          </span>
                           <span className="inline-flex items-center bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-md text-[11px] font-medium text-gray-600">
                             Avail Stock:{' '}
                             <strong
@@ -927,7 +1046,7 @@ export const GenerateStockTransferModal = ({
                                   : 'text-amber-700'
                               }`}
                             >
-                              {loadingStock
+                              {loadingStock || brandStockPending
                                 ? '...'
                                 : currentStockNum !== null && !isNaN(currentStockNum)
                                 ? Number(currentStockNum).toFixed(2)
