@@ -26,9 +26,23 @@ import {
   getKycTypeLabel,
   normalizeVendorStatus,
 } from "./vendorHelper";
-import { VendorStatusBadge } from "./VendorStatusComponents";
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+
+const APPROVAL_STATUS_PILL_STYLES = {
+  [VENDOR_APPROVAL_STATUS.PENDING]: {
+    label: 'Pending',
+    className: 'bg-amber-50 text-amber-700',
+  },
+  [VENDOR_APPROVAL_STATUS.APPROVED]: {
+    label: 'Approved',
+    className: 'bg-emerald-50 text-emerald-700',
+  },
+  [VENDOR_APPROVAL_STATUS.REJECTED]: {
+    label: 'Rejected',
+    className: 'bg-rose-50 text-rose-700',
+  },
+};
 
 const SectionCard = ({
   title,
@@ -229,6 +243,9 @@ const VendorViewDetails = () => {
 
   const approvalStatus = normalizeVendorStatus(vendor.status ?? vendor.approvalStatus);
   const isApproved = approvalStatus === VENDOR_APPROVAL_STATUS.APPROVED;
+  const statusPill =
+    APPROVAL_STATUS_PILL_STYLES[approvalStatus] ||
+    APPROVAL_STATUS_PILL_STYLES[VENDOR_APPROVAL_STATUS.PENDING];
 
   return (
     <Container>
@@ -273,7 +290,7 @@ const VendorViewDetails = () => {
             <p className="text-gray-500 mt-1">{roleName || vendor.roleName || "Vendor"}</p>
             <p className="text-[#084E92] text-sm mt-2">{vendor.emailid}</p>
 
-            <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-4">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-4">
               <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
                 {vendor.vendorCode}
               </span>
@@ -283,14 +300,10 @@ const VendorViewDetails = () => {
                   {departmentName}
                 </span>
               )}
-              <VendorStatusBadge status={approvalStatus} />
               <span
-                className={`text-xs font-medium px-3 py-1 rounded-full ${vendor.isActive
-                  ? "bg-green-50 text-green-700"
-                  : "bg-red-50 text-red-700"
-                  }`}
+                className={`text-xs font-medium px-3 py-1 rounded-full ${statusPill.className}`}
               >
-                {vendor.isActive ? "Active" : "Inactive"}
+                {statusPill.label}
               </span>
               {vendor.isGstApplicable && (
                 <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
@@ -319,8 +332,8 @@ const VendorViewDetails = () => {
             icon={Briefcase}
           />
           <StatCard
-            label="Approval Status"
-            value={approvalStatus}
+            label="Vendor Status"
+            value={statusPill.label}
             icon={BadgeCheck}
           />
         </div>
