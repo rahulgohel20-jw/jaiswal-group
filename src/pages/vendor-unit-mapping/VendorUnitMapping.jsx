@@ -8,6 +8,9 @@ import {
 } from '@tanstack/react-table';
 import {
   Building2,
+  Check,
+  ChevronDown,
+  Link2,
   Loader2,
   Pencil,
   Plus,
@@ -38,11 +41,13 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { getApiErrorMessage, notify } from '@/utils/toast';
 import { OrgTypes } from '../../constants/orgTypes';
 import VendorUnitMappingFormModal from './VendorUnitMappingFormModal';
 import {
+  assignVendorOutletMapping,
   deleteVendorOutletMapping,
   deleteVendorOutletMappingByVendor,
   getAllActiveVendors,
@@ -599,6 +604,10 @@ const VendorUnitMapping = () => {
   const [unitsLoading, setUnitsLoading] = useState(false);
   const [unitsError, setUnitsError] = useState(null);
 
+  const [selectedVendor, setSelectedVendor] = useState(null);
+  const [selectedUnits, setSelectedUnits] = useState([]);
+  const [saving, setSaving] = useState(false);
+
   // Add / Edit modal: null when closed, otherwise { mode: 'add' | 'edit', target }
   const [formModal, setFormModal] = useState(null);
 
@@ -713,6 +722,18 @@ const VendorUnitMapping = () => {
   useEffect(() => {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   }, [searchText, vendorFilter, unitFilter]);
+
+  const openEditModal = (row) =>
+    setFormModal({
+      mode: 'edit',
+      target: { vendor: row.vendor, units: row.units || [] },
+    });
+  const closeFormModal = () => setFormModal(null);
+
+  const handleFormSaved = async () => {
+    setFormModal(null);
+    await fetchMappings();
+  };
 
   const handleSaveMapping = async () => {
     if (!selectedVendor || selectedUnits.length === 0) return;
@@ -1111,7 +1132,6 @@ const VendorUnitMapping = () => {
               </CardFooter>
             </Card>
           </DataGrid>
-          )}
         </div>
       </div>
 
