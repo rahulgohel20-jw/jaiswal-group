@@ -109,6 +109,16 @@ export const MaterialSourcing = () => {
   // PR generation state (Global PR)
   const [generatedPR, setGeneratedPR] = useState(null);
 
+  // Shortfall = max(required, issue) minus what can actually be fulfilled from available store stock
+  const computeShortfall = (reqQty, issueQty, availQty) => {
+    const req = Math.max(0, Number(reqQty || 0));
+    const issue = Math.max(0, Number(issueQty || 0));
+    const avail = Math.max(0, Number(availQty || 0));
+    const demandQty = Math.max(req, issue);
+    const fulfilledFromStock = Math.min(avail, issue);
+    return Math.max(0, Number((demandQty - fulfilledFromStock).toFixed(3)));
+  };
+
   // Helper to map an indent item from the API response
   const mapIndentItem = (it, idx) => {
     const reqQty = Number(
@@ -135,14 +145,20 @@ export const MaterialSourcing = () => {
         ? Number(it.totalAllocatedIssueQty)
         : Number(it.issueQty ?? Math.min(availStock, reqQty));
 
-    const shortfall =
+    const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
+    const apiShortfall =
       it.shortfallQty !== undefined && it.shortfallQty !== null
         ? Number(it.shortfallQty)
-        : Number(it.netShortfallQty ?? it.rawShortfallQty ?? Math.max(0, reqQty - issueQty));
+        : it.netShortfallQty !== undefined && it.netShortfallQty !== null
+          ? Number(it.netShortfallQty)
+          : it.rawShortfallQty !== undefined && it.rawShortfallQty !== null
+            ? Number(it.rawShortfallQty)
+            : calculatedShortfall;
+    const shortfall = Math.max(apiShortfall, calculatedShortfall);
 
     const rate = Number(it.estimatedUnitRate ?? it.unitRate ?? it.rate ?? it.price ?? 0);
     const cost = Number(it.estimatedTotalCost ?? it.estimatedCost ?? reqQty * rate);
-    const isShortfall = it.isShortfall !== undefined ? Boolean(it.isShortfall) : shortfall > 0;
+    const isShortfall = shortfall > 0;
     const firstSplit = Array.isArray(it.storeSplits) ? it.storeSplits[0] : null;
     const rawMatId = Number(it.rawMaterialId || it.kitchenMenuItemRawMaterialId || 0);
 
@@ -266,6 +282,7 @@ export const MaterialSourcing = () => {
   const [isPRModalOpen, setIsPRModalOpen] = useState(false);
   const [isViewingPR, setIsViewingPR] = useState(false);
   const [selectedIngredientForModal, setSelectedIngredientForModal] = useState(null);
+  const [ingredientModalMode, setIngredientModalMode] = useState('view');
   const [usageByIngredient, setUsageByIngredient] = useState({});
 
   // Call API to generate store indents using strict 4-field payload schema
@@ -383,14 +400,13 @@ export const MaterialSourcing = () => {
                 matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
                   ? Number(matchedApiItem.totalAllocatedIssueQty)
                   : Number(matchedApiItem.issueQty ?? Math.min(availStock, reqQty));
-              const shortfall =
+              const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
+              const apiShortfall =
                 matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
                   ? Number(matchedApiItem.shortfallQty)
-                  : Math.max(0, reqQty - issueQty);
-              const isShortfall =
-                matchedApiItem.isShortfall !== undefined
-                  ? Boolean(matchedApiItem.isShortfall)
-                  : shortfall > 0;
+                  : calculatedShortfall;
+              const shortfall = Math.max(apiShortfall, calculatedShortfall);
+              const isShortfall = shortfall > 0;
 
               return {
                 ...existingItem,
@@ -722,10 +738,12 @@ export const MaterialSourcing = () => {
             matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
               ? Number(matchedApiItem.totalAllocatedIssueQty)
               : Math.min(availStock, reqQty);
-          const shortfall =
+          const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
+          const apiShortfall =
             matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
               ? Number(matchedApiItem.shortfallQty)
-              : Math.max(0, reqQty - issueQty);
+              : calculatedShortfall;
+          const shortfall = Math.max(apiShortfall, calculatedShortfall);
           return {
             ...item,
             issueStore: newStoreName,
@@ -768,6 +786,47 @@ export const MaterialSourcing = () => {
     0
   );
 
+  const syncIngredientIssueFromUsages = (itemId, usagesList) => {
+    const totalIssueQty = Number(
+      usagesList.reduce((sum, u) => sum + Math.max(0, Number(u.issueQty) || 0), 0).toFixed(3)
+    );
+
+    setIngredients((prev) =>
+      prev.map((ing) => {
+        if (ing.id !== itemId) return ing;
+        const reqQty = Number(ing.requiredQty || 0);
+        const availQty = Number(ing.availableStore || 0);
+        const shortfall = computeShortfall(reqQty, totalIssueQty, availQty);
+        const rate = Number(ing.rate || 0);
+        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
+        const updatedSplits =
+          existingSplits.length > 0
+            ? existingSplits.map((sp, spIdx) =>
+              spIdx === 0 ? { ...sp, allocatedIssueQty: totalIssueQty } : sp
+            )
+            : existingSplits;
+        return {
+          ...ing,
+          issueQty: totalIssueQty,
+          shortfall,
+          isShortfall: shortfall > 0,
+          estimatedShortfallCost: Number((shortfall * rate).toFixed(2)),
+          status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+          storeSplits: updatedSplits,
+        };
+      })
+    );
+  };
+
+  const openIngredientModal = (item, mode = 'view') => {
+    setIngredientModalMode(mode);
+    setSelectedIngredientForModal(item);
+    const cached = usageByIngredient[item.id]?.items;
+    if (mode === 'edit' && Array.isArray(cached) && cached.length > 0) {
+      syncIngredientIssueFromUsages(item.id, cached);
+    }
+  };
+
   const handleRecipeUsageIssueQtyChange = (itemId, usageKey, newIssueQtyStr) => {
     const rawVal = newIssueQtyStr === '' ? '' : newIssueQtyStr;
 
@@ -788,34 +847,7 @@ export const MaterialSourcing = () => {
       [itemId]: { ...(prev[itemId] || {}), loading: false, error: null, items: updatedUsages },
     }));
 
-    const totalIssueQty = Number(
-      updatedUsages.reduce((sum, u) => sum + Math.max(0, Number(u.issueQty) || 0), 0).toFixed(3)
-    );
-
-    setIngredients((prev) =>
-      prev.map((ing) => {
-        if (ing.id !== itemId) return ing;
-        const reqQty = Number(ing.requiredQty || 0);
-        const shortfall = Math.max(0, Number((reqQty - totalIssueQty).toFixed(3)));
-        const rate = Number(ing.rate || 0);
-        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
-        const updatedSplits =
-          existingSplits.length > 0
-            ? existingSplits.map((sp, spIdx) =>
-              spIdx === 0 ? { ...sp, allocatedIssueQty: totalIssueQty } : sp
-            )
-            : existingSplits;
-        return {
-          ...ing,
-          issueQty: totalIssueQty,
-          shortfall,
-          isShortfall: shortfall > 0,
-          estimatedShortfallCost: Number((shortfall * rate).toFixed(2)),
-          status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-          storeSplits: updatedSplits,
-        };
-      })
-    );
+    syncIngredientIssueFromUsages(itemId, updatedUsages);
   };
 
   const shiftOptions = useMemo(() => {
@@ -980,7 +1012,7 @@ export const MaterialSourcing = () => {
         const reqQty = Number(ing.requiredQty || ing.recipeRequiredQty || 0);
         const availQty = Number(ing.availableStore || 0);
         const issueQty = Number(ing.issueQty || 0);
-        const shortfall = Number(ing.shortfall != null ? ing.shortfall : Math.max(0, reqQty - issueQty));
+        const shortfall = computeShortfall(reqQty, issueQty, availQty);
         const rate = Number(ing.rate || ing.estimatedUnitRate || 0);
         const totalCost = Number(ing.estimatedCost != null ? ing.estimatedCost : reqQty * rate);
         const shortfallCost = Number(
@@ -1460,7 +1492,7 @@ export const MaterialSourcing = () => {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => setSelectedIngredientForModal(item)}
+                                onClick={() => openIngredientModal(item, 'edit')}
                                 title="Edit issue quantity per recipe in item modal"
                                 className="p-1 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
                               >
@@ -1495,7 +1527,7 @@ export const MaterialSourcing = () => {
                             <button
                               type="button"
                               title="View Ingredient Details"
-                              onClick={() => setSelectedIngredientForModal(item)}
+                              onClick={() => openIngredientModal(item, 'view')}
                               className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
                             >
                               <Eye size={15} />
@@ -1592,6 +1624,9 @@ export const MaterialSourcing = () => {
               items: loadedItems,
             },
           }));
+          if (ingredientModalMode === 'edit' && Array.isArray(loadedItems) && loadedItems.length > 0) {
+            syncIngredientIssueFromUsages(selectedIngredientForModal.id, loadedItems);
+          }
         }}
         onUpdateUsageIssueQty={(usageKey, newVal) => {
           if (!selectedIngredientForModal) return;

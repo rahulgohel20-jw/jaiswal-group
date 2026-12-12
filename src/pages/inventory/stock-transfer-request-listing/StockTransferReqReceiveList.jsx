@@ -402,18 +402,22 @@ const StockTransferReqReceiveList = () => {
             )
             .toFixed(3)
         );
-        const totalAccQty = itemsArr.reduce(
-          (acc, it) =>
-            acc +
-            Number(
-              it.receivedQuantity ??
-              it.acceptedQuantity ??
-              it.baseReceivedQuantity ??
+        const totalAccQty = Number(
+          itemsArr
+            .reduce(
+              (acc, it) =>
+                acc +
+                Number(
+                  it.receivedQuantity ??
+                  it.acceptedQuantity ??
+                  it.baseReceivedQuantity ??
+                  0
+                ),
               0
-            ),
-          0
+            )
+            .toFixed(3)
         );
-        const variance = totalAccQty > 0 ? totalAccQty - totalReqQty : null;
+        const variance = totalAccQty > 0 ? Number((totalAccQty - totalReqQty).toFixed(3)) : null;
 
         const fromSubOutletId = item.fromSubOutletId || item.fromSubOutlet?.id || item.fromSubOrgId || null;
         const toSubOutletId = item.toSubOutletId || item.toSubOutlet?.id || item.toSubOrgId || null;
@@ -483,11 +487,13 @@ const StockTransferReqReceiveList = () => {
             totalAccQty > 0
               ? totalAccQty
               : Number(
-                item.receivedQuantity ??
-                item.acceptedQuantity ??
-                item.totalReceivedQuantity ??
-                item.totalAcceptedQuantity ??
-                0
+                Number(
+                  item.receivedQuantity ??
+                  item.acceptedQuantity ??
+                  item.totalReceivedQuantity ??
+                  item.totalAcceptedQuantity ??
+                  0
+                ).toFixed(3)
               ),
           variance,
           unit: itemsArr[0]?.unitName || itemsArr[0]?.unit || 'Units',
@@ -718,7 +724,7 @@ const StockTransferReqReceiveList = () => {
           />
         ),
         enableSorting: false,
-        size: 200,
+        size: 185,
       },
       {
         id: 'dateAndTime',
@@ -839,15 +845,19 @@ const StockTransferReqReceiveList = () => {
         header: ({ column }) => (
           <DataGridColumnHeader title="RECV QTY" column={column} className="text-xs font-bold" />
         ),
-        cell: ({ row }) => (
-          <span className="font-bold text-xs text-gray-800 whitespace-nowrap">
-            {row.original.totalAcceptedQuantity > 0
-              ? `${row.original.totalAcceptedQuantity} ${formatUnit(row.original.unit)}`
-              : '—'}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const acceptedQty = Number(Number(row.original.totalAcceptedQuantity || 0).toFixed(3));
+          const qtyText = acceptedQty > 0 ? `${acceptedQty} ${formatUnit(row.original.unit)}` : '—';
+          return (
+            <div className="min-w-0 overflow-hidden">
+              <span className="block font-bold text-xs text-gray-800 truncate" title={qtyText}>
+                {qtyText}
+              </span>
+            </div>
+          );
+        },
         enableSorting: false,
-        size: 65,
+        size: 90,
       },
       {
         id: 'status',
@@ -856,7 +866,7 @@ const StockTransferReqReceiveList = () => {
           <DataGridColumnHeader title="STATUS" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex items-center whitespace-nowrap">
+          <div className="flex items-center min-w-0 overflow-hidden">
             <StatusBadge status={row.original.status} />
           </div>
         ),
