@@ -799,8 +799,11 @@ export const CreateProductionPlan = () => {
                   extractedDestinations.push({
                     id: alloc.id || `${key}-${allocIdx}`,
                     destinationOrganizationId: orgId,
+                    destinationOrganizationName: alloc.destinationOrganizationName || data.organizationName || '',
                     destinationSubOutletId: subId,
+                    destinationSubOutletName: alloc.destinationSubOutletName || '',
                     destinationLocationId: locId,
+                    destinationLocationName: alloc.destinationLocationName || '',
                     outlet:
                       alloc.destinationSubOutletName ||
                       alloc.destinationOrganizationName ||
@@ -834,6 +837,14 @@ export const CreateProductionPlan = () => {
           setDestinations(
             fallbackRawDests.map((d, idx) => ({
               id: d.id ?? d.destinationOutletId ?? idx + 1,
+              destinationOrganizationId:
+                d.destinationOrganizationId ||
+                d.destinationOutletId ||
+                d.organizationId ||
+                data.organizationId ||
+                0,
+              destinationSubOutletId: d.destinationSubOutletId || d.subOutletId || null,
+              destinationLocationId: d.destinationLocationId || d.subLocationId || d.storeSubLocationId || null,
               outlet:
                 d.outlet ||
                 d.destinationOutletName ||
@@ -998,8 +1009,11 @@ export const CreateProductionPlan = () => {
                 extractedDestinations.push({
                   id: alloc.id || `${key}-${allocIdx}`,
                   destinationOrganizationId: orgId,
+                  destinationOrganizationName: alloc.destinationOrganizationName || plan.organizationName || '',
                   destinationSubOutletId: subId,
+                  destinationSubOutletName: alloc.destinationSubOutletName || '',
                   destinationLocationId: locId,
+                  destinationLocationName: alloc.destinationLocationName || '',
                   outlet:
                     alloc.destinationSubOutletName ||
                     alloc.destinationOrganizationName ||
@@ -1156,12 +1170,25 @@ export const CreateProductionPlan = () => {
   };
 
   const handleAddDestinationConfirm = (destData) => {
+    const isDuplicate = destinations.some(
+      (d) =>
+        Number(d.destinationOrganizationId || d.destinationOutletId || 0) ===
+          Number(destData.destinationOrganizationId || 0) &&
+        Number(d.destinationSubOutletId || 0) === Number(destData.destinationSubOutletId || 0) &&
+        Number(d.destinationLocationId || 0) === Number(destData.destinationLocationId || 0)
+    );
+    if (isDuplicate) {
+      notify.warning('This destination unit and sub-unit combination is already added.');
+      return;
+    }
+
     const newId = `dest-${Date.now()}-${destinations.length + 1}`;
     setDestinations((prev) => [
       ...prev,
       {
         id: newId,
         ...destData,
+        isAddedInStep1: true,
       },
     ]);
     setIsDestinationModalOpen(false);
@@ -1333,7 +1360,9 @@ export const CreateProductionPlan = () => {
           supervisorName: supervisorName || supervisor || '',
         },
         organizationId: rawPrefillData?.organizationId || selectedPlanObj?.organizationId || 40,
+        organizationName: rawPrefillData?.organizationName || selectedPlanObj?.organizationName || summaryData?.outlet || '',
         subOutletId: rawPrefillData?.subOutletId || selectedPlanObj?.subOutletId || 0,
+        subOutletName: rawPrefillData?.subOutletName || selectedPlanObj?.subOutletName || '',
         items: rawPrefillData?.items || [],
         additionalMaterials: rawPrefillData?.additionalMaterials || [],
         storeIndents: rawPrefillData?.storeIndents || [],
@@ -1372,6 +1401,11 @@ export const CreateProductionPlan = () => {
                   selectedPlan: selectedPlanObj,
                   prefillData: rawPrefillData,
                   items: rawPrefillData?.items || [],
+                  additionalMaterials: rawPrefillData?.additionalMaterials || [],
+                  organizationId: rawPrefillData?.organizationId || selectedPlanObj?.organizationId || 40,
+                  organizationName: rawPrefillData?.organizationName || selectedPlanObj?.organizationName || summaryData?.outlet || '',
+                  subOutletId: rawPrefillData?.subOutletId || selectedPlanObj?.subOutletId || 0,
+                  subOutletName: rawPrefillData?.subOutletName || selectedPlanObj?.subOutletName || '',
                   productionPlanId: activePlanId,
                   planId: activePlanId,
                   id: activePlanId,

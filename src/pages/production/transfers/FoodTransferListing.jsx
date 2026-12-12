@@ -10,6 +10,7 @@ import {
   Eye,
   Loader2,
   Search,
+  Send,
   Truck,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
@@ -91,6 +92,7 @@ const INITIAL_FILTERS = {
 const CHILD_ROUTES = [
   '/production/transfers/:stockTransferId',
   '/inventory/stock-transfer-detail/:id',
+  '/inventory/stock-transfer-request',
 ];
 
 export const FoodTransferListing = () => {
@@ -355,6 +357,20 @@ export const FoodTransferListing = () => {
           from: '/production/transfers',
           stockTransferId: Number(targetId),
           dispatchSummary: row,
+        },
+      });
+    },
+    [navigate]
+  );
+
+  const handleDispatchTransfer = useCallback(
+    (row) => {
+      const targetId = row?.stockTransferRequestId ?? row?.stockTransferId ?? row?.id;
+      if (!targetId) return;
+      navigate(`/inventory/stock-transfer-request?id=${targetId}&mode=dispatch`, {
+        state: {
+          ...(row?.raw || row),
+          from: '/production/transfers',
         },
       });
     },
@@ -651,25 +667,45 @@ export const FoodTransferListing = () => {
             className="py-3 uppercase text-[#43474F] font-semibold text-[11px] justify-center"
           />
         ),
-        cell: ({ row }) => (
-          <div className="flex items-center justify-center whitespace-nowrap">
-            <button
-              type="button"
-              onClick={() => handleOpenDispatch(row.original)}
-              title="View"
-              aria-label="View Transfer"
-              className="p-1 text-slate-600 hover:text-[#084E92] bg-transparent border-0 transition cursor-pointer"
-            >
-              <Eye size={16} />
-            </button>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const normStatus = String(item?.status || '')
+            .trim()
+            .toUpperCase()
+            .replace(/[\s_]/g, '');
+          const isApproved = normStatus === 'APPROVED';
+
+          return (
+            <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => handleOpenDispatch(item)}
+                title="View"
+                aria-label="View Transfer"
+                className="p-1 text-slate-600 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+              >
+                <Eye size={16} />
+              </button>
+              {isApproved && (
+                <button
+                  type="button"
+                  onClick={() => handleDispatchTransfer(item)}
+                  title="Dispatch Transfer"
+                  aria-label="Dispatch Transfer"
+                  className="p-1 text-[#084E92] hover:text-[#063b6f] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                >
+                  <Send size={15} />
+                </button>
+              )}
+            </div>
+          );
+        },
         meta: { headerClassName: 'px-2 overflow-hidden text-center', cellClassName: 'px-2 overflow-hidden' },
-        size: 58,
+        size: 76,
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, handleOpenDispatch]
+    [pageIndex, pageSize, handleOpenDispatch, handleDispatchTransfer]
   );
 
   const pagination = useMemo(

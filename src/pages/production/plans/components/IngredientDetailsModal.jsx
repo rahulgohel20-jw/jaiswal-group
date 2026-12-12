@@ -35,22 +35,6 @@ export const extractUsageList = (data) => {
 };
 
 export const normalizeUsageItems = (list = [], ingredient = null) => {
-  const totalReq = list.reduce(
-    (sum, u) =>
-      sum +
-      Number(
-        u.quantity ??
-        u.requiredQty ??
-        u.totalRequiredQty ??
-        u.usedQty ??
-        u.totalQty ??
-        0
-      ),
-    0
-  );
-  const parentIssueQty = Number(ingredient?.issueQty ?? 0);
-  let remainingIssue = parentIssueQty;
-
   return list.map((u, idx) => {
     const recipe =
       u.recipeName ||
@@ -88,19 +72,7 @@ export const normalizeUsageItems = (list = [], ingredient = null) => {
       (qtyVal > 0 && rateVal > 0 ? qtyVal * rateVal : 0)
     );
 
-    let defaultIssueQty = 0;
-    if (u.issueQty !== undefined && u.issueQty !== null) {
-      defaultIssueQty = Number(u.issueQty);
-    } else if (u.allocatedIssueQty !== undefined && u.allocatedIssueQty !== null) {
-      defaultIssueQty = Number(u.allocatedIssueQty);
-    } else if (list.length === 1) {
-      defaultIssueQty = parentIssueQty;
-    } else if (idx === list.length - 1) {
-      defaultIssueQty = Math.max(0, Number(remainingIssue.toFixed(3)));
-    } else if (totalReq > 0 && parentIssueQty > 0) {
-      defaultIssueQty = Number(((qtyVal / totalReq) * parentIssueQty).toFixed(3));
-      remainingIssue = Math.max(0, remainingIssue - defaultIssueQty);
-    }
+    const defaultIssueQty = Number(qtyVal.toFixed(3));
 
     return {
       usageKey:
@@ -117,7 +89,7 @@ export const normalizeUsageItems = (list = [], ingredient = null) => {
         u.type ||
         (u.captainRecipeName ? 'Captain Sub-Recipe' : 'Direct Recipe'),
       quantity: Number(qtyVal.toFixed(3)),
-      issueQty: Number(defaultIssueQty.toFixed(3)),
+      issueQty: defaultIssueQty,
       unit,
       rate: rateVal,
       cost: Number(costVal.toFixed(2)),

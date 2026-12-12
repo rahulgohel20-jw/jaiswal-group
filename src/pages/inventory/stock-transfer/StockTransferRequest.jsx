@@ -1886,9 +1886,10 @@ const StockTransferRequest = () => {
             : 'Stock transfer request saved successfully'
       );
       navigate(
-        location.state?.fromApproval || isDispatchMode || location.pathname.includes('str-approval')
-          ? '/inventory/str-approval'
-          : '/inventory/stock-transfer'
+        location.state?.from ||
+          (location.state?.fromApproval || isDispatchMode || location.pathname.includes('str-approval')
+            ? '/inventory/str-approval'
+            : '/inventory/stock-transfer')
       );
     } catch (err) {
       const errMsg = err?.response?.data?.message || err?.response?.data?.msg || 'Failed to save transfer request';
@@ -2012,9 +2013,10 @@ const StockTransferRequest = () => {
 
       notify.success('Stock transfer confirmed and dispatched successfully');
       navigate(
-        location.state?.fromApproval || isDispatchMode || location.pathname.includes('str-approval')
-          ? '/inventory/str-approval'
-          : '/inventory/stock-transfer'
+        location.state?.from ||
+          (location.state?.fromApproval || isDispatchMode || location.pathname.includes('str-approval')
+            ? '/inventory/str-approval'
+            : '/inventory/stock-transfer')
       );
     } catch (err) {
       console.error('Error dispatching stock transfer:', err);
@@ -2828,13 +2830,14 @@ const StockTransferRequest = () => {
               type="button"
               onClick={() =>
                 navigate(
-                  isDiscrepancyApprovalMode
-                    ? '/inventory/str-discrepancy-approval'
-                    : isReceiveMode
+                  location.state?.from ||
+                    (isDiscrepancyApprovalMode
+                      ? '/inventory/str-discrepancy-approval'
+                      : isReceiveMode
                       ? '/inventory/transfer-receive-requests'
                       : isDispatchMode || location.state?.fromApproval || location.pathname.includes('str-approval')
-                        ? '/inventory/str-approval'
-                        : '/inventory/stock-transfer'
+                      ? '/inventory/str-approval'
+                      : '/inventory/stock-transfer')
                 )
               }
               className="flex items-center gap-2 px-4 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition shadow-sm cursor-pointer"
