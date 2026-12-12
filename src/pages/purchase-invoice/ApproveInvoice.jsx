@@ -7,6 +7,7 @@ import { notify } from '@/utils/toast';
 import { numberToWords, checkIsInterState, formatCurrency } from '../purchase-order-requests/utils/taxUtils';
 import { updatePurchaseInvoice, getRawMaterialById } from '@/services/apiServices';
 import { getInvoiceById } from '../../services/apiServices';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const toNumber = (value) => Number(value || 0);
 
@@ -81,7 +82,8 @@ const ApproveInvoice = () => {
                     (data.details || []).map((detail) => ({
                         id: detail.id,
                         itemName: detail.rawMaterialName || `Raw Material #${detail.rawMaterialId}`,
-                        brand: detail.brandName || '',
+                        brand: readBrandName(detail),
+                        brandId: readBrandId(detail),
                         added: true,
                         unit: detail.unitName || `Unit #${detail.unitId}`,
                         qty: Number(detail.invoiceQuantity) || 0,
@@ -262,6 +264,7 @@ const ApproveInvoice = () => {
                 igstRate: toNumber(item.igst),
                 invoiceQuantity: toNumber(item.qty),
                 purchaseOrderDetailId: item.purchaseOrderDetailId,
+                brandId: toBrandIdPayload(item.brandId),
                 remarks: item.remarks || '',
                 sgstRate: toNumber(item.sgst),
                 unitPrice: toNumber(item.rate),
@@ -617,11 +620,25 @@ const ApproveInvoice = () => {
                                                         {displayName}
                                                     </div>
 
-                                                    {row.brand && (
-                                                        <div className="mt-0.5 max-w-[220px] truncate text-xs text-gray-500">
-                                                            {row.brand}
-                                                        </div>
-                                                    )}
+                                                    <div className="mt-1 w-[200px]">
+                                                        <BrandDropdown
+                                                            name={`brand-${row.id || index}`}
+                                                            rawMaterialId={row.rawMaterialId}
+                                                            outletId={header.organizationId}
+                                                            value={row.brandId}
+                                                            savedBrandName={row.brand}
+                                                            className="h-8 text-xs"
+                                                            onChange={(brandId, brand) =>
+                                                                setItems((prev) =>
+                                                                    prev.map((it, i) =>
+                                                                        i === index
+                                                                            ? { ...it, brandId, brand: brand?.name || (brandId ? it.brand : '') }
+                                                                            : it
+                                                                    )
+                                                                )
+                                                            }
+                                                        />
+                                                    </div>
                                                 </td>
 
                                                 <td className="px-4 py-3">

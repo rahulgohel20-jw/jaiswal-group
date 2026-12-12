@@ -37,6 +37,7 @@ import { CodeCell } from '@/components/common/CodeCell';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useServerPagination } from '@/hooks/useServerPagination';
+import { readBrandId } from '@/components/common/BrandDropdown';
 import {
   ItemTypeDropdown,
   ItemTypeCell,
@@ -1100,6 +1101,7 @@ const StockTransferReqReceiveList = () => {
             }}
             transferItemId={selectedVisualizerItem.transferItemId}
             itemId={selectedVisualizerItem.itemId}
+            brandId={readBrandId(selectedVisualizerItem) ?? undefined}
             itemType={selectedVisualizerItem.itemType || 'RAW_MATERIAL'}
             unitId={selectedVisualizerItem.unitId ? Number(selectedVisualizerItem.unitId) : undefined}
             fromOrganizationId={selectedVisualizerItem.fromOrganizationId}

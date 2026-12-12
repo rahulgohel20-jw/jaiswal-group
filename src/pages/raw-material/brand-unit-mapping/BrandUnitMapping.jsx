@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { getUserIdFromToken, getOrgIdFromToken } from '@/utils/auth';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { getOrgIdFromToken } from '@/utils/auth';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import {
   getCoreRowModel,
@@ -7,8 +7,9 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
-  ChevronDown,
-  Link2,
+  Loader2,
+  Pencil,
+  Plus,
   Search,
   Tag,
   Trash2,
@@ -27,14 +28,15 @@ import {
 } from '@/components/ui/dialog';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import SearchableSelect from '../../../utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { notify } from '@/utils/toast';
+import BrandUnitMappingFormModal from './BrandUnitMappingFormModal';
 import {
-  createBrandMapping,
   deleteBrandMappingById,
   deleteBrandMappingByOutletAndSubOutlet,
   getAllActiveRawMaterialBrand,
@@ -60,194 +62,6 @@ const TruncatedCell = ({
     {value || '-'}
   </span>
 );
-
-/* -----------------------------------------------------------------------
- * Searchable Multi-Select for Brands
- * -------------------------------------------------------------------- */
-const MultiSelectDropdown = ({
-  label,
-  placeholder,
-  options,
-  selected,
-  onChange,
-  loading,
-  required = false,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const wrapperRef = useRef(null);
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setOpen(false);
-        setQuery('');
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const filteredOptions = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return options;
-    return options.filter((o) => (o.name ?? o.label ?? '').toLowerCase().includes(term));
-  }, [options, query]);
-
-  const isSelected = (id) => selected.some((s) => s.id === id);
-
-  const toggleOption = (option) => {
-    if (isSelected(option.id)) {
-      onChange(selected.filter((s) => s.id !== option.id));
-    } else {
-      onChange([...selected, option]);
-    }
-    setQuery('');
-    inputRef.current?.focus();
-  };
-
-  const removeOption = (id) => {
-    onChange(selected.filter((s) => s.id !== id));
-  };
-
-  const isAllSelected = options.length > 0 && selected.length === options.length;
-
-  const toggleSelectAll = () => {
-    if (isAllSelected) {
-      onChange([]);
-    } else {
-      onChange([...options]);
-    }
-  };
-
-  return (
-    <div ref={wrapperRef} className="relative w-full">
-      <div className="flex items-center justify-between mb-1.5">
-        <label className="text-xs font-semibold text-gray-700 block">
-          {label} {required && <span className="text-red-500">*</span>}
-        </label>
-        {selected.length > 0 && (
-          <span className="text-[11px] font-semibold text-[#084E92] bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded-md">
-            {selected.length} selected
-          </span>
-        )}
-      </div>
-
-      <div
-        onClick={() => {
-          setOpen(true);
-          inputRef.current?.focus();
-        }}
-        className="min-h-10 w-full border border-gray-200 hover:border-gray-300 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 cursor-text bg-white transition shadow-2xs"
-      >
-        {isAllSelected ? (
-          <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-semibold px-2.5 py-1 rounded-md">
-            All Brands Selected ({options.length})
-            <X
-              size={12}
-              className="cursor-pointer hover:text-red-500 ml-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange([]);
-              }}
-            />
-          </span>
-        ) : selected.length > 3 ? (
-          <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2.5 py-1 rounded-md">
-            {selected.length} brands selected
-            <X
-              size={12}
-              className="cursor-pointer hover:text-red-500 ml-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange([]);
-              }}
-            />
-          </span>
-        ) : (
-          selected.map((item) => (
-            <span
-              key={item.id}
-              className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-0.5 rounded"
-            >
-              <span className="truncate max-w-28">{item.name}</span>
-              <X
-                size={12}
-                className="cursor-pointer hover:text-red-500 shrink-0"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  removeOption(item.id);
-                }}
-              />
-            </span>
-          ))
-        )}
-
-        <input
-          ref={inputRef}
-          value={query}
-          onFocus={() => setOpen(true)}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          placeholder={selected.length === 0 ? placeholder : ''}
-          className="flex-1 min-w-22.5 text-xs sm:text-sm outline-none py-1 bg-transparent placeholder:text-gray-400"
-        />
-
-        <ChevronDown
-          size={15}
-          className={`ml-auto text-gray-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-        />
-      </div>
-
-      {open && (
-        <div className="absolute z-30 mt-1.5 w-full bg-white border border-[#C3C6D1] rounded-xl shadow-xl max-h-60 overflow-hidden flex flex-col animate-in fade-in-50 duration-100">
-          <div className="overflow-y-auto divide-y divide-gray-50 text-xs">
-            {loading && (
-              <p className="px-3 py-2.5 text-gray-400">Loading brands...</p>
-            )}
-
-            {!loading && filteredOptions.length === 0 && (
-              <p className="px-3 py-2.5 text-gray-400 text-center">No brands found.</p>
-            )}
-
-            {!loading && options.length > 0 && !query.trim() && (
-              <label className="flex items-center gap-2 px-3 py-2 font-semibold text-[#084E92] hover:bg-blue-50/70 border-b border-gray-100 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isAllSelected}
-                  onChange={toggleSelectAll}
-                  className="accent-[#084E92] rounded"
-                />
-                All Brands ({options.length})
-              </label>
-            )}
-
-            {!loading &&
-              filteredOptions.map((option) => (
-                <label
-                  key={option.id}
-                  className="flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-blue-50/70 cursor-pointer transition"
-                >
-                  <input
-                    type="checkbox"
-                    checked={isSelected(option.id)}
-                    onChange={() => toggleOption(option)}
-                    className="accent-[#084E92] rounded"
-                  />
-                  <span className={`truncate ${isSelected(option.id) ? 'font-semibold text-[#084E92]' : ''}`}>
-                    {option.name}
-                  </span>
-                </label>
-              ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 
 /*  Modal: View & Remove individual brands mapped to an outlet- */
 const AssignedBrandsModal = ({
@@ -347,16 +161,12 @@ const BrandUnitMapping = () => {
     selfOrg,
   } = useOrgScope();
 
-  // Form State
-  const [selectedBrands, setSelectedBrands] = useState([]);
-  const [outletId, setOutletId] = useState('');
-  const [subOutletId, setSubOutletId] = useState('');
-  const [saving, setSaving] = useState(false);
+  // Add / Edit modal: null when closed, otherwise { mode: 'add' | 'edit', target }
+  const [formModal, setFormModal] = useState(null);
 
   // Master Catalogs
   const [brands, setBrands] = useState([]);
   const [brandsLoading, setBrandsLoading] = useState(false);
-  const [subOutlets, setSubOutlets] = useState([]);
   const [filterSubOutlets, setFilterSubOutlets] = useState([]);
 
   // Table & Mappings
@@ -393,7 +203,6 @@ const BrandUnitMapping = () => {
         unit.companyName ||
         unit.name ||
         `Outlet #${unit.id}`;
-      const code = unit.companyCode || unit.code || '';
       return {
         value: String(unit.id),
         label: name,
@@ -412,37 +221,10 @@ const BrandUnitMapping = () => {
 
     if (isOutletUser || !showUnitDropdown) {
       if (loggedInOutlet) {
-        setOutletId(loggedInOutlet);
         setOutletFilter(loggedInOutlet);
       }
     }
   }, [orgScopeLoading, isOutletUser, showUnitDropdown, effectiveOutletId, selfOrg]);
-
-  // Load Sub Outlets for Form when form outletId changes
-  useEffect(() => {
-    if (!outletId || outletId === '0') {
-      setSubOutlets([]);
-      setSubOutletId('');
-      return;
-    }
-
-    let isMounted = true;
-    const fetchSubOutlets = async () => {
-      try {
-        const res = await getAllSubOutletsByOrganization(outletId);
-        if (!isMounted) return;
-        setSubOutlets(extractArray(res));
-      } catch (err) {
-        console.error('Failed to load sub outlets:', err);
-        if (isMounted) setSubOutlets([]);
-      }
-    };
-    fetchSubOutlets();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [outletId]);
 
   // Load Sub Outlets for Filter Bar when outletFilter changes
   useEffect(() => {
@@ -599,46 +381,13 @@ const BrandUnitMapping = () => {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   }, [searchText, brandFilter, outletFilter, subOutletFilter]);
 
-  const handleSaveMapping = async () => {
-    if (selectedBrands.length === 0) {
-      notify.warning('Please select at least one Raw Material Brand.');
-      return;
-    }
-    if (!outletId) {
-      notify.warning('Please select an Outlet.');
-      return;
-    }
+  const openAddModal = () => setFormModal({ mode: 'add', target: null });
+  const openEditModal = (row) => setFormModal({ mode: 'edit', target: row });
+  const closeFormModal = () => setFormModal(null);
 
-    setSaving(true);
-    try {
-      const currentUserId = getUserIdFromToken() || 0;
-      const outletNum = Number(outletId);
-      const subOutletNum = Number(subOutletId) || '';
-      const brandIdList = selectedBrands.map((brand) => Number(brand.id)).filter(Boolean);
-
-      const payload = {
-        brandId: brandIdList,
-        createdBy: currentUserId,
-        outletId: outletNum,
-        subOutletId: subOutletNum,
-      };
-
-      await createBrandMapping(payload);
-
-      setSelectedBrands([]);
-      if (showUnitDropdown && !isOutletUser) {
-        setOutletId('');
-        setSubOutletId('');
-      } else {
-        setSubOutletId('');
-      }
-      await fetchMappings();
-    } catch (err) {
-      console.error('Failed to create brand mapping:', err);
-      notify.error(err?.response?.data?.message || err?.message || 'Failed to save brand mapping.');
-    } finally {
-      setSaving(false);
-    }
+  const handleFormSaved = async () => {
+    setFormModal(null);
+    await fetchMappings();
   };
 
   /* -----------------------------------------------------------------------
@@ -799,19 +548,34 @@ const BrandUnitMapping = () => {
           </span>
         ),
         cell: ({ row }) =>
-          canDelete ? (
-            <Trash2
-              size={18}
-              className="text-red-300 cursor-pointer hover:text-red-700"
-              onClick={() => openDeleteRowConfirm(row.original)}
-              title="Delete All Mappings for this Unit"
-            />
+          canEdit || canDelete ? (
+            <div className="flex items-center gap-3">
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => openEditModal(row.original)}
+                  className="text-[#084E92] hover:text-[#073e77] cursor-pointer transition"
+                  title="Edit Mapping (add brands)"
+                  aria-label="Edit mapping"
+                >
+                  <Pencil size={16} />
+                </button>
+              )}
+              {canDelete && (
+                <Trash2
+                  size={18}
+                  className="text-red-300 cursor-pointer hover:text-red-700"
+                  onClick={() => openDeleteRowConfirm(row.original)}
+                  title="Delete All Mappings for this Unit"
+                />
+              )}
+            </div>
           ) : null,
         enableSorting: false,
-        size: 60,
+        size: 80,
       },
     ],
-    [canDelete, pagination]
+    [canEdit, canDelete, pagination]
   );
 
   const table = useReactTable({
@@ -828,7 +592,10 @@ const BrandUnitMapping = () => {
   }
 
   const isOutletFilterLocked = !showUnitDropdown || isOutletUser;
-  const isSaveDisabled = saving || selectedBrands.length === 0 || !outletId ;
+  const loggedInOutletId =
+    (effectiveOutletId ? String(effectiveOutletId) : '') ||
+    (selfOrg?.id ? String(selfOrg.id) : '') ||
+    (getOrgIdFromToken() ? String(getOrgIdFromToken()) : '');
 
   return (
     <Container>
@@ -837,79 +604,19 @@ const BrandUnitMapping = () => {
         <PageHeader
           title="Brand & Unit Mapping"
           description="Map raw material brands to units and sub units for inventory management."
+          actions={
+            canAdd ? (
+              <HeaderActionButton icon={Plus} onClick={openAddModal}>
+                Add Mapping
+              </HeaderActionButton>
+            ) : null
+          }
         />
 
-        {/* Configuration / Form Card */}
-        {(canAdd || canEdit) && (
-          <div className="mt-4 mb-6">
-            {mappingsError && (
-              <p className="text-xs text-red-500 mb-3 bg-red-50 p-2.5 rounded-lg border border-red-100">
-                {mappingsError}
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-[1.3fr_1fr_1fr_auto] gap-3.5 items-end">
-              {/* Brand MultiSelect */}
-              <MultiSelectDropdown
-                label="Raw Material Brands"
-                placeholder="Select brands..."
-                options={brands}
-                selected={selectedBrands}
-                onChange={setSelectedBrands}
-                loading={brandsLoading}
-                required
-              />
-
-              {/* Unit SearchableSelect */}
-              <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  Unit <span className="text-red-500">*</span>
-                </label>
-                <SearchableSelect
-                  name="outletId"
-                  value={outletId}
-                  disabled={isOutletFilterLocked || orgScopeLoading}
-                  onChange={(e) => {
-                    setOutletId(e.target.value);
-                    setSubOutletId('');
-                  }}
-                  options={outletOptions}
-                  placeholder="Select Unit"
-                />
-              </div>
-
-              {/* Sub Unit SearchableSelect */}
-              <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  Sub Unit
-                </label>
-                <SearchableSelect
-                  name="subOutletId"
-                  value={subOutletId}
-                  disabled={!outletId}
-                  onChange={(e) => setSubOutletId(e.target.value)}
-                  options={subOutlets.map((so) => ({
-                    value: String(so.id),
-                    label: so.subOutletName || so.name || `Sub Outlet #${so.id}`,
-                  }))}
-                  placeholder="Select Sub Unit"
-                  isClearable
-                  clearable
-                />
-              </div>
-
-              {/* Save Button */}
-              <button
-                type="button"
-                onClick={handleSaveMapping}
-                disabled={isSaveDisabled}
-                className="h-10 px-5 bg-[#084E92] hover:bg-[#073e77] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <Link2 size={15} />
-                {saving ? 'Mapping...' : 'Save Mapping'}
-              </button>
-            </div>
-          </div>
+        {mappingsError && (
+          <p className="text-xs text-red-500 bg-red-50 p-2.5 rounded-lg border border-red-100">
+            {mappingsError}
+          </p>
         )}
 
         {/* Filters Row: Search + Brand + Outlet + Sub Outlet */}
@@ -981,11 +688,19 @@ const BrandUnitMapping = () => {
               </p>
             </div>
           ) : mappingsLoading || orgScopeLoading ? (
-            <p className="text-sm text-gray-400 p-8 text-center">Loading brand mappings...</p>
+            <div className="p-8 flex items-center justify-center gap-2 text-sm text-gray-400">
+              <Loader2 size={16} className="animate-spin" />
+              Loading brand mappings...
+            </div>
           ) : (
             <DataGrid
               table={table}
               recordCount={filteredMappings.length}
+              emptyMessage={
+                mappings.length === 0
+                  ? 'No brand mappings yet. Use "Add Mapping" to create one.'
+                  : 'No mappings match the current filters.'
+              }
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
@@ -1007,6 +722,21 @@ const BrandUnitMapping = () => {
           )}
         </div>
       </div>
+
+      {/* Add / Edit Mapping Modal */}
+      <BrandUnitMappingFormModal
+        open={!!formModal}
+        mode={formModal?.mode}
+        target={formModal?.target}
+        onClose={closeFormModal}
+        onSaved={handleFormSaved}
+        brands={brands}
+        brandsLoading={brandsLoading}
+        outletOptions={outletOptions}
+        outletLocked={isOutletFilterLocked}
+        defaultOutletId={outletFilter || (isOutletFilterLocked ? loggedInOutletId : '')}
+        orgScopeLoading={orgScopeLoading}
+      />
 
       {/* "+X More Brands" Modal */}
       <AssignedBrandsModal

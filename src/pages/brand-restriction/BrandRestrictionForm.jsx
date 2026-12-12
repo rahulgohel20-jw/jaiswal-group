@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Loader2, ShieldBan, X } from 'lucide-react';
+import { ChevronDown, Loader2, X } from 'lucide-react';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { ALL_SUB_OUTLETS_VALUE } from './brandRestrictionModel';
 
-const BrandRestrictionMultiSelect = ({
+export const BrandRestrictionMultiSelect = ({
   options = [],
   selectedIds = [],
   restrictedBrandIds = new Set(),
@@ -207,6 +207,10 @@ const BrandRestrictionMultiSelect = ({
   );
 };
 
+/**
+ * Listing filters for Brand Restriction (Unit / Sub Unit scope the table).
+ * Adding and editing restrictions happens in BrandRestrictionModal.
+ */
 const BrandRestrictionForm = ({
   outlets = [],
   loadingOutlets = false,
@@ -216,13 +220,6 @@ const BrandRestrictionForm = ({
   loadingSubOutlets = false,
   selectedSubOutletId = ALL_SUB_OUTLETS_VALUE,
   onSubOutletChange,
-  brands = [],
-  loadingBrands = false,
-  selectedBrandIds = [],
-  onBrandsChange,
-  restrictedBrandIds = new Set(),
-  saving = false,
-  onSave,
 }) => {
   const outletOptions = useMemo(
     () => outlets.map((o) => ({ value: String(o.id), label: o.name })),
@@ -237,12 +234,10 @@ const BrandRestrictionForm = ({
     [subOutlets]
   );
 
-  const canSave = !saving && Boolean(selectedOutletId) && selectedBrandIds.length > 0;
-
   return (
     <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-2xs">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
-        <div className="lg:col-span-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-end max-w-3xl">
+        <div>
           <label className="text-xs font-semibold text-[#1B1B1F] mb-1 block">
             Unit <span className="text-rose-500">*</span>
           </label>
@@ -256,7 +251,7 @@ const BrandRestrictionForm = ({
           />
         </div>
 
-        <div className="lg:col-span-3">
+        <div>
           <label className="text-xs font-semibold text-[#1B1B1F] mb-1 block">
             Sub Unit
           </label>
@@ -278,32 +273,6 @@ const BrandRestrictionForm = ({
             loading={loadingSubOutlets}
             isClearable={false}
           />
-        </div>
-
-        <div className="lg:col-span-4">
-          <BrandRestrictionMultiSelect
-            options={brands}
-            selectedIds={selectedBrandIds}
-            restrictedBrandIds={restrictedBrandIds}
-            onChange={onBrandsChange}
-            loading={loadingBrands}
-          />
-        </div>
-
-        <div className="lg:col-span-2">
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={!canSave}
-            className="h-10.5 w-full px-4 bg-[#084E92] hover:bg-[#073e77] text-white rounded-xl inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {saving ? (
-              <Loader2 size={15} className="animate-spin" />
-            ) : (
-              <ShieldBan size={15} />
-            )}
-            <span>{saving ? 'Saving...' : 'Save Restriction'}</span>
-          </button>
         </div>
       </div>
     </div>

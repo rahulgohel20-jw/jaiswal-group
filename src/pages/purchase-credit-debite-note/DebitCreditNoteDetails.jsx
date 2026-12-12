@@ -21,6 +21,7 @@ import { Container } from '@/components/common/container';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { readBrandName } from '@/components/common/BrandDropdown';
 import { useExportReport } from '@/hooks/useExportReport';
 import { numberToWords } from '@/pages/purchase-order-requests/utils/taxUtils';
 
@@ -487,6 +488,11 @@ const DebitCreditNoteDetails = () => {
                                             <tr key={item.id || idx} className="hover:bg-gray-50/70 transition-colors">
                                                 <td className="px-4 py-3 font-medium text-[#084E92]">
                                                     <div>{item.rawMaterialName || `Material #${item.rawMaterialId}`}</div>
+                                                    {readBrandName(item) && (
+                                                        <div className="text-[10px] text-gray-500 font-normal">
+                                                            Brand: {readBrandName(item)}
+                                                        </div>
+                                                    )}
                                                     <span className='text-[10px] text-gray-400 italic'>{item.remarks || ''}</span>
                                                     {item.batchNo && (
                                                         <span className="text-[10px] text-gray-400 font-mono">

@@ -26,6 +26,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { SearchBar } from "@/components/common/SearchBar";
 import SearchableSelect from "../../../utils/SearchableSelect";
+import { BrandFilterSelect, toBrandFilterParam } from "@/components/common/BrandDropdown";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { notify } from "@/utils/toast";
 import {
@@ -282,6 +283,7 @@ const RawMaterialBarcode = () => {
   const [subOutletId, setSubOutletId] = useState("");
   const [subLocationId, setSubLocationId] = useState("");
   const [selectedMaterialIds, setSelectedMaterialIds] = useState([]);
+  const [brandFilter, setBrandFilter] = useState("");
 
   // Option states
   const [subOutlets, setSubOutlets] = useState([]);
@@ -444,6 +446,8 @@ const RawMaterialBarcode = () => {
           subLocationId: Number(subLocationId) || 0,
           subOutletId: Number(subOutletId) || 0,
         };
+        const brandParam = toBrandFilterParam(brandFilter);
+        if (brandParam !== undefined) payload.brandId = brandParam;
 
         const pageParams = {
           pageNo: pageIndex,
@@ -464,7 +468,7 @@ const RawMaterialBarcode = () => {
         setLoading(false);
       }
     },
-    [outletId, subOutletId, subLocationId, selectedMaterialIds, search, pagination.pageIndex, pagination.pageSize]
+    [outletId, subOutletId, subLocationId, selectedMaterialIds, brandFilter, search, pagination.pageIndex, pagination.pageSize]
   );
 
   const handleListClick = () => {
@@ -512,6 +516,7 @@ const RawMaterialBarcode = () => {
 
   const handleRawMaterialChange = (ids) => {
     setSelectedMaterialIds(ids);
+    setBrandFilter("");
     setBatches([]);
     setTotalRecords(0);
     setHasQueried(false);
@@ -839,7 +844,7 @@ const RawMaterialBarcode = () => {
         <div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
             {/* 1. Unit (Required) */}
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-2">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Unit <span className="text-red-500">*</span>
               </label>
@@ -890,7 +895,7 @@ const RawMaterialBarcode = () => {
             </div>
 
             {/* 4. Raw Material (Multi-select, Required) */}
-            <div className="lg:col-span-4">
+            <div className="lg:col-span-3">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Raw Material <span className="text-red-500">*</span>
               </label>
@@ -900,6 +905,26 @@ const RawMaterialBarcode = () => {
                 loading={loadingMaterials}
                 hasError={Boolean(outletId && selectedMaterialIds.length === 0)}
                 onChange={handleRawMaterialChange}
+              />
+            </div>
+
+            {/* Brand filter */}
+            <div className="lg:col-span-2">
+              <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                Brand
+              </label>
+              <BrandFilterSelect
+                rawMaterialId={selectedMaterialIds.length === 1 ? selectedMaterialIds[0] : undefined}
+                outletId={outletId || undefined}
+                subOutletId={subOutletId || undefined}
+                value={brandFilter}
+                onChange={(val) => {
+                  setBrandFilter(val);
+                  setBatches([]);
+                  setTotalRecords(0);
+                  setHasQueried(false);
+                  setRowSelection({});
+                }}
               />
             </div>
 

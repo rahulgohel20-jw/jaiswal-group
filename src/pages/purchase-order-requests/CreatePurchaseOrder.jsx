@@ -56,6 +56,7 @@ import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
 import { formatRemarks } from '@/utils/textUtils';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const htmlToPlainText = (html = '') => {
   if (!html) return '';
@@ -234,6 +235,9 @@ const CreatePurchaseOrder = () => {
   const [gstMap, setGstMap] = useState({});
   const [cessMap, setCessMap] = useState({});
   const [itemRemarksMap, setItemRemarksMap] = useState({});
+  // Per-line brand keyed by rawMaterialId: { brandId: number|null, brandName }.
+  // A missing entry means "not chosen yet" (BrandDropdown pre-selects the default brand).
+  const [brandMap, setBrandMap] = useState({});
   const [openRemarksMap, setOpenRemarksMap] = useState({});
   const toggleItemRemarks = (id) => setOpenRemarksMap((prev) => ({ ...prev, [id]: !prev[id] }));
   const [commonVendorId, setCommonVendorId] = useState('');
@@ -577,6 +581,16 @@ const CreatePurchaseOrder = () => {
       });
       return next;
     });
+    // Carry the PR line's brand forward to the PO line (null stays "Without Brand").
+    setBrandMap((prev) => {
+      const next = { ...prev };
+      pr.details.forEach((d) => {
+        if (next[d.rawMaterialId] === undefined) {
+          next[d.rawMaterialId] = { brandId: readBrandId(d), brandName: readBrandName(d) };
+        }
+      });
+      return next;
+    });
   }, [pr, isEditingExistingPo]);
 
   // Load PO Record into form states when in edit mode
@@ -607,9 +621,11 @@ const CreatePurchaseOrder = () => {
     const hsnNext = {};
     const gstNext = {};
     const cessNext = {};
+    const brandNext = {};
 
     (poRecord.details || []).forEach((d) => {
       qtyNext[d.rawMaterialId] = d.orderedQuantity ?? d.quantity ?? 0;
+      brandNext[d.rawMaterialId] = { brandId: readBrandId(d), brandName: readBrandName(d) };
       if (d.uomId || d.uomName) {
         uomNext[d.rawMaterialId] = { uomId: d.uomId, uomName: d.uomName };
       }
@@ -641,6 +657,7 @@ const CreatePurchaseOrder = () => {
     setHsnMap((prev) => ({ ...prev, ...hsnNext }));
     setGstMap((prev) => ({ ...prev, ...gstNext }));
     setCessMap((prev) => ({ ...prev, ...cessNext }));
+    setBrandMap((prev) => ({ ...prev, ...brandNext }));
     if (poRecord.otherCosts && Array.isArray(poRecord.otherCosts) && poRecord.otherCosts.length > 0) {
       setOtherCosts(
         poRecord.otherCosts.map((c, i) => ({
@@ -1106,6 +1123,13 @@ const CreatePurchaseOrder = () => {
     );
 
     if (!inBaseline) {
+      // New material line: clear any brand so the material's default brand is pre-selected.
+      setBrandMap((prev) => {
+        if (prev[item.id] === undefined) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
       setManualItems((prev) => {
         if (prev.some((m) => String(m.rawMaterialId) === String(item.id))) return prev;
         return [
@@ -1197,6 +1221,11 @@ const CreatePurchaseOrder = () => {
       return next;
     });
     setCessMap((prev) => {
+      const next = { ...prev };
+      delete next[rawMaterialId];
+      return next;
+    });
+    setBrandMap((prev) => {
       const next = { ...prev };
       delete next[rawMaterialId];
       return next;
@@ -1423,6 +1452,8 @@ const CreatePurchaseOrder = () => {
           uomName: resolvedUnitName,
           vendorId: vId,
           vendorName: vName,
+          brandId: toBrandIdPayload(brandMap[item.rawMaterialId]?.brandId),
+          brandName: brandMap[item.rawMaterialId]?.brandName || '',
           remarks: remarks,
           orderedQty: currentQty,
           transferQuantity: currentQty,
@@ -1441,6 +1472,7 @@ const CreatePurchaseOrder = () => {
     mappedVendors,
     itemRemarksMap,
     poQtyMap,
+    brandMap,
   ]);
 
   const includedItems = purchaseItems.filter(
@@ -1641,6 +1673,7 @@ const CreatePurchaseOrder = () => {
             uomName: currentUom.uomName,
             rawMaterialId: item.rawMaterialId,
             rawMaterialName: item.itemName,
+            brandId: toBrandIdPayload(brandMap[item.rawMaterialId]?.brandId),
             quantity: qty,
             unitPrice: unitPrice,
             discountPercentage,
@@ -1705,6 +1738,7 @@ const CreatePurchaseOrder = () => {
           uomName: currentUom.uomName,
           rawMaterialId: item.rawMaterialId,
           rawMaterialName: item.itemName,
+          brandId: toBrandIdPayload(brandMap[item.rawMaterialId]?.brandId),
           quantity: qty,
           unitPrice: unitPrice,
           discountPercentage,
@@ -2527,6 +2561,7 @@ const CreatePurchaseOrder = () => {
                   </th>
                   <th className="py-2.5 px-1.5 text-left w-32 min-w-[100px] max-w-[140px]">Item Description</th>
                   <th className="py-2.5 px-1 text-left w-32 min-w-[125px]">Unit</th>
+                  <th className="py-2.5 px-1 text-left w-36 min-w-[140px]">Brand</th>
                   <th className="py-2.5 px-1 text-left w-48 min-w-[180px]">Vendor Name</th>
                   <th className="py-2.5 px-1 text-center w-14">Qty</th>
                   <th className="py-2.5 px-1 text-right w-16">Rate (₹) <span className="text-red-500">*</span></th>
@@ -2552,7 +2587,7 @@ const CreatePurchaseOrder = () => {
               <tbody className="divide-y divide-gray-100 text-xs">
                 {purchaseItems.length === 0 ? (
                   <tr>
-                    <td colSpan={(!isGeneratePo && isGstApplicable) ? (hasAnyCessApplicable ? 13 : 12) : 9} className="py-12 text-center">
+                    <td colSpan={(!isGeneratePo && isGstApplicable) ? (hasAnyCessApplicable ? 14 : 13) : 10} className="py-12 text-center">
                       <div className="flex flex-col items-center justify-center max-w-sm mx-auto">
                         <div className="w-10 h-10 rounded-2xl bg-blue-50 flex items-center justify-center text-[#084E92] mb-2.5">
                           <Package className="w-5 h-5" />
@@ -2703,6 +2738,29 @@ const CreatePurchaseOrder = () => {
                               </div>
                             );
                           })()}
+                        </td>
+                        <td className="py-2 px-1 align-top pt-1.5 w-36 min-w-[140px]">
+                          <div className="w-full min-w-[135px]">
+                            <BrandDropdown
+                              name={`brand-${item.rawMaterialId}`}
+                              rawMaterialId={item.rawMaterialId}
+                              outletId={activeOutletId ? Number(activeOutletId) : undefined}
+                              subOutletId={
+                                (selectedSubOutletId || pr?.subOutletId || poRecord?.subOutletId || state?.subOutletId)
+                                  ? Number(selectedSubOutletId || pr?.subOutletId || poRecord?.subOutletId || state?.subOutletId)
+                                  : undefined
+                              }
+                              value={brandMap[item.rawMaterialId]?.brandId}
+                              savedBrandName={brandMap[item.rawMaterialId]?.brandName || ''}
+                              onChange={(brandId, brand) =>
+                                setBrandMap((prev) => ({
+                                  ...prev,
+                                  [item.rawMaterialId]: { brandId, brandName: brand?.name || '' },
+                                }))
+                              }
+                              readOnly={isReadOnly}
+                            />
+                          </div>
                         </td>
                         <td className="py-2 px-1 align-top pt-1.5 w-48 min-w-[180px]">
                           <div className="relative w-full min-w-[175px]">

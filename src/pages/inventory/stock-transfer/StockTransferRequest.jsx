@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
   Trash2,
@@ -20,6 +20,7 @@ import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
+import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router';
 import {
@@ -33,6 +34,7 @@ import {
   approveTransfer,
   dispatchTransfer,
   getCurrentStockListGet,
+  getCurrentStockBrandWise,
   getCompanyById,
   resolveTransferDiscrepancy,
   normalizeStockTransferItemType,
@@ -154,6 +156,70 @@ const normalizeSubUnit = (item) => ({
 });
 
 let rowIdCounter = 1;
+
+// Brand of a transfer line for dispatch: prefer the saved transfer item's brand, else the manifest row's.
+const pickTransferItemBrandId = (serverItem, manifestItem) =>
+  serverItem && (Object.prototype.hasOwnProperty.call(serverItem, 'brandId') || serverItem.brand)
+    ? readBrandId(serverItem)
+    : toBrandIdPayload(manifestItem?.brandId);
+
+// ---- Per-line, brand-aware available stock ----
+// Key identifying the stock a line shows: source scope + item + brand (null = Without Brand).
+const lineStockKey = (orgId, subOutletId, itemId, brandId) =>
+  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(itemId) || 0}|${brandId === null ? 'none' : Number(brandId) || 0}`;
+
+const stockListFromResponse = (res) => {
+  const data = res?.data?.data ?? res?.data ?? [];
+  if (Array.isArray(data)) return data;
+  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
+    if (Array.isArray(data?.[key])) return data[key];
+  }
+  return [];
+};
+
+const stockQtyOf = (s) => {
+  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
+  if (s?.currentStock != null) return Number(s.currentStock);
+  if (s?.availableStock != null) return Number(s.availableStock);
+  if (s?.stock != null) return Number(s.stock);
+  if (s?.quantity != null) return Number(s.quantity);
+  return 0;
+};
+
+const brandStockInFlight = new Map();
+
+/**
+ * Available stock of one item for one brand in the source scope.
+ * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
+ * Concurrent requests for the same item+brand+scope are deduped.
+ */
+const fetchItemBrandStock = ({ itemId, brandId, organizationId, subOutletId, itemType = 'RAW_MATERIAL' }) => {
+  const key = `${itemType}|${lineStockKey(organizationId, subOutletId, itemId, brandId)}`;
+  if (brandStockInFlight.has(key)) return brandStockInFlight.get(key);
+  const withoutBrand = brandId === null;
+  const params = {
+    itemIds: [Number(itemId)],
+    itemType,
+    organizationId: Number(organizationId),
+    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
+    brandId: withoutBrand ? 0 : Number(brandId),
+  };
+  const request = (withoutBrand ? getCurrentStockBrandWise({ ...params, itemId: Number(itemId) }) : getCurrentStockListGet(params))
+    .then((res) => {
+      let rows = stockListFromResponse(res).filter(
+        (s) => Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id) === Number(itemId)
+      );
+      // The server filters by brand; if it still returns rows for several brands, keep the requested one.
+      if (new Set(rows.map(readBrandId)).size > 1) {
+        const target = withoutBrand ? null : Number(brandId);
+        rows = rows.filter((s) => readBrandId(s) === target);
+      }
+      return { stock: rows.reduce((sum, s) => sum + stockQtyOf(s), 0), row: rows[0] || null };
+    })
+    .finally(() => brandStockInFlight.delete(key));
+  brandStockInFlight.set(key, request);
+  return request;
+};
 
 const getCurrentDate = () => new Date().toISOString().split('T')[0];
 
@@ -561,10 +627,10 @@ const StockTransferRequest = () => {
           const stockList = Array.isArray(stockData)
             ? stockData
             : Array.isArray(stockData?.content)
-            ? stockData.content
-            : Array.isArray(stockData?.list)
-            ? stockData.list
-            : [];
+              ? stockData.content
+              : Array.isArray(stockData?.list)
+                ? stockData.list
+                : [];
           if (stockList.length > 0) {
             rawItems = rawItems.map((item) => {
               const matched = stockList.find((s) => Number(s.itemId || s.id) === Number(item.id));
@@ -637,10 +703,10 @@ const StockTransferRequest = () => {
           const stockList = Array.isArray(stockData)
             ? stockData
             : Array.isArray(stockData?.content)
-            ? stockData.content
-            : Array.isArray(stockData?.list)
-            ? stockData.list
-            : [];
+              ? stockData.content
+              : Array.isArray(stockData?.list)
+                ? stockData.list
+                : [];
 
           // Update manifestItems with new stock values and clear outdated batch selections
           setManifestItems((prev) =>
@@ -651,7 +717,8 @@ const StockTransferRequest = () => {
               if (matchedStock) {
                 return {
                   ...row,
-                  currentStock: Number(matchedStock.currentStock ?? 0),
+                  // Lines with a brand get their stock from the brand-aware per-line fetch.
+                  currentStock: row.brandId !== undefined ? row.currentStock : Number(matchedStock.currentStock ?? 0),
                   unit: row.unit && row.unit !== 'Units' ? row.unit : (matchedStock.unitName || matchedStock.unitSymbol || row.unit),
                   unitId: row.unitId || matchedStock.unitId,
                   selectedBatches: [],
@@ -663,7 +730,7 @@ const StockTransferRequest = () => {
               if (matchedRaw) {
                 return {
                   ...row,
-                  currentStock: matchedRaw.currentStock ?? 0,
+                  currentStock: row.brandId !== undefined ? row.currentStock : matchedRaw.currentStock ?? 0,
                   unit: row.unit && row.unit !== 'Units' ? row.unit : matchedRaw.unit,
                   unitId: row.unitId || matchedRaw.unitId,
                   selectedBatches: [],
@@ -687,18 +754,18 @@ const StockTransferRequest = () => {
                 const matchedRaw = updatedItems.find((rm) => Number(rm.id) === Number(row.itemId));
                 return matchedRaw
                   ? {
-                      ...row,
-                      currentStock: matchedRaw.currentStock ?? 0,
-                      selectedBatches: [],
-                      batchNumber: '',
-                      expiryDate: '',
-                    }
+                    ...row,
+                    currentStock: row.brandId !== undefined ? row.currentStock : matchedRaw.currentStock ?? 0,
+                    selectedBatches: [],
+                    batchNumber: '',
+                    expiryDate: '',
+                  }
                   : {
-                      ...row,
-                      selectedBatches: [],
-                      batchNumber: '',
-                      expiryDate: '',
-                    };
+                    ...row,
+                    selectedBatches: [],
+                    batchNumber: '',
+                    expiryDate: '',
+                  };
               })
             );
           }
@@ -934,14 +1001,14 @@ const StockTransferRequest = () => {
           const rawItems = Array.isArray(data.items)
             ? data.items
             : Array.isArray(data.transferItems)
-            ? data.transferItems
-            : Array.isArray(data.details)
-            ? data.details
-            : Array.isArray(location.state?.items)
-            ? location.state.items
-            : Array.isArray(location.state?.transferItems)
-            ? location.state.transferItems
-            : [];
+              ? data.transferItems
+              : Array.isArray(data.details)
+                ? data.details
+                : Array.isArray(location.state?.items)
+                  ? location.state.items
+                  : Array.isArray(location.state?.transferItems)
+                    ? location.state.transferItems
+                    : [];
 
           if (rawItems.length > 0) {
             const itemIds = rawItems
@@ -988,12 +1055,12 @@ const StockTransferRequest = () => {
                     const stockList = Array.isArray(stockData)
                       ? stockData
                       : Array.isArray(stockData?.content)
-                      ? stockData.content
-                      : Array.isArray(stockData?.list)
-                      ? stockData.list
-                      : Array.isArray(stockData?.['Current Stock Details'])
-                      ? stockData['Current Stock Details']
-                      : [];
+                        ? stockData.content
+                        : Array.isArray(stockData?.list)
+                          ? stockData.list
+                          : Array.isArray(stockData?.['Current Stock Details'])
+                            ? stockData['Current Stock Details']
+                            : [];
 
                     stockList.forEach((s) => {
                       const sId = Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id);
@@ -1045,16 +1112,16 @@ const StockTransferRequest = () => {
                   item.acceptedQuantity !== null && item.acceptedQuantity !== undefined
                     ? Number(item.acceptedQuantity)
                     : item.receivedQuantity !== null && item.receivedQuantity !== undefined
-                    ? Number(item.receivedQuantity)
-                    : isReceiveMode
-                    ? originalTransferQty
-                    : 0;
+                      ? Number(item.receivedQuantity)
+                      : isReceiveMode
+                        ? originalTransferQty
+                        : 0;
                 const rejQty =
                   item.rejectedQuantity !== null && item.rejectedQuantity !== undefined
                     ? Number(item.rejectedQuantity)
                     : item.damagedQuantity !== null && item.damagedQuantity !== undefined
-                    ? Number(item.damagedQuantity)
-                    : 0;
+                      ? Number(item.damagedQuantity)
+                      : 0;
 
                 let currentStockVal = 0;
                 if (matchedStock != null) {
@@ -1095,21 +1162,21 @@ const StockTransferRequest = () => {
 
                 const existingBatches = Array.isArray(item.selectedBatches) && item.selectedBatches.length > 0
                   ? item.selectedBatches.map((b) => ({
-                      sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
-                      batchNumber: b.batchNumber || b.batchCode || '',
-                      expiryDate: b.expiryDate || '',
-                      quantity: Number(b.quantity || b.dispatchedQuantity || b.receivedQuantity || 0),
-                      unitRate: Number(b.unitRate || 0),
-                    }))
+                    sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
+                    batchNumber: b.batchNumber || b.batchCode || '',
+                    expiryDate: b.expiryDate || '',
+                    quantity: Number(b.quantity || b.dispatchedQuantity || b.receivedQuantity || 0),
+                    unitRate: Number(b.unitRate || 0),
+                  }))
                   : Array.isArray(item.batchBreakdown) && item.batchBreakdown.length > 0
-                  ? item.batchBreakdown.map((b) => ({
+                    ? item.batchBreakdown.map((b) => ({
                       sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
                       batchNumber: b.batchNumber || b.batchCode || '',
                       expiryDate: b.expiryDate || '',
                       quantity: Number(b.quantity || 0),
                       unitRate: Number(b.unitRate || 0),
                     }))
-                  : [];
+                    : [];
 
                 const shortQty = Number(
                   item.shortageQuantity ??
@@ -1146,6 +1213,8 @@ const StockTransferRequest = () => {
                   expiryDate: item.expiryDate || '',
                   remarks: item.remarks || '',
                   selectedBatches: existingBatches,
+                  brandId: readBrandId(item),
+                  brandName: readBrandName(item),
                 };
               })
             );
@@ -1182,7 +1251,7 @@ const StockTransferRequest = () => {
             return {
               ...row,
               currentStock:
-                matchedItem.currentStock !== undefined && matchedItem.currentStock !== null
+                row.brandId === undefined && matchedItem.currentStock !== undefined && matchedItem.currentStock !== null
                   ? matchedItem.currentStock
                   : row.currentStock,
               itemName: row.itemName && !row.itemName.startsWith('Item #') ? row.itemName : matchedItem.itemName,
@@ -1195,6 +1264,47 @@ const StockTransferRequest = () => {
       );
     }
   }, [items]);
+
+  // Brand-aware available stock per line: whenever a line's item / brand (or the source scope)
+  // changes, fetch that item's stock for the line's brand. Lines whose brand is still loading
+  // (undefined) keep the item-level stock from the bulk fetches.
+  const lineStockRequestRef = useRef({}); // rowId -> stock key requested last
+  const stockSourceOrgId = fromOutlet || (isOutletUser ? effectiveOutletId : '');
+  useEffect(() => {
+    // Receive / discrepancy screens don't show or validate against source stock.
+    if (!stockSourceOrgId || isReceiveMode || isDiscrepancyApprovalMode) return;
+    manifestItems.forEach((line) => {
+      if (line.brandId === undefined || !line.itemId) return;
+      const key = lineStockKey(stockSourceOrgId, fromSubOutlet, line.itemId, line.brandId);
+      if (line.brandStockKey === key || lineStockRequestRef.current[line.rowId] === key) return;
+      lineStockRequestRef.current[line.rowId] = key;
+      fetchItemBrandStock({
+        itemId: line.itemId,
+        brandId: line.brandId,
+        organizationId: stockSourceOrgId,
+        subOutletId: fromSubOutlet,
+      })
+        .then(({ stock, row: stockRow }) => {
+          if (lineStockRequestRef.current[line.rowId] !== key) return; // superseded by a newer brand / scope
+          setManifestItems((prev) =>
+            prev.map((r) =>
+              r.rowId === line.rowId && r.itemId === line.itemId && r.brandId === line.brandId
+                ? {
+                  ...r,
+                  currentStock: stock,
+                  brandStockKey: key,
+                  unit: r.unit && r.unit !== 'Units' ? r.unit : stockRow?.unitName || stockRow?.unitSymbol || r.unit,
+                  unitId: r.unitId || stockRow?.unitId || r.unitId,
+                }
+                : r
+            )
+          );
+        })
+        .catch((err) => {
+          console.warn('Failed to fetch brand-wise stock for item:', line.itemId, err);
+        });
+    });
+  }, [manifestItems, stockSourceOrgId, fromSubOutlet, isReceiveMode, isDiscrepancyApprovalMode]);
 
   // Options - Scope based outlets (strictly company outlets for company user, company-filtered for group user, same parent company for outlet user)
   const companyOptions = useMemo(() => {
@@ -1257,9 +1367,8 @@ const StockTransferRequest = () => {
   const fromSubLocationOptions = useMemo(() => {
     const opts = fromSubLocations.map((loc) => ({
       value: String(loc.id),
-      label: `${loc.subLocationName || loc.locationName || loc.name || `Sub Location #${loc.id}`}${
-        loc.locationType || loc.type ? ` (${loc.locationType || loc.type})` : ''
-      }`,
+      label: `${loc.subLocationName || loc.locationName || loc.name || `Sub Location #${loc.id}`}${loc.locationType || loc.type ? ` (${loc.locationType || loc.type})` : ''
+        }`,
     }));
     if (fromSubLocation && !opts.some((o) => String(o.value) === String(fromSubLocation))) {
       opts.unshift({
@@ -1273,9 +1382,8 @@ const StockTransferRequest = () => {
   const toSubLocationOptions = useMemo(() => {
     const opts = toSubLocations.map((loc) => ({
       value: String(loc.id),
-      label: `${loc.subLocationName || loc.locationName || loc.name || `Sub Location #${loc.id}`}${
-        loc.locationType || loc.type ? ` (${loc.locationType || loc.type})` : ''
-      }`,
+      label: `${loc.subLocationName || loc.locationName || loc.name || `Sub Location #${loc.id}`}${loc.locationType || loc.type ? ` (${loc.locationType || loc.type})` : ''
+        }`,
     }));
     if (toSubLocation && !opts.some((o) => String(o.value) === String(toSubLocation))) {
       opts.unshift({
@@ -1326,6 +1434,8 @@ const StockTransferRequest = () => {
           expiryDate: '',
           remarks: '',
           selectedBatches: [],
+          brandId: undefined,
+          brandName: '',
         },
       ];
     });
@@ -1344,10 +1454,10 @@ const StockTransferRequest = () => {
           const stockList = Array.isArray(stockData)
             ? stockData
             : Array.isArray(stockData?.content)
-            ? stockData.content
-            : Array.isArray(stockData?.list)
-            ? stockData.list
-            : [];
+              ? stockData.content
+              : Array.isArray(stockData?.list)
+                ? stockData.list
+                : [];
           const matchedStock = stockList.find(
             (s) => Number(s.itemId || s.id) === Number(item.id)
           );
@@ -1356,11 +1466,12 @@ const StockTransferRequest = () => {
               prev.map((row) =>
                 row.rowId === newRowId
                   ? {
-                      ...row,
-                      currentStock: Number(matchedStock.currentStock ?? 0),
-                      unit: row.unit && row.unit !== 'Units' ? row.unit : (matchedStock.unitName || matchedStock.unitSymbol || row.unit),
-                      unitId: row.unitId || matchedStock.unitId,
-                    }
+                    ...row,
+                    // Once the line has a brand, the brand-aware per-line fetch owns its stock.
+                    currentStock: row.brandId !== undefined ? row.currentStock : Number(matchedStock.currentStock ?? 0),
+                    unit: row.unit && row.unit !== 'Units' ? row.unit : (matchedStock.unitName || matchedStock.unitSymbol || row.unit),
+                    unitId: row.unitId || matchedStock.unitId,
+                  }
                   : row
               )
             );
@@ -1610,11 +1721,11 @@ const StockTransferRequest = () => {
 
         const formattedBatches = Array.isArray(item.selectedBatches)
           ? item.selectedBatches.map((b) => ({
-              batchNumber: b.batchNumber || b.batchCode || '',
-              expiryDate: b.expiryDate || '',
-              quantity: Number(b.quantity || 0),
-              sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
-            }))
+            batchNumber: b.batchNumber || b.batchCode || '',
+            expiryDate: b.expiryDate || '',
+            quantity: Number(b.quantity || 0),
+            sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
+          }))
           : [];
 
         const primaryBatch = formattedBatches[0];
@@ -1623,6 +1734,7 @@ const StockTransferRequest = () => {
           id: transferItemId,
           itemId: rawItemId,
           itemType: normalizeStockTransferItemType(item.itemType) || 'RAW_MATERIAL',
+          brandId: toBrandIdPayload(item.brandId),
           unitId: Number(item.unitId || 0),
           requestedQuantity: reqQty,
           batchNumber: primaryBatch?.batchNumber || item.batchNumber || '',
@@ -1687,8 +1799,8 @@ const StockTransferRequest = () => {
             serverItems = Array.isArray(freshData?.items)
               ? freshData.items
               : Array.isArray(freshData?.transferItems)
-              ? freshData.transferItems
-              : [];
+                ? freshData.transferItems
+                : [];
           } catch (fetchErr) {
             console.warn('Failed to fetch fresh items for dispatch, using fallback', fetchErr);
           }
@@ -1716,17 +1828,18 @@ const StockTransferRequest = () => {
 
             const formattedBatches = Array.isArray(manifestItem.selectedBatches)
               ? manifestItem.selectedBatches.map((b) => ({
-                  batchNumber: b.batchNumber || b.batchCode || '',
-                  expiryDate: b.expiryDate || '',
-                  quantity: Number(b.quantity || 0),
-                  sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
-                }))
+                batchNumber: b.batchNumber || b.batchCode || '',
+                expiryDate: b.expiryDate || '',
+                quantity: Number(b.quantity || 0),
+                sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
+              }))
               : [];
 
             const primaryBatch = formattedBatches[0];
 
             return {
               transferItemId,
+              brandId: pickTransferItemBrandId(matchedServerItem, manifestItem),
               dispatchedQuantity,
               batchNumber: primaryBatch?.batchNumber || manifestItem.batchNumber || '',
               expiryDate: primaryBatch?.expiryDate || manifestItem.expiryDate || '',
@@ -1769,8 +1882,8 @@ const StockTransferRequest = () => {
         isEditMode
           ? 'Stock transfer request updated successfully'
           : isDispatchMode
-          ? 'Stock transfer details saved successfully'
-          : 'Stock transfer request saved successfully'
+            ? 'Stock transfer details saved successfully'
+            : 'Stock transfer request saved successfully'
       );
       navigate(
         location.state?.from ||
@@ -1837,8 +1950,8 @@ const StockTransferRequest = () => {
         serverItems = Array.isArray(freshData?.items)
           ? freshData.items
           : Array.isArray(freshData?.transferItems)
-          ? freshData.transferItems
-          : [];
+            ? freshData.transferItems
+            : [];
       } catch (fetchErr) {
         console.warn('Failed to fetch fresh items for dispatch, using fallback', fetchErr);
       }
@@ -1868,17 +1981,18 @@ const StockTransferRequest = () => {
 
         const formattedBatches = Array.isArray(manifestItem.selectedBatches)
           ? manifestItem.selectedBatches.map((b) => ({
-              batchNumber: b.batchNumber || b.batchCode || '',
-              expiryDate: b.expiryDate || '',
-              quantity: Number(b.quantity || 0),
-              sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
-            }))
+            batchNumber: b.batchNumber || b.batchCode || '',
+            expiryDate: b.expiryDate || '',
+            quantity: Number(b.quantity || 0),
+            sourceStockBatchId: Number(b.sourceStockBatchId || b.batchId || b.id || 0),
+          }))
           : [];
 
         const primaryBatch = formattedBatches[0];
 
         return {
           transferItemId,
+          brandId: pickTransferItemBrandId(matchedServerItem, manifestItem),
           dispatchedQuantity,
           batchNumber: primaryBatch?.batchNumber || manifestItem.batchNumber || '',
           expiryDate: primaryBatch?.expiryDate || manifestItem.expiryDate || '',
@@ -2173,11 +2287,10 @@ const StockTransferRequest = () => {
                   className="group text-left transition cursor-pointer truncate max-w-full"
                   title="Click to view FIFO Rate Layers & Batches"
                 >
-                  <span className={`text-xs font-semibold truncate ${
-                    isDiscrepancyApprovalMode
+                  <span className={`text-xs font-semibold truncate ${isDiscrepancyApprovalMode
                       ? 'text-[#084E92] hover:text-[#063d73] hover:underline'
                       : 'text-[#0F172A] group-hover:text-[#084E92] group-hover:underline'
-                  }`}>
+                    }`}>
                     {row.original.itemName}
                   </span>
                 </button>
@@ -2188,13 +2301,12 @@ const StockTransferRequest = () => {
                       e.stopPropagation();
                       toggleRemarkInput(rowIdentifier);
                     }}
-                    className={`p-1 rounded-md transition cursor-pointer flex-shrink-0 ${
-                      isRemarkOpen
+                    className={`p-1 rounded-md transition cursor-pointer flex-shrink-0 ${isRemarkOpen
                         ? 'text-[#084E92] bg-blue-50 hover:bg-blue-100 ring-1 ring-blue-200'
                         : hasRemark
-                        ? 'text-blue-600 hover:text-blue-700 hover:bg-blue-50'
-                        : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
-                    }`}
+                          ? 'text-blue-600 hover:text-blue-700 hover:bg-blue-50'
+                          : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                      }`}
                     title={isRemarkOpen ? 'Hide remarks' : hasRemark ? 'Edit remarks' : 'Add remarks'}
                   >
                     <Pencil size={12} className="pointer-events-none" />
@@ -2219,9 +2331,8 @@ const StockTransferRequest = () => {
                 <p
                   onClick={() => !isViewOnly && toggleRemarkInput(rowIdentifier)}
                   title={!isViewOnly ? 'Click to edit remarks' : row.original.remarks}
-                  className={`text-[11px] text-gray-500 italic truncate max-w-[240px] mt-0.5 ${
-                    !isViewOnly ? 'cursor-pointer hover:text-gray-700' : ''
-                  }`}
+                  className={`text-[11px] text-gray-500 italic truncate max-w-[240px] mt-0.5 ${!isViewOnly ? 'cursor-pointer hover:text-gray-700' : ''
+                    }`}
                 >
                   {row.original.remarks}
                 </p>
@@ -2306,6 +2417,52 @@ const StockTransferRequest = () => {
         },
         enableSorting: false,
         size: isDiscrepancyApprovalMode ? 100 : 220,
+      },
+      {
+        id: 'brand',
+        accessorFn: (row) => row.brandName || '',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="BRAND" column={column} className="text-[#43474F] font-bold uppercase text-[11px] truncate" />
+        ),
+        cell: ({ row }) => {
+          const brandReadOnly = isReceiveMode || isDispatchMode || isDiscrepancyApprovalMode || isViewOnly;
+          const sourceOutletId = fromOutlet || (isOutletUser ? effectiveOutletId : '');
+          return (
+            <div className={brandReadOnly ? '' : 'min-w-[150px]'}>
+              <BrandDropdown
+                rawMaterialId={row.original.itemId}
+                outletId={Number(sourceOutletId) || undefined}
+                subOutletId={Number(fromSubOutlet) || undefined}
+                value={row.original.brandId}
+                savedBrandName={row.original.brandName}
+                readOnly={brandReadOnly}
+                autoSelectDefault={!brandReadOnly}
+                onChange={(brandId, brand) =>
+                  setManifestItems((prev) =>
+                    prev.map((r) =>
+                      r.rowId !== row.original.rowId
+                        ? r
+                        : r.brandId === brandId
+                          ? { ...r, brandName: brand?.name || r.brandName || '' }
+                          : {
+                            // Brand changed: batches picked earlier belong to the old brand's stock.
+                            // Available stock is refetched for the new brand by the per-line stock effect.
+                            ...r,
+                            brandId,
+                            brandName: brand?.name || '',
+                            selectedBatches: [],
+                            batchNumber: '',
+                            expiryDate: '',
+                          }
+                    )
+                  )
+                }
+              />
+            </div>
+          );
+        },
+        enableSorting: false,
+        size: isDiscrepancyApprovalMode ? 90 : 150,
       },
       {
         id: 'orderQty',
@@ -2601,6 +2758,7 @@ const StockTransferRequest = () => {
     isViewOnly,
     openBatchVisualizerForItem,
     fromOutlet,
+    fromSubOutlet,
     toOutlet,
     isOutletUser,
     effectiveOutletId,
@@ -2639,12 +2797,12 @@ const StockTransferRequest = () => {
           isDiscrepancyApprovalMode
             ? 'STR Discrepancy Approval'
             : isReceiveMode
-            ? 'Stock Transfer Request Received'
-            : isDispatchMode
-            ? 'STR Approval'
-            : isEditMode
-            ? 'Stock Transfer Request'
-            : 'Stock Transfer Request'
+              ? 'Stock Transfer Request Received'
+              : isDispatchMode
+                ? 'STR Approval'
+                : isEditMode
+                  ? 'Stock Transfer Request'
+                  : 'Stock Transfer Request'
         }
       />
     );
@@ -2660,12 +2818,12 @@ const StockTransferRequest = () => {
             isDiscrepancyApprovalMode
               ? 'Review short quantity discrepancies and decide stock resolution.'
               : isReceiveMode
-              ? 'Review quantities, verify incoming stock batches, and accept or reject the transfer.'
-              : isDispatchMode
-              ? 'Review requested quantities, enter transfer quantities, and confirm dispatch.'
-              : isEditMode
-              ? 'Update requested raw material quantities for this draft transfer request.'
-              : 'Initiate internal inventory transfer between central warehouses and retail sub-outlets.'
+                ? 'Review quantities, verify incoming stock batches, and accept or reject the transfer.'
+                : isDispatchMode
+                  ? 'Review requested quantities, enter transfer quantities, and confirm dispatch.'
+                  : isEditMode
+                    ? 'Update requested raw material quantities for this draft transfer request.'
+                    : 'Initiate internal inventory transfer between central warehouses and retail sub-outlets.'
           }
           actions={
             <button
@@ -2740,8 +2898,8 @@ const StockTransferRequest = () => {
                         isGroupUser && !selectedCompany
                           ? 'Select company first'
                           : unitsLoading
-                          ? 'Loading units...'
-                          : 'Select unit'
+                            ? 'Loading units...'
+                            : 'Select unit'
                       }
                     />
                   )}
@@ -2766,12 +2924,12 @@ const StockTransferRequest = () => {
                       !isOutletUser && !fromOutlet
                         ? 'Select unit first'
                         : subUnitsLoading
-                        ? 'Loading sub-units...'
-                        : fromSubOutletOptions.length === 0
-                        ? 'No sub-units available'
-                        : isFromSubUnitRequired
-                        ? 'Select sub-unit (Mandatory if To empty)'
-                        : 'Select sub-unit'
+                          ? 'Loading sub-units...'
+                          : fromSubOutletOptions.length === 0
+                            ? 'No sub-units available'
+                            : isFromSubUnitRequired
+                              ? 'Select sub-unit (Mandatory if To empty)'
+                              : 'Select sub-unit'
                     }
                   />
                 </div>
@@ -2791,10 +2949,10 @@ const StockTransferRequest = () => {
                       !fromSubOutlet
                         ? 'Select sub-unit first'
                         : fromSubLocationsLoading
-                        ? 'Loading sub-locations...'
-                        : fromSubLocations.length === 0
-                        ? 'None available'
-                        : 'Select sub-location'
+                          ? 'Loading sub-locations...'
+                          : fromSubLocations.length === 0
+                            ? 'None available'
+                            : 'Select sub-location'
                     }
                   />
                 </div>
@@ -2819,8 +2977,8 @@ const StockTransferRequest = () => {
                       isGroupUser && !selectedCompany
                         ? 'Select company first'
                         : unitsLoading
-                        ? 'Loading units...'
-                        : 'Select unit'
+                          ? 'Loading units...'
+                          : 'Select unit'
                     }
                   />
                 </div>
@@ -2848,12 +3006,12 @@ const StockTransferRequest = () => {
                       !toOutlet
                         ? 'Select unit first'
                         : subUnitsLoading
-                        ? 'Loading sub-units...'
-                        : toSubOutletOptions.length === 0
-                        ? 'No sub-units available'
-                        : isToSubUnitRequired
-                        ? 'Select sub-unit (Mandatory if From empty)'
-                        : 'Select sub-unit'
+                          ? 'Loading sub-units...'
+                          : toSubOutletOptions.length === 0
+                            ? 'No sub-units available'
+                            : isToSubUnitRequired
+                              ? 'Select sub-unit (Mandatory if From empty)'
+                              : 'Select sub-unit'
                     }
                   />
                 </div>
@@ -2873,10 +3031,10 @@ const StockTransferRequest = () => {
                       !toSubOutlet
                         ? 'Select sub-unit first'
                         : toSubLocationsLoading
-                        ? 'Loading sub-locations...'
-                        : toSubLocations.length === 0
-                        ? 'None available'
-                        : 'Select sub-location'
+                          ? 'Loading sub-locations...'
+                          : toSubLocations.length === 0
+                            ? 'None available'
+                            : 'Select sub-location'
                     }
                   />
                 </div>
@@ -2952,8 +3110,8 @@ const StockTransferRequest = () => {
                       isDiscrepancyApprovalMode
                         ? 'Area Manager overall remarks/notes...'
                         : isReceiveMode
-                        ? 'Mandatory reason/remarks for acceptance or rejection...'
-                        : 'Notes or transport reference...'
+                          ? 'Mandatory reason/remarks for acceptance or rejection...'
+                          : 'Notes or transport reference...'
                     }
                     disabled={isViewOnly}
                     className="h-10 w-full mt-1.5 border border-[#E2E8F0] rounded-xl px-3.5 text-xs outline-none bg-white focus:border-[#2952E3] disabled:bg-gray-50"
@@ -2976,10 +3134,10 @@ const StockTransferRequest = () => {
                       isGroupUser && !selectedCompany
                         ? 'Please select Company first...'
                         : !isOutletUser && !fromOutlet
-                        ? 'Please select From Outlet first...'
-                        : itemsLoading
-                        ? 'Loading items...'
-                        : 'Search & select item to transfer by name or code...'
+                          ? 'Please select From Outlet first...'
+                          : itemsLoading
+                            ? 'Loading items...'
+                            : 'Search & select item to transfer by name or code...'
                     }
                     label="Add Raw Material Item"
                     isSticky={false}
@@ -3008,10 +3166,10 @@ const StockTransferRequest = () => {
                       {isDiscrepancyApprovalMode
                         ? 'Review item shortages and assign resolution decisions with reasons.'
                         : isReceiveMode
-                        ? 'Verify accepted quantities against transfer manifest.'
-                        : isDispatchMode
-                        ? 'Review requested quantities and enter transfer quantities for dispatch.'
-                        : 'Review requested raw material quantities and current stock.'}
+                          ? 'Verify accepted quantities against transfer manifest.'
+                          : isDispatchMode
+                            ? 'Review requested quantities and enter transfer quantities for dispatch.'
+                            : 'Review requested raw material quantities and current stock.'}
                     </span>
                   </div>
                 </div>
@@ -3258,6 +3416,7 @@ const StockTransferRequest = () => {
             toOrganizationId={selectedVisualizerItem.toOrganizationId || (toOutlet ? Number(toOutlet) : undefined)}
             toSubOutletId={selectedVisualizerItem.toSubOutletId || (toSubOutlet ? Number(toSubOutlet) : undefined)}
             toSubLocationId={selectedVisualizerItem.toSubLocationId || (toSubLocation ? Number(toSubLocation) : undefined)}
+            brandId={toBrandIdPayload(selectedVisualizerItem.brandId) ?? undefined}
             itemName={selectedVisualizerItem.itemName}
             fromOutletName={selectedVisualizerItem.fromOutletName}
             toOutletName={selectedVisualizerItem.toOutletName}

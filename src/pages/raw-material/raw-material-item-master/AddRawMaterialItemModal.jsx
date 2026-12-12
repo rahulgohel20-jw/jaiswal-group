@@ -50,7 +50,6 @@ const emptyForm = {
   rawMaterialSubCatId: '',
   status: 'Active',
   unitId: '',
-  brandId: '',
   brandMappings: [],
   supplierRate: '',
   dailyConsumption: '',
@@ -60,11 +59,10 @@ const emptyForm = {
   minOrder: '',
   sequence: '',
   weightPer100Pax: '',
+  isGeneralFix: false,
   hsnCode: '',
   tax: '',
   isCessApplicable: false,
-  isUsedBy: false,
-  isGeneralFix: false,
   isApplyCal: false,
   file: null,
   imageUrl: '',
@@ -143,14 +141,19 @@ const normalizeBrand = (data) => {
   return { id, name };
 };
 
+const toBool = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
 const normalizeBrandMappingEntry = (m) => {
   const brandId = Number(m?.brandId ?? m?.brand?.id ?? 0);
   return {
     id: m?.id ? Number(m.id) : 0,
     brandId,
     brandName: m?.brandName || m?.brand?.name || m?.name || (brandId ? `Brand #${brandId}` : ''),
-    isDefault: Boolean(m?.isDefault),
+    // No primary brand: every associated brand is treated as default.
+    isDefault: true,
     isActive: m?.isActive === undefined || m?.isActive === null ? true : Boolean(m.isActive),
+    // Brand-wise flags, bound from the API per brand mapping.
+    isUsedBy: toBool(m?.isUsedBy),
     minStock: m?.minStock !== null && m?.minStock !== undefined && m?.minStock !== '' ? String(m.minStock) : '',
     maxStock: m?.maxStock !== null && m?.maxStock !== undefined && m?.maxStock !== '' ? String(m.maxStock) : '',
     minOrder: m?.minOrder !== null && m?.minOrder !== undefined && m?.minOrder !== '' ? String(m.minOrder) : '',
@@ -174,12 +177,14 @@ const normalizeBrandMappingEntry = (m) => {
   };
 };
 
-const createEmptyBrandMapping = (brandObj, isDefault = false) => ({
+const createEmptyBrandMapping = (brandObj) => ({
   id: 0,
   brandId: Number(brandObj?.id ?? brandObj?.brandId ?? 0),
   brandName: brandObj?.name || brandObj?.brandName || `Brand #${brandObj?.id}`,
-  isDefault: Boolean(isDefault),
+  isDefault: true,
   isActive: true,
+  // Defaults come from the brand's API data when provided (no hardcoded defaults).
+  isUsedBy: toBool(brandObj?.isUsedBy),
   minStock: '',
   maxStock: '',
   minOrder: '',
@@ -441,7 +446,11 @@ const AddRawMaterialItemModal = () => {
     try {
       const res = await getRawMaterialCategoryBrandsByCategoryId(categoryId);
       const brandData = res?.data?.data?.['Raw Material Brand Details'] || [];
-      let brandList = brandData.map((item) => ({ id: item.brandId, name: item.brandName }));
+      let brandList = brandData.map((item) => ({
+        id: item.brandId,
+        name: item.brandName,
+        isUsedBy: item.isUsedBy,
+      }));
       if (
         editBrand?.id != null &&
         editBrand?.name &&
@@ -512,16 +521,13 @@ const AddRawMaterialItemModal = () => {
       : [];
 
     if (mappedList.length === 0 && brand?.id != null) {
-      mappedList = [createEmptyBrandMapping(brand, true)];
+      mappedList = [createEmptyBrandMapping(brand)];
     }
 
-    const defaultEntry = mappedList.find((bm) => bm.isDefault) || mappedList[0];
-    const resolvedBrandId =
-      brand?.id != null && brand?.id !== ''
-        ? String(brand.id)
-        : defaultEntry?.brandId
-          ? String(defaultEntry.brandId)
-          : '';
+    // Edit mode: show every associated brand's block pre-filled and expanded.
+    setExpandedBrandIds(
+      mappedList.reduce((acc, bm) => ({ ...acc, [String(bm.brandId)]: true }), {})
+    );
 
     setForm({
       nameEnglish: editData.nameEnglish || '',
@@ -529,7 +535,6 @@ const AddRawMaterialItemModal = () => {
       rawMaterialCatId: String(category?.id ?? ''),
       rawMaterialSubCatId: String(subCategory?.id ?? ''),
       unitId: String(unit?.id ?? ''),
-      brandId: resolvedBrandId,
       brandMappings: mappedList,
       supplierRate: editData.supplierRate ?? '',
       dailyConsumption: editData.dailyConsumption ?? '',
@@ -539,11 +544,10 @@ const AddRawMaterialItemModal = () => {
       minOrder: editData.minOrder ?? '',
       sequence: editData.sequence ?? '',
       weightPer100Pax: editData.weightPer100Pax ?? '',
+      isGeneralFix: Boolean(editData.isGeneralFix === true || editData.isGeneralFix === 'true' || editData.isGeneralFix === 1),
       hsnCode: editData.hsnCode ?? '',
       tax: editData.tax ?? '',
       isCessApplicable: Boolean(editData.isCessApplicable || Number(editData.cess) > 0),
-      isUsedBy: Boolean(editData.isUsedBy || editData.useByDate),
-      isGeneralFix: Boolean(editData.isGeneralFix === true || editData.isGeneralFix === 'true' || editData.isGeneralFix === 1),
       isApplyCal: Boolean(editData.isApplyCal === true || editData.isApplyCal === 'true' || editData.isApplyCal === 1),
       file: null,
       imageUrl: latestImage,
@@ -641,47 +645,40 @@ const AddRawMaterialItemModal = () => {
 
   const imagePreview = form.file ? URL.createObjectURL(form.file) : form.imageUrl;
 
+  const expandBrandBlocks = (brandIds) => {
+    if (!brandIds.length) return;
+    setExpandedBrandIds((prev) => {
+      const next = { ...prev };
+      brandIds.forEach((id) => {
+        next[String(id)] = true;
+      });
+      return next;
+    });
+  };
+
+  // Adds a full Brand Mapping block for each newly selected brand; existing blocks keep their values.
   const handleSelectedBrandsChange = (nextBrandList) => {
+    const existingIds = new Set((form.brandMappings || []).map((bm) => String(bm.brandId)));
+    const addedIds = [];
     setForm((prev) => {
       const existingByBrandId = new Map(
         (prev.brandMappings || []).map((bm) => [String(bm.brandId), bm])
       );
-      const nextMappings = (nextBrandList || []).map((b, idx) => {
+      const seen = new Set();
+      const nextMappings = [];
+      (nextBrandList || []).forEach((b) => {
         const key = String(b.id);
-        const existing = existingByBrandId.get(key);
-        if (existing) return existing;
-        const shouldBeDefault =
-          (prev.brandMappings || []).length === 0 && idx === 0 && !prev.brandId;
-        return createEmptyBrandMapping(b, shouldBeDefault);
+        if (seen.has(key)) return; // same brand must not be added twice
+        seen.add(key);
+        nextMappings.push(existingByBrandId.get(key) || createEmptyBrandMapping(b));
       });
-
-      const hasDefault = nextMappings.some((m) => m.isDefault);
-      if (!hasDefault && nextMappings.length > 0 && prev.brandId) {
-        const match = nextMappings.find((m) => String(m.brandId) === String(prev.brandId));
-        if (match) match.isDefault = true;
-      }
-
-      const defaultEntry = nextMappings.find((m) => m.isDefault) || nextMappings[0];
-      const nextBrandId = defaultEntry ? String(defaultEntry.brandId) : '';
-
-      return {
-        ...prev,
-        brandId: nextBrandId,
-        brandMappings: nextMappings,
-      };
+      return { ...prev, brandMappings: nextMappings };
     });
+    (nextBrandList || []).forEach((b) => {
+      if (!existingIds.has(String(b.id))) addedIds.push(b.id);
+    });
+    expandBrandBlocks(addedIds);
     setErrors((prev) => ({ ...prev, brandMappings: '' }));
-  };
-
-  const handleSetDefaultBrandMapping = (brandId) => {
-    setForm((prev) => ({
-      ...prev,
-      brandId: String(brandId),
-      brandMappings: (prev.brandMappings || []).map((bm) => ({
-        ...bm,
-        isDefault: String(bm.brandId) === String(brandId),
-      })),
-    }));
   };
 
   const updateBrandMappingField = (brandId, key, value) => {
@@ -694,27 +691,14 @@ const AddRawMaterialItemModal = () => {
     setErrors((prev) => ({ ...prev, brandMappings: '' }));
   };
 
+  // Removes only this brand's block.
   const removeBrandMappingRow = (brandId) => {
-    setForm((prev) => {
-      const filtered = (prev.brandMappings || []).filter(
+    setForm((prev) => ({
+      ...prev,
+      brandMappings: (prev.brandMappings || []).filter(
         (bm) => String(bm.brandId) !== String(brandId)
-      );
-      let nextBrandId = prev.brandId;
-      if (String(prev.brandId) === String(brandId)) {
-        const first = filtered[0];
-        if (first) {
-          first.isDefault = true;
-          nextBrandId = String(first.brandId);
-        } else {
-          nextBrandId = '';
-        }
-      }
-      return {
-        ...prev,
-        brandId: nextBrandId,
-        brandMappings: filtered,
-      };
-    });
+      ),
+    }));
   };
 
   const copyMasterDefaultsToBrand = (brandId) => {
@@ -754,19 +738,16 @@ const AddRawMaterialItemModal = () => {
       formData.append('unitId', Number(form.unitId));
 
       const mappings = form.brandMappings || [];
-      const defaultMapping = mappings.find((bm) => bm.isDefault) || mappings[0];
-      const effectiveBrandId = form.brandId !== '' ? form.brandId : defaultMapping?.brandId ?? '';
-      if (effectiveBrandId !== '') {
-        formData.append('brandId', Number(effectiveBrandId));
-      }
 
       mappings.forEach((bm, idx) => {
         if (bm.id && Number(bm.id) > 0) {
           formData.append(`brandMappings[${idx}].id`, Number(bm.id));
         }
         formData.append(`brandMappings[${idx}].brandId`, Number(bm.brandId));
-        formData.append(`brandMappings[${idx}].isDefault`, Boolean(bm.isDefault));
+        // No primary brand: every associated brand is sent as default.
+        formData.append(`brandMappings[${idx}].isDefault`, true);
         formData.append(`brandMappings[${idx}].isActive`, bm.isActive !== false);
+        formData.append(`brandMappings[${idx}].isUsedBy`, Boolean(bm.isUsedBy));
         if (bm.minStock !== '' && bm.minStock !== null && bm.minStock !== undefined) {
           formData.append(`brandMappings[${idx}].minStock`, Number(bm.minStock));
         }
@@ -804,10 +785,11 @@ const AddRawMaterialItemModal = () => {
       if (form.supplierRate !== '') formData.append('supplierRate', Number(form.supplierRate));
       if (form.dailyConsumption !== '') formData.append('dailyConsumption', form.dailyConsumption);
       if (form.sequence !== '') formData.append('sequence', Number(form.sequence));
-      if (form.weightPer100Pax !== '') formData.append('weightPer100Pax', Number(form.weightPer100Pax));
-      if (form.opbStock !== '') formData.append('opbStock', Number(form.opbStock));
-      formData.append('isUsedBy', Boolean(form.isUsedBy));
+      if (form.isGeneralFix && form.weightPer100Pax !== '') {
+        formData.append('weightPer100Pax', Number(form.weightPer100Pax));
+      }
       formData.append('isGeneralFix', Boolean(form.isGeneralFix));
+      if (form.opbStock !== '') formData.append('opbStock', Number(form.opbStock));
       formData.append('isApplyCal', Boolean(form.isApplyCal));
       formData.append('userId', userId);
 
@@ -936,49 +918,54 @@ const AddRawMaterialItemModal = () => {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label className="text-xs font-semibold text-gray-700 block">
-                      Category <span className="text-red-500">*</span>
-                    </label>
-                    {!isViewOnly && (
-                      <QuickAddIcon
-                        title="Add Category"
-                        onClick={() => setIsCategoryModalOpen(true)}
+                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                    Category <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex gap-1.5 items-center">
+                    <div className="flex-1 min-w-0">
+                      <SearchableSelect
+                        disabled={isViewOnly || loadingCategories}
+                        name="rawMaterialCatId"
+                        value={form.rawMaterialCatId}
+                        onChange={(e) => {
+                          const categoryId = String(e.target.value);
+                          set('rawMaterialCatId', categoryId);
+                          setForm((prev) => ({
+                            ...prev,
+                            rawMaterialCatId: categoryId,
+                            brandMappings: [],
+                          }));
+                          fetchBrands(categoryId);
+                          fetchSubCategoriesForCategory(categoryId);
+                          const foundCat = allCategories.find((c) => String(c.id) === categoryId);
+                          const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
+                          if (targetTypeId) {
+                            set('rawMaterialCatTypeId', String(targetTypeId));
+                          }
+                        }}
+                        options={categories.map((item) => ({
+                          value: String(item.id),
+                          label: item.nameEnglish,
+                        }))}
+                        placeholder={
+                          loadingCategories
+                            ? 'Loading...'
+                            : 'Select Category'
+                        }
+                        error={!!errors.rawMaterialCatId}
                       />
+                    </div>
+                    {!isViewOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setIsCategoryModalOpen(true)}
+                        className="w-10 h-10 border border-[#C3C6D1] rounded-lg hover:bg-gray-50 flex items-center justify-center text-[#00376C] shrink-0 transition cursor-pointer"
+                        title="Add Category"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
                     )}
                   </div>
-                  <SearchableSelect
-                    disabled={isViewOnly || loadingCategories}
-                    name="rawMaterialCatId"
-                    value={form.rawMaterialCatId}
-                    onChange={(e) => {
-                      const categoryId = String(e.target.value);
-                      set('rawMaterialCatId', categoryId);
-                      setForm((prev) => ({
-                        ...prev,
-                        rawMaterialCatId: categoryId,
-                        brandId: '',
-                        brandMappings: [],
-                      }));
-                      fetchBrands(categoryId);
-                      fetchSubCategoriesForCategory(categoryId);
-                      const foundCat = allCategories.find((c) => String(c.id) === categoryId);
-                      const targetTypeId = foundCat?.rawMaterialCatTypeId || foundCat?.categoryTypeId;
-                      if (targetTypeId) {
-                        set('rawMaterialCatTypeId', String(targetTypeId));
-                      }
-                    }}
-                    options={categories.map((item) => ({
-                      value: String(item.id),
-                      label: item.nameEnglish,
-                    }))}
-                    placeholder={
-                      loadingCategories
-                        ? 'Loading...'
-                        : 'Select Category'
-                    }
-                    error={!!errors.rawMaterialCatId}
-                  />
                   {errors.rawMaterialCatId && (
                     <p className="text-red-500 text-xs mt-1">{errors.rawMaterialCatId}</p>
                   )}
@@ -1049,90 +1036,16 @@ const AddRawMaterialItemModal = () => {
                   )}
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label className="text-xs font-semibold text-gray-700 block">
-                      Primary / Default Brand
-                    </label>
-                    {!isViewOnly && (
-                      <QuickAddIcon
-                        title="Add Brand"
-                        onClick={() => setIsBrandModalOpen(true)}
-                      />
-                    )}
-                  </div>
-                  <SearchableSelect
-                    disabled={isViewOnly}
-                    name="brandId"
-                    value={form.brandId}
-                    onChange={(e) => {
-                      const nextBrandId = String(e.target.value);
-                      setForm((prev) => {
-                        if (!nextBrandId) {
-                          return {
-                            ...prev,
-                            brandId: '',
-                            brandMappings: (prev.brandMappings || []).map((bm) => ({
-                              ...bm,
-                              isDefault: false,
-                            })),
-                          };
-                        }
-                        const foundOpt = brands.find((b) => String(b.id) === nextBrandId);
-                        const existsInMap = (prev.brandMappings || []).some(
-                          (bm) => String(bm.brandId) === nextBrandId
-                        );
-                        const nextMappings = existsInMap
-                          ? (prev.brandMappings || []).map((bm) => ({
-                            ...bm,
-                            isDefault: String(bm.brandId) === nextBrandId,
-                          }))
-                          : [
-                            ...(prev.brandMappings || []).map((bm) => ({
-                              ...bm,
-                              isDefault: false,
-                            })),
-                            createEmptyBrandMapping(
-                              foundOpt || { id: Number(nextBrandId), name: `Brand #${nextBrandId}` },
-                              true
-                            ),
-                          ];
-                        return {
-                          ...prev,
-                          brandId: nextBrandId,
-                          brandMappings: nextMappings,
-                        };
-                      });
-                    }}
-                    options={brands.map((item) => ({
-                      value: String(item.id),
-                      label: item.name,
-                    }))}
-                    placeholder="Select Primary Brand"
-                  />
-                </div>
               </div>
             </div>
 
-            {/* Section 2: General Configuration */}
+            {/* Section 2: General Configuration (item-level) */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs space-y-4">
               <h3 className="text-sm font-semibold text-[#00376C] border-b border-gray-100 pb-2.5">
                 General Configuration
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
-                <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center min-h-14.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-gray-700">Is Use By?</span>
-                    <SmallToggle
-                      disabled={isViewOnly}
-                      checked={form.isUsedBy}
-                      onChange={() => set('isUsedBy', !form.isUsedBy)}
-                      label="Is use by"
-                    />
-                  </div>
-                </div>
-
                 <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center min-h-14.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-gray-700">Is General Fix?</span>
@@ -1216,286 +1129,290 @@ const AddRawMaterialItemModal = () => {
                   {(form.brandMappings || []).map((bm) => {
                     const isExpanded = Boolean(expandedBrandIds[String(bm.brandId)]);
                     return (
-                    <div
-                      key={bm.brandId}
-                      className="border border-[#E2E8F0] rounded-xl overflow-hidden bg-slate-50/30"
-                    >
                       <div
-                        onClick={() => toggleBrandExpand(bm.brandId)}
-                        className={`px-4 py-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-slate-100/70 transition ${
-                          isExpanded ? 'border-b border-gray-100' : ''
-                        }`}
+                        key={bm.brandId}
+                        className="border border-[#E2E8F0] rounded-xl overflow-hidden bg-slate-50/30"
                       >
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <span className="text-gray-500">
-                            {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                          </span>
-                          <span className="text-xs font-bold text-gray-900">
-                            {bm.brandName}
-                          </span>
-                          {bm.isDefault && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <Star size={10} />
-                              Default
+                        <div
+                          onClick={() => toggleBrandExpand(bm.brandId)}
+                          className={`px-4 py-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-slate-100/70 transition ${isExpanded ? 'border-b border-gray-100' : ''
+                            }`}
+                        >
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-gray-500">
+                              {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                             </span>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${bm.isActive
+                            <span className="text-xs font-bold text-gray-900">
+                              {bm.brandName}
+                            </span>
+                            {bm.isDefault && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <Star size={10} />
+                                Default
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${bm.isActive
                                 ? 'bg-blue-50 text-[#084E92]'
                                 : 'bg-gray-100 text-gray-500'
-                              }`}
-                          >
-                            {bm.isActive ? 'Active' : 'Inactive'}
-                          </span>
+                                }`}
+                            >
+                              {bm.isActive ? 'Active' : 'Inactive'}
+                            </span>
+                          </div>
+
+                          {!isViewOnly && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center gap-3 flex-wrap text-xs"
+                            >
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                                <input
+                                  type="checkbox"
+                                  checked={bm.isActive}
+                                  onChange={(e) =>
+                                    updateBrandMappingField(bm.brandId, 'isActive', e.target.checked)
+                                  }
+                                  className="accent-[#084E92]"
+                                />
+                                Active
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => copyMasterDefaultsToBrand(bm.brandId)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0"
+                              >
+                                <Copy size={11} />
+                                Copy Item Defaults
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeBrandMappingRow(bm.brandId)}
+                                className="p-1 text-gray-400 hover:text-rose-600 cursor-pointer bg-transparent border-0"
+                                title="Remove brand mapping"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          )}
                         </div>
 
-                        {!isViewOnly && (
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center gap-3 flex-wrap text-xs"
-                          >
-                            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
-                              <input
-                                type="radio"
-                                name="defaultBrandMappingRadio"
-                                checked={bm.isDefault}
-                                onChange={() => handleSetDefaultBrandMapping(bm.brandId)}
-                                className="accent-[#084E92]"
-                              />
-                              Set Default
-                            </label>
-                            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
-                              <input
-                                type="checkbox"
-                                checked={bm.isActive}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'isActive', e.target.checked)
-                                }
-                                className="accent-[#084E92]"
-                              />
-                              Active
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => copyMasterDefaultsToBrand(bm.brandId)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0"
-                            >
-                              <Copy size={11} />
-                              Copy Item Defaults
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeBrandMappingRow(bm.brandId)}
-                              className="p-1 text-gray-400 hover:text-rose-600 cursor-pointer bg-transparent border-0"
-                              title="Remove brand mapping"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                        {isExpanded && (
+                          <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4 bg-white">
+                            {/* Brand-wise configuration */}
+                            <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-3 flex flex-col justify-center">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-gray-700">Is Use By?</span>
+                                  <SmallToggle
+                                    disabled={isViewOnly}
+                                    checked={Boolean(bm.isUsedBy)}
+                                    onChange={() => updateBrandMappingField(bm.brandId, 'isUsedBy', !bm.isUsedBy)}
+                                    label={`Is use by (${bm.brandName})`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Stock Inventory */}
+                            <div className="border border-gray-100 rounded-xl p-3 space-y-2.5 bg-gray-50/40">
+                              <h4 className="text-xs font-semibold text-[#00376C] flex items-center gap-1.5">
+                                <Layers size={13} />
+                                Stock Inventory
+                              </h4>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    Min Stock
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(form.minStock || bm.effectiveMinStock || 0)}
+                                    value={bm.minStock}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'minStock', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    Max Stock
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(form.maxStock || bm.effectiveMaxStock || 0)}
+                                    value={bm.maxStock}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'maxStock', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    Min Order
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(form.minOrder || bm.effectiveMinOrder || 0)}
+                                    value={bm.minOrder}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'minOrder', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Taxation & Compliance */}
+                            <div className="border border-gray-100 rounded-xl p-3 space-y-2.5 bg-gray-50/40">
+                              <h4 className="text-xs font-semibold text-[#00376C] flex items-center gap-1.5">
+                                <ShieldAlert size={13} />
+                                Taxation &amp; Compliance
+                              </h4>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    HSN Code
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="text"
+                                    placeholder={form.hsnCode || bm.effectiveHsnCode || 'e.g. 0808'}
+                                    value={bm.hsnCode}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'hsnCode', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    Tax (%)
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(form.tax || bm.effectiveTax || 0)}
+                                    value={bm.tax}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'tax', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    CGST (%)
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(bm.effectiveCgst ?? 0)}
+                                    value={bm.cgst}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'cgst', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    SGST (%)
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(bm.effectiveSgst ?? 0)}
+                                    value={bm.sgst}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'sgst', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                    IGST (%)
+                                  </label>
+                                  <Input
+                                    disabled={isViewOnly}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    onWheel={blurOnWheel}
+                                    placeholder={String(bm.effectiveIgst ?? 0)}
+                                    value={bm.igst}
+                                    onChange={(e) =>
+                                      updateBrandMappingField(bm.brandId, 'igst', e.target.value)
+                                    }
+                                    className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                  />
+                                </div>
+                                <div className="flex flex-col justify-end">
+                                  <label className="h-8 px-2.5 rounded-md border border-gray-200 bg-white inline-flex items-center justify-between gap-2 text-[11px] font-medium text-gray-700 cursor-pointer">
+                                    <span>Cess Applicable</span>
+                                    <input
+                                      disabled={isViewOnly}
+                                      type="checkbox"
+                                      checked={Boolean(bm.isCessApplicable)}
+                                      onChange={(e) => {
+                                        const checked = e.target.checked;
+                                        updateBrandMappingField(bm.brandId, 'isCessApplicable', checked);
+                                        if (!checked) updateBrandMappingField(bm.brandId, 'cess', '0');
+                                      }}
+                                      className="accent-[#084E92]"
+                                    />
+                                  </label>
+                                </div>
+                                {bm.isCessApplicable && (
+                                  <div>
+                                    <label className="text-[11px] font-medium text-gray-600 block mb-1">
+                                      Cess (%)
+                                    </label>
+                                    <Input
+                                      disabled={isViewOnly}
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      onWheel={blurOnWheel}
+                                      placeholder={String(bm.effectiveCess ?? 0)}
+                                      value={bm.cess}
+                                      onChange={(e) =>
+                                        updateBrandMappingField(bm.brandId, 'cess', e.target.value)
+                                      }
+                                      className="h-8 text-xs bg-white disabled:bg-gray-100"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         )}
                       </div>
-
-                      {isExpanded && (
-                      <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4 bg-white">
-                        {/* Stock Inventory */}
-                        <div className="border border-gray-100 rounded-xl p-3 space-y-2.5 bg-gray-50/40">
-                          <h4 className="text-xs font-semibold text-[#00376C] flex items-center gap-1.5">
-                            <Layers size={13} />
-                            Stock Inventory
-                          </h4>
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                Min Stock
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(form.minStock || bm.effectiveMinStock || 0)}
-                                value={bm.minStock}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'minStock', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                Max Stock
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(form.maxStock || bm.effectiveMaxStock || 0)}
-                                value={bm.maxStock}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'maxStock', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                Min Order
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(form.minOrder || bm.effectiveMinOrder || 0)}
-                                value={bm.minOrder}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'minOrder', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Taxation & Compliance */}
-                        <div className="border border-gray-100 rounded-xl p-3 space-y-2.5 bg-gray-50/40">
-                          <h4 className="text-xs font-semibold text-[#00376C] flex items-center gap-1.5">
-                            <ShieldAlert size={13} />
-                            Taxation &amp; Compliance
-                          </h4>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                HSN Code
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="text"
-                                placeholder={form.hsnCode || bm.effectiveHsnCode || 'e.g. 0808'}
-                                value={bm.hsnCode}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'hsnCode', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                Tax (%)
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(form.tax || bm.effectiveTax || 0)}
-                                value={bm.tax}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'tax', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                CGST (%)
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(bm.effectiveCgst ?? 0)}
-                                value={bm.cgst}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'cgst', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                SGST (%)
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(bm.effectiveSgst ?? 0)}
-                                value={bm.sgst}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'sgst', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                IGST (%)
-                              </label>
-                              <Input
-                                disabled={isViewOnly}
-                                type="number"
-                                min="0"
-                                step="any"
-                                onWheel={blurOnWheel}
-                                placeholder={String(bm.effectiveIgst ?? 0)}
-                                value={bm.igst}
-                                onChange={(e) =>
-                                  updateBrandMappingField(bm.brandId, 'igst', e.target.value)
-                                }
-                                className="h-8 text-xs bg-white disabled:bg-gray-100"
-                              />
-                            </div>
-                            <div className="flex flex-col justify-end">
-                              <label className="h-8 px-2.5 rounded-md border border-gray-200 bg-white inline-flex items-center justify-between gap-2 text-[11px] font-medium text-gray-700 cursor-pointer">
-                                <span>Cess Applicable</span>
-                                <input
-                                  disabled={isViewOnly}
-                                  type="checkbox"
-                                  checked={Boolean(bm.isCessApplicable)}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    updateBrandMappingField(bm.brandId, 'isCessApplicable', checked);
-                                    if (!checked) updateBrandMappingField(bm.brandId, 'cess', '0');
-                                  }}
-                                  className="accent-[#084E92]"
-                                />
-                              </label>
-                            </div>
-                            {bm.isCessApplicable && (
-                              <div>
-                                <label className="text-[11px] font-medium text-gray-600 block mb-1">
-                                  Cess (%)
-                                </label>
-                                <Input
-                                  disabled={isViewOnly}
-                                  type="number"
-                                  min="0"
-                                  step="any"
-                                  onWheel={blurOnWheel}
-                                  placeholder={String(bm.effectiveCess ?? 0)}
-                                  value={bm.cess}
-                                  onChange={(e) =>
-                                    updateBrandMappingField(bm.brandId, 'cess', e.target.value)
-                                  }
-                                  className="h-8 text-xs bg-white disabled:bg-gray-100"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      )}
-                    </div>
                     );
                   })}
                 </div>
@@ -1609,7 +1526,6 @@ const AddRawMaterialItemModal = () => {
                 set('rawMaterialCatTypeId', String(norm.id));
                 set('rawMaterialCatId', '');
                 set('rawMaterialSubCatId', '');
-                set('brandId', '');
                 await fetchCategories(norm.id);
               }
             }}
@@ -1658,16 +1574,10 @@ const AddRawMaterialItemModal = () => {
                   const exists = (prev.brandMappings || []).some((bm) => Number(bm.brandId) === bId);
                   const nextMappings = exists
                     ? prev.brandMappings
-                    : [
-                      ...(prev.brandMappings || []),
-                      createEmptyBrandMapping(norm, (prev.brandMappings || []).length === 0),
-                    ];
-                  return {
-                    ...prev,
-                    brandId: prev.brandId || String(norm.id),
-                    brandMappings: nextMappings,
-                  };
+                    : [...(prev.brandMappings || []), createEmptyBrandMapping(norm)];
+                  return { ...prev, brandMappings: nextMappings };
                 });
+                expandBrandBlocks([norm.id]);
               }
             }}
           />

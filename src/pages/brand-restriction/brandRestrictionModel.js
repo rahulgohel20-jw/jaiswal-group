@@ -10,6 +10,12 @@ export const extractArray = (res) => {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data?.content)) return data.content;
   if (Array.isArray(data?.items)) return data.items;
+  // Named envelope, e.g. { data: { "Brand Mapping Details": [...] } }
+  if (data && typeof data === 'object') {
+    if (data.id && (data.brandId || data.outletId)) return [data];
+    const firstArray = Object.values(data).find((v) => Array.isArray(v));
+    if (firstArray) return firstArray;
+  }
   return [];
 };
 
