@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import SearchableSelect from '@/utils/SearchableSelect';
-import { getAllActiveRawMaterialBrand, getRawMaterialBrandsByScope } from '@/services/apiServices';
+import {
+  getAllActiveRawMaterialBrand,
+  getRawMaterialBrandsByScope,
+  getRawMaterialById,
+} from '@/services/apiServices';
 
 /**
  * Shared Brand selector for raw-material line items.
@@ -15,7 +19,9 @@ import { getAllActiveRawMaterialBrand, getRawMaterialBrandsByScope } from '@/ser
  * `undefined` so the new material's default brand is pre-selected.
  *
  * Brands come from GET /rawmaterialbrandmapping/getbyrawmaterial, scoped by
- * outletId / subOutletId so restricted brands are excluded by the server.
+ * outletId / subOutletId so restricted brands are excluded by the server. When
+ * that returns nothing, the raw material's brandMappings[] from
+ * GET /rawmaterial/getbyid are used instead.
  */
 
 export const WITHOUT_BRAND_VALUE = '__WITHOUT_BRAND__';
@@ -41,10 +47,11 @@ const EMPTY_BRANDS = [];
 const cacheKey = (rawMaterialId, outletId, subOutletId) =>
   `${Number(rawMaterialId) || 0}|${Number(outletId) || 0}|${Number(subOutletId) || 0}`;
 
-// Flattens entries that are raw-material objects carrying their own brandMappings[].
+// Raw-material objects (e.g. "Raw Material Details" entries) carry their own brandMappings[].
+// Their top-level brandId/brandName is only the item's own brand, so brandMappings wins.
 const flattenMappings = (list) =>
   list.flatMap((m) => {
-    if (m && !m.brandId && !m.brand && Array.isArray(m.brandMappings)) return m.brandMappings;
+    if (m && Array.isArray(m.brandMappings)) return m.brandMappings;
     if (m && !m.brandId && !m.brand && Array.isArray(m.brands)) return m.brands;
     return [m];
   });
@@ -58,7 +65,8 @@ const extractList = (res) => {
   const data = res?.data?.data ?? res?.data;
   if (Array.isArray(data)) return flattenMappings(data);
   if (!data || typeof data !== 'object') return [];
-  for (const key of ['content', 'brandMappings', 'brands', 'items']) {
+  if (Array.isArray(data.brandMappings)) return data.brandMappings;
+  for (const key of ['Raw Material Details', 'content', 'brands', 'items']) {
     if (Array.isArray(data[key])) return flattenMappings(data[key]);
   }
   if (data.brandId || data.brand) return [data];
@@ -88,8 +96,12 @@ export const fetchRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => 
   if (!(Number(rawMaterialId) > 0)) return Promise.resolve([]);
   const key = cacheKey(rawMaterialId, outletId, subOutletId);
   if (!brandCache.has(key)) {
+    // Fallback: the raw material's own brandMappings from /rawmaterial/getbyid.
+    const fromRawMaterial = () => getRawMaterialById(rawMaterialId).then(normalizeBrands);
     const p = getRawMaterialBrandsByScope(rawMaterialId, outletId, subOutletId)
       .then(normalizeBrands)
+      .catch(() => [])
+      .then((brands) => (brands.length > 0 ? brands : fromRawMaterial()))
       .catch((err) => {
         brandCache.delete(key);
         throw err;
@@ -277,6 +289,7 @@ const fetchAllActiveBrands = () => {
  */
 export const BrandFilterSelect = ({
   rawMaterialId,
+  rawMaterialIds,
   outletId,
   subOutletId,
   value = '',
@@ -286,10 +299,45 @@ export const BrandFilterSelect = ({
   disabled = false,
   className = '',
 }) => {
-  const scoped = useRawMaterialBrands(rawMaterialId, outletId, subOutletId);
+  // Selected items: a single rawMaterialId or a list of rawMaterialIds.
+  const itemIds = useMemo(() => {
+    const list = Array.isArray(rawMaterialIds) ? rawMaterialIds : [rawMaterialId];
+    return [...new Set(list.map(Number).filter((id) => id > 0))];
+  }, [rawMaterialId, rawMaterialIds]);
+  const itemKey = itemIds.join(',');
+  const singleId = itemIds.length === 1 ? itemIds[0] : undefined;
+
+  const scoped = useRawMaterialBrands(singleId, outletId, subOutletId);
+  const [multiState, setMultiState] = useState({ key: null, brands: EMPTY_BRANDS });
   const [allBrands, setAllBrands] = useState(EMPTY_BRANDS);
   const [allLoading, setAllLoading] = useState(false);
-  const useScoped = Number(rawMaterialId) > 0;
+  const useScoped = itemIds.length > 0;
+  const multiKey = `${itemKey}|${Number(outletId) || 0}|${Number(subOutletId) || 0}`;
+
+  // Several items selected: union of the brands mapped to each selected item.
+  useEffect(() => {
+    if (itemIds.length < 2) return undefined;
+    let active = true;
+    Promise.all(
+      itemIds.map((id) => fetchRawMaterialBrands(id, outletId, subOutletId).catch(() => []))
+    ).then((lists) => {
+      if (!active) return;
+      const seen = new Set();
+      const merged = [];
+      lists.flat().forEach((b) => {
+        if (b && !seen.has(b.id)) {
+          seen.add(b.id);
+          merged.push(b);
+        }
+      });
+      merged.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      setMultiState({ key: multiKey, brands: merged });
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multiKey]);
 
   useEffect(() => {
     if (useScoped) return undefined;
@@ -304,8 +352,15 @@ export const BrandFilterSelect = ({
     };
   }, [useScoped]);
 
-  const brands = useScoped ? scoped.brands : allBrands;
-  const loading = useScoped ? scoped.loading : allLoading;
+  const multiReady = multiState.key === multiKey;
+  const brands = !useScoped
+    ? allBrands
+    : singleId
+    ? scoped.brands
+    : multiReady
+    ? multiState.brands
+    : EMPTY_BRANDS;
+  const loading = !useScoped ? allLoading : singleId ? scoped.loading : !multiReady;
 
   const options = useMemo(
     () => [
