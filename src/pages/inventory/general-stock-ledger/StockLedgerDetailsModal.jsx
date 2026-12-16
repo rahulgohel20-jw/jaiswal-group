@@ -142,6 +142,10 @@ const StockLedgerDetailsModal = ({
                     value={ledgerRecord.itemName}
                   />
                   <FieldCard
+                    label="Brand"
+                    value={ledgerRecord.brandName || (ledgerRecord.brandId ? `Brand #${ledgerRecord.brandId}` : 'Without Brand')}
+                  />
+                  <FieldCard
                     icon={Tag}
                     label="Item Type"
                     value={ledgerRecord.itemType === 'RAW_MATERIAL' ? 'Raw Material' : ledgerRecord.itemType}

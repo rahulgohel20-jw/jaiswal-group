@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Layers,
+  Plus,
   ShieldAlert,
   Star,
   Tags,

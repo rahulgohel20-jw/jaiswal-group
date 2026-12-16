@@ -305,6 +305,10 @@ const GeneralStockLedgerViewDetails = () => {
               valueClassName="text-gray-900 font-bold"
             />
             <InfoCard
+              label="Brand"
+              value={ledgerRecord.brandName || (ledgerRecord.brandId ? `Brand #${ledgerRecord.brandId}` : 'Without Brand')}
+            />
+            <InfoCard
               label="Item Type"
               value={
                 ledgerRecord.itemType === 'RAW_MATERIAL'
