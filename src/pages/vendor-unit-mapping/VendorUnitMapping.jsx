@@ -141,18 +141,18 @@ const SingleSelectDropdown = ({
         aria-disabled={disabled}
         onClick={() => !disabled && setOpen((prev) => !prev)}
         className={`h-10 w-full border rounded-xl px-3.5 flex items-center justify-between gap-2 transition ${disabled
-            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
-            : open
-              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
-              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+          ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+          : open
+            ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+            : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
           }`}
       >
         <span
           className={`text-xs sm:text-sm truncate ${disabled
-              ? 'text-gray-400'
-              : selected
-                ? 'font-medium text-gray-900'
-                : 'text-gray-400'
+            ? 'text-gray-400'
+            : selected
+              ? 'font-medium text-gray-900'
+              : 'text-gray-400'
             }`}
         >
           {selected ? selected.name : placeholder}
@@ -216,8 +216,8 @@ const SingleSelectDropdown = ({
                   key={option.id}
                   onClick={() => handlePick(option)}
                   className={`w-full text-left px-3.5 py-2 text-xs sm:text-sm transition flex items-center justify-between cursor-pointer ${selected?.id === option.id
-                      ? 'bg-[#EFF4FF] text-[#084E92] font-semibold'
-                      : 'text-gray-700 hover:bg-[#F4F7FF] hover:text-gray-900'
+                    ? 'bg-[#EFF4FF] text-[#084E92] font-semibold'
+                    : 'text-gray-700 hover:bg-[#F4F7FF] hover:text-gray-900'
                     }`}
                 >
                   <span className="truncate">{option.name}</span>
@@ -393,10 +393,10 @@ const MultiSelectDropdown = ({
         aria-disabled={disabled}
         onClick={() => !disabled && setOpen((prev) => !prev)}
         className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition ${disabled
-            ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
-            : open
-              ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
-              : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
+          ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+          : open
+            ? 'bg-white border-[#084E92] ring-2 ring-[#084E92]/15 cursor-pointer'
+            : 'bg-white border-[#C3C6D1] hover:border-gray-400 cursor-pointer'
           }`}
       >
         {selected.length === 0 && (
@@ -1132,6 +1132,7 @@ const VendorUnitMapping = () => {
               </CardFooter>
             </Card>
           </DataGrid>
+
         </div>
       </div>
 

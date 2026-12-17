@@ -592,6 +592,7 @@ const GeneralStockLedger = () => {
       activeItemType,
       activeReferenceType,
       activeTransactionType,
+      activeBrandFilter,
       activeFromDate,
       activeToDate,
       activeSearch,
@@ -840,6 +841,25 @@ const GeneralStockLedger = () => {
         ),
         enableSorting: true,
         size: 140,
+      },
+      {
+        id: 'brandName',
+        accessorFn: (row) => row.brandName,
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Brand"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-xs"
+          />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs text-gray-700 truncate block" title={row.original.brandName || ''}>
+            {row.original.brandName ||
+              (row.original.brandId ? `Brand #${row.original.brandId}` : 'Without Brand')}
+          </span>
+        ),
+        enableSorting: true,
+        size: 110,
       },
       {
         id: 'expiryDate',
@@ -1268,7 +1288,7 @@ const GeneralStockLedger = () => {
 
           <div className="w-full md:w-52 shrink-0">
             <BrandFilterSelect
-              rawMaterialId={selectedRawMaterialIds.length === 1 ? selectedRawMaterialIds[0] : undefined}
+              rawMaterialIds={selectedRawMaterialIds}
               outletId={outlet || undefined}
               subOutletId={subOutlet || undefined}
               value={brandFilter}
