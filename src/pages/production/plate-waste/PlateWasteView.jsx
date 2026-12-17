@@ -107,7 +107,7 @@ export const PlateWasteView = () => {
     subLocationName: routeState?.subLocationName || '',
     recordingDate: routeState?.recordingDate || '',
     productionDate: routeState?.productionDate || '',
-    status: String(routeState?.status || 'DRAFT').toUpperCase(),
+    status: String(routeState?.status || 'DRAFT').trim().toUpperCase(),
     totalProductionPax: 0,
     paxPlanned: 0,
     totalPaxServed: 0,
@@ -178,7 +178,11 @@ export const PlateWasteView = () => {
         subLocationName: data.subLocationName || prev.subLocationName || '',
         recordingDate: data.recordingDate || data.productionDate || prev.recordingDate || '',
         productionDate: data.productionDate || prev.productionDate || '',
-        status: String(data.status || prev.status || 'DRAFT').toUpperCase(),
+        status: String(
+          data.status ?? (data.isDraft === false ? 'SUBMITTED' : prev.status || 'DRAFT')
+        )
+          .trim()
+          .toUpperCase(),
         totalProductionPax: Number(data.totalProductionPax ?? data.totalProduction ?? 0),
         paxPlanned: Number(data.paxPlanned ?? data.plannedPax ?? 0),
         totalPaxServed: Number(data.totalPaxServed ?? data.paxServed ?? 0),
@@ -235,10 +239,11 @@ export const PlateWasteView = () => {
     ]
   );
 
+  const normalizedStatus = String(record.status || '').trim().toUpperCase();
   const isLocked =
-    record.status === 'SUBMITTED' ||
-    record.status === 'COMPLETED' ||
-    record.status === 'APPROVED';
+    normalizedStatus === 'SUBMITTED' ||
+    normalizedStatus === 'COMPLETED' ||
+    normalizedStatus === 'APPROVED';
 
   const outletKitchenDisplay =
     Array.from(
@@ -282,7 +287,7 @@ export const PlateWasteView = () => {
           title="Plate Waste Details"
           actions={
             <div className="flex items-center gap-2.5 flex-wrap">
-              {!isLocked && (
+              {!loading && !isLocked && (
                 <button
                   type="button"
                   onClick={handleOpenEdit}

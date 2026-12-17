@@ -378,7 +378,13 @@ const GenerateGRNDetail = () => {
           returnReplacementStatus: lineStatus,
           approvedQty: initialApproved,
           totalReceivedQty: initialApproved + initialReturn,
-          isPoDetailClosed: false,
+          isPoDetailClosed:
+            !isCompleted &&
+            orderedQty > 0 &&
+            initialApproved > 0 &&
+            Math.round((alreadyReceivedQty + initialApproved) * 10000) / 10000 ===
+              Math.round(orderedQty * 10000) / 10000,
+          isClosePoManual: false,
           remarks: d.remarks || '',
           isReplacementItem: !isCompleted && (isDirectTarget || Boolean(prevDetail && prevStatus === 'RETURN_REPLACEMENT_REQUESTED')),
           isCompleted: isCompleted,
@@ -464,24 +470,157 @@ const GenerateGRNDetail = () => {
     );
   };
 
+  const roundQty = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
+
+  const getPoLineKey = (item) =>
+    item?.purchaseOrderDetailId != null
+      ? `pod_${item.purchaseOrderDetailId}`
+      : `rm_${item?.rawMaterialId ?? item?.itemName ?? item?.id}`;
+
+  const syncAutoClosePo = (rows) => {
+    const runningPriorByKey = new Map();
+    return rows.map((row) => {
+      if (row.isCompleted) return row;
+      const key = getPoLineKey(row);
+      const baseReceived = roundQty(row.receivedQuantity);
+      const priorApproved = runningPriorByKey.get(key) || 0;
+      const receivedTillNow = roundQty(baseReceived + priorApproved);
+      const currentApproved = Number(row.approvedQty) || 0;
+      const orderedQty = roundQty(row.orderedQty);
+
+      runningPriorByKey.set(key, roundQty(priorApproved + currentApproved));
+
+      if (row.isClosePoManual) return row;
+
+      const shouldClose =
+        orderedQty > 0 &&
+        currentApproved > 0 &&
+        roundQty(receivedTillNow + currentApproved) === orderedQty;
+
+      return row.isPoDetailClosed === shouldClose
+        ? row
+        : { ...row, isPoDetailClosed: shouldClose };
+    });
+  };
+
+  const rowQtyMetricsMap = React.useMemo(() => {
+    const groups = new Map();
+    items.forEach((item, idx) => {
+      const key = getPoLineKey(item);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ item, idx });
+    });
+
+    const map = new Map();
+    groups.forEach((entries) => {
+      let runningPriorApproved = 0;
+      entries.forEach(({ item }) => {
+        const orderedQty = roundQty(item.orderedQty);
+        const baseReceivedQty = roundQty(item.receivedQuantity);
+
+        if (item.isCompleted) {
+          map.set(item.id, {
+            orderedQty,
+            receivedTillNow: baseReceivedQty,
+            remainingQty: Math.max(0, roundQty(orderedQty - baseReceivedQty)),
+          });
+          return;
+        }
+
+        const currentApproved = Number(item.approvedQty) || 0;
+        const receivedTillNow = roundQty(baseReceivedQty + runningPriorApproved);
+        const remainingQty = Math.max(0, roundQty(orderedQty - receivedTillNow));
+
+        map.set(item.id, {
+          orderedQty,
+          receivedTillNow,
+          remainingQty,
+        });
+
+        runningPriorApproved = roundQty(runningPriorApproved + currentApproved);
+      });
+    });
+
+    return map;
+  }, [items]);
+
   const handleApprovedQtyChange = (itemId, val) => {
     if (val !== '' && Number(val) < 0) {
       notify.warning('Negative numbers are not allowed.');
       return;
     }
     const numericVal = val === '' ? '' : Math.max(0, Number(val));
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id === itemId) {
+    setItems((prev) => {
+      const targetIndex = prev.findIndex((i) => i.id === itemId);
+      if (targetIndex === -1) return prev;
+
+      const target = prev[targetIndex];
+      const key = getPoLineKey(target);
+      const orderedQty = roundQty(target.orderedQty);
+      const baseReceivedQty = roundQty(target.receivedQuantity);
+
+      let priorApproved = 0;
+      for (let i = 0; i < targetIndex; i += 1) {
+        const row = prev[i];
+        if (!row.isCompleted && getPoLineKey(row) === key) {
+          priorApproved = roundQty(priorApproved + (Number(row.approvedQty) || 0));
+        }
+      }
+
+      const maxAllowedForTarget = Math.max(
+        0,
+        roundQty(orderedQty - baseReceivedQty - priorApproved)
+      );
+
+      let finalVal = numericVal;
+      if (finalVal !== '' && Number(finalVal) > maxAllowedForTarget) {
+        notify.warning(
+          `Approved quantity cannot exceed remaining quantity (${maxAllowedForTarget}) for "${target.itemName}".`
+        );
+        finalVal = maxAllowedForTarget;
+      }
+
+      let runningApproved = roundQty(
+        priorApproved + (finalVal === '' ? 0 : Number(finalVal))
+      );
+
+      const nextItems = prev.map((item, idx) => {
+        if (idx === targetIndex) {
           return {
             ...item,
-            approvedQty: numericVal,
-            totalReceivedQty: Math.round(((numericVal === '' ? 0 : Number(numericVal)) + (item.returnQty === '' ? 0 : Number(item.returnQty))) * 10000) / 10000,
+            approvedQty: finalVal,
+            isClosePoManual: false,
           };
         }
+
+        if (idx > targetIndex && !item.isCompleted && getPoLineKey(item) === key) {
+          const rowMaxRemaining = Math.max(
+            0,
+            roundQty(orderedQty - baseReceivedQty - runningApproved)
+          );
+          const existingApproved = item.approvedQty === '' ? '' : Number(item.approvedQty) || 0;
+          const clampedApproved =
+            existingApproved === ''
+              ? ''
+              : Math.min(existingApproved, rowMaxRemaining);
+          runningApproved = roundQty(
+            runningApproved + (clampedApproved === '' ? 0 : Number(clampedApproved))
+          );
+
+          if (clampedApproved !== existingApproved) {
+            return {
+              ...item,
+              approvedQty: clampedApproved,
+              isClosePoManual: false,
+            };
+          }
+        }
+
         return item;
-      })
-    );
+      });
+
+      return syncAutoClosePo(nextItems);
+    });
   };
 
   const handleReturnQtyChange = (itemId, val) => {
@@ -497,7 +636,6 @@ const GenerateGRNDetail = () => {
           return {
             ...item,
             returnQty: numericVal,
-            totalReceivedQty: Math.round(((item.approvedQty === '' ? 0 : Number(item.approvedQty)) + (numericVal === '' ? 0 : Number(numericVal))) * 10000) / 10000,
             returnReplacementStatus: retVal > 0 ? (item.returnReplacementStatus || 'RETURN') : (item.returnReplacementStatus || 'RETURN'),
           };
         }
@@ -521,7 +659,7 @@ const GenerateGRNDetail = () => {
     setItems((prev) =>
       prev.map((item) => {
         if (item.id === itemId) {
-          return { ...item, isPoDetailClosed: isChecked };
+          return { ...item, isPoDetailClosed: isChecked, isClosePoManual: true };
         }
         return item;
       })
@@ -581,6 +719,7 @@ const GenerateGRNDetail = () => {
       totalReceivedQty: 0,
       returnReplacementStatus: 'RETURN_REQUESTED',
       isPoDetailClosed: false,
+      isClosePoManual: false,
       remarks: '',
       isReplacementItem: Boolean(itemToCopy.isReplacementItem),
       isCompleted: false,
@@ -603,7 +742,7 @@ const GenerateGRNDetail = () => {
   };
 
   const handleRemoveItem = (itemId) => {
-    setItems((prev) => prev.filter((i) => i.id !== itemId));
+    setItems((prev) => syncAutoClosePo(prev.filter((i) => i.id !== itemId)));
   };
 
   const handleInvoiceFilesChange = (e) => {
@@ -660,6 +799,18 @@ const GenerateGRNDetail = () => {
       if (Number(item.approvedQty) < 0 || Number(item.returnQty) < 0) {
         notify.warning(`Negative quantities not allowed for ${item.itemName}.`);
         return;
+      }
+      if (!item.isCompleted) {
+        const metrics = rowQtyMetricsMap.get(item.id);
+        const remainingLimit =
+          metrics?.remainingQty ??
+          Math.max(0, roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0)));
+        if (Number(item.approvedQty || 0) > remainingLimit) {
+          notify.warning(
+            `Approved quantity (${Number(item.approvedQty || 0)}) cannot exceed remaining quantity (${remainingLimit}) for "${item.itemName}".`
+          );
+          return;
+        }
       }
     }
 
@@ -1156,42 +1307,41 @@ const GenerateGRNDetail = () => {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">Received Items</h2>
-              <p className="text-xs text-gray-500 mt-0.5">Verify received goods against purchase order</p>
             </div>
             <span className="text-xs font-semibold text-[#084E92] bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5">
               Total: {items.length} {items.length === 1 ? 'item' : 'items'}
             </span>
           </div>
 
-          <div className="w-full min-w-0 max-w-full rounded-xl border border-gray-200 bg-white shadow-2xs overflow-x-auto">
-            <table className="w-full text-xs">
+          <div className="w-full min-w-0 max-w-full rounded-xl border border-gray-200 bg-white shadow-2xs overflow-x-hidden">
+            <table className="w-full table-auto text-xs">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-gray-200 text-[10px] font-bold uppercase tracking-wider text-[#64748B] whitespace-nowrap">
-                  <th className="text-center px-1 py-1.5 w-6 whitespace-nowrap">#</th>
+                <tr className="bg-[#F8FAFC] border-b border-gray-200 text-[10px] font-bold uppercase tracking-tight text-[#64748B]">
+                  <th className="text-center px-1 py-1.5 w-7 whitespace-nowrap">#</th>
                   {po?.poIds && po.poIds.length > 1 && (
-                    <th className="text-left px-1.5 py-1.5 w-20 whitespace-nowrap">PO Code</th>
+                    <th className="text-left px-1 py-1.5 w-16 whitespace-nowrap">PO Code</th>
                   )}
-                  <th className="text-left px-2 py-1.5 w-full min-w-[140px] whitespace-nowrap">Item Description</th>
-                  <th className="text-left px-1.5 py-1.5 w-32 min-w-[140px] whitespace-nowrap" title="Brand delivered (carried from PO; change if vendor delivered a different brand)">Brand</th>
-                  <th className="text-center px-1 py-1.5 w-10 whitespace-nowrap">Unit</th>
-                  <th className="text-right px-1 py-1.5 w-14 whitespace-nowrap">Ordered</th>
-                  <th className="text-right px-1 py-1.5 w-14 whitespace-nowrap" title="Quantity already received in previous GRNs (read-only)">
+                  <th className="text-left px-1.5 py-1.5 min-w-[115px] whitespace-nowrap">Item Description</th>
+                  <th className="text-left px-1 py-1.5 w-24 whitespace-nowrap" title="Brand delivered (carried from PO; change if vendor delivered a different brand)">Brand</th>
+                  <th className="text-center px-1 py-1.5 w-9 whitespace-nowrap">Unit</th>
+                  <th className="text-right px-1 py-1.5 w-11 whitespace-nowrap">Ordered</th>
+                  <th className="text-right px-1 py-1.5 w-11 whitespace-nowrap" title="Total quantity received till now (previous GRNs + prior rows)">
                     Received
                   </th>
-                  <th className="text-center px-1.5 py-1.5 w-[105px] min-w-[105px] max-w-[105px] whitespace-nowrap" title="Total received quantity for this GRN line (Approved + Return)">
-                    Total Received
+                  <th className="text-center px-1 py-1.5 w-[68px] whitespace-nowrap" title="Remaining quantity available for this row (Ordered - Received)">
+                    Rem. Qty
                   </th>
-                  <th className="text-right px-1.5 py-1.5 w-16 min-w-[65px] whitespace-nowrap">
-                    Approved <span className="text-red-500 inline-block ml-0.5">*</span>
+                  <th className="text-right px-1 py-1.5 w-14 whitespace-nowrap">
+                    Approved<span className="text-red-500 inline-block ml-0.5">*</span>
                   </th>
-                  <th className="text-left px-1.5 py-1.5 w-20 whitespace-nowrap" title="Leave blank to auto-generate batch number from backend">
+                  <th className="text-left px-1 py-1.5 w-14 whitespace-nowrap" title="Leave blank to auto-generate batch number from backend">
                     Batch No
                   </th>
-                  <th className="text-left px-1.5 py-1.5 w-28 min-w-[115px] whitespace-nowrap" title="Best before / Use by date (Mandatory)">
-                    Best Before <span className="text-red-500 inline-block ml-0.5">*</span>
+                  <th className="text-left px-1 py-1.5 w-[98px] whitespace-nowrap" title="Best before / Use by date (Mandatory)">
+                    Best Before<span className="text-red-500 inline-block ml-0.5">*</span>
                   </th>
-                  <th className="text-right px-1 py-1.5 w-12 whitespace-nowrap">Return</th>
-                  <th className="text-left px-1 py-1.5 w-24 whitespace-nowrap">Return Status</th>
+                  <th className="text-right px-1 py-1.5 w-11 whitespace-nowrap">Return</th>
+                  <th className="text-left px-1 py-1.5 w-[78px] whitespace-nowrap">Return Status</th>
                   <th className="text-center px-1 py-1.5 w-14" title="Close PO if items are completed / short received">
                     <div className="flex items-center justify-center gap-1">
                       <span className="whitespace-nowrap">Close PO</span>
@@ -1205,7 +1355,9 @@ const GenerateGRNDetail = () => {
                           const isChecked = e.target.checked;
                           setItems((prev) =>
                             prev.map((item) =>
-                              item.isCompleted ? item : { ...item, isPoDetailClosed: isChecked }
+                              item.isCompleted
+                                ? item
+                                : { ...item, isPoDetailClosed: isChecked, isClosePoManual: true }
                             )
                           );
                         }}
@@ -1236,10 +1388,10 @@ const GenerateGRNDetail = () => {
                           </span>
                         </td>
                       )}
-                      <td className="px-2 py-1 w-full min-w-[140px]">
+                      <td className="px-1.5 py-1 min-w-[115px]">
                         <div className="flex flex-col gap-0.5">
                           <div className="flex items-center gap-1 min-w-0">
-                            <span className="font-semibold text-[#084E92] text-xs truncate max-w-[200px] sm:max-w-[300px]" title={item.itemName}>
+                            <span className="font-semibold text-[#084E92] text-xs truncate max-w-[105px] xl:max-w-[165px]" title={item.itemName}>
                               {item.itemName}
                             </span>
                             {item.isReplacementItem ? (
@@ -1317,7 +1469,7 @@ const GenerateGRNDetail = () => {
                           ) : null}
                         </div>
                       </td>
-                      <td className="px-1.5 py-1 text-left w-32 min-w-[140px]">
+                      <td className="px-1 py-1 text-left w-24">
                         <BrandDropdown
                           rawMaterialId={item.rawMaterialId}
                           outletId={po?.outletId || po?.orgId}
@@ -1326,37 +1478,42 @@ const GenerateGRNDetail = () => {
                           savedBrandName={item.brandName}
                           onChange={(brandId, brand) => handleItemBrandChange(item.id, brandId, brand)}
                           readOnly={Boolean(item.isCompleted)}
+                          className="!h-7 !py-1 !pl-2 !pr-7 !text-[11px]"
                         />
                       </td>
-                      <td className="px-1 py-1 text-center w-10">
+                      <td className="px-1 py-1 text-center w-9">
                         <span className="inline-block text-[10px] font-semibold text-gray-700 bg-gray-100 px-1 py-0.5 rounded whitespace-nowrap">
                           {item.uomName}
                         </span>
                       </td>
                       {/* Ordered Qty (Read-Only) */}
-                      <td className="px-1 py-1 text-right w-14 whitespace-nowrap">
-                        <span className="inline-flex items-center justify-center min-w-[24px] h-5.5 px-1 rounded bg-gray-50 border border-gray-200 text-xs font-bold text-gray-800">
+                      <td className="px-1 py-1 text-right w-11 whitespace-nowrap">
+                        <span className="inline-flex items-center justify-center min-w-[22px] h-5.5 px-1 rounded bg-gray-50 border border-gray-200 text-xs font-bold text-gray-800">
                           {item.orderedQty}
                         </span>
                       </td>
-                      {/* Received Qty (Read-Only: from past GRNs) */}
-                      <td className="px-1 py-1 text-right w-14 whitespace-nowrap">
-                        <span className="inline-flex items-center justify-center min-w-[24px] h-5.5 px-1 rounded bg-gray-50 border border-gray-200 text-xs font-bold text-gray-600">
-                          {item.receivedQuantity}
+                      {/* Received Qty (Total Received till now) */}
+                      <td className="px-1 py-1 text-right w-11 whitespace-nowrap">
+                        <span className="inline-flex items-center justify-center min-w-[22px] h-5.5 px-1 rounded bg-gray-50 border border-gray-200 text-xs font-bold text-gray-600">
+                          {rowQtyMetricsMap.get(item.id)?.receivedTillNow ?? item.receivedQuantity}
                         </span>
                       </td>
-                      {/* Total Received Qty (Read-Only / Calculated: Approved + Return) */}
-                      <td className="px-1.5 py-1 text-center w-[105px] min-w-[105px] max-w-[105px] whitespace-nowrap">
+                      {/* Remaining Qty (Ordered - Received) */}
+                      <td className="px-1 py-1 text-center w-[68px] whitespace-nowrap">
                         {item.isCompleted ? (
                           <span className="text-gray-400 text-xs font-medium">—</span>
                         ) : (
-                          <span className="inline-flex items-center justify-center min-w-[24px] h-5.5 px-1.5 rounded bg-blue-50/60 border border-blue-200 text-xs font-bold text-[#084E92]">
-                            {item.totalReceivedQty ?? Math.round(((Number(item.approvedQty) || 0) + (Number(item.returnQty) || 0)) * 10000) / 10000}
+                          <span className="inline-flex items-center justify-center min-w-[22px] h-5.5 px-1 rounded bg-blue-50/60 border border-blue-200 text-xs font-bold text-[#084E92]">
+                            {rowQtyMetricsMap.get(item.id)?.remainingQty ??
+                              Math.max(
+                                0,
+                                roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0))
+                              )}
                           </span>
                         )}
                       </td>
                       {/* Approved Qty (Editable / Completed) */}
-                      <td className="px-1.5 py-1 text-right w-16 min-w-[65px] whitespace-nowrap">
+                      <td className="px-1 py-1 text-right w-14 whitespace-nowrap">
                         {item.isCompleted ? (
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.5 rounded whitespace-nowrap">
                             <CheckCircle2 size={9} />
@@ -1366,14 +1523,21 @@ const GenerateGRNDetail = () => {
                           <input
                             type="number"
                             min="0"
+                            max={
+                              rowQtyMetricsMap.get(item.id)?.remainingQty ??
+                              Math.max(
+                                0,
+                                roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0))
+                              )
+                            }
                             value={item.approvedQty}
                             onChange={(e) => handleApprovedQtyChange(item.id, e.target.value)}
-                            className="w-12 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
+                            className="w-11 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
                           />
                         )}
                       </td>
                       {/* Batch No (Editable / Auto) */}
-                      <td className="px-1.5 py-1 text-left w-20 whitespace-nowrap">
+                      <td className="px-1 py-1 text-left w-14 whitespace-nowrap">
                         {item.isCompleted ? (
                           <span className="text-gray-400 text-xs font-medium">—</span>
                         ) : (
@@ -1383,12 +1547,12 @@ const GenerateGRNDetail = () => {
                             onChange={(e) => handleBatchNoChange(item.id, e.target.value)}
                             placeholder="Auto"
                             title="Leave blank to auto-generate batch number from backend"
-                            className="w-full min-w-[55px] h-5.5 border border-gray-200 rounded px-1 text-xs font-medium text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition placeholder:text-gray-400 placeholder:italic"
+                            className="w-full min-w-0 h-5.5 border border-gray-200 rounded px-1 text-xs font-medium text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition placeholder:text-gray-400 placeholder:italic"
                           />
                         )}
                       </td>
                       {/* Best Before Date (Editable) */}
-                      <td className="px-1.5 py-1 text-left w-28 min-w-[115px] whitespace-nowrap">
+                      <td className="px-1 py-1 text-left w-[98px] whitespace-nowrap">
                         {item.isCompleted ? (
                           <span className="text-gray-400 text-xs font-medium">—</span>
                         ) : (
@@ -1398,12 +1562,12 @@ const GenerateGRNDetail = () => {
                             onChange={(e) => handleUseByDateChange(item.id, e.target.value)}
                             min={getTodayInputDate()}
                             title="Best before / Use by date"
-                            className="w-full min-w-[85px] h-5.5 border border-gray-200 rounded px-1 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
+                            className="w-full min-w-0 h-5.5 border border-gray-200 rounded px-1 text-[11px] text-gray-800 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
                           />
                         )}
                       </td>
                       {/* Return Qty (Editable / Completed) */}
-                      <td className="px-1 py-1 text-right w-12 whitespace-nowrap">
+                      <td className="px-1 py-1 text-right w-11 whitespace-nowrap">
                         {item.isCompleted ? (
                           <span className="text-gray-400 text-xs font-medium">—</span>
                         ) : (
@@ -1412,12 +1576,12 @@ const GenerateGRNDetail = () => {
                             min="0"
                             value={item.returnQty}
                             onChange={(e) => handleReturnQtyChange(item.id, e.target.value)}
-                            className="w-10 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
+                            className="w-9 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
                           />
                         )}
                       </td>
                       {/* Return Status */}
-                      <td className="px-1 py-1 text-left w-24">
+                      <td className="px-1 py-1 text-left w-[78px]">
                         {item.isCompleted ? (
                           <span className="text-gray-400 text-xs pl-1">—</span>
                         ) : (

@@ -33,6 +33,12 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import OutletChangeConfirmModal from '@/utils/OutletChangeConfirmModal';
 import { formatRemarks } from '@/utils/textUtils';
 import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
+import {
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 
 const inputCls =
@@ -123,6 +129,15 @@ const AddPurchaseRequisition = () => {
   // ---- Raw materials ----
   const [rawMaterials, setRawMaterials] = useState([]);
   const [rawMaterialsLoading, setRawMaterialsLoading] = useState(false);
+  const [rawMaterialPage, setRawMaterialPage] = useState(1);
+  const [hasMoreRawMaterials, setHasMoreRawMaterials] = useState(false);
+  const [loadingMoreRawMaterials, setLoadingMoreRawMaterials] = useState(false);
+
+  const rawMaterialFetchKeyRef = useRef('');
+  const loadingMoreRMRef = useRef(false);
+  const rawMaterialSearchRef = useRef('');
+  const rawMaterialSearchTimerRef = useRef(null);
+  const rawMaterialCacheRef = useRef(new Map());
 
   // ---- Form fields ----
   const [outletId, setOutletId] = useState(state?.outletId != null ? String(state.outletId) : '');
@@ -161,7 +176,9 @@ const AddPurchaseRequisition = () => {
       const sorted = [...d.images].filter((img) => img?.path).sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
       if (sorted[0]?.path) return sorted[0].path;
     }
-    const matched = rawMaterials.find((r) => Number(r.id) === Number(d?.rawMaterialId));
+    const matched =
+      rawMaterials.find((r) => Number(r.id) === Number(d?.rawMaterialId)) ||
+      rawMaterialCacheRef.current.get(Number(d?.rawMaterialId));
     if (matched) {
       if (matched.image) return matched.image;
       if (Array.isArray(matched.images) && matched.images.length > 0) {
@@ -196,42 +213,135 @@ const AddPurchaseRequisition = () => {
     return safeList;
   }, [getSubOutlets]);
 
-  /* ---- Load raw materials with organization & sub-location scope ---- */
+  useEffect(() => {
+    return () => {
+      if (rawMaterialSearchTimerRef.current) {
+        clearTimeout(rawMaterialSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  /* ---- Load raw materials with organization & sub-location scope (paginated) ---- */
   const fetchRawMaterials = useCallback(
-    async (targetOrgId, targetSubOutletId) => {
+    async (
+      targetOrgId,
+      targetSubOutletId,
+      { page = 1, search = '', append = false } = {}
+    ) => {
       const orgId = targetOrgId !== undefined ? targetOrgId : effectiveOutletId;
       if (!orgId) {
+        rawMaterialFetchKeyRef.current = '';
         setRawMaterials([]);
+        setRawMaterialPage(1);
+        setHasMoreRawMaterials(false);
         return [];
       }
-      setRawMaterialsLoading(true);
-      try {
-        const subId = targetSubOutletId !== undefined ? targetSubOutletId : (subOutletId || '');
-        const res = await getAllRawMaterialItems(null, 0, true, '', '', '', orgId, subId);
-        const list = res?.data?.data?.['Raw Material Details'] || res?.data?.['Raw Material Details'] || [];
-        const rawItems = Array.isArray(list) ? list : [];
 
-        setRawMaterials(rawItems);
+      const subId = targetSubOutletId !== undefined ? targetSubOutletId : (subOutletId || '');
+      const cleanSearch = String(search || '').trim();
+      const scopeKey = `${orgId}::${subId}::${cleanSearch}`;
+
+      if (!append) {
+        rawMaterialFetchKeyRef.current = scopeKey;
+        loadingMoreRMRef.current = false;
+        setRawMaterialsLoading(true);
+      } else {
+        loadingMoreRMRef.current = true;
+        setLoadingMoreRawMaterials(true);
+      }
+
+      try {
+        const res = await getAllRawMaterialItems(
+          null,
+          0,
+          true,
+          cleanSearch,
+          page,
+          RAW_MATERIAL_PAGE_SIZE,
+          orgId,
+          subId
+        );
+        if (rawMaterialFetchKeyRef.current !== scopeKey) return [];
+
+        const { items: rawItems, hasMore } = extractRawMaterialPage(
+          res,
+          page,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+
+        rawItems.forEach((item) => {
+          if (item?.id != null) {
+            rawMaterialCacheRef.current.set(Number(item.id), item);
+          }
+        });
+
+        setRawMaterials((prev) => mergePaginatedItems(prev, rawItems, page));
+        setRawMaterialPage(page);
+        setHasMoreRawMaterials(hasMore);
         return rawItems;
       } catch (err) {
         console.error('Failed to load raw materials', err);
-        setRawMaterials([]);
+        if (!append && rawMaterialFetchKeyRef.current === scopeKey) {
+          setRawMaterials([]);
+          setHasMoreRawMaterials(false);
+        }
         return [];
       } finally {
-        setRawMaterialsLoading(false);
+        if (!append) {
+          setRawMaterialsLoading(false);
+        } else {
+          loadingMoreRMRef.current = false;
+          setLoadingMoreRawMaterials(false);
+        }
       }
     },
     [effectiveOutletId, subOutletId],
+  );
+
+  const handleLoadMoreRawMaterials = useCallback(() => {
+    if (!effectiveOutletId || !hasMoreRawMaterials || loadingMoreRMRef.current || rawMaterialsLoading) {
+      return;
+    }
+    const nextPage = rawMaterialPage + 1;
+    fetchRawMaterials(effectiveOutletId, subOutletId, {
+      page: nextPage,
+      search: rawMaterialSearchRef.current,
+      append: true,
+    });
+  }, [effectiveOutletId, subOutletId, hasMoreRawMaterials, rawMaterialsLoading, rawMaterialPage, fetchRawMaterials]);
+
+  const handleRawMaterialSearchChange = useCallback(
+    (term) => {
+      const trimmed = String(term || '').trim();
+      if (rawMaterialSearchTimerRef.current) {
+        clearTimeout(rawMaterialSearchTimerRef.current);
+      }
+      if (trimmed === rawMaterialSearchRef.current) return;
+
+      rawMaterialSearchTimerRef.current = setTimeout(() => {
+        rawMaterialSearchRef.current = trimmed;
+        if (effectiveOutletId) {
+          fetchRawMaterials(effectiveOutletId, subOutletId, {
+            page: 1,
+            search: trimmed,
+            append: false,
+          });
+        }
+      }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+    },
+    [effectiveOutletId, subOutletId, fetchRawMaterials]
   );
 
   /* ---- Initial load of raw materials & sub-outlets in create mode ---- */
   useEffect(() => {
     if (!isEditMode && !copyPrId) {
       if (effectiveOutletId) {
-        fetchRawMaterials(effectiveOutletId, subOutletId);
+        rawMaterialSearchRef.current = '';
+        fetchRawMaterials(effectiveOutletId, subOutletId, { page: 1, search: '' });
         fetchSubOutlets(effectiveOutletId);
       } else {
         setRawMaterials([]);
+        setHasMoreRawMaterials(false);
         setSubOutlets([]);
       }
     }
@@ -268,8 +378,9 @@ const AddPurchaseRequisition = () => {
         setPrRequiredDate(apiDateToInputDate(pr.requiredDate));
         setRemarks(pr.remarks || '');
 
-        // Fetch raw materials for this outlet & sub-unit/location
-        const updatedRMs = await fetchRawMaterials(effectiveOrgId, effectiveSubId);
+        // Fetch first paginated page of raw materials for this outlet & sub-unit/location
+        rawMaterialSearchRef.current = '';
+        const updatedRMs = await fetchRawMaterials(effectiveOrgId, effectiveSubId, { page: 1, search: '' });
 
         setDetails(
           (pr.details || []).map((d) => {
@@ -343,7 +454,8 @@ const AddPurchaseRequisition = () => {
     } else {
       setSubOutlets([]);
     }
-    const updatedRMs = await fetchRawMaterials(newOrgId, '');
+    rawMaterialSearchRef.current = '';
+    const updatedRMs = await fetchRawMaterials(newOrgId, '', { page: 1, search: '' });
 
     if (details.length > 0 && newOrgId) {
       setDetails((prev) =>
@@ -373,7 +485,8 @@ const AddPurchaseRequisition = () => {
   const handleSubOutletChange = async (newSubId) => {
     setSubOutletId(newSubId ? String(newSubId) : '');
     const activeOrgId = outletId || orgScopeOutletId || '';
-    const updatedRMs = await fetchRawMaterials(activeOrgId, newSubId);
+    rawMaterialSearchRef.current = '';
+    const updatedRMs = await fetchRawMaterials(activeOrgId, newSubId, { page: 1, search: '' });
 
     if (details.length > 0 && activeOrgId) {
       setDetails((prev) =>
@@ -514,7 +627,9 @@ const AddPurchaseRequisition = () => {
     setDetails((prev) =>
       prev.map((d) => {
         if (d.rawMaterialId === rawMaterialId) {
-          const rm = rawMaterials.find((r) => r.id === rawMaterialId);
+          const rm =
+            rawMaterials.find((r) => r.id === rawMaterialId) ||
+            rawMaterialCacheRef.current.get(Number(rawMaterialId));
           const unitsList = d.allowedUnits?.length
             ? d.allowedUnits
             : (Array.isArray(rm?.allowedUnits) && rm.allowedUnits.length > 0
@@ -860,6 +975,10 @@ const AddPurchaseRequisition = () => {
               disabled={!effectiveOutletId}
               placeholder={!effectiveOutletId ? 'Please select a unit first to search raw materials...' : 'Search raw material by name or code...'}
               isSticky={true}
+              hasMore={hasMoreRawMaterials}
+              loadingMore={loadingMoreRawMaterials}
+              onLoadMore={handleLoadMoreRawMaterials}
+              onSearchChange={handleRawMaterialSearchChange}
             />
           )}
 
@@ -998,7 +1117,9 @@ const AddPurchaseRequisition = () => {
                               <span className="text-xs font-medium text-rose-500">Missing unit</span>
                             ) : canPerformEdit ? (
                               (() => {
-                                const rm = rawMaterials.find((r) => r.id === d.rawMaterialId);
+                                const rm =
+                                  rawMaterials.find((r) => r.id === d.rawMaterialId) ||
+                                  rawMaterialCacheRef.current.get(Number(d.rawMaterialId));
                                 const allowedList = d.allowedUnits?.length
                                   ? d.allowedUnits
                                   : (Array.isArray(rm?.allowedUnits) && rm.allowedUnits.length > 0

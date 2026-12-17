@@ -38,12 +38,70 @@ const normalizePo = (po) => {
     po.details?.[0]?.prId ??
     null;
 
+  const prCodes = Array.from(
+    new Set(
+      [
+        po.prcode,
+        po.prCode,
+        po.prNumber,
+        po.purchaseRequisitionCode,
+        po.purchaseRequisition?.prcode,
+        po.purchaseRequisition?.prCode,
+        ...(Array.isArray(po.prPoMapping)
+          ? po.prPoMapping.map(
+              (m) => m?.prcode || m?.prCode || m?.prNumber || m?.purchaseRequisitionCode
+            )
+          : []),
+        ...(Array.isArray(po.details)
+          ? po.details.map(
+              (d) => d?.prcode || d?.prCode || d?.prNumber || d?.purchaseRequisitionCode
+            )
+          : []),
+      ].filter(Boolean)
+    )
+  );
+
+  const detailsTotal = (po.details || []).reduce((sum, d) => {
+    if (d?.totalPrice != null && Number(d.totalPrice) > 0) {
+      return sum + Number(d.totalPrice);
+    }
+    const qty = Number(d?.orderedQuantity ?? d?.quantity ?? 0);
+    const unitPrice = Number(d?.unitPrice ?? 0);
+    const base = qty * unitPrice;
+    const discPct = Number(d?.discountPercentage ?? 0);
+    const discAmt =
+      d?.discountAmount != null && Number(d.discountAmount) > 0
+        ? Number(d.discountAmount)
+        : (base * discPct) / 100;
+    const taxable = Math.max(0, base - discAmt);
+    const explicitTax =
+      Number(d?.taxAmount ?? 0) ||
+      Number(d?.igstAmount ?? 0) + Number(d?.cgstAmount ?? 0) + Number(d?.sgstAmount ?? 0);
+    const cessAmt = Number(d?.cessAmount ?? 0);
+    return sum + taxable + explicitTax + cessAmt;
+  }, 0);
+
+  const totalOther = po.totalOtherCosts != null ? Number(po.totalOtherCosts) : 0;
+  const roundOffVal = po.roundOff != null ? Number(po.roundOff) : 0;
+  const computedTotal = Number((detailsTotal + totalOther + roundOffVal).toFixed(2));
+  const headerTotalRaw =
+    po.totalAmount ?? po.grandTotal ?? po.netAmount ?? po.totalPrice ?? null;
+  const resolvedTotalAmount =
+    headerTotalRaw != null && Number(headerTotalRaw) > 0
+      ? Number(headerTotalRaw)
+      : computedTotal > 0
+        ? computedTotal
+        : Number(headerTotalRaw ?? 0);
+
   return {
     id: po.id,
     purchaseRequisitionId: prId ? Number(prId) : null,
     prId: prId ? Number(prId) : null,
-    prCode: po.prCode ?? po.purchaseRequisition?.prCode ?? po.prPoMapping?.[0]?.prCode ?? '',
+    prCode: prCodes[0] || '',
+    prCodes,
     poCode: po.poCode ?? 'TO BE GENERATED',
+    totalAmount: resolvedTotalAmount,
+    totalPrice: resolvedTotalAmount,
     outlet: po.outletName ?? '',
     outletId: po.outletId,
     subOutletId: po.subOutletId ?? po.subOutlet?.id ?? null,

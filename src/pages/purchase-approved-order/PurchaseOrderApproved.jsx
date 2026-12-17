@@ -324,6 +324,8 @@ const PurchaseOrderApproval = () => {
       rows = rows.filter(
         (p) =>
           (p.poCode || '').toLowerCase().includes(q) ||
+          (p.prCode || '').toLowerCase().includes(q) ||
+          (Array.isArray(p.prCodes) && p.prCodes.some((c) => String(c).toLowerCase().includes(q))) ||
           (p.outlet || '').toLowerCase().includes(q) ||
           (p.vendorName || '').toLowerCase().includes(q) ||
           (p.subOutletName || '').toLowerCase().includes(q) ||
@@ -470,24 +472,51 @@ const PurchaseOrderApproval = () => {
         id: 'poCode',
         accessorFn: (row) => row.poCode,
         header: ({ column }) => (
-          <DataGridColumnHeader title="PO CODE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="PO CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <CodeCell
-            code={row.original.poCode}
-            maxWidth="max-w-full"
-            className="text-xs"
-            onClick={() => handleView(row.original)}
-          />
-        ),
+        cell: ({ row }) => {
+          const po = row.original;
+          const prDisplay =
+            Array.isArray(po.prCodes) && po.prCodes.length > 0
+              ? po.prCodes.join(', ')
+              : po.prCode;
+          return (
+            <CodeCell
+              code={po.poCode}
+              maxWidth="max-w-full"
+              className="text-xs"
+              onClick={() => handleView(po)}
+              subtitle={
+                prDisplay ? (
+                  <span
+                    title={`PR: ${prDisplay}`}
+                    onClick={(e) => {
+                      if (po.purchaseRequisitionId) {
+                        e.stopPropagation();
+                        navigate(`/purchase-requisition/view/${po.purchaseRequisitionId}`);
+                      }
+                    }}
+                    className={`text-[10.5px] font-medium text-slate-500 block truncate max-w-full ${
+                      po.purchaseRequisitionId
+                        ? 'hover:text-[#084E92] hover:underline cursor-pointer'
+                        : ''
+                    }`}
+                  >
+                    PR: {prDisplay}
+                  </span>
+                ) : null
+              }
+            />
+          );
+        },
         enableSorting: false,
-        size: 135,
+        size: 145,
       },
       {
         id: 'date',
         accessorFn: (row) => row.date,
         header: ({ column }) => (
-          <DataGridColumnHeader title="PO DATE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="PO DATE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <span className="whitespace-nowrap text-xs text-gray-600 font-medium">{row.original.date || '—'}</span>,
         enableSorting: true,
@@ -497,7 +526,7 @@ const PurchaseOrderApproval = () => {
         id: 'expectedDeliveryDate',
         accessorFn: (row) => row.expectedDeliveryDate,
         header: ({ column }) => (
-          <DataGridColumnHeader title="DELV. DATE" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="DELV. DATE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="whitespace-nowrap text-xs text-gray-600 font-medium">{row.original.expectedDeliveryDate || '—'}</span>
@@ -509,52 +538,69 @@ const PurchaseOrderApproval = () => {
         id: 'outlet',
         accessorFn: (row) => row.outlet,
         header: ({ column }) => (
-          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <TruncatedCell value={row.original.outlet} widthClass="max-w-full" />,
         enableSorting: false,
-        size: 105,
+        size: 90,
       },
       {
         id: 'vendorName',
         accessorFn: (row) => row.vendorName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="VENDOR" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="VENDOR" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <TruncatedCell value={row.original.vendorName || '—'} widthClass="max-w-full" />,
         enableSorting: false,
-        size: 120,
+        size: 110,
       },
       {
         id: 'raisedBy',
         accessorFn: (row) => row.raisedBy || row.createdByName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="RAISED BY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="RAISED BY" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => {
           const name = row.original.raisedBy || row.original.createdByName;
           return <span className="text-xs text-gray-800 font-medium break-words">{name || '—'}</span>;
         },
         enableSorting: false,
-        size: 130,
+        size: 105,
+      },
+      {
+        id: 'totalAmount',
+        accessorFn: (row) => row.totalAmount ?? row.totalPrice ?? 0,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="TOTAL PRICE" column={column} className="my-2 text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const amt = Number(row.original.totalAmount ?? row.original.totalPrice ?? 0);
+          return (
+            <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
+              ₹{amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          );
+        },
+        enableSorting: false,
+        size: 95,
       },
       {
         id: 'status',
         accessorFn: (row) => row.rawStatus,
         header: ({ column }) => (
-          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <StatusPill status={row.original.rawStatus} />,
         enableSorting: false,
-        size: 105,
+        size: 85,
       },
       {
         id: 'action',
         header: ({ column }) => (
-          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         enableSorting: false,
-        size: 75,
+        size: 70,
         cell: ({ row }) => {
           const po = row.original;
           const actionable = ACTIONABLE_STATUSES.includes(po.rawStatus);

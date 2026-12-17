@@ -337,3 +337,68 @@ export const getSubUnitDisplayName = (subUnit, fallbackId = '') => {
     (fallbackId ? `Sub-Unit #${fallbackId}` : '')
   );
 };
+
+/**
+ * Computes total scaled cost for a planned menu item / recipe row.
+ */
+export const getItemTotalRecipeCost = (item, fallbackShiftPax = 0) => {
+  if (!item) return 0;
+
+  const rawMaterials = Array.isArray(item.rawMaterials) ? item.rawMaterials : [];
+  const captainRecipes = Array.isArray(item.captainRecipes)
+    ? item.captainRecipes
+    : Array.isArray(item.captainReceipes)
+      ? item.captainReceipes
+      : [];
+
+  const sumMaterialsAndCaptain = () => {
+    const rmCost = rawMaterials.reduce(
+      (sum, ing) =>
+        sum +
+        (Number(
+          ing?.totalMaterialCost ?? ing?.amount ?? ing?.totalIngredientCost ?? 0
+        ) || 0),
+      0
+    );
+    const crCost = captainRecipes.reduce(
+      (sum, cr) =>
+        sum + (Number(cr?.totalCost ?? cr?.currentStockBatchCost ?? 0) || 0),
+      0
+    );
+    return rmCost + crCost;
+  };
+
+  if (item.hasModifiedRawMaterials) {
+    const modifiedTotal = sumMaterialsAndCaptain();
+    if (modifiedTotal > 0) return modifiedTotal;
+  }
+
+  const costingTotal = item.recipeCostingData?.totalRecipeCost;
+  if (costingTotal !== undefined && costingTotal !== null && Number(costingTotal) > 0) {
+    return Number(costingTotal);
+  }
+
+  const storedBreakdownCost = sumMaterialsAndCaptain();
+  if (storedBreakdownCost > 0) {
+    return storedBreakdownCost;
+  }
+
+  if (item.totalCost !== undefined && item.totalCost !== null && Number(item.totalCost) > 0) {
+    return Number(item.totalCost);
+  }
+
+  if (
+    item.totalRecipeCost !== undefined &&
+    item.totalRecipeCost !== null &&
+    Number(item.totalRecipeCost) > 0
+  ) {
+    return Number(item.totalRecipeCost);
+  }
+
+  const pax =
+    Number(item.actualPax) ||
+    Number(item.plannedPax) ||
+    Number(fallbackShiftPax) ||
+    0;
+  return (Number(item.costPerPortion) || 0) * pax;
+};

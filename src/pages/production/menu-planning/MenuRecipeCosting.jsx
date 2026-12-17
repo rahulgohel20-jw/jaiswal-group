@@ -47,10 +47,12 @@ import {
     updateMenuPlanDayStatus,
     updateMenuPlanShiftStatus,
     getAllRawMaterialUnits,
+    GetAllStoreByOrg,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import AddKitchenItemModal from './AddKitchenItemModal';
 import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
+import { getItemTotalRecipeCost } from './menuPlanUtils';
 
 const EMPTY_ARRAY = [];
 
@@ -356,6 +358,7 @@ const MenuRecipeCosting = () => {
         String(location.state?.unitId || effectiveOutletId || currentOrgId)
     );
     const [subUnitId, setSubUnitId] = useState(String(location.state?.subUnitId || ''));
+    const [locationSubUnitIds, setLocationSubUnitIds] = useState(null);
 
     // Day, Week Cycle & Shift selection state
     const [selectedWeek, setSelectedWeek] = useState(1);
@@ -415,6 +418,9 @@ const MenuRecipeCosting = () => {
     const lastLoadedShiftKeyRef = useRef('');
     const initialShiftSnapshotRef = useRef(null);
     const unitMasterListRef = useRef(null);
+    const slotRecipesRef = useRef({});
+    slotRecipesRef.current = slotRecipes;
+    const globalRatioBaselineRef = useRef({});
 
     useEffect(() => {
         return () => {
@@ -423,10 +429,268 @@ const MenuRecipeCosting = () => {
         };
     }, []);
 
+    const resolvedPlanSubUnitId = useMemo(() => {
+        const rawPlanSubId = Number(subUnitId || 0);
+        if (rawPlanSubId <= 0) return 0;
+        const isLocationSubUnit =
+            locationSubUnitIds === null
+                ? (scopeSubOutlets || []).some((su) => {
+                    if (String(su.id) !== String(rawPlanSubId)) return false;
+                    const t = String(
+                        su?.subOutletType || su?.type || su?.subLocationType || su?.locationType || ''
+                    )
+                        .trim()
+                        .toUpperCase();
+                    return t !== 'KITCHEN' && t !== 'STORE';
+                })
+                : locationSubUnitIds.has(String(rawPlanSubId));
+        return isLocationSubUnit ? rawPlanSubId : 0;
+    }, [subUnitId, locationSubUnitIds, scopeSubOutlets]);
+
+    const findDefaultDestinationIndex = useCallback(
+        (destList = []) => {
+            if (!Array.isArray(destList) || destList.length === 0) return -1;
+            let idx = destList.findIndex((d) => d.isDefault === true);
+            if (idx !== -1) return idx;
+
+            const planOrgId = Number(planData?.organizationId || selectedOrgUnitId || 0);
+            const planSubId = resolvedPlanSubUnitId;
+            if (planOrgId > 0) {
+                idx = destList.findIndex(
+                    (d) =>
+                        Number(d.destinationOutletId) === planOrgId &&
+                        Number(d.destinationSubOutletId || 0) === planSubId
+                );
+                if (idx !== -1) return idx;
+                idx = destList.findIndex((d) => Number(d.destinationOutletId) === planOrgId);
+                if (idx !== -1) return idx;
+            }
+            return 0;
+        },
+        [planData?.organizationId, selectedOrgUnitId, resolvedPlanSubUnitId]
+    );
+
+    const apportionDestinationPax = useCallback(
+        (dests, baseline, newGlobalPaxNum) => {
+            if (!Array.isArray(dests) || dests.length === 0) return dests;
+            const targetGlobal = Math.max(0, Math.round(Number(newGlobalPaxNum) || 0));
+            const baseList = Array.isArray(baseline?.dests) ? baseline.dests : [];
+            const baseMap = new Map(baseList.map((b) => [b.destKey, b]));
+            const activeDests = dests.filter((d) => d.selected !== false);
+            if (activeDests.length === 0) return dests;
+
+            if (targetGlobal <= 0) {
+                return dests.map((d) =>
+                    d.selected !== false ? { ...d, plannedPax: '0', plannedQty: '0' } : d
+                );
+            }
+
+            const baseGlobalPax = Number(baseline?.baseGlobalPax) || 0;
+            const baseAllocatedPax = activeDests.reduce(
+                (sum, d) => sum + (Number(baseMap.get(d.destKey)?.pax ?? d.plannedPax) || 0),
+                0
+            );
+
+            if (baseAllocatedPax <= 0) {
+                const defaultIdx = findDefaultDestinationIndex(dests);
+                return dests.map((d, idx) =>
+                    idx === defaultIdx
+                        ? { ...d, plannedPax: String(targetGlobal), isAutoDefaultPax: true }
+                        : d
+                );
+            }
+
+            const targetAllocatedSum =
+                baseGlobalPax > 0
+                    ? Math.min(targetGlobal, Math.round((targetGlobal * baseAllocatedPax) / baseGlobalPax))
+                    : targetGlobal;
+
+            const positiveEntries = activeDests
+                .map((d) => {
+                    const basePax = Number(baseMap.get(d.destKey)?.pax ?? d.plannedPax) || 0;
+                    const exact = (basePax / baseAllocatedPax) * targetAllocatedSum;
+                    const floored = Math.floor(exact);
+                    return {
+                        destKey: d.destKey,
+                        basePax,
+                        floored,
+                        remainder: exact - floored,
+                    };
+                })
+                .filter((e) => e.basePax > 0);
+
+            const flooredSum = positiveEntries.reduce((s, e) => s + e.floored, 0);
+            let leftover = Math.max(0, targetAllocatedSum - flooredSum);
+            const sortedForRemainder = [...positiveEntries].sort((a, b) => b.remainder - a.remainder);
+            const bonusKeys = new Set();
+            for (let i = 0; i < sortedForRemainder.length && leftover > 0; i += 1) {
+                bonusKeys.add(sortedForRemainder[i].destKey);
+                leftover -= 1;
+            }
+
+            const paxByKey = new Map(
+                positiveEntries.map((e) => [
+                    e.destKey,
+                    e.floored + (bonusKeys.has(e.destKey) ? 1 : 0),
+                ])
+            );
+
+            return dests.map((d) => {
+                if (d.selected === false) return d;
+                const nextPax = paxByKey.get(d.destKey) ?? 0;
+                return {
+                    ...d,
+                    plannedPax: String(nextPax),
+                };
+            });
+        },
+        [findDefaultDestinationIndex]
+    );
+
+    const apportionDestinationQty = useCallback((dests, baseline, newTotalQtyNum, newGlobalPaxNum = 0) => {
+        if (!Array.isArray(dests) || dests.length === 0) return dests;
+        const targetTotalQty = Math.max(0, Number(newTotalQtyNum) || 0);
+        if (targetTotalQty <= 0) {
+            return dests.map((d) => (d.selected !== false ? { ...d, plannedQty: '0' } : d));
+        }
+
+        const baseList = Array.isArray(baseline?.dests) ? baseline.dests : [];
+        const baseMap = new Map(baseList.map((b) => [b.destKey, b]));
+        const activeDests = dests.filter((d) => d.selected !== false);
+        const baseTotalQty = Number(baseline?.baseTotalQty) || 0;
+
+        const baseAllocatedQty = activeDests.reduce(
+            (sum, d) => sum + (Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0),
+            0
+        );
+
+        if (baseAllocatedQty > 0 && baseTotalQty > 0) {
+            const targetAllocatedQty = Math.min(
+                targetTotalQty,
+                Number(((targetTotalQty * baseAllocatedQty) / baseTotalQty).toFixed(3))
+            );
+            const positiveDests = activeDests.filter(
+                (d) => (Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0) > 0
+            );
+            const qtyByKey = new Map();
+            let allocatedSoFar = 0;
+            positiveDests.forEach((d, i) => {
+                const baseQty = Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0;
+                let nextQty;
+                if (i === positiveDests.length - 1) {
+                    nextQty = Math.max(0, Number((targetAllocatedQty - allocatedSoFar).toFixed(3)));
+                } else {
+                    nextQty = Number(((targetAllocatedQty * baseQty) / baseAllocatedQty).toFixed(3));
+                    nextQty = Math.min(nextQty, Math.max(0, Number((targetAllocatedQty - allocatedSoFar).toFixed(3))));
+                }
+                allocatedSoFar += nextQty;
+                qtyByKey.set(d.destKey, nextQty);
+            });
+
+            return dests.map((d) => {
+                if (d.selected === false) return d;
+                const val = qtyByKey.get(d.destKey) ?? 0;
+                return { ...d, plannedQty: String(val) };
+            });
+        }
+
+        const totalPax =
+            Number(newGlobalPaxNum) ||
+            activeDests.reduce((s, d) => s + (Number(d.plannedPax) || 0), 0);
+        if (totalPax <= 0) return dests;
+
+        const positivePaxDests = activeDests.filter((d) => (Number(d.plannedPax) || 0) > 0);
+        const qtyByKey = new Map();
+        let allocatedSoFar = 0;
+        positivePaxDests.forEach((d, i) => {
+            const dPax = Number(d.plannedPax) || 0;
+            let nextQty;
+            if (i === positivePaxDests.length - 1 && totalPax === positivePaxDests.reduce((s, x) => s + (Number(x.plannedPax) || 0), 0)) {
+                nextQty = Math.max(0, Number((targetTotalQty - allocatedSoFar).toFixed(3)));
+            } else {
+                nextQty = Number(((targetTotalQty * dPax) / totalPax).toFixed(3));
+                nextQty = Math.min(nextQty, Math.max(0, Number((targetTotalQty - allocatedSoFar).toFixed(3))));
+            }
+            allocatedSoFar += nextQty;
+            qtyByKey.set(d.destKey, nextQty);
+        });
+
+        return dests.map((d) => {
+            if (d.selected === false) return d;
+            const val = qtyByKey.get(d.destKey) ?? 0;
+            return { ...d, plannedQty: String(val) };
+        });
+    }, []);
+
     // Build destination list for an item merging saved backend destinations + route destinations
     const buildDestinationsForItem = useCallback(
         (rawDestinations = [], { defaultPax = '', defaultQty = '' } = {}) => {
             const savedList = Array.isArray(rawDestinations) ? rawDestinations : [];
+            const planOrgId = Number(planData?.organizationId || selectedOrgUnitId || 0);
+            const planSubId = resolvedPlanSubUnitId;
+
+            const createPlanDefaultDestination = () => {
+                if (planOrgId <= 0) return null;
+                const unitObj = units.find((u) => String(u.id) === String(planOrgId));
+                const subObj =
+                    planSubId > 0
+                        ? (scopeSubOutlets || []).find((su) => String(su.id) === String(planSubId))
+                        : null;
+                return {
+                    destKey: `${planOrgId}-${planSubId || 'none'}-default`,
+                    id: 0,
+                    destinationOutletId: planOrgId,
+                    unitName:
+                        planData?.organizationName ||
+                        unitObj?.name ||
+                        unitObj?.companyNameEnglish ||
+                        unitObj?.companyName ||
+                        `Unit #${planOrgId}`,
+                    destinationSubOutletId: planSubId > 0 ? planSubId : null,
+                    subUnitName:
+                        planSubId > 0
+                            ? planData?.subOutletName ||
+                              subObj?.subOutletName ||
+                              subObj?.name ||
+                              ''
+                            : '',
+                    plannedPax: '',
+                    plannedQty: '',
+                    weightUnitId: null,
+                    selected: true,
+                    loadingCost: false,
+                    remarks: '',
+                    isDefault: true,
+                };
+            };
+
+            const ensureDefaultDestination = (destList) => {
+                const list = Array.isArray(destList) ? [...destList] : [];
+                if (planOrgId <= 0) return list;
+
+                const exactMatchIdx = list.findIndex(
+                    (d) =>
+                        Number(d.destinationOutletId) === planOrgId &&
+                        Number(d.destinationSubOutletId || 0) === planSubId
+                );
+                if (exactMatchIdx >= 0) {
+                    return list.map((d, idx) =>
+                        idx === exactMatchIdx ? { ...d, isDefault: true } : d
+                    );
+                }
+
+                const orgMatchIdx = list.findIndex(
+                    (d) => Number(d.destinationOutletId) === planOrgId
+                );
+                if (planSubId <= 0 && orgMatchIdx >= 0) {
+                    return list.map((d, idx) =>
+                        idx === orgMatchIdx ? { ...d, isDefault: true } : d
+                    );
+                }
+
+                const defaultRow = createPlanDefaultDestination();
+                return defaultRow ? [defaultRow, ...list] : list;
+            };
 
             const applyDefaultAllocation = (destList) => {
                 if (!Array.isArray(destList) || destList.length === 0) return [];
@@ -436,9 +700,6 @@ const MenuRecipeCosting = () => {
                 if (hasAnyAllocatedPax || hasAnyAllocatedQty || targetPaxNum <= 0) {
                     return destList;
                 }
-
-                const planOrgId = Number(planData?.organizationId || selectedOrgUnitId || 0);
-                const planSubId = Number(planData?.subOutletId || subUnitId || 0);
 
                 let defaultIdx = destList.findIndex((d) => d.isDefault === true);
                 if (defaultIdx === -1 && planOrgId > 0) {
@@ -473,8 +734,8 @@ const MenuRecipeCosting = () => {
                 );
             };
 
-            // If the recipe already has destinations configured/saved, return ONLY those destinations.
-            // Do NOT re-inject deleted destinations!
+            // If the recipe already has destinations configured/saved, ensure default destination is present
+            // without re-injecting deleted non-default destinations
             if (savedList.length > 0) {
                 const mappedSaved = savedList.map((sd, idx) => {
                     const outId = Number(sd.destinationOutletId ?? sd.organizationId ?? 0);
@@ -511,7 +772,7 @@ const MenuRecipeCosting = () => {
                         ...(sd.isDefault ? { isDefault: true } : {}),
                     };
                 });
-                return applyDefaultAllocation(mappedSaved);
+                return applyDefaultAllocation(ensureDefaultDestination(mappedSaved));
             }
 
             // Only if brand new recipe with no destinations, initialize from plan / route templates
@@ -560,15 +821,19 @@ const MenuRecipeCosting = () => {
                         };
                     });
 
-            return applyDefaultAllocation(baseTemplates.map((tpl) => ({ ...tpl })));
+            return applyDefaultAllocation(
+                ensureDefaultDestination(baseTemplates.map((tpl) => ({ ...tpl })))
+            );
         },
         [
             planData?.destinations,
             planData?.destinationOutlets,
             planData?.organizationId,
+            planData?.organizationName,
             planData?.subOutletId,
+            planData?.subOutletName,
             selectedOrgUnitId,
-            subUnitId,
+            resolvedPlanSubUnitId,
             routeDestinationTemplates,
             units,
             scopeSubOutlets,
@@ -585,8 +850,50 @@ const MenuRecipeCosting = () => {
 
             if (data) {
                 setPlanData(data);
-                setSelectedOrgUnitId(String(data.organizationId || ''));
-                setSubUnitId(data.subOutletId ? String(data.subOutletId) : '');
+                const orgIdVal = String(data.organizationId || '');
+                setSelectedOrgUnitId(orgIdVal);
+
+                let resolvedLocIds = null;
+                if (data.organizationId && data.subOutletId) {
+                    try {
+                        const locRes = await GetAllStoreByOrg({
+                            orgId: Number(data.organizationId),
+                            type: 'LOCATION',
+                        });
+                        const rawLoc = locRes?.data?.data ?? locRes?.data ?? [];
+                        const locList = Array.isArray(rawLoc)
+                            ? rawLoc
+                            : rawLoc?.content || rawLoc?.items || rawLoc?.subOutlets || [];
+                        resolvedLocIds = new Set(
+                            locList
+                                .filter((su) => {
+                                    const t = String(
+                                        su?.subOutletType ||
+                                            su?.type ||
+                                            su?.subLocationType ||
+                                            su?.locationType ||
+                                            ''
+                                    )
+                                        .trim()
+                                        .toUpperCase();
+                                    return t !== 'KITCHEN' && t !== 'STORE';
+                                })
+                                .map((su) => String(su.subOutletId ?? su.id))
+                        );
+                        setLocationSubUnitIds(resolvedLocIds);
+                    } catch {
+                        // Fallback to route/scope subUnit resolution
+                    }
+                }
+
+                // Only map LOCATION sub-units into subUnitId; exclude unit-level KITCHEN subOutletIds from Sub-Unit/Destination
+                const isLocationSubUnit =
+                    data.subOutletId &&
+                    (Number(data.subLocationId || 0) > 0 ||
+                        (resolvedLocIds
+                            ? resolvedLocIds.has(String(data.subOutletId))
+                            : Boolean(location.state?.subUnitId)));
+                setSubUnitId(isLocationSubUnit ? String(data.subOutletId) : '');
 
                 if (Array.isArray(data.days) && data.days.length > 0) {
                     const targetDay =
@@ -692,9 +999,17 @@ const MenuRecipeCosting = () => {
 
     const filteredSubUnits = useMemo(() => {
         if (!selectedOrgUnitId) return EMPTY_ARRAY;
-        return (scopeSubOutlets || []).filter(
-            (su) => String(su.organizationId ?? su.orgId ?? su.outletId) === String(selectedOrgUnitId)
-        );
+        return (scopeSubOutlets || []).filter((su) => {
+            if (String(su.organizationId ?? su.orgId ?? su.outletId) !== String(selectedOrgUnitId)) {
+                return false;
+            }
+            const t = String(
+                su?.subOutletType || su?.type || su?.subLocationType || su?.locationType || ''
+            )
+                .trim()
+                .toUpperCase();
+            return t !== 'KITCHEN' && t !== 'STORE';
+        });
     }, [scopeSubOutlets, selectedOrgUnitId]);
 
     const currentUnitName = useMemo(() => {
@@ -707,13 +1022,14 @@ const MenuRecipeCosting = () => {
     }, [planData, units, selectedOrgUnitId]);
 
     const currentSubUnitName = useMemo(() => {
+        if (!resolvedPlanSubUnitId) return '';
         return (
+            filteredSubUnits.find((su) => String(su.id) === String(resolvedPlanSubUnitId))?.name ||
+            filteredSubUnits.find((su) => String(su.id) === String(resolvedPlanSubUnitId))?.subOutletName ||
             planData?.subOutletName ||
-            filteredSubUnits.find((su) => String(su.id) === String(subUnitId))?.name ||
-            filteredSubUnits.find((su) => String(su.id) === String(subUnitId))?.subOutletName ||
             ''
         );
-    }, [planData, filteredSubUnits, subUnitId]);
+    }, [planData, filteredSubUnits, resolvedPlanSubUnitId]);
 
     const allDaysList = useMemo(() => {
         return Array.isArray(planData?.days) ? planData.days : EMPTY_ARRAY;
@@ -953,6 +1269,13 @@ const MenuRecipeCosting = () => {
         return allActiveItems.reduce((acc, i) => acc + (Number(i.costPerPortion) || 0), 0);
     }, [allActiveItems]);
 
+    const totalRecipesCost = useMemo(() => {
+        return allActiveItems.reduce(
+            (acc, i) => acc + getItemTotalRecipeCost(i, activeShift?.plannedPax || 0),
+            0
+        );
+    }, [allActiveItems, activeShift?.plannedPax]);
+
     // Synchronize snapshot item with the latest slotRecipes state
     const activeSnapshotItem = useMemo(() => {
         if (!selectedSnapshotItem) return null;
@@ -1174,27 +1497,33 @@ const MenuRecipeCosting = () => {
 
     const fetchDestinationPortion = useCallback(
         async (slotKey, targetRowKey, item, dest, source) => {
-            const paxNum = Number(dest.plannedPax) || 0;
-            const qtyNum = Number(dest.plannedQty) || 0;
-            if (!dest.destinationOutletId) return;
+            const liveItem =
+                (slotRecipesRef.current?.[slotKey] || []).find((it) => it.rowKey === targetRowKey) ||
+                item;
+            const liveDest =
+                (liveItem?.destinations || []).find((d) => d.destKey === dest.destKey) || dest;
+
+            const paxNum = Number(liveDest.plannedPax) || 0;
+            const qtyNum = Number(liveDest.plannedQty) || 0;
+            if (!liveDest.destinationOutletId) return;
             if (source === 'plannedQty' ? qtyNum <= 0 : paxNum <= 0) return;
 
-            const weightUnitId = extractWeightUnitId(item);
-            const weightUnitSymbol = extractWeightUnitSymbol(item);
-            const portionQty = Number(item.portionQuantity) || Number(item.portionSize) || 0;
-            const portionUnitId = extractPortionUnitId(item);
+            const weightUnitId = extractWeightUnitId(liveItem);
+            const weightUnitSymbol = extractWeightUnitSymbol(liveItem);
+            const portionQty = Number(liveItem.portionQuantity) || Number(liveItem.portionSize) || 0;
+            const portionUnitId = extractPortionUnitId(liveItem);
             const portionUnitSymbol = getShortUnit(
-                item.perPersonConsumptionUnitSymbol ||
-                item.portionUnitSymbol ||
-                item.portionUnitName ||
+                liveItem.perPersonConsumptionUnitSymbol ||
+                liveItem.portionUnitSymbol ||
+                liveItem.portionUnitName ||
                 'g'
             );
 
             const payload = {
-                kitchenMenuItemId: Number(item.kitchenMenuItemId),
-                organizationId: Number(dest.destinationOutletId),
-                ...(dest.destinationSubOutletId && Number(dest.destinationSubOutletId) > 0
-                    ? { subOutletId: Number(dest.destinationSubOutletId) }
+                kitchenMenuItemId: Number(liveItem.kitchenMenuItemId),
+                organizationId: Number(liveDest.destinationOutletId),
+                ...(liveDest.destinationSubOutletId && Number(liveDest.destinationSubOutletId) > 0
+                    ? { subOutletId: Number(liveDest.destinationSubOutletId) }
                     : {}),
                 ...(portionQty > 0
                     ? {
@@ -1215,19 +1544,19 @@ const MenuRecipeCosting = () => {
                     : { pax: paxNum }),
             };
 
-            const patchDest = (patch) =>
+            const patchDest = (patchOrFn) =>
                 setSlotRecipes((prev) => ({
                     ...prev,
-                    [slotKey]: (prev[slotKey] || []).map((it) =>
-                        it.rowKey !== targetRowKey
-                            ? it
-                            : {
-                                ...it,
-                                destinations: (it.destinations || []).map((d) =>
-                                    d.destKey === dest.destKey ? { ...d, ...patch } : d
-                                ),
-                            }
-                    ),
+                    [slotKey]: (prev[slotKey] || []).map((it) => {
+                        if (it.rowKey !== targetRowKey) return it;
+                        const patch = typeof patchOrFn === 'function' ? patchOrFn(it) : patchOrFn;
+                        return {
+                            ...it,
+                            destinations: (it.destinations || []).map((d) =>
+                                d.destKey === liveDest.destKey ? { ...d, ...patch } : d
+                            ),
+                        };
+                    }),
                 }));
 
             patchDest({ loadingCost: true });
@@ -1236,45 +1565,56 @@ const MenuRecipeCosting = () => {
                 const r = res?.data?.data ?? res?.data;
                 if (!r) return patchDest({ loadingCost: false });
 
-                // Response: { pax, perPersonPortion: {quantity, unitId, unitSymbol},
-                //             totalWeight: {quantity, unitId, unitSymbol} }
                 const respPax = r.pax;
                 const respQty = r.totalWeight?.quantity;
 
-                const patch = { loadingCost: false };
-
-                // Pax: only overwrite when the user did NOT type it (i.e. qty was the source)
-                if (source === 'plannedQty' && respPax != null) {
-                    const itemTotalPax = Number(item.actualPax) || Number(item.plannedPax) || 0;
+                patchDest((currentIt) => {
+                    const currentDest =
+                        (currentIt.destinations || []).find((d) => d.destKey === liveDest.destKey) ||
+                        liveDest;
+                    const patch = { loadingCost: false };
                     const isDestActive = (d) => d.selected !== false;
-                    const otherPaxSum = (item.destinations || [])
-                        .filter((d) => d.destKey !== dest.destKey && isDestActive(d))
-                        .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
-                    const maxAllowedPax = itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
-                    const finalPax =
-                        maxAllowedPax != null && Number(respPax) > maxAllowedPax
-                            ? maxAllowedPax
-                            : Number(respPax);
-                    patch.plannedPax = String(finalPax);
-                }
 
-                // Qty: only overwrite when the user did NOT type it
-                if (source !== 'plannedQty' && respQty != null) {
-                    const itemTotalQty = Number(item.totalPlannedQty) || Number(item.plannedQty) || 0;
-                    const isDestActive = (d) => d.selected !== false;
-                    const otherQtySum = (item.destinations || [])
-                        .filter((d) => d.destKey !== dest.destKey && isDestActive(d))
-                        .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
-                    const maxAllowedQty =
-                        itemTotalQty > 0 ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3))) : null;
-                    const finalQty =
-                        maxAllowedQty != null && Number(respQty) > maxAllowedQty
-                            ? maxAllowedQty
-                            : Number(respQty);
-                    patch.plannedQty = String(finalQty);
-                }
+                    // Fill PAX from quantity only when PAX is not already specified
+                    if (
+                        source === 'plannedQty' &&
+                        respPax != null &&
+                        !(Number(currentDest.plannedPax) > 0)
+                    ) {
+                        const itemTotalPax =
+                            Number(currentIt.actualPax) || Number(currentIt.plannedPax) || 0;
+                        const otherPaxSum = (currentIt.destinations || [])
+                            .filter((d) => d.destKey !== liveDest.destKey && isDestActive(d))
+                            .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+                        const maxAllowedPax =
+                            itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
+                        const finalPax =
+                            maxAllowedPax != null && Number(respPax) > maxAllowedPax
+                                ? maxAllowedPax
+                                : Number(respPax);
+                        patch.plannedPax = String(finalPax);
+                    }
 
-                patchDest(patch);
+                    // Qty: only overwrite when the user did NOT type it
+                    if (source !== 'plannedQty' && respQty != null) {
+                        const itemTotalQty =
+                            Number(currentIt.totalPlannedQty) || Number(currentIt.plannedQty) || 0;
+                        const otherQtySum = (currentIt.destinations || [])
+                            .filter((d) => d.destKey !== liveDest.destKey && isDestActive(d))
+                            .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+                        const maxAllowedQty =
+                            itemTotalQty > 0
+                                ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)))
+                                : null;
+                        const rawFinalQty =
+                            maxAllowedQty != null && Number(respQty) > maxAllowedQty
+                                ? maxAllowedQty
+                                : Number(respQty);
+                        patch.plannedQty = String(Number(rawFinalQty.toFixed(3)));
+                    }
+
+                    return patch;
+                });
             } catch (err) {
                 console.error('Failed to calculate portion:', err);
                 patchDest({ loadingCost: false });
@@ -1295,8 +1635,7 @@ const MenuRecipeCosting = () => {
 
         if (nextOpen && Array.isArray(item.destinations) && item.destinations.length > 0) {
             item.destinations.forEach((dest) => {
-                if (Number(dest.plannedPax) > 0) {
-                    // was: fetchDestinationRecipeCost(slotKey, item.rowKey, item, dest);
+                if (Number(dest.plannedPax) > 0 && !(Number(dest.plannedQty) > 0)) {
                     fetchDestinationPortion(slotKey, item.rowKey, item, dest, 'plannedPax');
                 }
             });
@@ -1305,6 +1644,7 @@ const MenuRecipeCosting = () => {
 
     // Destination Row Handlers
     const handleToggleAllItemDestinations = (slotKey, targetRowKey, checked) => {
+        delete globalRatioBaselineRef.current[targetRowKey];
         setSlotRecipes((prev) => ({
             ...prev,
             [slotKey]: (prev[slotKey] || []).map((it) => {
@@ -1321,6 +1661,7 @@ const MenuRecipeCosting = () => {
     };
 
     const handleToggleSingleItemDestination = (slotKey, targetRowKey, destKey, checked) => {
+        delete globalRatioBaselineRef.current[targetRowKey];
         setSlotRecipes((prev) => ({
             ...prev,
             [slotKey]: (prev[slotKey] || []).map((it) => {
@@ -1336,13 +1677,68 @@ const MenuRecipeCosting = () => {
     };
 
     const handleRemoveDestination = (slotKey, targetRowKey, destKey) => {
+        const currentSlotItem = (slotRecipesRef.current?.[slotKey] || []).find(
+            (it) => it.rowKey === targetRowKey
+        );
+        const currentDests = currentSlotItem?.destinations || [];
+        const defaultIdx = findDefaultDestinationIndex(currentDests);
+        const isDefaultDest = defaultIdx >= 0 && currentDests[defaultIdx]?.destKey === destKey;
+
+        if (currentDests.length <= 1 || isDefaultDest) {
+            notify.warning('Default destination for the selected unit cannot be deleted.');
+            return;
+        }
+
+        delete globalRatioBaselineRef.current[targetRowKey];
         setSlotRecipes((prev) => ({
             ...prev,
             [slotKey]: (prev[slotKey] || []).map((it) => {
                 if (it.rowKey !== targetRowKey) return it;
+                const dests = it.destinations || [];
+                const removed = dests.find((d) => d.destKey === destKey);
+                const defIdx = findDefaultDestinationIndex(dests);
+                const defDest = defIdx >= 0 ? dests[defIdx] : null;
+                const remaining = dests.filter((d) => d.destKey !== destKey);
+
+                if (defDest && removed && defDest.destKey !== destKey) {
+                    const itemTotalPax =
+                        Number(it.actualPax) ||
+                        Number(it.plannedPax) ||
+                        Number(activeShift?.plannedPax) ||
+                        0;
+                    const itemTotalQty = Number(it.totalPlannedQty) || Number(it.plannedQty) || 0;
+                    const otherPax = remaining
+                        .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+                        .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+                    const otherQty = remaining
+                        .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+                        .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+
+                    const nextDefPax = Math.min(
+                        Math.max(0, itemTotalPax - otherPax),
+                        (Number(defDest.plannedPax) || 0) + (Number(removed.plannedPax) || 0)
+                    );
+                    const nextDefQty = Math.min(
+                        Math.max(0, Number((itemTotalQty - otherQty).toFixed(3))),
+                        Number(((Number(defDest.plannedQty) || 0) + (Number(removed.plannedQty) || 0)).toFixed(3))
+                    );
+                    return {
+                        ...it,
+                        destinations: remaining.map((d) =>
+                            d.destKey === defDest.destKey
+                                ? {
+                                    ...d,
+                                    plannedPax: String(nextDefPax),
+                                    plannedQty: String(nextDefQty),
+                                }
+                                : d
+                        ),
+                    };
+                }
+
                 return {
                     ...it,
-                    destinations: (it.destinations || []).filter((d) => d.destKey !== destKey),
+                    destinations: remaining,
                 };
             }),
         }));
@@ -1354,71 +1750,152 @@ const MenuRecipeCosting = () => {
     const handleDestinationInputChange = (slotKey, targetRowKey, item, dest, field, value) => {
         if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
 
+        // Manual destination edit invalidates any active global ratio baseline
+        delete globalRatioBaselineRef.current[targetRowKey];
+
+        const isDestActive = (d) => d.selected !== false;
+        const currentSlotItem =
+            (slotRecipesRef.current?.[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
+        const currentDests = currentSlotItem.destinations || item.destinations || [];
+        const defaultIdx = findDefaultDestinationIndex(currentDests);
+        const defaultDest = defaultIdx >= 0 ? currentDests[defaultIdx] : null;
+        const isDefaultDest = Boolean(defaultDest && defaultDest.destKey === dest.destKey);
+        const canAutoDeductDefault =
+            field === 'plannedPax' &&
+            !isDefaultDest &&
+            defaultDest &&
+            isDestActive(defaultDest);
+
+        const itemTotalPax =
+            Number(currentSlotItem.actualPax) ||
+            Number(currentSlotItem.plannedPax) ||
+            Number(activeShift?.plannedPax) ||
+            Number(activeShift?.expectedPax) ||
+            0;
+        const itemTotalQty =
+            Number(currentSlotItem.totalPlannedQty) || Number(currentSlotItem.plannedQty) || 0;
+
+        let nextDefaultPaxNum = null;
+        let nextDefaultQtyStr = null;
+
         // Validation for Destination Allocation: PAX and QTY
-        if (value !== '' && Number(value) > 0) {
-            const valNum = Number(value);
-            const isDestActive = (d) => d.selected !== false;
-            const currentSlotItem = (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
-            const currentDests = currentSlotItem.destinations || item.destinations || [];
+        const valNum = value === '' ? 0 : Number(value);
 
-            if (field === 'plannedPax') {
-                const itemTotalPax =
-                    Number(currentSlotItem.actualPax) ||
-                    Number(currentSlotItem.plannedPax) ||
-                    Number(activeShift?.plannedPax) ||
-                    Number(activeShift?.expectedPax) ||
-                    0;
+        if (field === 'plannedPax') {
+            if (valNum > 0 && itemTotalPax <= 0) {
+                notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
+                return;
+            }
 
-                if (itemTotalPax <= 0) {
-                    notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
+            if (canAutoDeductDefault) {
+                const otherNonDefaultPaxSum = currentDests
+                    .filter(
+                        (d) =>
+                            d.destKey !== dest.destKey &&
+                            d.destKey !== defaultDest.destKey &&
+                            isDestActive(d)
+                    )
+                    .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+
+                const maxAllowedPax = Math.max(0, itemTotalPax - otherNonDefaultPaxSum);
+                if (valNum > maxAllowedPax && valNum > 0) {
+                    notify.error(
+                        otherNonDefaultPaxSum > 0
+                            ? `Remaining PAX is ${maxAllowedPax}. ${value} exceeds Actual PAX (${itemTotalPax}).`
+                            : `Entered destination PAX (${value}) exceeds Actual PAX (${itemTotalPax}).`
+                    );
                     return;
                 }
 
+                const prevDestPax = Number(dest.plannedPax) || 0;
+                const prevDefaultPax = Number(defaultDest.plannedPax) || 0;
+                const deltaPax = valNum - prevDestPax;
+                nextDefaultPaxNum = Math.max(
+                    0,
+                    Math.min(maxAllowedPax - valNum, prevDefaultPax - deltaPax)
+                );
+
+                if (prevDefaultPax > 0 && Number(defaultDest.plannedQty) > 0) {
+                    nextDefaultQtyStr =
+                        nextDefaultPaxNum <= 0
+                            ? '0'
+                            : String(
+                                Math.min(
+                                    itemTotalQty > 0 ? itemTotalQty : Infinity,
+                                    Number(
+                                        (
+                                            (Number(defaultDest.plannedQty) * nextDefaultPaxNum) /
+                                            prevDefaultPax
+                                        ).toFixed(3)
+                                    )
+                                )
+                            );
+                } else if (nextDefaultPaxNum <= 0) {
+                    nextDefaultQtyStr = '0';
+                }
+            } else if (valNum > 0) {
                 const otherPaxSum = currentDests
                     .filter((d) => d.destKey !== dest.destKey && isDestActive(d))
                     .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
 
                 const maxAllowedPax = Math.max(0, itemTotalPax - otherPaxSum);
-
                 if (valNum > maxAllowedPax) {
-                    if (otherPaxSum > 0) {
-                        notify.error(
-                            `Remaining PAX is ${maxAllowedPax}. ${value} is not valid (Actual PAX: ${itemTotalPax}).`
-                        );
-                    } else {
-                        notify.error(
-                            `Entered destination PAX (${value}) exceeds Actual PAX (${itemTotalPax}). Remaining PAX is ${maxAllowedPax}.`
-                        );
-                    }
+                    notify.error(
+                        otherPaxSum > 0
+                            ? `Remaining PAX is ${maxAllowedPax}. ${value} is not valid (Actual PAX: ${itemTotalPax}).`
+                            : `Entered destination PAX (${value}) exceeds Actual PAX (${itemTotalPax}). Remaining PAX is ${maxAllowedPax}.`
+                    );
                     return;
                 }
-            } else if (field === 'plannedQty') {
-                const itemTotalQty = Number(currentSlotItem.totalPlannedQty) || Number(currentSlotItem.plannedQty) || 0;
-                const qtyUnit = extractWeightUnitSymbol(currentSlotItem);
+            }
+        } else if (field === 'plannedQty' && valNum > 0) {
+            const qtyUnit = extractWeightUnitSymbol(currentSlotItem);
 
-                if (itemTotalQty <= 0) {
-                    notify.warning('Please enter Total Planned Quantity for the recipe before allocating destination quantity.');
-                    return;
-                }
+            if (itemTotalQty <= 0) {
+                notify.warning('Please enter Total Planned Quantity for the recipe before allocating destination quantity.');
+                return;
+            }
 
-                const otherQtySum = currentDests
+            const otherQtySum = currentDests
+                .filter((d) => d.destKey !== dest.destKey && isDestActive(d))
+                .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+
+            const maxAllowedQty = Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)));
+
+            if (valNum > maxAllowedQty + 0.0001) {
+                notify.error(
+                    otherQtySum > 0
+                        ? `Remaining quantity is ${maxAllowedQty} ${qtyUnit}. ${value} is not valid (Total Planned Quantity: ${itemTotalQty} ${qtyUnit}).`
+                        : `Entered destination quantity (${value} ${qtyUnit}) exceeds Total Planned Quantity (${itemTotalQty} ${qtyUnit}). Remaining quantity is ${maxAllowedQty} ${qtyUnit}.`
+                );
+                return;
+            }
+        }
+
+        // Immediate proportional estimate for edited destination qty when PAX changes
+        let immediateDestQtyStr = null;
+        if (field === 'plannedPax') {
+            if (valNum <= 0) {
+                immediateDestQtyStr = value === '' ? '' : '0';
+            } else if (itemTotalPax > 0 && itemTotalQty > 0) {
+                const otherNewQtySum = currentDests
                     .filter((d) => d.destKey !== dest.destKey && isDestActive(d))
-                    .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
-
-                const maxAllowedQty = Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)));
-
-                if (valNum > maxAllowedQty) {
-                    if (otherQtySum > 0) {
-                        notify.error(
-                            `Remaining quantity is ${maxAllowedQty} ${qtyUnit}. ${value} is not valid (Total Planned Quantity: ${itemTotalQty} ${qtyUnit}).`
-                        );
-                    } else {
-                        notify.error(
-                            `Entered destination quantity (${value} ${qtyUnit}) exceeds Total Planned Quantity (${itemTotalQty} ${qtyUnit}). Remaining quantity is ${maxAllowedQty} ${qtyUnit}.`
-                        );
-                    }
-                    return;
-                }
+                    .reduce((sum, d) => {
+                        if (
+                            canAutoDeductDefault &&
+                            d.destKey === defaultDest.destKey &&
+                            nextDefaultQtyStr !== null
+                        ) {
+                            return sum + (Number(nextDefaultQtyStr) || 0);
+                        }
+                        return sum + (Number(d.plannedQty) || 0);
+                    }, 0);
+                const maxAvailQty = Math.max(0, Number((itemTotalQty - otherNewQtySum).toFixed(3)));
+                const estQty = Math.min(
+                    maxAvailQty,
+                    Number(((itemTotalQty * valNum) / itemTotalPax).toFixed(3))
+                );
+                immediateDestQtyStr = String(estQty);
             }
         }
 
@@ -1429,15 +1906,25 @@ const MenuRecipeCosting = () => {
                     ? it
                     : {
                         ...it,
-                        destinations: (it.destinations || []).map((d) =>
-                            d.destKey === dest.destKey
-                                ? {
+                        destinations: (it.destinations || []).map((d) => {
+                            if (d.destKey === dest.destKey) {
+                                return {
                                     ...d,
                                     [field]: value,
+                                    ...(immediateDestQtyStr !== null ? { plannedQty: immediateDestQtyStr } : {}),
                                     ...(DEST_CALC_FIELDS.includes(field) ? { isAutoDefaultPax: false } : {}),
-                                }
-                                : d
-                        ),
+                                };
+                            }
+                            if (canAutoDeductDefault && d.destKey === defaultDest.destKey) {
+                                return {
+                                    ...d,
+                                    plannedPax: String(nextDefaultPaxNum),
+                                    ...(nextDefaultQtyStr !== null ? { plannedQty: nextDefaultQtyStr } : {}),
+                                    isAutoDefaultPax: false,
+                                };
+                            }
+                            return d;
+                        }),
                     }
             ),
         }));
@@ -1447,36 +1934,87 @@ const MenuRecipeCosting = () => {
         const timerKey = `${targetRowKey}-${dest.destKey}`;
         if (destPaxTimersRef.current[timerKey]) clearTimeout(destPaxTimersRef.current[timerKey]);
 
-        if (value && Number(value) > 0) {
+        // Only call calculatePortion when PAX is edited, or when QTY is edited on a row without PAX set
+        // (so custom qty like 5 kg for 100 pax does not overwrite plannedPax)
+        const shouldCalculatePortion =
+            valNum > 0 && (field === 'plannedPax' || !(Number(dest.plannedPax) > 0));
+
+        if (shouldCalculatePortion) {
             destPaxTimersRef.current[timerKey] = setTimeout(() => {
-                fetchDestinationPortion(slotKey, targetRowKey, item, { ...dest, [field]: value }, field);
+                fetchDestinationPortion(
+                    slotKey,
+                    targetRowKey,
+                    currentSlotItem,
+                    { ...dest, [field]: value },
+                    field
+                );
             }, 500);
         }
+
+        if (canAutoDeductDefault && nextDefaultPaxNum !== (Number(defaultDest.plannedPax) || 0)) {
+            const defTimerKey = `${targetRowKey}-${defaultDest.destKey}`;
+            if (destPaxTimersRef.current[defTimerKey]) clearTimeout(destPaxTimersRef.current[defTimerKey]);
+            if (nextDefaultPaxNum > 0) {
+                destPaxTimersRef.current[defTimerKey] = setTimeout(() => {
+                    fetchDestinationPortion(
+                        slotKey,
+                        targetRowKey,
+                        currentSlotItem,
+                        { ...defaultDest, plannedPax: String(nextDefaultPaxNum) },
+                        'plannedPax'
+                    );
+                }, 500);
+            }
+        }
+    };
+
+    const getOrCreateGlobalBaseline = (currentSlotItem) => {
+        const key = currentSlotItem.rowKey;
+        if (!globalRatioBaselineRef.current[key]) {
+            const baseGlobalPax =
+                Number(currentSlotItem.actualPax) ||
+                Number(currentSlotItem.plannedPax) ||
+                Number(activeShift?.plannedPax) ||
+                0;
+            const baseTotalQty =
+                Number(currentSlotItem.totalPlannedQty) || Number(currentSlotItem.plannedQty) || 0;
+            globalRatioBaselineRef.current[key] = {
+                baseGlobalPax,
+                baseTotalQty,
+                dests: (currentSlotItem.destinations || []).map((d) => ({
+                    destKey: d.destKey,
+                    pax: Number(d.plannedPax) || 0,
+                    qty: Number(d.plannedQty) || 0,
+                })),
+            };
+        }
+        return globalRatioBaselineRef.current[key];
     };
 
     const handleTotalPlannedQtyChange = (slotKey, targetRowKey, value, item) => {
         if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
 
+        const currentSlotItem =
+            (slotRecipesRef.current?.[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
+        const baseline = getOrCreateGlobalBaseline(currentSlotItem);
+        const newTotalQtyNum = value === '' ? 0 : Number(value) || 0;
+
         setSlotRecipes((prev) => ({
             ...prev,
             [slotKey]: (prev[slotKey] || []).map((it) => {
                 if (it.rowKey !== targetRowKey) return it;
-                const activeDests = (it.destinations || []).filter((d) => d.selected !== false);
-                const autoDefaultDest =
-                    activeDests.length === 1 && activeDests[0].isAutoDefaultPax
-                        ? activeDests[0]
-                        : null;
+                const nextQtyNum = value !== '' ? Number(value) : 0;
+                const scaledDests = apportionDestinationQty(
+                    it.destinations || [],
+                    baseline,
+                    newTotalQtyNum,
+                    Number(it.actualPax) || 0
+                );
                 return {
                     ...it,
                     totalPlannedQty: value,
-                    plannedQty: value !== '' ? Number(value) : 0,
-                    ...(autoDefaultDest
-                        ? {
-                            destinations: (it.destinations || []).map((d) =>
-                                d.destKey === autoDefaultDest.destKey ? { ...d, plannedQty: value } : d
-                            ),
-                        }
-                        : {}),
+                    plannedQty: nextQtyNum,
+                    destinations: scaledDests,
                 };
             }),
         }));
@@ -1493,47 +2031,24 @@ const MenuRecipeCosting = () => {
     const handleActualPaxChange = (slotKey, targetRowKey, value, item) => {
         if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
 
-        const currentSlotItem = (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
-        const currentDests = currentSlotItem.destinations || item.destinations || [];
-        const isDestActive = (d) => d.selected !== false;
-        const allocatedDests = currentDests.filter((d) => isDestActive(d) && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax));
-        const singleAutoDefaultDest =
-            allocatedDests.length === 1 && allocatedDests[0].isAutoDefaultPax ? allocatedDests[0] : null;
-
-        // Validation: Actual PAX cannot be less than already allocated destination PAX
-        // unless the single default destination is auto-synced to follow Actual PAX
-        if (value !== '' && Number(value) >= 0 && !singleAutoDefaultDest) {
-            const valNum = Number(value);
-            const allocatedPaxSum = currentDests
-                .filter(isDestActive)
-                .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
-
-            if (allocatedPaxSum > 0 && valNum < allocatedPaxSum) {
-                notify.error(
-                    `Actual PAX (${value}) cannot be less than total allocated destination PAX (${allocatedPaxSum}).`
-                );
-                return;
-            }
-        }
+        const currentSlotItem =
+            (slotRecipesRef.current?.[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
+        const baseline = getOrCreateGlobalBaseline(currentSlotItem);
+        const newGlobalPaxNum = value === '' ? 0 : Number(value) || 0;
 
         setSlotRecipes((prev) => ({
             ...prev,
             [slotKey]: (prev[slotKey] || []).map((it) => {
                 if (it.rowKey !== targetRowKey) return it;
-                const itDests = it.destinations || [];
-                const itAllocated = itDests.filter((d) => isDestActive(d) && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax));
-                const itAutoDefault =
-                    itAllocated.length === 1 && itAllocated[0].isAutoDefaultPax ? itAllocated[0] : null;
+                const scaledDests = apportionDestinationPax(
+                    it.destinations || [],
+                    baseline,
+                    newGlobalPaxNum
+                );
                 return {
                     ...it,
                     actualPax: value,
-                    ...(itAutoDefault
-                        ? {
-                            destinations: itDests.map((d) =>
-                                d.destKey === itAutoDefault.destKey ? { ...d, plannedPax: value } : d
-                            ),
-                        }
-                        : {}),
+                    destinations: scaledDests,
                 };
             }),
         }));
@@ -1755,26 +2270,25 @@ const MenuRecipeCosting = () => {
                             patch.actualPax = String(cData.scaledPax);
                         }
 
-                        if (Array.isArray(it.destinations) && it.destinations.some((d) => d.isAutoDefaultPax)) {
-                            const activeAllocated = it.destinations.filter(
-                                (d) => d.selected !== false && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax)
-                            );
-                            if (activeAllocated.length === 1 && activeAllocated[0].isAutoDefaultPax) {
-                                const autoKey = activeAllocated[0].destKey;
-                                patch.destinations = it.destinations.map((d) =>
-                                    d.destKey === autoKey
-                                        ? {
-                                            ...d,
-                                            ...(source === 'pax' && cData.scaledWeight != null
-                                                ? { plannedQty: String(cData.scaledWeight) }
-                                                : {}),
-                                            ...(source === 'weight' && cData.scaledPax != null
-                                                ? { plannedPax: String(cData.scaledPax) }
-                                                : {}),
-                                        }
-                                        : d
+                        const baseline = globalRatioBaselineRef.current[targetRowKey];
+                        if (Array.isArray(it.destinations) && it.destinations.length > 0) {
+                            let updatedDests = it.destinations;
+                            if (source === 'weight' && cData.scaledPax != null) {
+                                updatedDests = apportionDestinationPax(
+                                    updatedDests,
+                                    baseline,
+                                    Number(cData.scaledPax) || 0
                                 );
                             }
+                            if (source === 'pax' && cData.scaledWeight != null) {
+                                updatedDests = apportionDestinationQty(
+                                    updatedDests,
+                                    baseline,
+                                    Number(cData.scaledWeight) || 0,
+                                    Number(it.actualPax) || 0
+                                );
+                            }
+                            patch.destinations = updatedDests;
                         }
 
                         return { ...it, ...patch };
@@ -1784,7 +2298,7 @@ const MenuRecipeCosting = () => {
                 console.error('Failed to scale recipe costing:', err);
             }
         },
-        [selectedOrgUnitId, subUnitId]
+        [selectedOrgUnitId, subUnitId, apportionDestinationPax, apportionDestinationQty]
     );
 
     const handlePortionQuantityChange = (slotKey, targetRowKey, newQty, item) => {
@@ -2147,8 +2661,11 @@ const MenuRecipeCosting = () => {
                     return false;
                 }
 
-                const destQtySum = selectedDests.reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
-                if (destQtySum > itemTotalQty && itemTotalQty > 0) {
+                const destQtySum = Number(
+                    selectedDests.reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0).toFixed(3)
+                );
+                const maxAllowedTotalQty = Number(itemTotalQty.toFixed(3));
+                if (destQtySum > maxAllowedTotalQty && maxAllowedTotalQty > 0) {
                     notify.error(
                         `For "${r.itemName || 'Recipe'}", total destination quantity (${destQtySum.toFixed(2)}) exceeds Total Planned Quantity (${itemTotalQty.toFixed(2)}).`
                     );
@@ -3400,10 +3917,10 @@ const MenuRecipeCosting = () => {
                                                                                         <thead>
                                                                                             <tr className="bg-slate-50/40 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
                                                                                                 <th className="py-2 px-3 text-left w-[30%]">
-                                                                                                    DESTINATION OUTLET
+                                                                                                    DESTINATION UNIT
                                                                                                 </th>
                                                                                                 <th className="py-2 px-3 text-left w-[22%]">
-                                                                                                    SUB-LOCATION
+                                                                                                    SUB UNIT
                                                                                                 </th>
                                                                                                 <th className="py-2 px-3 text-left w-[18%]">
                                                                                                     PLANNED PAX
@@ -3417,7 +3934,13 @@ const MenuRecipeCosting = () => {
                                                                                             </tr>
                                                                                         </thead>
                                                                                         <tbody className="divide-y divide-slate-100">
-                                                                                            {itemDestinations.map((dest) => (
+                                                                                            {(() => {
+                                                                                                const defaultDestIndex = findDefaultDestinationIndex(itemDestinations);
+                                                                                                return itemDestinations.map((dest, destIdx) => {
+                                                                                                    const isDefaultDestRow =
+                                                                                                        destIdx === defaultDestIndex ||
+                                                                                                        itemDestinations.length <= 1;
+                                                                                                    return (
                                                                                                 <tr
                                                                                                     key={dest.destKey}
                                                                                                     className="transition-colors hover:bg-slate-50/50 bg-white"
@@ -3484,6 +4007,7 @@ const MenuRecipeCosting = () => {
                                                                                                     <td className="py-2 px-3 text-center">
                                                                                                         <button
                                                                                                             type="button"
+                                                                                                            disabled={isDefaultDestRow}
                                                                                                             onClick={() =>
                                                                                                                 handleRemoveDestination(
                                                                                                                     slotKey,
@@ -3491,14 +4015,23 @@ const MenuRecipeCosting = () => {
                                                                                                                     dest.destKey
                                                                                                                 )
                                                                                                             }
-                                                                                                            className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
-                                                                                                            title="Delete Destination"
+                                                                                                            className={`p-1 rounded-md transition ${isDefaultDestRow
+                                                                                                                ? 'text-slate-300 cursor-not-allowed'
+                                                                                                                : 'text-red-300 hover:text-red-700 cursor-pointer hover:bg-rose-50'
+                                                                                                                }`}
+                                                                                                            title={
+                                                                                                                isDefaultDestRow
+                                                                                                                    ? 'Default destination for this menu plan cannot be deleted'
+                                                                                                                    : 'Delete Destination'
+                                                                                                            }
                                                                                                         >
                                                                                                             <Trash2 size={13} />
                                                                                                         </button>
                                                                                                     </td>
                                                                                                 </tr>
-                                                                                            ))}
+                                                                                                    );
+                                                                                                });
+                                                                                            })()}
                                                                                         </tbody>
                                                                                     </table>
                                                                                 )}
@@ -3585,11 +4118,19 @@ const MenuRecipeCosting = () => {
                                     <span className="text-[10px] font-bold text-slate-400 uppercase block">
                                         Costing Summary
                                     </span>
-                                    <div className="flex items-baseline gap-1.5 mt-0.5">
-                                        <span className="text-xs text-slate-600 font-medium">Food Cost / Meal:</span>
-                                        <span className="text-xl font-black text-slate-900">
-                                            ₹{totalMealCost.toFixed(2)}
-                                        </span>
+                                    <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 mt-0.5">
+                                        <div className="flex items-baseline gap-1.5">
+                                            <span className="text-xs text-slate-600 font-medium">Total Recipe Cost:</span>
+                                            <span className="text-xl font-black text-slate-900">
+                                                ₹{totalRecipesCost.toFixed(2)}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-baseline gap-1.5">
+                                            <span className="text-xs text-slate-500 font-medium">Food Cost / Meal:</span>
+                                            <span className="text-sm font-bold text-slate-700">
+                                                ₹{totalMealCost.toFixed(2)}
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
 

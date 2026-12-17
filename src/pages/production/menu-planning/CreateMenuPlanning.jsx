@@ -29,6 +29,7 @@ import {
   getMealStructureById,
   getMenuPlanDayById,
   saveShiftRecipes,
+  GetAllStoreByOrg,
 } from '@/services/apiServices';
 import AddShiftModal from './AddShiftModal';
 import AddDestinationModal from './AddDestinationModal';
@@ -37,6 +38,19 @@ import MenuPlanConfirmModal from './MenuPlanConfirmModal';
 import CopyMenuPlanModal from './CopyMenuPlanModal';
 
 const EMPTY_ARRAY = [];
+
+const extractStoreByTypeList = (res) => {
+  const rawContainer = res?.data?.data ?? res?.data ?? [];
+  if (Array.isArray(rawContainer)) return rawContainer;
+  return (
+    rawContainer?.content ||
+    rawContainer?.items ||
+    rawContainer?.stores ||
+    rawContainer?.subOutlets ||
+    rawContainer?.subLocations ||
+    []
+  );
+};
 
 const getTodayDateString = () => {
   const today = new Date();
@@ -73,6 +87,7 @@ const CreateMenuPlanning = () => {
     units: scopeUnits,
     outlets: scopeOutlets,
     subOutlets: scopeSubOutlets,
+    subLocations: scopeSubLocations,
   } = useOrgScope();
 
   const units = useMemo(() => {
@@ -80,7 +95,14 @@ const CreateMenuPlanning = () => {
   }, [scopeOutlets, scopeUnits]);
 
   const subUnits = useMemo(() => {
-    return scopeSubOutlets || EMPTY_ARRAY;
+    return (scopeSubOutlets || EMPTY_ARRAY).filter((su) => {
+      const itemType = String(
+        su?.subOutletType || su?.type || su?.subLocationType || su?.locationType || ''
+      )
+        .trim()
+        .toUpperCase();
+      return itemType !== 'KITCHEN' && itemType !== 'STORE';
+    });
   }, [scopeSubOutlets]);
 
   const unitsRef = useRef(units);
@@ -92,10 +114,21 @@ const CreateMenuPlanning = () => {
   const [menuPlanId, setMenuPlanId] = useState(passedPlanId ? Number(passedPlanId) : 0);
   const [unitFilter, setUnitFilter] = useState('');
   const [subUnitFilter, setSubUnitFilter] = useState('');
+  const [kitchenFilter, setKitchenFilter] = useState('');
   const [fromDate, setFromDate] = useState(getTodayDateString());
   const [toDate, setToDate] = useState('');
   const [planCode, setPlanCode] = useState('');
   const [remarks, setRemarks] = useState('');
+
+  // Hierarchy-based Sub-Units (type: LOCATION) & Kitchens (type: KITCHEN) via GetAllStoreByOrg
+  const [locationSubUnits, setLocationSubUnits] = useState([]);
+  const [loadingSubUnits, setLoadingSubUnits] = useState(false);
+  const [subUnitsReadyOrg, setSubUnitsReadyOrg] = useState('');
+  const [kitchenOptions, setKitchenOptions] = useState([]);
+  const [loadingKitchens, setLoadingKitchens] = useState(false);
+  const pendingEditHierarchyRef = useRef(null);
+  const loadedEditHasKitchenRef = useRef(false);
+  const loadedSubUnitsOrgRef = useRef('');
 
   // UI Loaders & calculation toggle
   const [fetchingPlan, setFetchingPlan] = useState(false);
@@ -145,10 +178,29 @@ const CreateMenuPlanning = () => {
 
         if (data) {
           const currentId = Number(data.id || passedPlanId);
+          const loadedOrgIdStr = String(data.organizationId || '');
+          const loadedSubOutletStr = data.subOutletId ? String(data.subOutletId) : '';
+          const loadedSubLocRaw =
+            data.subLocationId ?? data.productionLocationId ?? data.kitchenId ?? 0;
+          const loadedSubLocStr = Number(loadedSubLocRaw) > 0 ? String(loadedSubLocRaw) : '';
+
           setMenuPlanId(currentId);
           setPlanCode(data.planCode || '');
-          setUnitFilter(String(data.organizationId || ''));
-          setSubUnitFilter(data.subOutletId ? String(data.subOutletId) : '');
+          setUnitFilter(loadedOrgIdStr);
+          setSubUnitFilter(loadedSubOutletStr);
+          setKitchenFilter(loadedSubLocStr);
+
+          loadedEditHasKitchenRef.current = Boolean(loadedSubLocStr);
+          if (!loadedSubLocStr && loadedSubOutletStr) {
+            pendingEditHierarchyRef.current = {
+              orgId: loadedOrgIdStr,
+              subOutletId: loadedSubOutletStr,
+              resolved: false,
+            };
+          } else {
+            pendingEditHierarchyRef.current = null;
+          }
+
           setFromDate(data.fromDate || getTodayDateString());
           setToDate(data.toDate || '');
           setRemarks(data.remarks || '');
@@ -197,6 +249,9 @@ const CreateMenuPlanning = () => {
 
           const planOrgIdNum = Number(data.organizationId || 0);
           const planSubIdNum = Number(data.subOutletId || 0);
+          const planSubLocIdNum = Number(
+            data.subLocationId ?? data.productionLocationId ?? data.kitchenId ?? 0
+          );
 
           const currentUnits = unitsRef.current || EMPTY_ARRAY;
           const currentSubUnits = subUnitsRef.current || EMPTY_ARRAY;
@@ -251,19 +306,27 @@ const CreateMenuPlanning = () => {
             });
           }
 
+          const foundPlanSubUnitCheck = currentSubUnits.find(
+            (su) => String(su.id) === String(planSubIdNum)
+          );
+          const effectiveLoadedSubId =
+            planSubIdNum > 0 && (Boolean(loadedSubLocStr) || Boolean(foundPlanSubUnitCheck))
+              ? planSubIdNum
+              : 0;
+
           const hasPlanUnitDest =
             planOrgIdNum > 0 &&
             mappedDestinations.some(
               (d) =>
                 Number(d.destinationOutletId) === planOrgIdNum &&
-                Number(d.destinationSubOutletId || 0) === planSubIdNum
+                Number(d.destinationSubOutletId || 0) === effectiveLoadedSubId
             );
 
           const snapshotDestinations = [...mappedDestinations];
 
           if (planOrgIdNum > 0 && !hasPlanUnitDest) {
             const foundPlanUnit = currentUnits.find((u) => String(u.id) === String(planOrgIdNum));
-            const foundPlanSubUnit = currentSubUnits.find((su) => String(su.id) === String(planSubIdNum));
+            const foundPlanSubUnit = effectiveLoadedSubId > 0 ? foundPlanSubUnitCheck : null;
             mappedDestinations = [
               {
                 destinationOutletId: planOrgIdNum,
@@ -273,16 +336,14 @@ const CreateMenuPlanning = () => {
                   foundPlanUnit?.companyNameEnglish ||
                   foundPlanUnit?.companyName ||
                   `Unit #${planOrgIdNum}`,
-                destinationSubOutletId: planSubIdNum,
+                destinationSubOutletId: effectiveLoadedSubId,
                 destinationSubLocationId: 0,
-                subUnitName:
-                  data.subOutletName ||
-                  (foundPlanSubUnit
-                    ? foundPlanSubUnit.subOutletName ||
-                      foundPlanSubUnit.name ||
-                      foundPlanSubUnit.locationName ||
-                      ''
-                    : ''),
+                subUnitName: foundPlanSubUnit
+                  ? foundPlanSubUnit.subOutletName ||
+                    foundPlanSubUnit.name ||
+                    foundPlanSubUnit.locationName ||
+                    ''
+                  : '',
                 plannedPax: '',
                 deliveryTime: '',
                 isTransferRequired: false,
@@ -296,8 +357,9 @@ const CreateMenuPlanning = () => {
           setDestinationRows(mappedDestinations);
 
           initialDemandSnapshot.current = {
-            unitFilter: String(data.organizationId || ''),
-            subUnitFilter: data.subOutletId ? String(data.subOutletId) : '',
+            unitFilter: loadedOrgIdStr,
+            subUnitFilter: loadedSubOutletStr,
+            kitchenFilter: loadedSubLocStr,
             fromDate: data.fromDate || getTodayDateString(),
             toDate: data.toDate || '',
             remarks: data.remarks || '',
@@ -324,25 +386,361 @@ const CreateMenuPlanning = () => {
     };
   }, [passedPlanId]);
 
+  const activeUnitForLookup =
+    unitFilter || (!showUnitDropdown && effectiveOutletId ? String(effectiveOutletId) : '');
+
+  // Auto-populate unitFilter for outlet-level users in create mode
+  useEffect(() => {
+    if (!passedPlanId && !showUnitDropdown && effectiveOutletId && !unitFilter) {
+      setUnitFilter(String(effectiveOutletId));
+    }
+  }, [passedPlanId, showUnitDropdown, effectiveOutletId, unitFilter]);
+
+  // Fetch Sub-Units (type: 'LOCATION') via GetAllStoreByOrg when Unit changes
+  useEffect(() => {
+    if (!activeUnitForLookup || Number(activeUnitForLookup) <= 0) {
+      setLocationSubUnits([]);
+      return;
+    }
+
+    let isCancelled = false;
+    const fetchSubUnitsByOrg = async () => {
+      setLoadingSubUnits(true);
+      try {
+        const res = await GetAllStoreByOrg({
+          orgId: Number(activeUnitForLookup),
+          type: 'LOCATION',
+        });
+        if (isCancelled) return;
+        const rawList = extractStoreByTypeList(res);
+
+        const list = rawList.filter((su) => {
+          if (su?.isActive === false) return false;
+          const itemType = String(
+            su?.subOutletType || su?.type || su?.subLocationType || su?.locationType || ''
+          )
+            .trim()
+            .toUpperCase();
+          return itemType !== 'KITCHEN' && itemType !== 'STORE';
+        });
+        loadedSubUnitsOrgRef.current = String(activeUnitForLookup);
+        setLocationSubUnits(list);
+        setSubUnitsReadyOrg(String(activeUnitForLookup));
+      } catch (err) {
+        console.error('Failed to load sub-units via GetAllStoreByOrg:', err);
+        if (!isCancelled) {
+          loadedSubUnitsOrgRef.current = String(activeUnitForLookup);
+          setLocationSubUnits([]);
+          setSubUnitsReadyOrg(String(activeUnitForLookup));
+        }
+      } finally {
+        if (!isCancelled) setLoadingSubUnits(false);
+      }
+    };
+
+    fetchSubUnitsByOrg();
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeUnitForLookup]);
+
+  // Fetch Kitchens (type: 'KITCHEN') via GetAllStoreByOrg when Unit or Sub-Unit changes
+  useEffect(() => {
+    if (!activeUnitForLookup || Number(activeUnitForLookup) <= 0) {
+      setKitchenOptions([]);
+      return;
+    }
+
+    const hasSubOutlet = Boolean(subUnitFilter && Number(subUnitFilter) > 0);
+    if (loadingSubUnits || subUnitsReadyOrg !== String(activeUnitForLookup)) {
+      return;
+    }
+
+    let isCancelled = false;
+    const fetchKitchensByOrg = async () => {
+      setLoadingKitchens(true);
+      try {
+        const subUnitIds = locationSubUnits
+          .map((su) => Number(su.subOutletId ?? su.id ?? 0))
+          .filter((id) => id > 0);
+
+        // Fetch unit-level kitchens + sub-unit kitchens so we can keep unit kitchens cleanly separated
+        // from sub-unit kitchens (and show selected sub-unit kitchens + unit kitchens when a sub-unit is chosen).
+        const [unitKitchenRes, selectedSubKitchenRes, ...allSubUnitKitchenResponses] =
+          await Promise.all([
+            GetAllStoreByOrg({ orgId: Number(activeUnitForLookup), type: 'KITCHEN' }),
+            hasSubOutlet
+              ? GetAllStoreByOrg({
+                  orgId: Number(activeUnitForLookup),
+                  subOutletId: Number(subUnitFilter),
+                  type: 'KITCHEN',
+                }).catch(() => null)
+              : Promise.resolve(null),
+            ...subUnitIds.map((suId) =>
+              GetAllStoreByOrg({
+                orgId: Number(activeUnitForLookup),
+                subOutletId: suId,
+                type: 'KITCHEN',
+              }).catch(() => null)
+            ),
+          ]);
+        if (isCancelled) return;
+
+        // Collect all sub-unit kitchen identifiers across LOCATION sub-units so they don't leak into unit-level kitchens
+        const locationSubUnitIdSet = new Set(subUnitIds.map(String));
+        const subUnitKitchenNames = new Set();
+        const subUnitKitchenPairs = new Set();
+
+        allSubUnitKitchenResponses.forEach((suRes) => {
+          extractStoreByTypeList(suRes).forEach((sk) => {
+            const skName = (
+              sk.subLocationName ||
+              sk.name ||
+              sk.storeName ||
+              sk.subOutletName ||
+              ''
+            )
+              .trim()
+              .toLowerCase();
+            const skId = sk.subLocationId ?? sk.id ?? sk.storeId ?? '';
+            if (skName) subUnitKitchenNames.add(skName);
+            if (skId !== '' && skName) subUnitKitchenPairs.add(`${skId}::${skName}`);
+          });
+        });
+
+        (scopeSubLocations || []).forEach((sl) => {
+          if (
+            String(sl.outletId ?? sl.organizationId ?? '') === String(activeUnitForLookup) &&
+            sl.subOutletId
+          ) {
+            const slName = (sl.locationName || sl.name || '').trim().toLowerCase();
+            if (slName) subUnitKitchenNames.add(slName);
+          }
+        });
+
+        const normalized = [];
+        const seenValues = new Set();
+        const seenUnitKitchenIds = new Set();
+
+        // 1. When a Sub-Unit is selected, show that Sub-Unit's kitchens first
+        if (hasSubOutlet) {
+          extractStoreByTypeList(selectedSubKitchenRes).forEach((kt) => {
+            if (kt?.isActive === false) return;
+            const rawId = kt.subLocationId ?? kt.id ?? kt.storeId ?? kt.subOutletId;
+            const name = kt.subLocationName || kt.name || kt.storeName || kt.subOutletName;
+            if (!rawId || !name) return;
+
+            const value = String(rawId);
+            if (seenValues.has(value)) return;
+            seenValues.add(value);
+
+            normalized.push({
+              value,
+              label: kt.code ? `${name} (${kt.code})` : name,
+              rawName: name,
+              id: Number(rawId),
+              subOutletId: Number(kt.subOutletId ?? subUnitFilter) || 0,
+              subLocationId: Number(kt.subLocationId ?? kt.id ?? kt.storeId ?? 0) || 0,
+              isSubLocation: true,
+            });
+          });
+        }
+
+        // 2. Always include unit-level kitchens (both when Sub-Unit is blank and when a Sub-Unit is selected)
+        extractStoreByTypeList(unitKitchenRes).forEach((kt) => {
+          if (kt?.isActive === false) return;
+          const rawId = kt.subOutletId ?? kt.id ?? kt.storeId ?? kt.subLocationId;
+          const name = kt.subOutletName || kt.name || kt.storeName || kt.subLocationName;
+          if (!rawId || !name) return;
+
+          const normName = String(name).trim().toLowerCase();
+          const isUnderSubUnit =
+            Number(kt?.subLocationId) > 0 ||
+            Boolean(kt?.subLocationName) ||
+            (kt?.subOutletId != null && locationSubUnitIdSet.has(String(kt.subOutletId))) ||
+            subUnitKitchenNames.has(normName) ||
+            subUnitKitchenPairs.has(`${rawId}::${normName}`);
+          if (isUnderSubUnit) return;
+
+          const rawIdStr = String(rawId);
+          if (seenUnitKitchenIds.has(rawIdStr)) return;
+          seenUnitKitchenIds.add(rawIdStr);
+
+          const value = hasSubOutlet ? `unit_${rawIdStr}` : rawIdStr;
+          if (seenValues.has(value)) return;
+          seenValues.add(value);
+
+          normalized.push({
+            value,
+            label: kt.code ? `${name} (${kt.code})` : name,
+            rawName: name,
+            id: Number(rawId),
+            subOutletId: Number(kt.subOutletId ?? kt.id ?? kt.storeId ?? 0) || 0,
+            subLocationId: 0,
+            isSubLocation: false,
+          });
+        });
+
+        setKitchenOptions(normalized);
+
+        // Resolve legacy/unit-level kitchen subOutletId on edit load when subLocationId wasn't saved separately
+        const pending = pendingEditHierarchyRef.current;
+        if (
+          pending &&
+          !pending.resolved &&
+          String(pending.orgId) === String(activeUnitForLookup) &&
+          !hasSubOutlet &&
+          pending.subOutletId
+        ) {
+          const matchedUnitKitchen = normalized.find(
+            (k) => String(k.value) === String(pending.subOutletId)
+          );
+          if (matchedUnitKitchen) {
+            pending.resolved = true;
+            loadedEditHasKitchenRef.current = true;
+            setSubUnitFilter('');
+            setKitchenFilter(String(matchedUnitKitchen.value));
+            // Keep default destination at the Unit level (not the Kitchen subOutlet)
+            const unitIdNum = Number(activeUnitForLookup);
+            setDestinationRows((prev) => {
+              const filtered = prev.filter(
+                (d) =>
+                  !(
+                    Number(d.destinationOutletId) === unitIdNum &&
+                    Number(d.destinationSubOutletId || 0) === Number(pending.subOutletId)
+                  )
+              );
+              const hasUnitRow = filtered.some(
+                (d) =>
+                  Number(d.destinationOutletId) === unitIdNum &&
+                  Number(d.destinationSubOutletId || 0) === 0
+              );
+              if (hasUnitRow) {
+                return filtered.map((d) =>
+                  Number(d.destinationOutletId) === unitIdNum &&
+                  Number(d.destinationSubOutletId || 0) === 0
+                    ? { ...d, isDefault: true, subUnitName: '' }
+                    : d
+                );
+              }
+              const foundUnit = (unitsRef.current || []).find(
+                (u) => String(u.id) === String(unitIdNum)
+              );
+              return [
+                {
+                  destinationOutletId: unitIdNum,
+                  unitName:
+                    foundUnit?.name ||
+                    foundUnit?.companyNameEnglish ||
+                    foundUnit?.companyName ||
+                    `Unit #${unitIdNum}`,
+                  destinationSubOutletId: 0,
+                  destinationSubLocationId: 0,
+                  subUnitName: '',
+                  plannedPax: '',
+                  deliveryTime: '',
+                  isTransferRequired: false,
+                  notes: '',
+                  isDefault: true,
+                },
+                ...filtered,
+              ];
+            });
+            if (initialDemandSnapshot.current) {
+              initialDemandSnapshot.current = {
+                ...initialDemandSnapshot.current,
+                subUnitFilter: '',
+                kitchenFilter: String(matchedUnitKitchen.value),
+              };
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load kitchens via GetAllStoreByOrg:', err);
+        if (!isCancelled) setKitchenOptions([]);
+      } finally {
+        if (!isCancelled) setLoadingKitchens(false);
+      }
+    };
+
+    fetchKitchensByOrg();
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeUnitForLookup, subUnitFilter, loadingSubUnits, subUnitsReadyOrg, locationSubUnits, scopeSubLocations]);
+
   const filteredSubUnitOptions = useMemo(() => {
-    const activeUnitId = unitFilter || (showUnitDropdown ? '' : String(effectiveOutletId || ''));
-    if (!activeUnitId) return [];
-
-    const matched = subUnits.filter((su) => {
-      const parentId = su.organizationId ?? su.orgId ?? su.outletId;
-      return String(parentId) === String(activeUnitId);
+    return (locationSubUnits || []).map((su) => {
+      const id = su.subOutletId ?? su.id;
+      return {
+        value: String(id),
+        label: su.subOutletName || su.name || su.locationName || `Sub-Unit #${id}`,
+      };
     });
+  }, [locationSubUnits]);
 
-    return matched.map((su) => ({
-      value: String(su.id),
-      label: su.subOutletName || su.name || su.locationName || `Sub-Unit #${su.id}`,
-    }));
-  }, [subUnits, unitFilter, showUnitDropdown, effectiveOutletId]);
+  // If edit plan's subOutletId matches a LOCATION sub-unit, clear unit-level kitchen ambiguity
+  useEffect(() => {
+    const pending = pendingEditHierarchyRef.current;
+    if (
+      !pending ||
+      pending.resolved ||
+      loadingSubUnits ||
+      !pending.subOutletId ||
+      String(pending.orgId) !== String(activeUnitForLookup) ||
+      loadedSubUnitsOrgRef.current !== String(activeUnitForLookup)
+    ) {
+      return;
+    }
+    const matchesLocation = locationSubUnits.some(
+      (su) => String(su.subOutletId ?? su.id) === String(pending.subOutletId)
+    );
+    if (matchesLocation) {
+      pending.resolved = true;
+    } else if (subUnitFilter === String(pending.subOutletId)) {
+      // subOutletId wasn't a LOCATION sub-unit; clear subUnitFilter so unit-level kitchens load and match it
+      setSubUnitFilter('');
+    }
+  }, [locationSubUnits, loadingSubUnits, activeUnitForLookup, subUnitFilter]);
 
   const handleUnitChange = (val) => {
     setUnitFilter(val);
     setSubUnitFilter('');
+    setKitchenFilter('');
   };
+
+  const handleSubUnitChange = (val) => {
+    setSubUnitFilter(val);
+    setKitchenFilter('');
+  };
+
+  const selectedKitchenObj = useMemo(() => {
+    return kitchenOptions.find((k) => String(k.value) === String(kitchenFilter)) || null;
+  }, [kitchenOptions, kitchenFilter]);
+
+  const resolvedPlanHierarchyIds = useMemo(() => {
+    const hasLocationSubUnit = Boolean(subUnitFilter && Number(subUnitFilter) > 0);
+    if (hasLocationSubUnit) {
+      return {
+        subOutletId: Number(subUnitFilter),
+        subLocationId: selectedKitchenObj
+          ? Number(selectedKitchenObj.subLocationId || selectedKitchenObj.id || 0)
+          : kitchenFilter
+            ? Number(kitchenFilter)
+            : 0,
+      };
+    }
+    if (selectedKitchenObj && !selectedKitchenObj.isSubLocation) {
+      return {
+        subOutletId: Number(selectedKitchenObj.subOutletId || selectedKitchenObj.id || 0),
+        subLocationId: 0,
+      };
+    }
+    return {
+      subOutletId: 0,
+      subLocationId: kitchenFilter ? Number(kitchenFilter) : 0,
+    };
+  }, [subUnitFilter, kitchenFilter, selectedKitchenObj]);
 
   const totalExpected = useMemo(() => {
     return mealDemandRows.reduce((acc, r) => acc + (Number(r.expectedPax) || 0), 0);
@@ -520,7 +918,8 @@ const CreateMenuPlanning = () => {
     );
   };
 
-  // Keep the selected plan unit added by default in Destination (non-deletable)
+  // Keep the selected plan unit (and optional LOCATION sub-unit) added by default in Destination;
+  // Kitchen is never added as a Destination.
   useEffect(() => {
     if (passedPlanId || fetchingPlan || !activePlanUnitId) return;
 
@@ -535,7 +934,10 @@ const CreateMenuPlanning = () => {
       foundUnit?.companyName ||
       `Unit #${targetOutletId}`;
 
-    const foundSubUnit = subUnits.find((su) => String(su.id) === String(targetSubOutletId));
+    const foundSubUnit = subUnitFilter
+      ? locationSubUnits.find((su) => String(su.subOutletId ?? su.id) === String(subUnitFilter)) ||
+        subUnits.find((su) => String(su.id) === String(subUnitFilter))
+      : null;
     const resolvedSubUnitName = foundSubUnit
       ? foundSubUnit.subOutletName ||
         foundSubUnit.name ||
@@ -562,6 +964,7 @@ const CreateMenuPlanning = () => {
           ...matched,
           unitName: resolvedUnitName,
           subUnitName: resolvedSubUnitName,
+          destinationSubLocationId: 0,
           isDefault: true,
         };
         remainingRows = nonDefaultRows.filter((_, i) => i !== matchingManualIdx);
@@ -597,7 +1000,16 @@ const CreateMenuPlanning = () => {
 
       return [defaultRow, ...remainingRows];
     });
-  }, [passedPlanId, fetchingPlan, activePlanUnitId, activePlanSubUnitId, units, subUnits]);
+  }, [
+    passedPlanId,
+    fetchingPlan,
+    activePlanUnitId,
+    activePlanSubUnitId,
+    subUnitFilter,
+    units,
+    subUnits,
+    locationSubUnits,
+  ]);
 
   const handleRemoveDestination = (index) => {
     const target = destinationRows[index];
@@ -614,6 +1026,7 @@ const CreateMenuPlanning = () => {
     const snapshot = initialDemandSnapshot.current;
     if (snapshot.unitFilter !== unitFilter) return true;
     if (snapshot.subUnitFilter !== subUnitFilter) return true;
+    if ((snapshot.kitchenFilter ?? '') !== kitchenFilter) return true;
     if (snapshot.fromDate !== fromDate) return true;
     if (snapshot.toDate !== toDate) return true;
     if (snapshot.remarks !== (remarks || '')) return true;
@@ -625,6 +1038,7 @@ const CreateMenuPlanning = () => {
     menuPlanId,
     unitFilter,
     subUnitFilter,
+    kitchenFilter,
     fromDate,
     toDate,
     remarks,
@@ -662,6 +1076,11 @@ const CreateMenuPlanning = () => {
         outletId: effectiveUnitId,
         subUnitId: subUnitFilter || '',
         subOutletId: subUnitFilter || '',
+        subLocationId: resolvedPlanHierarchyIds.subLocationId
+          ? String(resolvedPlanHierarchyIds.subLocationId)
+          : '',
+        kitchenId: kitchenFilter || '',
+        kitchenName: selectedKitchenObj?.rawName || selectedKitchenObj?.label || '',
         fromDate,
         toDate,
         mealDemandRows,
@@ -710,7 +1129,8 @@ const CreateMenuPlanning = () => {
       }),
       organizationId: Number(effectiveUnitId) || 0,
       remarks: remarks || '',
-      subOutletId: subUnitFilter ? Number(subUnitFilter) : 0,
+      subLocationId: resolvedPlanHierarchyIds.subLocationId,
+      subOutletId: resolvedPlanHierarchyIds.subOutletId,
       toDate,
       userId: currentUserId,
     };
@@ -929,6 +1349,26 @@ const CreateMenuPlanning = () => {
       notify.warning('Please select a Unit before proceeding.');
       return false;
     }
+    if (loadingKitchens) {
+      notify.warning('Loading kitchens, please wait...');
+      return false;
+    }
+    if (subUnitFilter && !kitchenFilter) {
+      notify.warning('Please select a Kitchen (Sub-Location) for the selected Sub-Unit.');
+      return false;
+    }
+    if (!subUnitFilter && !kitchenFilter) {
+      if (kitchenOptions.length > 0) {
+        notify.warning('Please select a Kitchen before proceeding.');
+        return false;
+      }
+      if (filteredSubUnitOptions.length > 0) {
+        notify.warning('Menu plans can only be created for kitchens. Please select a Sub-Unit and Kitchen.');
+        return false;
+      }
+      notify.warning('Menu plans can only be created for kitchens. No Kitchen found for this Unit.');
+      return false;
+    }
     if (!fromDate) {
       notify.warning('Please select a From Date.');
       return false;
@@ -1010,6 +1450,7 @@ const CreateMenuPlanning = () => {
       initialDemandSnapshot.current = {
         unitFilter,
         subUnitFilter,
+        kitchenFilter,
         fromDate,
         toDate,
         remarks: remarks || '',
@@ -1137,7 +1578,7 @@ const CreateMenuPlanning = () => {
         ) : (
           <>
             {/* Plan Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                   Unit <span className="text-rose-500">*</span>
@@ -1167,16 +1608,53 @@ const CreateMenuPlanning = () => {
                 <SearchableSelect
                   name="subUnit"
                   value={subUnitFilter}
-                  onChange={(e) => setSubUnitFilter(e.target.value)}
+                  onChange={(e) => handleSubUnitChange(e.target.value)}
                   options={filteredSubUnitOptions}
                   placeholder={
-                    !unitFilter && showUnitDropdown
+                    !activeUnitForLookup
                       ? 'Select Unit First'
-                      : filteredSubUnitOptions.length === 0
-                        ? 'No Sub-Units Found'
-                        : 'Select Sub-Unit'
+                      : loadingSubUnits
+                        ? 'Loading Sub-Units...'
+                        : filteredSubUnitOptions.length === 0
+                          ? 'No Sub-Units Found'
+                          : 'Select Sub-Unit'
                   }
-                  disabled={isEditMode || isApprovalFlow || (showUnitDropdown && !unitFilter)}
+                  disabled={
+                    isEditMode ||
+                    isApprovalFlow ||
+                    !activeUnitForLookup ||
+                    loadingSubUnits
+                  }
+                  loading={loadingSubUnits}
+                  isClearable={true}
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  Kitchen <span className="text-rose-500">*</span>
+                </label>
+                <SearchableSelect
+                  name="kitchen"
+                  value={kitchenFilter}
+                  onChange={(e) => setKitchenFilter(e.target.value)}
+                  options={kitchenOptions}
+                  placeholder={
+                    !activeUnitForLookup
+                      ? 'Select Unit First'
+                      : loadingKitchens
+                        ? 'Loading Kitchens...'
+                        : kitchenOptions.length === 0
+                          ? 'No Kitchens Found'
+                          : 'Select Kitchen'
+                  }
+                  disabled={
+                    isApprovalFlow ||
+                    (isEditMode && loadedEditHasKitchenRef.current) ||
+                    !activeUnitForLookup ||
+                    loadingKitchens
+                  }
+                  loading={loadingKitchens}
                   isClearable={false}
                 />
               </div>
@@ -1690,7 +2168,7 @@ const CreateMenuPlanning = () => {
             unitFilter ||
             (effectiveOutletId ? String(effectiveOutletId) : String(currentOrgId))
           }
-          subOutletId={subUnitFilter}
+          subOutletId={resolvedPlanHierarchyIds.subOutletId ? String(resolvedPlanHierarchyIds.subOutletId) : ''}
           initialData={editingIndex !== null ? mealDemandRows[editingIndex] : null}
         />
 

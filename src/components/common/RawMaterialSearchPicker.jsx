@@ -77,6 +77,10 @@ const RawMaterialSearchPicker = ({
   className = '',
   isSticky = false,
   autoClearOnSelect = true,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore = null,
+  onSearchChange = null,
 }) => {
   const [term, setTerm] = useState('');
   const [open, setOpen] = useState(false);
@@ -103,7 +107,9 @@ const RawMaterialSearchPicker = ({
     return new Set();
   }, [alreadyAddedIds]);
 
-  // Filter items based on search query
+  const isServerSearch = typeof onSearchChange === 'function';
+
+  // Filter items based on search query (client-side when server search is not used)
   const filteredItems = useMemo(() => {
     if (!Array.isArray(items)) return [];
     const q = term.trim().toLowerCase();
@@ -114,13 +120,13 @@ const RawMaterialSearchPicker = ({
         return !addedSet.has(idStr);
       })
       .filter((item) => {
-        if (!q) return true;
+        if (!q || isServerSearch) return true;
         const name = String(item.nameEnglish || item.itemName || item.name || '').toLowerCase();
         const code = String(item.itemCode || item.code || item.sku || '').toLowerCase();
         const category = String(item.category || item.rawMaterialCategoryName || item.rawMaterialCat?.nameEnglish || '').toLowerCase();
         return name.includes(q) || code.includes(q) || category.includes(q);
       });
-  }, [items, term, addedSet]);
+  }, [items, term, addedSet, isServerSearch]);
 
   const handleSelect = (item) => {
     if (onSelect) {
@@ -128,6 +134,7 @@ const RawMaterialSearchPicker = ({
     }
     if (autoClearOnSelect) {
       setTerm('');
+      if (isServerSearch) onSearchChange('');
     }
     setOpen(false);
   };
@@ -135,7 +142,16 @@ const RawMaterialSearchPicker = ({
   const handleClear = (e) => {
     e.stopPropagation();
     setTerm('');
+    if (isServerSearch) onSearchChange('');
     setOpen(false);
+  };
+
+  const handleListScroll = (e) => {
+    if (!onLoadMore || !hasMore || loadingMore || loading) return;
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    if (scrollHeight - scrollTop - clientHeight <= 32) {
+      onLoadMore();
+    }
   };
 
   return (
@@ -158,14 +174,16 @@ const RawMaterialSearchPicker = ({
           type="text"
           value={term}
           onChange={(e) => {
-            setTerm(e.target.value);
+            const nextTerm = e.target.value;
+            setTerm(nextTerm);
             setOpen(true);
+            if (isServerSearch) onSearchChange(nextTerm);
           }}
           onFocus={() => {
-            if (!disabled && !loading) setOpen(true);
+            if (!disabled && (!loading || isServerSearch)) setOpen(true);
           }}
-          placeholder={loading ? 'Loading items...' : placeholder}
-          disabled={disabled || loading}
+          placeholder={loading && !isServerSearch ? 'Loading items...' : placeholder}
+          disabled={disabled || (loading && !isServerSearch)}
           autoComplete="off"
           spellCheck={false}
           className="w-full h-9.5 pl-9 pr-8 text-xs rounded-lg border border-gray-200 bg-white text-gray-900 placeholder-gray-400 outline-none transition focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 hover:border-gray-300 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
@@ -186,13 +204,17 @@ const RawMaterialSearchPicker = ({
       </div>
 
       {open && !disabled && (
-        <div className="absolute z-50 left-0 mt-1 w-full max-h-60 overflow-y-auto overscroll-contain bg-white border border-gray-200 rounded-xl shadow-2xl divide-y divide-gray-50">
+        <div
+          onScroll={handleListScroll}
+          className="absolute z-50 left-0 mt-1 w-full max-h-60 overflow-y-auto overscroll-contain bg-white border border-gray-200 rounded-xl shadow-2xl divide-y divide-gray-50"
+        >
           {filteredItems.length === 0 ? (
             <div className="px-4 py-3.5 text-xs text-gray-400 text-center">
               {loading ? 'Loading items...' : 'No matching items found.'}
             </div>
           ) : (
-            filteredItems.map((item) => {
+            <>
+              {filteredItems.map((item) => {
               const stock = extractItemStock(item);
               const unit = extractItemUnit(item);
               const price = extractItemPrice(item);
@@ -265,7 +287,23 @@ const RawMaterialSearchPicker = ({
                   </div>
                 </button>
               );
-            })
+            })}
+              {loadingMore && (
+                <div className="px-4 py-2.5 text-[11px] text-gray-500 flex items-center justify-center gap-1.5 bg-gray-50/70">
+                  <Loader2 size={12} className="animate-spin text-[#084E92]" />
+                  <span>Loading more items...</span>
+                </div>
+              )}
+              {!loadingMore && hasMore && onLoadMore && (
+                <button
+                  type="button"
+                  onClick={onLoadMore}
+                  className="w-full px-4 py-2 text-[11px] font-semibold text-[#084E92] hover:bg-blue-50/60 transition text-center cursor-pointer"
+                >
+                  Load more items...
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

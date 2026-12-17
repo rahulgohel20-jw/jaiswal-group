@@ -92,7 +92,9 @@ export const PlateWasteRecording = () => {
   const [productionPlanId, setProductionPlanId] = useState(() =>
     routeState?.productionPlanId ? String(routeState.productionPlanId) : ''
   );
-  const [recordStatus, setRecordStatus] = useState('DRAFT');
+  const [recordStatus, setRecordStatus] = useState(() =>
+    String(routeState?.status || 'DRAFT').trim().toUpperCase()
+  );
 
   // Dropdown data
   const [mealTypes, setMealTypes] = useState([]);
@@ -407,7 +409,11 @@ export const PlateWasteRecording = () => {
     if (data.mealTypeId) setMealTypeId(String(data.mealTypeId));
     if (data.productionPlanId) setProductionPlanId(String(data.productionPlanId));
 
-    const statusNorm = String(data.status || 'DRAFT').toUpperCase();
+    const statusNorm = String(
+      data.status ?? (data.isDraft === false ? 'SUBMITTED' : 'DRAFT')
+    )
+      .trim()
+      .toUpperCase();
     setRecordStatus(statusNorm);
 
     setTotalProductionPax(Number(data.totalProductionPax ?? data.totalProduction ?? 0));

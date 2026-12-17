@@ -251,7 +251,9 @@ export const PreparationWasteView = () => {
     };
   }, [entries]);
 
-  const isLocked = status === 'APPROVED' || status === 'COMPLETED';
+  const isLocked = ['SUBMITTED', 'APPROVED', 'COMPLETED'].includes(
+    String(status || '').trim().toUpperCase()
+  );
 
   const handleOpenEdit = () => {
     navigate(`/production/plans/${productionPlanId || 0}/prep-waste`, {

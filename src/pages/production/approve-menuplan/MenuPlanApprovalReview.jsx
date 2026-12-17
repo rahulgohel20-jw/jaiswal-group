@@ -69,6 +69,7 @@ import {
   extractWeightUnitSymbol,
   formatDateDisplay,
   formatForBackend,
+  getItemTotalRecipeCost,
   getShortUnit,
   getStatusBadgeClasses,
   getSubUnitDisplayName,
@@ -1234,6 +1235,13 @@ const MenuPlanApprovalReviewContent = () => {
   const totalMealCost = useMemo(() => {
     return allActiveItems.reduce((sum, it) => sum + (Number(it.costPerPortion) || 0), 0);
   }, [allActiveItems]);
+
+  const totalRecipesCost = useMemo(() => {
+    return allActiveItems.reduce(
+      (sum, it) => sum + getItemTotalRecipeCost(it, activeShift?.plannedPax || 0),
+      0
+    );
+  }, [allActiveItems, activeShift?.plannedPax]);
 
   const activeSnapshotItem = useMemo(() => {
     if (!selectedSnapshotItem) return null;
@@ -3905,10 +3913,10 @@ const MenuPlanApprovalReviewContent = () => {
                                             <thead>
                                               <tr className="bg-slate-50/40 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
                                                 <th className="py-2 px-3 text-left w-[30%]">
-                                                  DESTINATION OUTLET
+                                                  DESTINATION UNIT
                                                 </th>
                                                 <th className="py-2 px-3 text-left w-[22%]">
-                                                  SUB-UNIT
+                                                  SUB UNIT
                                                 </th>
                                                 <th className="py-2 px-3 text-left w-[18%]">
                                                   PLANNED PAX
@@ -4083,13 +4091,23 @@ const MenuPlanApprovalReviewContent = () => {
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">
                     Costing Summary
                   </span>
-                  <div className="flex items-baseline gap-1.5 mt-0.5">
-                    <span className="text-xs text-slate-600 font-medium">
-                      Food Cost / Meal:
-                    </span>
-                    <span className="text-xl font-black text-slate-900">
-                      ₹{totalMealCost.toFixed(2)}
-                    </span>
+                  <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 mt-0.5">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-xs text-slate-600 font-medium">
+                        Total Recipe Cost:
+                      </span>
+                      <span className="text-xl font-black text-slate-900">
+                        ₹{totalRecipesCost.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-xs text-slate-500 font-medium">
+                        Food Cost / Meal:
+                      </span>
+                      <span className="text-sm font-bold text-slate-700">
+                        ₹{totalMealCost.toFixed(2)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 

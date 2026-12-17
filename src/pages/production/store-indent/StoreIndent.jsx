@@ -118,6 +118,20 @@ const isRowStockSufficient = (row) => {
   return netAvailable >= roundedRequired;
 };
 
+// Net shortage: max(0, Required - Live + Committed - Pipeline)
+const calculateNetShortageQty = ({
+  requiredQty = 0,
+  liveStockQty = 0,
+  priorCommittedQty = 0,
+  pipelineInboundQty = 0,
+}) => {
+  const required = Number(requiredQty ?? 0);
+  const live = Number(liveStockQty ?? 0);
+  const committed = Number(priorCommittedQty ?? 0);
+  const pipeline = Number(pipelineInboundQty ?? 0);
+  return Math.max(0, Number((required - live + committed - pipeline).toFixed(3)));
+};
+
 const getShiftStatus = (shift) =>
   String(shift?.status || shift?.shiftStatus || shift?.approvalStatus || '')
     .trim()
@@ -925,15 +939,13 @@ const StoreIndent = () => {
         const pipelineInboundQty = Number(
           item.pipelineInboundQty ?? item.pipelineStock ?? item.inPipelineQty ?? item.pipelineQty ?? 0
         );
-        const netShortfallQty = Number(
-          item.netShortfallQty ??
-          item.shortfallQty ??
-          item.shortfall ??
-          Math.max(0, Number((requiredQty - effectiveAvailableQty).toFixed(3)))
-        );
-        const shortageQty = Number(
-          item.shortfallQty ?? item.netShortfallQty ?? item.shortfall ?? netShortfallQty
-        );
+        const netShortfallQty = calculateNetShortageQty({
+          requiredQty,
+          liveStockQty,
+          priorCommittedQty,
+          pipelineInboundQty,
+        });
+        const shortageQty = netShortfallQty;
         const estimatedUnitRate = Number(item.estimatedUnitRate ?? 0);
         const estimatedRequiredCost = Number(item.estimatedRequiredCost ?? 0);
         const estimatedShortfallCost = Number(item.estimatedShortfallCost ?? 0);
@@ -989,7 +1001,7 @@ const StoreIndent = () => {
           netShortfallQty,
           shortageQty,
           initialShortageQty: shortageQty,
-          isShortfall: item.isShortfall ?? shortageQty > 0,
+          isShortfall: shortageQty > 0,
           estimatedUnitRate,
           estimatedRequiredCost,
           estimatedShortfallCost,

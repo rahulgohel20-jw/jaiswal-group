@@ -108,9 +108,41 @@ const MenuItemConsumption = () => {
             try {
                 const res = await getAllKitchenMenuItem({ page: 1, size: 2000, isAsc: true });
                 const payload = res?.data?.data ?? res?.data ?? {};
-                const list = Array.isArray(payload.items) ? payload.items : Array.isArray(payload) ? payload : [];
+                const rawList = Array.isArray(payload?.['Menu Item Details'])
+                    ? payload['Menu Item Details']
+                    : Array.isArray(payload?.['Kitchen Menu Item Details'])
+                        ? payload['Kitchen Menu Item Details']
+                        : Array.isArray(payload?.['Kitchen MenuItem Details'])
+                            ? payload['Kitchen MenuItem Details']
+                            : Array.isArray(payload?.items)
+                                ? payload.items
+                                : Array.isArray(payload?.content)
+                                    ? payload.content
+                                    : Array.isArray(payload?.headers)
+                                        ? payload.headers
+                                        : Array.isArray(payload?.data)
+                                            ? payload.data
+                                            : Array.isArray(payload)
+                                                ? payload
+                                                : [];
+                const list = rawList
+                    .map((item) => ({
+                        ...item,
+                        id: item?.id ?? item?.kitchenMenuItemId ?? item?.menuItemId,
+                        nameEnglish:
+                            item?.nameEnglish ||
+                            item?.kitchenMenuItemNameEnglish ||
+                            item?.kitchenMenuItemName ||
+                            item?.menuItemNameEnglish ||
+                            item?.menuItemName ||
+                            item?.itemName ||
+                            item?.recipeName ||
+                            item?.name ||
+                            '',
+                    }))
+                    .filter((m) => m.id != null && m.isActive !== false);
                 if (active) {
-                    setMenuItems(list.filter((m) => m.isActive !== false));
+                    setMenuItems(list);
                 }
             } catch (err) {
                 console.error('Failed to load menu items:', err);

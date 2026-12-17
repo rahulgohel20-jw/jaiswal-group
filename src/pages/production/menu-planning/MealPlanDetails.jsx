@@ -1145,10 +1145,10 @@ const MenuPlanDetails = () => {
                                             <thead>
                                               <tr className="bg-slate-50/40 border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
                                                 <th className="py-2 px-3 text-left w-[32%]">
-                                                  DESTINATION OUTLET
+                                                  DESTINATION UNIT
                                                 </th>
                                                 <th className="py-2 px-3 text-left w-[24%]">
-                                                  SUB-LOCATION
+                                                  SUB UNIT
                                                 </th>
                                                 <th className="py-2 px-3 text-left w-[20%]">
                                                   PLANNED PAX

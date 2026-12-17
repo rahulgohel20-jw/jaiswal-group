@@ -416,8 +416,8 @@ const PreparationWasteListing = () => {
           />
         ),
         cell: ({ row }) => {
-          const rawStatus = String(row.original.status || '').toUpperCase();
-          const isLocked = rawStatus === 'APPROVED' || rawStatus === 'COMPLETED';
+          const rawStatus = String(row.original.status || '').trim().toUpperCase();
+          const isLocked = ['SUBMITTED', 'APPROVED', 'COMPLETED'].includes(rawStatus);
           return (
             <button
               type="button"
@@ -589,8 +589,8 @@ const PreparationWasteListing = () => {
           />
         ),
         cell: ({ row }) => {
-          const rawStatus = String(row.original.status || '').toUpperCase();
-          const isLocked = rawStatus === 'APPROVED' || rawStatus === 'COMPLETED';
+          const rawStatus = String(row.original.status || '').trim().toUpperCase();
+          const isLocked = ['SUBMITTED', 'APPROVED', 'COMPLETED'].includes(rawStatus);
           return (
             <div className="flex items-center justify-center gap-1 px-1.5 whitespace-nowrap">
               {!isLocked && (

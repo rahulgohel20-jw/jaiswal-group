@@ -364,6 +364,7 @@ export const PlateWasteRegister = () => {
           organizationName: row?.organizationName || '',
           subOutletName: row?.subOutletName || '',
           subLocationName: row?.subLocationName || '',
+          status: row?.status || '',
         },
       });
     },
@@ -409,7 +410,7 @@ export const PlateWasteRegister = () => {
           const refId = r.plateWasteId || r.id;
           const label =
             r.plateWasteCode || r.wasteNo || (refId ? `PW-${refId}` : '—');
-          const rawStatus = String(r.status || 'DRAFT').toUpperCase();
+          const rawStatus = String(r.status || 'DRAFT').trim().toUpperCase();
           const isLocked =
             rawStatus === 'SUBMITTED' ||
             rawStatus === 'COMPLETED' ||
@@ -607,7 +608,7 @@ export const PlateWasteRegister = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
-          const rawStatus = String(r.status || 'DRAFT').toUpperCase();
+          const rawStatus = String(r.status || 'DRAFT').trim().toUpperCase();
           const isSubmitted =
             rawStatus === 'SUBMITTED' || rawStatus === 'COMPLETED' || rawStatus === 'APPROVED';
           return (

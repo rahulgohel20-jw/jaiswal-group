@@ -52,7 +52,6 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { getOrgIdFromToken, getOutletIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
 import {
-  GetAllStoreByOrg,
   exportRmcData,
   getAllMealTypes,
   getAllProductionExecutions,
@@ -143,7 +142,6 @@ export const RmcCosting = () => {
     isOutletUser,
     effectiveOutletId,
     selectedUnitId,
-    subOutlets: scopeSubOutlets,
     selfOrg,
   } = useOrgScope();
 
@@ -161,9 +159,6 @@ export const RmcCosting = () => {
   }, [isOutletUser, effectiveOutletId, selectedUnitId, selfOrg]);
 
   // Filter states matching API payload
-  const [subOutletId, setSubOutletId] = useState(
-    routeSubOutletId > 0 ? String(routeSubOutletId) : '0'
-  );
   const [productionPlanId, setProductionPlanId] = useState(
     routePlanId > 0 ? String(routePlanId) : '0'
   );
@@ -178,7 +173,6 @@ export const RmcCosting = () => {
   const [planRowsByPlanId, setPlanRowsByPlanId] = useState({});
   const [selectedPlanDetails, setSelectedPlanDetails] = useState(null);
   const [loadingPlanShifts, setLoadingPlanShifts] = useState(false);
-  const [kitchenFallbackList, setKitchenFallbackList] = useState([]);
   const [loadingDropdowns, setLoadingDropdowns] = useState(true);
 
   // Screen data state
@@ -207,13 +201,13 @@ export const RmcCosting = () => {
   const reqSeqRef = useRef(0);
   const planShiftSeqRef = useRef(0);
 
-  // Load Production Plans, Meal Types, and Kitchen Sub-Outlets
+  // Load Production Plans and Meal Types
   useEffect(() => {
     let isMounted = true;
     const loadCatalogs = async () => {
       setLoadingDropdowns(true);
       try {
-        const [plansRes, execRes, mtRes, storeRes] = await Promise.all([
+        const [plansRes, execRes, mtRes] = await Promise.all([
           getAllProductionPlans({
             direction: 'DESC',
             fromDate: '',
@@ -240,9 +234,6 @@ export const RmcCosting = () => {
             sortDirection: 'DESC',
           }).catch(() => null),
           getAllMealTypes().catch(() => null),
-          resolvedOrgId > 0
-            ? GetAllStoreByOrg({ orgId: resolvedOrgId, type: 'KITCHEN' }).catch(() => null)
-            : Promise.resolve(null),
         ]);
 
         if (!isMounted) return;
@@ -258,19 +249,6 @@ export const RmcCosting = () => {
             }))
             .filter((m) => m.id > 0)
         );
-
-        // Kitchens fallback
-        const storeRaw = storeRes?.data?.data ?? storeRes?.data ?? [];
-        if (Array.isArray(storeRaw)) {
-          setKitchenFallbackList(
-            storeRaw
-              .map((k) => ({
-                id: Number(k.subOutletId ?? k.id ?? k.subLocationId ?? 0),
-                name: k.subOutletName || k.name || k.subLocationName || `Kitchen #${k.id}`,
-              }))
-              .filter((k) => k.id > 0)
-          );
-        }
 
         // Plans catalog (merge getAllProductionPlans + getAllProductionExecutions)
         const extractList = (res) => {
@@ -466,33 +444,12 @@ export const RmcCosting = () => {
     }
   }, [productionPlanId, mealTypeId, availableMealTypes, loadingPlanShifts]);
 
-  // Sub-outlet / Material Centre dropdown options
-  const subOutletOptions = useMemo(() => {
-    const map = new Map();
-    const scoped = Array.isArray(scopeSubOutlets) ? scopeSubOutlets : [];
-    scoped.forEach((su) => {
-      const id = Number(su.id ?? su.subOutletId ?? 0);
-      if (id > 0) {
-        map.set(id, {
-          id,
-          name: su.subOutletName || su.name || su.locationName || `Outlet #${id}`,
-        });
-      }
-    });
-    kitchenFallbackList.forEach((k) => {
-      if (k.id > 0 && !map.has(k.id)) {
-        map.set(k.id, k);
-      }
-    });
-    return Array.from(map.values());
-  }, [scopeSubOutlets, kitchenFallbackList]);
-
   // Fetch RMC Screen Data (only when an executed production plan is selected)
   const fetchRmcData = useCallback(
     async (overrides = null) => {
       const effectiveMeal = overrides?.mealTypeId ?? mealTypeId;
       const effectivePlan = overrides?.productionPlanId ?? productionPlanId;
-      const effectiveOutlet = overrides?.subOutletId ?? subOutletId;
+      const effectiveOutlet = overrides?.subOutletId ?? routeSubOutletId;
       const effectiveDate = overrides?.productionDate ?? productionDate;
 
       const planIdNum = Number(effectivePlan) || 0;
@@ -540,7 +497,7 @@ export const RmcCosting = () => {
         }
       }
     },
-    [mealTypeId, productionDate, productionPlanId, subOutletId]
+    [mealTypeId, productionDate, productionPlanId, routeSubOutletId]
   );
 
   // Trigger fetch once catalogs settle or filters change
@@ -563,7 +520,6 @@ export const RmcCosting = () => {
   };
 
   const handleResetFilters = () => {
-    setSubOutletId('0');
     setMealTypeId('0');
     setProductionPlanId('0');
     setProductionDate('');
@@ -600,7 +556,7 @@ export const RmcCosting = () => {
         mealTypeId: Number(mealTypeId) || 0,
         productionDate: productionDate || '',
         productionPlanId: Number(productionPlanId) || 0,
-        subOutletId: Number(subOutletId) || 0,
+        subOutletId: Number(routeSubOutletId) || 0,
       };
       const res = await exportRmcData(payload);
       const blob = res?.data;
@@ -798,34 +754,7 @@ export const RmcCosting = () => {
         {/* Filter Bar (no outer border container to avoid double borders) */}
         <div className="space-y-3">
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* Material Centre / Sub-Outlet */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                <Building2 size={12} className="text-[#084E92]" />
-                Sub-Outlet
-              </label>
-              <Select
-                value={subOutletId}
-                onValueChange={setSubOutletId}
-                disabled={loadingDropdowns}
-              >
-                <SelectTrigger className="h-9 rounded-xl border-[#D5DCE6] bg-white text-xs font-semibold text-slate-800">
-                  <SelectValue placeholder="-All- Material Centres" />
-                </SelectTrigger>
-                <SelectContent className="max-h-64">
-                  <SelectItem value="0" className="text-xs font-semibold">
-                    -All- Material Centres
-                  </SelectItem>
-                  {subOutletOptions.map((su) => (
-                    <SelectItem key={su.id} value={String(su.id)} className="text-xs">
-                      {su.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Production Plan */}
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
@@ -947,7 +876,7 @@ export const RmcCosting = () => {
             <Loader2 size={26} className="animate-spin text-[#084E92]" />
             <span>
               {loadingDropdowns
-                ? 'Loading production plans and outlets...'
+                ? 'Loading production plans...'
                 : 'Loading RMC costing dashboard data...'}
             </span>
           </div>
