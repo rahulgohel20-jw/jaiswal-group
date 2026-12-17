@@ -54,7 +54,10 @@ const INITIAL_FILTERS = {
   pageSize: 10,
 };
 
-const CHILD_ROUTES = ['/production/plate-waste/create'];
+const CHILD_ROUTES = [
+  '/production/plate-waste/create',
+  '/production/plate-waste/view',
+];
 
 export const PlateWasteRegister = () => {
   const navigate = useNavigate();
@@ -341,7 +344,12 @@ export const PlateWasteRegister = () => {
     (row, mode = 'edit') => {
       const recordId = Number(row?.id ?? 0);
       const plateWasteId = Number(row?.plateWasteId ?? row?.id ?? 0);
-      navigate('/production/plate-waste/create', {
+      const targetPath =
+        mode === 'view'
+          ? '/production/plate-waste/view'
+          : '/production/plate-waste/create';
+
+      navigate(targetPath, {
         state: {
           mode,
           id: recordId,
@@ -402,13 +410,15 @@ export const PlateWasteRegister = () => {
           const label =
             r.plateWasteCode || r.wasteNo || (refId ? `PW-${refId}` : '—');
           const rawStatus = String(r.status || 'DRAFT').toUpperCase();
+          const isLocked =
+            rawStatus === 'SUBMITTED' ||
+            rawStatus === 'COMPLETED' ||
+            rawStatus === 'APPROVED';
           return (
             <button
               type="button"
               title={label}
-              onClick={() =>
-                handleOpenRow(r, rawStatus === 'SUBMITTED' ? 'view' : 'edit')
-              }
+              onClick={() => handleOpenRow(r, isLocked ? 'view' : 'edit')}
               className="block max-w-full truncate font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left"
             >
               {label}

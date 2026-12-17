@@ -85,9 +85,12 @@ const ProposalTypeListing = () => {
   } = filters;
 
   const { canAdd, canEdit, canDelete, canView, canExport } = usePagePermissions([
+    'Segment Master',
+    'Segment',
+    'Segments',
     'Proposal Type Master',
     'Proposal Type',
-    'Proposal Types'
+    'Proposal Types',
   ]);
 
   // UI & Server states
@@ -201,9 +204,9 @@ const ProposalTypeListing = () => {
       setActiveCount(active);
       setInactiveCount(inactive);
     } catch (err) {
-      console.error('Failed to load proposal types:', err);
+      console.error('Failed to load segments:', err);
       setProposalTypes([]);
-      setError('Failed to load proposal types');
+      setError('Failed to load segments');
     } finally {
       setLoading(false);
     }
@@ -251,7 +254,7 @@ const ProposalTypeListing = () => {
         statusTarget.nextStatus
       );
       notify.success(
-        `Proposal type set to ${statusTarget.nextStatusLabel.toLowerCase()} successfully`
+        `Segment set to ${statusTarget.nextStatusLabel.toLowerCase()} successfully`
       );
       closeStatusConfirm();
       fetchProposalTypes();
@@ -281,12 +284,12 @@ const ProposalTypeListing = () => {
     setDeleteSaving(true);
     try {
       await deleteProposalType(deleteTarget.id);
-      notify.success('Proposal type deleted successfully');
+      notify.success('Segment deleted successfully');
       closeDeleteConfirm();
       fetchProposalTypes();
     } catch (err) {
-      console.error('Failed to delete proposal type:', err);
-      notify.error(err?.response?.data?.msg || err?.response?.data?.message || 'Failed to delete proposal type');
+      console.error('Failed to delete segment:', err);
+      notify.error(err?.response?.data?.msg || err?.response?.data?.message || 'Failed to delete segment');
     } finally {
       setDeleteSaving(false);
     }
@@ -317,7 +320,7 @@ const ProposalTypeListing = () => {
         accessorFn: (row) => row.name,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Proposal Type Name"
+            title="Segment Name"
             column={column}
             className="text-[#43474F] font-semibold uppercase text-xs"
           />
@@ -404,7 +407,7 @@ const ProposalTypeListing = () => {
                   setShowModal(true);
                 }}
                 className="text-gray-500 hover:text-blue-800 cursor-pointer transition p-1 rounded-md hover:bg-gray-100"
-                title="Edit Proposal Type"
+                title="Edit Segment"
               >
                 <SquarePen size={18} />
               </button>
@@ -415,7 +418,7 @@ const ProposalTypeListing = () => {
                 type="button"
                 onClick={() => openDeleteConfirm(row.original)}
                 className="text-red-400 hover:text-red-700 cursor-pointer transition p-1 rounded-md hover:bg-red-50"
-                title="Delete Proposal Type"
+                title="Delete Segment"
               >
                 <Trash2 size={18} />
               </button>
@@ -445,14 +448,14 @@ const ProposalTypeListing = () => {
   });
 
   if (canView === false) {
-    return <AccessDenied pageTitle="Proposal Type Master" />;
+    return <AccessDenied pageTitle="Segment Master" />;
   }
 
   return (
     <Container>
       <div className="pt-2 pb-6 mx-auto space-y-4">
         <PageHeader
-          title="Proposal Type Master"
+          title="Segment Master"
           description=""
           actions={
             <div className="flex items-center gap-3">
@@ -467,7 +470,7 @@ const ProposalTypeListing = () => {
               {canAdd && (
                 <HeaderActionButton
                   icon={<Plus size={16} />}
-                  label="Add Proposal Type"
+                  label="Add Segment"
                   onClick={() => {
                     setSelectedProposalType(null);
                     setShowModal(true);
@@ -482,19 +485,19 @@ const ProposalTypeListing = () => {
         {/* Stat Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <StatCard
-            label="Total Proposal Types"
+            label="Total Segments"
             value={totalCount}
             icon={<FileText size={18} />}
             tone="bg-blue-50 text-[#00376C]"
           />
           <StatCard
-            label="Active Proposal Types"
+            label="Active Segments"
             value={activeCount}
             icon={<CheckCircle2 size={18} />}
             tone="bg-emerald-50 text-emerald-600"
           />
           <StatCard
-            label="Inactive Proposal Types"
+            label="Inactive Segments"
             value={inactiveCount}
             icon={<XCircle size={18} />}
             tone="bg-rose-50 text-rose-600"
@@ -507,7 +510,7 @@ const ProposalTypeListing = () => {
             <SearchBar
               value={searchInput}
               onChange={setSearchInput}
-              placeholder="Search by proposal type name, description or code..."
+              placeholder="Search by segment name, description or code..."
             />
           </div>
           <div className="md:col-span-4">
@@ -538,7 +541,7 @@ const ProposalTypeListing = () => {
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-[#98A2B3] text-sm">
               <Loader2 size={16} className="animate-spin" />
-              Loading Proposal Types...
+              Loading Segments...
             </div>
           ) : (
             <DataGrid
@@ -603,7 +606,7 @@ const ProposalTypeListing = () => {
           isOpen={showExportModal}
           onClose={() => setShowExportModal(false)}
           tableName="m_proposal_type"
-          title="Export Proposal Type Report"
+          title="Export Segment Report"
         />
       </div>
     </Container>

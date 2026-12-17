@@ -78,8 +78,8 @@ const INITIAL_FILTERS = {
 };
 
 const CHILD_ROUTES = [
-    '/proposal/meal-structure/add-meal-structure',
-    '/proposal/meal-structure/edit-meal-structure',
+    '/production/meal-structure/add-meal-structure',
+    '/production/meal-structure/edit-meal-structure',
 ];
 
 const MealStructureListing = () => {
@@ -221,6 +221,12 @@ const MealStructureListing = () => {
                 id: item.id,
                 code: item.code || `MS-${String(item.id || idx + 1).padStart(3, '0')}`,
                 name: item.name || '-',
+                segmentName:
+                    item.proposalTypeName ||
+                    item.segmentName ||
+                    item.proposalType?.name ||
+                    item.segment?.name ||
+                    '-',
                 mealTypeId: item.mealTypeId,
                 mealTypeName: item.mealTypeName || item.mealType?.name || '-',
                 categorySlotsCount: item.details?.length || item.slots?.length || item.categorySlots?.length || 0,
@@ -381,6 +387,23 @@ const MealStructureListing = () => {
                 size: 240,
             },
             {
+                id: 'segment',
+                accessorFn: (row) => row.segmentName,
+                header: ({ column }) => (
+                    <DataGridColumnHeader
+                        title="Segment"
+                        column={column}
+                        className="text-[#43474F] font-semibold uppercase text-xs"
+                    />
+                ),
+                cell: ({ row }) => (
+                    <span className="block px-2 text-xs text-gray-800 font-medium capitalize truncate">
+                        {row.original.segmentName}
+                    </span>
+                ),
+                size: 140,
+            },
+            {
                 id: 'mealType',
                 accessorFn: (row) => row.mealTypeName,
                 header: ({ column }) => (
@@ -453,7 +476,7 @@ const MealStructureListing = () => {
                 cell: ({ row }) => (
                     <div className="flex items-center gap-3 px-2">
                         {canEdit && (
-                            <Link to={`/proposal/meal-structure/edit-meal-structure/${row.original.id}`}>
+                            <Link to={`/production/meal-structure/edit-meal-structure/${row.original.id}`}>
                                 <SquarePen
                                     size={18}
                                     className="text-gray-500 hover:text-blue-800 cursor-pointer transition"
@@ -510,7 +533,7 @@ const MealStructureListing = () => {
                         <div className="flex items-center gap-3">
                             {canAdd && (
                                 <HeaderActionButton
-                                    to="/proposal/meal-structure/add-meal-structure"
+                                    to="/production/meal-structure/add-meal-structure"
                                     icon={Plus}
                                     label="Add Meal Structure"
                                 />

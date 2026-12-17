@@ -20,6 +20,7 @@ import {
   Layers,
   Pencil,
   Check,
+  AlertTriangle,
 } from 'lucide-react';
 import SearchableSelect from '@/utils/SearchableSelect';
 import {
@@ -88,6 +89,7 @@ const RightDrawerRecipeSnapshot = ({
   categoryTypes = [],
   allRawMaterials = [],
   materialsByType = {},
+  readOnly = false,
 }) => {
   const [loadingCosting, setLoadingCosting] = useState(false);
   const [costingData, setCostingData] = useState(() => item?.recipeCostingData || null);
@@ -101,6 +103,16 @@ const RightDrawerRecipeSnapshot = ({
       ? item.rawMaterials
       : [];
   });
+  const [hasModifiedMaterials, setHasModifiedMaterials] = useState(
+    Boolean(item?.hasModifiedRawMaterials)
+  );
+  const [removedMaterialIds, setRemovedMaterialIds] = useState(() =>
+    Array.isArray(item?.removedRawMaterialIds) ? item.removedRawMaterialIds.map(String) : []
+  );
+  const removedIdsRef = useRef(
+    new Set(Array.isArray(item?.removedRawMaterialIds) ? item.removedRawMaterialIds.map(String) : [])
+  );
+  const hasModifiedRef = useRef(Boolean(item?.hasModifiedRawMaterials));
 
   // Additional RM form state
   const [showAddRM, setShowAddRM] = useState(false);
@@ -134,6 +146,7 @@ const RightDrawerRecipeSnapshot = ({
   const [usageItem, setUsageItem] = useState(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageList, setUsageList] = useState([]);
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState(null);
 
   const currentItemId = item?.kitchenMenuItemId || item?.id;
   const currentItemIdRef = useRef(currentItemId);
@@ -242,8 +255,20 @@ const RightDrawerRecipeSnapshot = ({
       });
 
       updatedList = updated;
+      hasModifiedRef.current = true;
+      setHasModifiedMaterials(true);
       if (typeof onUpdateRecipeRawMaterials === 'function') {
-        onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, updated);
+        const directSum = Number(
+          updated.reduce((sum, r) => sum + (Number(r.totalMaterialCost) || 0), 0).toFixed(2)
+        );
+        const capSum = Number(totalCaptainRecipeCost) || 0;
+        const nextPerPerson =
+          effectivePax > 0 ? Number(((directSum + capSum) / effectivePax).toFixed(2)) : 0;
+        onUpdateRecipeRawMaterials(item.rowKey || item.id || item.kitchenMenuItemId, updated, {
+          removedRawMaterialIds: Array.from(removedIdsRef.current),
+          directCost: directSum,
+          costPerPortion: nextPerPerson,
+        });
       }
       return updated;
     });
@@ -490,9 +515,21 @@ const RightDrawerRecipeSnapshot = ({
     const allAdditionals = [...existingAdditionals, newRM];
     const updated = [...masterIngs, ...allAdditionals];
 
+    hasModifiedRef.current = true;
+    setHasModifiedMaterials(true);
     setRecipeRawMaterials(updated);
     if (typeof onUpdateRecipeRawMaterials === 'function') {
-      onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, updated);
+      const directSum = Number(
+        updated.reduce((sum, r) => sum + (Number(r.totalMaterialCost) || 0), 0).toFixed(2)
+      );
+      const capSum = Number(totalCaptainRecipeCost) || 0;
+      const nextPerPerson =
+        effectivePax > 0 ? Number(((directSum + capSum) / effectivePax).toFixed(2)) : 0;
+      onUpdateRecipeRawMaterials(item.rowKey || item.id || item.kitchenMenuItemId, updated, {
+        removedRawMaterialIds: Array.from(removedIdsRef.current),
+        directCost: directSum,
+        costPerPortion: nextPerPerson,
+      });
     }
     notify.success(`${newRMName} added to recipe as Additional Raw Material.`);
     setNewRMId('');
@@ -505,19 +542,58 @@ const RightDrawerRecipeSnapshot = ({
     recalculateWithAddons(allAdditionals);
   };
 
-  const handleRemoveAdditionalRM = (rmId) => {
-    const remainingAdditionals = (recipeRawMaterials || []).filter(
-      (m) => m.materialSource === 'ADDITIONAL_RM' && !(m.rawMaterialId === rmId || m.id === rmId)
-    );
-    const updated = recipeRawMaterials.filter(
-      (m) => !(m.materialSource === 'ADDITIONAL_RM' && (m.rawMaterialId === rmId || m.id === rmId))
-    );
+  const handleRemoveIngredient = (ing, rowIdx) => {
+    const rmId = ing?.rawMaterialId ?? ing?.id;
+    const nextRemovedSet = new Set(removedIdsRef.current);
+    if (rmId != null) nextRemovedSet.add(String(rmId));
+    removedIdsRef.current = nextRemovedSet;
+    const nextRemovedList = Array.from(nextRemovedSet);
+    setRemovedMaterialIds(nextRemovedList);
+
+    const updated = displayIngredients.filter((m, idx) => {
+      if (rmId != null && (m.rawMaterialId != null || m.id != null)) {
+        return String(m.rawMaterialId ?? m.id) !== String(rmId);
+      }
+      return idx !== rowIdx;
+    });
+
+    hasModifiedRef.current = true;
+    setHasModifiedMaterials(true);
     setRecipeRawMaterials(updated);
+
+    const directSum = Number(
+      updated.reduce((sum, r) => sum + (Number(r.totalMaterialCost) || 0), 0).toFixed(2)
+    );
+    const capSum = Number(totalCaptainRecipeCost) || 0;
+    const nextTotal = Number((directSum + capSum).toFixed(2));
+    const nextPerPerson = effectivePax > 0 ? Number((nextTotal / effectivePax).toFixed(2)) : 0;
+
+    setCostingData((prev) => {
+      if (!prev) return prev;
+      const filterRaw = (arr) =>
+        Array.isArray(arr)
+          ? arr.filter((r) => !nextRemovedSet.has(String(r.rawMaterialId ?? r.id)))
+          : arr;
+      return {
+        ...prev,
+        ingredients: filterRaw(prev.ingredients),
+        addOnIngredients: filterRaw(prev.addOnIngredients),
+        addOnRawMaterials: filterRaw(prev.addOnRawMaterials),
+        totalIngredientCost: directSum,
+        totalRecipeCost: nextTotal,
+        costPerPerson: nextPerPerson,
+      };
+    });
+
     if (typeof onUpdateRecipeRawMaterials === 'function') {
-      onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, updated);
+      onUpdateRecipeRawMaterials(item.rowKey || item.id || item.kitchenMenuItemId, updated, {
+        removedRawMaterialIds: nextRemovedList,
+        directCost: directSum,
+        costPerPortion: nextPerPerson,
+      });
     }
-    notify.info('Additional raw material removed from recipe.');
-    recalculateWithAddons(remainingAdditionals);
+
+    notify.info(`${ing?.rawMaterialName || 'Raw material'} removed from recipe for this menu plan.`);
   };
 
   const snapshotCategories = useMemo(() => {
@@ -728,22 +804,37 @@ const RightDrawerRecipeSnapshot = ({
   useEffect(() => {
     setImageError(false);
     setExpandedCaptainRecipes({});
+    setDeleteConfirmTarget(null);
+
+    const nextRemoved = Array.isArray(item?.removedRawMaterialIds)
+      ? item.removedRawMaterialIds.map(String)
+      : [];
+    const nextModified = Boolean(item?.hasModifiedRawMaterials);
 
     if (currentItemIdRef.current !== currentItemId) {
       currentItemIdRef.current = currentItemId;
-      if (Array.isArray(item?.rawMaterials) && item.rawMaterials.length > 0) {
-        setRecipeRawMaterials(item.rawMaterials);
+      removedIdsRef.current = new Set(nextRemoved);
+      setRemovedMaterialIds(nextRemoved);
+      hasModifiedRef.current = nextModified;
+      setHasModifiedMaterials(nextModified);
+
+      if (nextModified || (Array.isArray(item?.rawMaterials) && item.rawMaterials.length > 0)) {
+        setRecipeRawMaterials(Array.isArray(item?.rawMaterials) ? item.rawMaterials : []);
       } else {
         setRecipeRawMaterials([]);
       }
-    } else if (Array.isArray(item?.rawMaterials) && item.rawMaterials.length > 0) {
-      setRecipeRawMaterials(item.rawMaterials);
+    } else if (nextModified || (Array.isArray(item?.rawMaterials) && item.rawMaterials.length > 0)) {
+      removedIdsRef.current = new Set(nextRemoved);
+      setRemovedMaterialIds(nextRemoved);
+      hasModifiedRef.current = nextModified;
+      setHasModifiedMaterials(nextModified);
+      setRecipeRawMaterials(Array.isArray(item?.rawMaterials) ? item.rawMaterials : []);
     }
 
     if (item?.recipeCostingData) {
       setCostingData(item.recipeCostingData);
     }
-  }, [currentItemId, item?.rawMaterials]);
+  }, [currentItemId, item?.rawMaterials, item?.hasModifiedRawMaterials, item?.removedRawMaterialIds]);
 
   // Synchronize master and addon ingredients into recipeRawMaterials when costingData arrives
   useEffect(() => {
@@ -831,15 +922,26 @@ const RightDrawerRecipeSnapshot = ({
 
     const derivedMaster = rawIngredients.map((ing, idx) => mapItem(ing, idx, false));
     const derivedAddOns = rawAddOns.map((ing, idx) => mapItem(ing, idx, true));
-    const returnedAll = [...derivedMaster, ...derivedAddOns];
+    const removedSet = removedIdsRef.current;
+    const isSavedRecipe = Number(item?.dayItemId || 0) > 0 && Array.isArray(item?.rawMaterials) && item.rawMaterials.length > 0;
+    const returnedAll = [...derivedMaster, ...derivedAddOns].filter(
+      (r) => !removedSet.has(String(r.rawMaterialId || r.id))
+    );
 
     setRecipeRawMaterials((prev) => {
+      if (hasModifiedRef.current) {
+        return prev;
+      }
       if (prev && prev.length > 0) {
         const prevMap = new Map(
           prev.map((p) => [String(p.rawMaterialId || p.id), p])
         );
 
-        const updated = returnedAll.map((ret) => {
+        const baseList = isSavedRecipe
+          ? returnedAll.filter((ret) => prevMap.has(String(ret.rawMaterialId || ret.id)))
+          : returnedAll;
+
+        const updated = baseList.map((ret) => {
           const retKey = String(ret.rawMaterialId || ret.id);
           const prevItem = prevMap.get(retKey);
           if (prevItem) {
@@ -878,15 +980,9 @@ const RightDrawerRecipeSnapshot = ({
         );
 
         const finalResult = [...updated, ...unreturnedAdditionals];
-        if (typeof onUpdateRecipeRawMaterials === 'function') {
-          onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, finalResult);
-        }
         return finalResult;
       }
 
-      if (typeof onUpdateRecipeRawMaterials === 'function') {
-        onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, returnedAll);
-      }
       return returnedAll;
     });
   }, [costingData, item?.id, item?.kitchenMenuItemId]);
@@ -1023,36 +1119,39 @@ const RightDrawerRecipeSnapshot = ({
           : '0.00';
 
   const displayIngredients = useMemo(() => {
-    if (recipeRawMaterials && recipeRawMaterials.length > 0) {
+    if (hasModifiedMaterials || (recipeRawMaterials && recipeRawMaterials.length > 0)) {
       return recipeRawMaterials;
     }
-    return ingredientsList.map((ing, idx) => ({
-      id: typeof ing.id === 'number' ? ing.id : 0,
-      captainRecipeId: Number(ing.captainRecipeId || 0),
-      rawMaterialId: ing.rawMaterialId || ing.id || idx + 1,
-      rawMaterialName: ing.rawMaterialName || ing.name || 'Ingredient',
-      rawMaterialCatId: Number(ing.rawMaterialCatId || ing.catId || 0),
-      materialSource: ing.isAddOn ? 'ADDITIONAL_RM' : (ing.materialSource || 'RECIPE'),
-      requiredQty: Number(
-        ing.convertedIngredientWeight !== undefined && ing.convertedIngredientWeight !== null
-          ? ing.convertedIngredientWeight
-          : ing.displayQty ?? ing.baseIngredientWeight ?? ing.requiredQty ?? 0
-      ),
-      unitRate: Number(ing.baseUomRate || ing.rate || 0),
-      totalMaterialCost: Number(ing.amount || ing.totalIngredientCost || 0),
-      uomSymbol: ing.uomSymbol || ing.uomName || 'kg',
-      uomId: Number(ing.uomId || ing.unitId || 0),
-    }));
-  }, [recipeRawMaterials, ingredientsList]);
+    const removedSet = new Set(removedMaterialIds);
+    return ingredientsList
+      .filter((ing, idx) => !removedSet.has(String(ing.rawMaterialId || ing.id || idx + 1)))
+      .map((ing, idx) => ({
+        id: typeof ing.id === 'number' ? ing.id : 0,
+        captainRecipeId: Number(ing.captainRecipeId || 0),
+        rawMaterialId: ing.rawMaterialId || ing.id || idx + 1,
+        rawMaterialName: ing.rawMaterialName || ing.name || 'Ingredient',
+        rawMaterialCatId: Number(ing.rawMaterialCatId || ing.catId || 0),
+        materialSource: ing.isAddOn ? 'ADDITIONAL_RM' : (ing.materialSource || 'RECIPE'),
+        requiredQty: Number(
+          ing.convertedIngredientWeight !== undefined && ing.convertedIngredientWeight !== null
+            ? ing.convertedIngredientWeight
+            : ing.displayQty ?? ing.baseIngredientWeight ?? ing.requiredQty ?? 0
+        ),
+        unitRate: Number(ing.baseUomRate || ing.rate || 0),
+        totalMaterialCost: Number(ing.amount || ing.totalIngredientCost || 0),
+        uomSymbol: ing.uomSymbol || ing.uomName || 'kg',
+        uomId: Number(ing.uomId || ing.unitId || 0),
+      }));
+  }, [hasModifiedMaterials, recipeRawMaterials, ingredientsList, removedMaterialIds]);
 
   const effectiveDirectCost = useMemo(() => {
-    if (recipeRawMaterials && recipeRawMaterials.length > 0) {
+    if (hasModifiedMaterials || (recipeRawMaterials && recipeRawMaterials.length > 0)) {
       return recipeRawMaterials
         .reduce((sum, ing) => sum + (Number(ing.totalMaterialCost) || 0), 0)
         .toFixed(2);
     }
     return totalIngredientCost;
-  }, [recipeRawMaterials, totalIngredientCost]);
+  }, [hasModifiedMaterials, recipeRawMaterials, totalIngredientCost]);
 
   // Uses totalCost (used amount), not the batch cost
   const totalCaptainRecipeCost =
@@ -1061,7 +1160,10 @@ const RightDrawerRecipeSnapshot = ({
       : captainRecipesList.reduce((acc, cr) => acc + (Number(cr.totalCost) || 0), 0).toFixed(2);
 
   const totalRecipeCost =
-    activeCostData?.totalRecipeCost !== undefined && activeCostData?.totalRecipeCost !== null && recipeRawMaterials.length === 0
+    !hasModifiedMaterials &&
+    activeCostData?.totalRecipeCost !== undefined &&
+    activeCostData?.totalRecipeCost !== null &&
+    recipeRawMaterials.length === 0
       ? Number(activeCostData.totalRecipeCost).toFixed(2)
       : (Number(effectiveDirectCost) + Number(totalCaptainRecipeCost)).toFixed(2);
 
@@ -1096,13 +1198,6 @@ const RightDrawerRecipeSnapshot = ({
     item?.portionUnitSymbol ||
     'g';
 
-  const costPerPersonVal =
-    activeCostData?.costPerPerson !== undefined && activeCostData?.costPerPerson !== null
-      ? Number(activeCostData.costPerPerson).toFixed(2)
-      : item?.costPerPortion !== undefined && item?.costPerPortion !== null
-        ? Number(item.costPerPortion).toFixed(2)
-        : '0.00';
-
   const resolvedTargetPax =
     activeCostData?.scaledPax ??
     activeCostData?.targetPax ??
@@ -1110,6 +1205,16 @@ const RightDrawerRecipeSnapshot = ({
     item?.plannedPax ??
     targetPax ??
     1;
+
+  const costPerPersonVal = hasModifiedMaterials
+    ? (Number(resolvedTargetPax) > 0
+        ? (Number(totalRecipeCost) / Number(resolvedTargetPax)).toFixed(2)
+        : '0.00')
+    : activeCostData?.costPerPerson !== undefined && activeCostData?.costPerPerson !== null
+      ? Number(activeCostData.costPerPerson).toFixed(2)
+      : item?.costPerPortion !== undefined && item?.costPerPortion !== null
+        ? Number(item.costPerPortion).toFixed(2)
+        : '0.00';
 
   const resolvedScaledWeight =
     activeCostData?.scaledWeight !== undefined && activeCostData?.scaledWeight !== null
@@ -1245,19 +1350,21 @@ const RightDrawerRecipeSnapshot = ({
                   <span className="text-[10px] font-semibold text-gray-500">
                     Subtotal: ₹{effectiveDirectCost}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddRM(!showAddRM)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold text-[#084E92] bg-blue-50 hover:bg-blue-100 transition cursor-pointer"
-                  >
-                    <Plus size={11} />
-                    Add Additional RM
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddRM(!showAddRM)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold text-[#084E92] bg-blue-50 hover:bg-blue-100 transition cursor-pointer"
+                    >
+                      <Plus size={11} />
+                      Add Additional RM
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Add Additional RM Form */}
-              {showAddRM && (
+              {!readOnly && showAddRM && (
                 <div className="p-3.5 bg-gradient-to-br from-blue-50/70 to-slate-50 border border-blue-200/80 rounded-xl space-y-3 animate-in fade-in duration-150 shadow-xs">
                   <div className="flex items-center justify-between pb-1.5 border-b border-blue-100">
                     <span className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
@@ -1502,14 +1609,16 @@ const RightDrawerRecipeSnapshot = ({
                                 </div>
                               ) : (
                                 <div className="flex items-center justify-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditRM(ing)}
-                                    className="p-1 text-slate-400 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer"
-                                    title="Edit quantity and rate"
-                                  >
-                                    <Pencil size={13} />
-                                  </button>
+                                  {!readOnly && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditRM(ing)}
+                                      className="p-1 text-slate-400 hover:text-[#084E92] hover:bg-blue-50 rounded transition cursor-pointer"
+                                      title="Edit quantity and rate"
+                                    >
+                                      <Pencil size={13} />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleCheckUsage(ing)}
@@ -1518,12 +1627,12 @@ const RightDrawerRecipeSnapshot = ({
                                   >
                                     <Info size={13} />
                                   </button>
-                                  {isAdditional && (
+                                  {!readOnly && (
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveAdditionalRM(ing.rawMaterialId || ing.id)}
+                                      onClick={() => setDeleteConfirmTarget({ ing, idx })}
                                       className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded transition cursor-pointer"
-                                      title="Remove additional raw material"
+                                      title="Remove raw material from this recipe"
                                     >
                                       <Trash2 size={13} />
                                     </button>
@@ -1898,6 +2007,69 @@ const RightDrawerRecipeSnapshot = ({
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100 transition cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Ingredient Confirmation Modal */}
+      {deleteConfirmTarget && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setDeleteConfirmTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white rounded-2xl border border-gray-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="flex items-start justify-between gap-3 p-4 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 flex items-center justify-center text-rose-600 shrink-0">
+                  <AlertTriangle size={18} />
+                </div>
+                <h4 className="text-sm font-bold text-gray-900">
+                  Remove Raw Material
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 text-xs text-gray-600 leading-relaxed">
+              Are you sure you want to remove{' '}
+              <strong className="text-gray-900">
+                &quot;{deleteConfirmTarget.ing?.rawMaterialName || 'this ingredient'}&quot;
+              </strong>{' '}
+              from{' '}
+              <strong className="text-gray-900">{item?.itemName || 'this recipe'}</strong> for this
+              menu plan?
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-100 bg-gray-50">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="px-4 py-1.5 rounded-xl text-xs font-semibold text-gray-700 bg-white border border-gray-200 hover:bg-gray-100 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleRemoveIngredient(deleteConfirmTarget.ing, deleteConfirmTarget.idx);
+                  setDeleteConfirmTarget(null);
+                }}
+                className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition cursor-pointer shadow-2xs"
+              >
+                Remove
               </button>
             </div>
           </div>

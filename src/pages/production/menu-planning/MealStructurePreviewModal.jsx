@@ -42,7 +42,7 @@ const MealStructurePreviewModal = ({ isOpen, onClose, loading, structure }) => {
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                {structure?.mealTypeName || 'Shift'} • {totalSlotsCount} configured courses/slots
+                {structure?.mealTypeName || 'Shift'} • {totalSlotsCount} configured {totalSlotsCount === 1 ? 'category' : 'categories'}
               </p>
             </div>
           </div>
@@ -64,7 +64,7 @@ const MealStructurePreviewModal = ({ isOpen, onClose, loading, structure }) => {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search slot or category..."
+              placeholder="Search category..."
               className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#084E92] bg-white transition"
             />
           </div>
@@ -75,11 +75,11 @@ const MealStructurePreviewModal = ({ isOpen, onClose, loading, structure }) => {
           {loading ? (
             <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
               <Loader2 size={18} className="animate-spin text-[#084E92]" />
-              Loading structure slots...
+              Loading structure categories...
             </div>
           ) : filteredDetails.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400">
-              No matching slots found.
+              No matching categories found.
             </div>
           ) : (
             filteredDetails.map((slot, index) => {
@@ -97,11 +97,8 @@ const MealStructurePreviewModal = ({ isOpen, onClose, loading, structure }) => {
                     </div>
                     <div>
                       <h4 className="text-xs font-bold text-slate-900">
-                        {slot.mealSlotName || 'Slot'}
+                        {slot.kitchenMenuCategoryName || slot.mealSlotName || 'General'}
                       </h4>
-                      <p className="text-[11px] text-slate-500">
-                        Category: {slot.kitchenMenuCategoryName || 'General'}
-                      </p>
                     </div>
                   </div>
 

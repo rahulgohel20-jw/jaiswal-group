@@ -3,7 +3,8 @@ import { X, Loader2, Layers, Plus, Trash2 } from 'lucide-react';
 import { notify } from '@/utils/toast';
 import {
   getAllMealTypes,
-  getAllMealSlots,
+  getAllProposalTypes,
+  getProposalTypesLookup,
   getAllKitchenMenuCategory,
   saveOrUpdateMealStructure,
 } from '../../../services/apiServices';
@@ -11,6 +12,7 @@ import { getOrgIdFromToken } from '@/utils/auth';
 import { getAuth } from '@/auth/lib/helpers';
 import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 import MealTypeModal from '../meal-type-master/MealTypeModal';
+import ProposalTypeModal from '@/pages/proposal/proposal-type-master/ProposalTypeModal';
 
 const extractArray = (res) => {
   if (!res) return [];
@@ -47,6 +49,7 @@ export const MealStructureModal = ({
   onClose,
   onSuccess,
   initialMealTypeId = '',
+  initialProposalTypeId = '',
   organizationId = null,
   zIndex = 'z-50',
 }) => {
@@ -56,12 +59,14 @@ export const MealStructureModal = ({
   const [submitting, setSubmitting] = useState(false);
 
   const [mealTypes, setMealTypes] = useState([]);
-  const [mealSlots, setMealSlots] = useState([]);
+  const [segments, setSegments] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
   const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
+  const [isAddSegmentOpen, setIsAddSegmentOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
+    proposalTypeId: '',
     mealTypeId: '',
   });
 
@@ -82,6 +87,7 @@ export const MealStructureModal = ({
 
     setFormData({
       name: '',
+      proposalTypeId: initialProposalTypeId ? String(initialProposalTypeId) : '',
       mealTypeId: initialMealTypeId ? String(initialMealTypeId) : '',
     });
     setSlots([
@@ -98,14 +104,14 @@ export const MealStructureModal = ({
     const fetchDropdowns = async () => {
       setLoadingDropdowns(true);
       try {
-        const [typesRes, slotsRes, catRes] = await Promise.all([
+        const [typesRes, segRes, catRes] = await Promise.all([
           getAllMealTypes(effectiveOrgId),
-          getAllMealSlots(effectiveOrgId),
+          getAllProposalTypes().catch(() => getProposalTypesLookup()),
           getAllKitchenMenuCategory(),
         ]);
 
         setMealTypes(extractArray(typesRes));
-        setMealSlots(extractArray(slotsRes));
+        setSegments(extractArray(segRes).filter((s) => s?.isActive !== false));
 
         const catData =
           catRes?.data?.data?.['Menu Category Details'] ||
@@ -120,7 +126,7 @@ export const MealStructureModal = ({
     };
 
     fetchDropdowns();
-  }, [isOpen, initialMealTypeId, effectiveOrgId]);
+  }, [isOpen, initialMealTypeId, initialProposalTypeId, effectiveOrgId]);
 
   if (!isOpen) return null;
 
@@ -180,9 +186,6 @@ export const MealStructureModal = ({
       if (!s.kitchenMenuCategoryId) {
         err[`category_${idx}`] = 'Required';
       }
-      if (!s.mealSlotId) {
-        err[`slot_${idx}`] = 'Required';
-      }
       const minVal = s.minimumItems !== '' ? Number(s.minimumItems) : null;
       const maxVal = s.maximumItems !== '' ? Number(s.maximumItems) : null;
       if (minVal !== null && maxVal !== null && !isNaN(minVal) && !isNaN(maxVal)) {
@@ -206,11 +209,17 @@ export const MealStructureModal = ({
         id: 0,
         name: formData.name.trim(),
         mealTypeId: Number(formData.mealTypeId),
+        ...(formData.proposalTypeId
+          ? {
+              proposalTypeId: Number(formData.proposalTypeId),
+              segmentId: Number(formData.proposalTypeId),
+            }
+          : {}),
         isActive: true,
         details: slots.map((s, index) => ({
           id: 0,
           kitchenMenuCategoryId: Number(s.kitchenMenuCategoryId),
-          mealSlotId: Number(s.mealSlotId),
+          ...(s.mealSlotId && Number(s.mealSlotId) > 0 ? { mealSlotId: Number(s.mealSlotId) } : {}),
           minimumItems: s.minimumItems !== '' && !isNaN(Number(s.minimumItems)) ? Number(s.minimumItems) : 1,
           maximumItems: s.maximumItems !== '' && !isNaN(Number(s.maximumItems)) ? Number(s.maximumItems) : 1,
           sequence: index + 1,
@@ -249,7 +258,7 @@ export const MealStructureModal = ({
             <div>
               <h3 className="text-sm font-bold text-gray-900">Add Meal Structure</h3>
               <p className="text-xs text-gray-500">
-                Configure structure name, meal type, and slot categories
+                Configure structure name, segment, meal type, and categories
               </p>
             </div>
           </div>
@@ -272,8 +281,8 @@ export const MealStructureModal = ({
             </div>
           ) : (
             <>
-              {/* Structure Name & Meal Type */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {/* Structure Name, Segment & Meal Type */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1.5">
                     Structure Name <span className="text-red-500">*</span>
@@ -291,6 +300,32 @@ export const MealStructureModal = ({
                     }`}
                   />
                   {errors.name && <p className="text-[11px] text-red-500 mt-1">{errors.name}</p>}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-semibold text-gray-700">
+                      Segment
+                    </label>
+                    <QuickAddIcon
+                      title="Add Segment"
+                      onClick={() => setIsAddSegmentOpen(true)}
+                    />
+                  </div>
+                  <select
+                    value={formData.proposalTypeId}
+                    onChange={(e) => {
+                      setFormData((prev) => ({ ...prev, proposalTypeId: e.target.value }));
+                    }}
+                    className="w-full h-10 px-3 text-xs font-semibold rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20"
+                  >
+                    <option value="">Select Segment</option>
+                    {segments.map((seg) => (
+                      <option key={seg.id} value={seg.id}>
+                        {seg.name || seg.proposalTypeName || seg.segmentName || seg.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
@@ -331,7 +366,7 @@ export const MealStructureModal = ({
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
-                      Structure Slots &amp; Categories <span className="text-red-500">*</span>
+                      Structure Categories <span className="text-red-500">*</span>
                     </label>
                   </div>
                   <button
@@ -340,7 +375,7 @@ export const MealStructureModal = ({
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#084E92] text-xs font-semibold text-[#084E92] bg-blue-50/50 hover:bg-blue-100/50 transition cursor-pointer"
                   >
                     <Plus size={13} />
-                    <span>Add Slot</span>
+                    <span>Add Category</span>
                   </button>
                 </div>
 
@@ -352,14 +387,14 @@ export const MealStructureModal = ({
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                          Slot #{index + 1}
+                          Category #{index + 1}
                         </span>
                         {slots.length > 1 && (
                           <button
                             type="button"
                             onClick={() => handleRemoveSlot(index)}
                             className="text-gray-400 hover:text-red-500 transition p-1 rounded-md hover:bg-red-50 cursor-pointer"
-                            title="Remove Slot"
+                            title="Remove Category"
                           >
                             <Trash2 size={13} />
                           </button>
@@ -368,7 +403,7 @@ export const MealStructureModal = ({
 
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                         {/* Kitchen Category */}
-                        <div className="sm:col-span-5">
+                        <div className="sm:col-span-6">
                           <label className="block text-[10px] font-semibold text-gray-600 mb-1">
                             Category *
                           </label>
@@ -390,29 +425,8 @@ export const MealStructureModal = ({
                           </select>
                         </div>
 
-                        {/* Meal Slot */}
-                        <div className="sm:col-span-4">
-                          <label className="block text-[10px] font-semibold text-gray-600 mb-1">
-                            Meal Slot *
-                          </label>
-                          <select
-                            value={slot.mealSlotId}
-                            onChange={(e) => handleSlotChange(index, 'mealSlotId', e.target.value)}
-                            className={`w-full h-8 px-2 text-xs rounded-lg border bg-white focus:outline-none focus:ring-1 focus:ring-[#084E92] ${
-                              errors[`slot_${index}`] ? 'border-red-500' : 'border-gray-300'
-                            }`}
-                          >
-                            <option value="">Select Slot</option>
-                            {mealSlots.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name || s.slotName}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
                         {/* Min Items */}
-                        <div className="sm:col-span-1.5 col-span-6">
+                        <div className="sm:col-span-3 col-span-6">
                           <label className="block text-[10px] font-semibold text-gray-600 mb-1">
                             Min
                           </label>
@@ -428,7 +442,7 @@ export const MealStructureModal = ({
                         </div>
 
                         {/* Max Items */}
-                        <div className="sm:col-span-1.5 col-span-6">
+                        <div className="sm:col-span-3 col-span-6">
                           <label className="block text-[10px] font-semibold text-gray-600 mb-1">
                             Max
                           </label>
@@ -501,6 +515,25 @@ export const MealStructureModal = ({
           }
         } catch (err) {
           console.error('Failed to reload meal types:', err);
+        }
+      }}
+    />
+
+    <ProposalTypeModal
+      isOpen={isAddSegmentOpen}
+      onClose={() => setIsAddSegmentOpen(false)}
+      zIndex="z-[70]"
+      onSuccess={async (createdSegment) => {
+        try {
+          const segRes = await getAllProposalTypes().catch(() => getProposalTypesLookup());
+          const list = extractArray(segRes).filter((s) => s?.isActive !== false);
+          setSegments(list);
+          const matched = findCreatedMasterItem(list, createdSegment);
+          if (matched?.id != null) {
+            setFormData((prev) => ({ ...prev, proposalTypeId: String(matched.id) }));
+          }
+        } catch (err) {
+          console.error('Failed to reload segments:', err);
         }
       }}
     />

@@ -511,7 +511,7 @@ export const StepShiftService = ({
     if (!Array.isArray(rawDetails)) return [];
     return rawDetails.map((d, idx) => {
       const catName = d.kitchenMenuCategoryName || d.categoryName || '';
-      const rawSlotName = d.mealSlotName || d.slotName || d.name || `Slot ${idx + 1}`;
+      const rawSlotName = d.kitchenMenuCategoryName || d.categoryName || d.mealSlotName || d.slotName || d.name || `Category ${idx + 1}`;
       const slotName = cleanSlotName(rawSlotName, catName);
       return {
         id: d.id || idx + 1,
@@ -990,7 +990,7 @@ export const StepShiftService = ({
           kitchenMenuCategoryId: slot.kitchenMenuCategoryId,
           kitchenMenuCategoryName: slot.kitchenMenuCategoryName,
           structureDetailId: slot.structureDetailId || slot.mealStructureDetailId || slot.id,
-          foodName: cleanSlotName(slot.mealSlotName || slot.slotName, slot.kitchenMenuCategoryName) || slot.slotName || 'Meal Structure Item',
+          foodName: slot.kitchenMenuCategoryName || cleanSlotName(slot.mealSlotName || slot.slotName, slot.kitchenMenuCategoryName) || slot.slotName || 'Meal Structure Item',
           supplyDays: days,
           rmcMonth,
           avgRmcDay,
@@ -1444,7 +1444,7 @@ export const StepShiftService = ({
               <option value="">No shifts defined</option>
             ) : (
               <>
-                <option value="">Select Meal Slot</option>
+                <option value="">Select Meal Type</option>
                 {(data.shifts || []).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.shiftName}
@@ -1462,9 +1462,9 @@ export const StepShiftService = ({
           <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#084E92] flex items-center justify-center mx-auto">
             <UtensilsCrossed size={22} />
           </div>
-          <p className="text-sm font-bold text-gray-800">No Meal Slot Selected</p>
+          <p className="text-sm font-bold text-gray-800">No Meal Type Selected</p>
           <p className="text-xs text-gray-400 max-w-sm mx-auto">
-            Please select a meal slot from the dropdown above to view and configure its meal structure items.
+            Please select a meal type from the dropdown above to view and configure its meal structure items.
           </p>
         </div>
       ) : (
@@ -1499,7 +1499,7 @@ export const StepShiftService = ({
                 <thead>
                   <tr className="bg-gray-50/80 border-b border-gray-100 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                     <th className="py-3 px-3.5">SR. NO.</th>
-                    <th className="py-3 px-3">MEAL SLOT</th>
+                    <th className="py-3 px-3">CATEGORY / COURSE</th>
                     <th className="py-3 px-3">SUPPLY DAYS</th>
                     <th className="py-3 px-3">RMC/MONTH COST</th>
                     <th className="py-3 px-3">AVG RMC/DAY</th>

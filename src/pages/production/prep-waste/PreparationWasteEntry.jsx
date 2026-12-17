@@ -43,9 +43,13 @@ const WASTE_TYPES = [
   { value: 'OTHER', label: 'Other' },
 ];
 
-const normalizeImageList = (rawList) => {
-  if (!Array.isArray(rawList)) return [];
-  return rawList
+const normalizeImageList = (rawValue) => {
+  if (typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(rawValue)) return [];
+  return rawValue
     .map((img) => {
       if (typeof img === 'string') return img.trim();
       if (img && typeof img === 'object') {
@@ -61,10 +65,7 @@ const normalizeImageList = (rawList) => {
 const normalizeIncomingEntry = (item, idx) => {
   const issued = Number(item.issuedQuantity ?? item.totalQty ?? 0);
   const waste = Number(item.wasteQuantity ?? item.wasteQty ?? 0);
-  const actual =
-    item.actualUsedQuantity !== undefined && item.actualUsedQuantity !== null
-      ? Number(item.actualUsedQuantity)
-      : Math.max(0, Number((issued - waste).toFixed(3)));
+  const actual = Number(item.actualUsedQuantity ?? 0);
   const wastePct =
     item.wastePercentage !== undefined && item.wastePercentage !== null
       ? Number(item.wastePercentage)
@@ -81,6 +82,9 @@ const normalizeIncomingEntry = (item, idx) => {
     rawMaterialName:
       item.rawMaterialName || item.ingredient || (item.rawMaterialId ? `Material #${item.rawMaterialId}` : ''),
     uom: item.uomSymbol || item.unitSymbol || item.unitName || item.uomName || item.uom || 'kg',
+    unitId: Number(item.unitId ?? item.uomId) || 0,
+    mealTypeId: Number(item.mealTypeId) || 0,
+    materialSource: item.materialSource || 'RECIPE',
     issuedQuantity: issued,
     wasteQuantity: waste,
     actualUsedQuantity: actual,
@@ -88,7 +92,7 @@ const normalizeIncomingEntry = (item, idx) => {
     wasteType: validType,
     remarks: item.remarks ?? '',
     images: normalizeImageList(
-      item.images ?? item.imageList ?? item.imageUrls ?? item.photoUrls
+      item.imageUrl ?? item.images ?? item.imageList ?? item.imageUrls ?? item.photoUrls
     ),
   };
 };
@@ -514,6 +518,9 @@ export const PreparationWasteEntry = () => {
         rawMaterialId: Number(rm.id),
         rawMaterialName: rm.nameEnglish || rm.name || `Material #${rm.id}`,
         uom,
+        unitId: Number(rm.currentStock?.unitId ?? rm.unit?.id ?? rm.unitId) || 0,
+        mealTypeId: Number(mealTypeId) || 0,
+        materialSource: 'RECIPE',
         issuedQuantity: 0,
         wasteQuantity: 0,
         actualUsedQuantity: 0,
@@ -530,15 +537,10 @@ export const PreparationWasteEntry = () => {
     setEntries((prev) =>
       prev.map((item) => {
         if (item.localKey !== localKey) return item;
-        const actual = newActual === '' ? 0 : Math.max(0, Number(newActual) || 0);
-        const issued = Number(item.issuedQuantity) || 0;
-        const waste = Math.max(0, Number((issued - actual).toFixed(3)));
-        const wastePct = issued > 0 ? Number(((waste / issued) * 100).toFixed(2)) : 0;
+        const actual = newActual === '' ? '' : Math.max(0, Number(newActual) || 0);
         return {
           ...item,
-          actualUsedQuantity: newActual === '' ? '' : actual,
-          wasteQuantity: waste,
-          wastePercentage: wastePct,
+          actualUsedQuantity: actual,
         };
       })
     );
@@ -550,12 +552,10 @@ export const PreparationWasteEntry = () => {
         if (item.localKey !== localKey) return item;
         const waste = newWaste === '' ? 0 : Math.max(0, Number(newWaste) || 0);
         const issued = Number(item.issuedQuantity) || 0;
-        const actual = Math.max(0, Number((issued - waste).toFixed(3)));
         const wastePct = issued > 0 ? Number(((waste / issued) * 100).toFixed(2)) : 0;
         return {
           ...item,
           wasteQuantity: newWaste === '' ? '' : waste,
-          actualUsedQuantity: actual,
           wastePercentage: wastePct,
         };
       })
@@ -618,8 +618,7 @@ export const PreparationWasteEntry = () => {
       setEntries((prev) =>
         prev.map((item) => {
           if (item.localKey !== localKey) return item;
-          const existing = Array.isArray(item.images) ? item.images : [];
-          return { ...item, images: [...existing, ...added] };
+          return { ...item, images: [added[0]] };
         })
       );
     });
@@ -713,21 +712,23 @@ export const PreparationWasteEntry = () => {
       entries: entries.map((item) => {
         const issued = Number(item.issuedQuantity) || 0;
         const waste = Number(item.wasteQuantity) || 0;
-        const actual =
-          item.actualUsedQuantity !== '' &&
-            item.actualUsedQuantity !== undefined &&
-            item.actualUsedQuantity !== null
-            ? Math.max(0, Number(item.actualUsedQuantity) || 0)
-            : Math.max(0, Number((issued - waste).toFixed(3)));
+        const actual = Math.max(0, Number(item.actualUsedQuantity) || 0);
         const wastePct = issued > 0 ? Number(((waste / issued) * 100).toFixed(2)) : 0;
+        const resolvedImageUrl =
+          Array.isArray(item.images) && item.images.length > 0
+            ? String(item.images[0] || '')
+            : '';
 
         return {
           actualUsedQuantity: actual,
           id: Number(item.id) || 0,
-          images: Array.isArray(item.images) ? item.images : [],
+          imageUrl: resolvedImageUrl,
           issuedQuantity: issued,
+          materialSource: item.materialSource || 'RECIPE',
+          mealTypeId: Number(item.mealTypeId || mealTypeId) || 0,
           rawMaterialId: Number(item.rawMaterialId) || 0,
           remarks: String(item.remarks || '').trim(),
+          unitId: Number(item.unitId) || 0,
           wastePercentage: wastePct,
           wasteQuantity: waste,
           wasteType: item.wasteType,
@@ -807,9 +808,6 @@ export const PreparationWasteEntry = () => {
 
         {/* Production Context (no outer border container to avoid double borders) */}
         <div className="space-y-3">
-          <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wider">
-            Production Context
-          </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
@@ -918,31 +916,33 @@ export const PreparationWasteEntry = () => {
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="w-full overflow-x-auto">
             {loadingPrepWaste ? (
               <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-500">
                 <Loader2 size={16} className="animate-spin text-[#084E92]" />
                 Loading shift preparation waste details...
               </div>
             ) : (
-              <table className="w-full min-w-[1080px] text-xs text-left">
+              <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider whitespace-nowrap">
-                    <th className="py-3 px-4 whitespace-nowrap">Ingredient</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Waste Type</th>
-                    <th className="py-3 px-4 text-right whitespace-nowrap">Issued Qty</th>
-                    <th className="py-3 px-4 text-center whitespace-nowrap">Actual Used Qty</th>
-                    <th className="py-3 px-4 text-center whitespace-nowrap">Waste Qty</th>
-                    <th className="py-3 px-4 text-right whitespace-nowrap">Waste %</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Remarks</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Images</th>
-                    <th className="py-3 px-4 text-center whitespace-nowrap">Action</th>
+                  <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wide whitespace-nowrap">
+                    <th className="py-3 px-2.5 whitespace-nowrap">Ingredient</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Waste Type</th>
+                    <th className="py-3 px-2 text-right whitespace-nowrap">Issued Qty</th>
+                    <th className="py-3 px-2 text-center whitespace-nowrap">Actual Used Qty</th>
+                    <th className="py-3 px-2 text-center whitespace-nowrap">Waste Qty</th>
+                    <th className="py-3 px-2 text-right whitespace-nowrap">Waste %</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Remarks</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Images</th>
+                    {!isViewOnly && (
+                      <th className="py-3 px-2 text-center whitespace-nowrap">Action</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {entries.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-xs text-slate-400">
+                      <td colSpan={isViewOnly ? 8 : 9} className="py-10 text-center text-xs text-slate-400">
                         No ingredients added yet. Select an ingredient above and click &quot;Add Item&quot;.
                       </td>
                     </tr>
@@ -954,15 +954,17 @@ export const PreparationWasteEntry = () => {
 
                       return (
                         <tr key={row.localKey} className="hover:bg-slate-50/50 transition">
-                          <td className="py-3.5 px-4 font-bold text-gray-900">
-                            {row.rawMaterialName}
+                          <td className="py-3 px-2.5 font-bold text-gray-900 max-w-[150px]">
+                            <span className="block truncate" title={row.rawMaterialName}>
+                              {row.rawMaterialName}
+                            </span>
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td className="py-3 px-2 whitespace-nowrap">
                             <select
                               value={row.wasteType}
                               disabled={isViewOnly}
                               onChange={(e) => handleWasteTypeChange(row.localKey, e.target.value)}
-                              className="h-8 px-2.5 rounded-lg border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none cursor-pointer disabled:bg-slate-50 disabled:cursor-not-allowed"
+                              className="h-8 px-2 rounded-lg border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none cursor-pointer disabled:bg-slate-50 disabled:cursor-not-allowed"
                             >
                               {WASTE_TYPES.map((wt) => (
                                 <option key={wt.value} value={wt.value}>
@@ -971,10 +973,10 @@ export const PreparationWasteEntry = () => {
                               ))}
                             </select>
                           </td>
-                          <td className="py-3.5 px-4 text-right font-semibold text-gray-800 whitespace-nowrap">
+                          <td className="py-3 px-2 text-right font-semibold text-gray-800 whitespace-nowrap tabular-nums">
                             {formatQtyValue(row.issuedQuantity)} {row.uom}
                           </td>
-                          <td className="py-3.5 px-4 text-center">
+                          <td className="py-3 px-2 text-center whitespace-nowrap">
                             <QtyInput
                               value={row.actualUsedQuantity}
                               unit={row.uom}
@@ -982,7 +984,7 @@ export const PreparationWasteEntry = () => {
                               onChange={(val) => handleActualUsedChange(row.localKey, val)}
                             />
                           </td>
-                          <td className="py-3.5 px-4 text-center">
+                          <td className="py-3 px-2 text-center whitespace-nowrap">
                             <QtyInput
                               value={row.wasteQuantity}
                               unit={row.uom}
@@ -990,17 +992,17 @@ export const PreparationWasteEntry = () => {
                               onChange={(val) => handleWasteChange(row.localKey, val)}
                             />
                           </td>
-                          <td className="py-3.5 px-4 text-right font-semibold text-amber-700 whitespace-nowrap">
+                          <td className="py-3 px-2 text-right font-semibold text-amber-700 whitespace-nowrap tabular-nums">
                             {Number(row.wastePercentage || 0).toFixed(2)}%
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td className="py-3 px-2">
                             <input
                               type="text"
                               disabled={isViewOnly}
                               value={row.remarks}
                               onChange={(e) => handleRemarksChange(row.localKey, e.target.value)}
                               placeholder={isOther ? 'Remarks required *' : 'Optional remarks'}
-                              className={`w-48 h-8 px-2.5 rounded-lg border text-xs outline-none transition disabled:bg-slate-50 disabled:text-slate-600 ${remarksMissing
+                              className={`w-36 h-8 px-2.5 rounded-lg border text-xs outline-none transition disabled:bg-slate-50 disabled:text-slate-600 ${remarksMissing
                                 ? 'border-rose-500 ring-1 ring-rose-300 bg-rose-50/30'
                                 : isOther
                                   ? 'border-amber-300 focus:border-[#084E92] bg-white'
@@ -1013,8 +1015,8 @@ export const PreparationWasteEntry = () => {
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-1.5 flex-wrap min-w-[140px]">
+                          <td className="py-3 px-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               {(row.images || []).slice(0, 2).map((imgSrc, imgIdx) => (
                                 <div
                                   key={`${row.localKey}-img-${imgIdx}`}
@@ -1066,15 +1068,14 @@ export const PreparationWasteEntry = () => {
                               )}
                               {!isViewOnly ? (
                                 <label
-                                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-dashed border-[#C3C6D1] hover:border-[#084E92] hover:bg-blue-50/50 text-[11px] font-semibold text-[#084E92] cursor-pointer transition whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-dashed border-[#C3C6D1] hover:border-[#084E92] hover:bg-blue-50/50 text-[11px] font-semibold text-[#084E92] cursor-pointer transition whitespace-nowrap"
                                   title="Add images for this item"
                                 >
                                   <ImagePlus size={13} />
-                                  <span>{(row.images || []).length > 0 ? 'Add' : 'Add Images'}</span>
+                                  <span>{(row.images || []).length > 0 ? 'Replace' : 'Add Image'}</span>
                                   <input
                                     type="file"
                                     accept="image/png,image/jpeg,image/jpg,image/webp"
-                                    multiple
                                     className="hidden"
                                     onChange={(e) => {
                                       handleAddItemImages(row.localKey, e.target.files);
@@ -1089,8 +1090,8 @@ export const PreparationWasteEntry = () => {
                               )}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-center">
-                            {!isViewOnly && (
+                          {!isViewOnly && (
+                            <td className="py-3 px-2 text-center whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => handleDelete(row.localKey)}
@@ -1099,8 +1100,8 @@ export const PreparationWasteEntry = () => {
                               >
                                 <Trash2 size={14} />
                               </button>
-                            )}
-                          </td>
+                            </td>
+                          )}
                         </tr>
                       );
                     })
@@ -1108,21 +1109,21 @@ export const PreparationWasteEntry = () => {
 
                   {/* Totals Row */}
                   {entries.length > 0 && (
-                    <tr className="bg-slate-50 font-bold border-t-2 border-gray-200 text-xs">
-                      <td colSpan={2} className="py-3.5 px-4 text-gray-900 uppercase tracking-wider">
+                    <tr className="bg-slate-50 font-bold border-t-2 border-gray-200 text-xs whitespace-nowrap">
+                      <td colSpan={2} className="py-3 px-2.5 text-gray-900 uppercase tracking-wider whitespace-nowrap">
                         Total Prep Waste Recorded
                       </td>
-                      <td className="py-3.5 px-4 text-right text-[#084E92]">
+                      <td className="py-3 px-2 text-right text-[#084E92] tabular-nums">
                         {totalIssuedRecorded} kg
                       </td>
-                      <td className="py-3.5 px-4 text-center text-emerald-700">
+                      <td className="py-3 px-2 text-center text-emerald-700 tabular-nums">
                         {totalActualUsedRecorded} kg
                       </td>
-                      <td className="py-3.5 px-4 text-center text-rose-600">
+                      <td className="py-3 px-2 text-center text-rose-600 tabular-nums">
                         {totalWasteRecorded} kg
                       </td>
-                      <td className="py-3.5 px-4" />
-                      <td colSpan={3} className="py-3.5 px-4" />
+                      <td className="py-3 px-2" />
+                      <td colSpan={isViewOnly ? 2 : 3} className="py-3 px-2" />
                     </tr>
                   )}
                 </tbody>
@@ -1132,10 +1133,10 @@ export const PreparationWasteEntry = () => {
         </div>
 
         {/* Notes */}
-        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-2.5">
-          <h3 className="text-xs font-bold text-gray-900 uppercase tracking-wider">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
             Notes
-          </h3>
+          </label>
           <div className="relative">
             <textarea
               rows={3}
@@ -1143,12 +1144,14 @@ export const PreparationWasteEntry = () => {
               disabled={isViewOnly}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Enter your notes here..."
-              className="w-full p-3 rounded-xl border border-[#C3C6D1] text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-slate-50 disabled:text-slate-600"
+              placeholder={isViewOnly ? 'No notes added.' : 'Enter your notes here...'}
+              className="block w-full p-3 pb-7 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium resize-none focus:border-[#084E92] focus:outline-none disabled:bg-slate-50 disabled:text-slate-600"
             />
-            <span className="absolute right-3 bottom-2.5 text-[10px] text-gray-400 font-medium">
-              {notes.length}/500
-            </span>
+            {!isViewOnly && (
+              <span className="absolute right-3 bottom-2.5 text-[10px] text-gray-400 font-medium">
+                {notes.length}/500
+              </span>
+            )}
           </div>
         </div>
 

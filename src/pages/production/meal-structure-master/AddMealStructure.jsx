@@ -26,11 +26,13 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { notify } from '@/utils/toast';
 import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 import MealTypeModal from '../meal-type-master/MealTypeModal';
+import ProposalTypeModal from '@/pages/proposal/proposal-type-master/ProposalTypeModal';
 import {
   getAllMealTypes,
-  getAllMealSlots,
+  getAllProposalTypes,
+  getProposalTypesLookup,
   getAllKitchenMenuCategory,
-  getAllSubLocationsByOrganizationId,
+  GetAllStoreByOrg,
   getMealStructureById,
   saveOrUpdateMealStructure,
 } from '../../../services/apiServices';
@@ -71,11 +73,12 @@ const AddMealStructure = () => {
   const [pageError, setPageError] = useState(null);
 
   // Dropdown list states
-  const [subLocations, setSubLocations] = useState([]);
+  const [subUnits, setSubUnits] = useState([]);
   const [mealTypes, setMealTypes] = useState([]);
-  const [mealSlots, setMealSlots] = useState([]);
+  const [segments, setSegments] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
   const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
+  const [isAddSegmentOpen, setIsAddSegmentOpen] = useState(false);
 
   // Drag and Drop tracking
   const [draggedRowIndex, setDraggedRowIndex] = useState(null);
@@ -84,8 +87,9 @@ const AddMealStructure = () => {
   // Form Header State
   const [formData, setFormData] = useState({
     outletId: '',
-    subLocationId: '',
+    subOutletId: '',
     name: '',
+    proposalTypeId: '',
     mealTypeId: '',
     status: 'Active',
   });
@@ -135,45 +139,66 @@ const AddMealStructure = () => {
     }
   }, [orgScopeLoading, isOutletUser, showUnitDropdown, effectiveOutletId, isEdit]);
 
-  // Load Sub Locations when outlet changes
+  // Load Sub-Units when outlet changes via GetAllStoreByOrg (type: 'LOCATION')
   useEffect(() => {
     const activeOutlet = formData.outletId;
     if (!activeOutlet || activeOutlet === '0') {
-      setSubLocations([]);
+      setSubUnits([]);
       return;
     }
 
     let isMounted = true;
-    const fetchSubLocations = async () => {
+    const fetchSubUnits = async () => {
       try {
-        const res = await getAllSubLocationsByOrganizationId(activeOutlet);
-        if (isMounted) setSubLocations(extractArray(res));
+        const res = await GetAllStoreByOrg({
+          orgId: Number(activeOutlet),
+          type: 'LOCATION',
+        });
+        const rawContainer = res?.data?.data ?? res?.data ?? [];
+        const rawList = Array.isArray(rawContainer)
+          ? rawContainer
+          : Array.isArray(rawContainer?.content)
+            ? rawContainer.content
+            : Array.isArray(rawContainer?.items)
+              ? rawContainer.items
+              : Array.isArray(rawContainer?.subOutlets)
+                ? rawContainer.subOutlets
+                : extractArray(res);
+        const list = rawList.filter((su) => {
+          const itemType = String(
+            su?.subOutletType || su?.type || su?.subLocationType || su?.locationType || ''
+          )
+            .trim()
+            .toUpperCase();
+          return itemType !== 'KITCHEN' && itemType !== 'STORE';
+        });
+        if (isMounted) setSubUnits(list);
       } catch (err) {
-        console.error('Failed to load sub-locations:', err);
-        if (isMounted) setSubLocations([]);
+        console.error('Failed to load sub-units:', err);
+        if (isMounted) setSubUnits([]);
       }
     };
-    fetchSubLocations();
+    fetchSubUnits();
 
     return () => {
       isMounted = false;
     };
   }, [formData.outletId]);
 
-  // Load Meal Types, Meal Slots, and Kitchen Categories
+  // Load Meal Types, Segments, and Kitchen Categories once on page load
   useEffect(() => {
-    const activeOrg = formData.outletId || effectiveOutletId || 18;
-
+    let isMounted = true;
     const fetchDropdowns = async () => {
       try {
-        const [typesRes, slotsRes, catRes] = await Promise.all([
-          getAllMealTypes(activeOrg),
-          getAllMealSlots(activeOrg),
+        const [typesRes, segRes, catRes] = await Promise.all([
+          getAllMealTypes(),
+          getAllProposalTypes().catch(() => getProposalTypesLookup()),
           getAllKitchenMenuCategory(),
         ]);
 
+        if (!isMounted) return;
         setMealTypes(extractArray(typesRes));
-        setMealSlots(extractArray(slotsRes));
+        setSegments(extractArray(segRes).filter((s) => s?.isActive !== false));
 
         const catData =
           catRes?.data?.data?.['Menu Category Details'] ||
@@ -186,7 +211,10 @@ const AddMealStructure = () => {
     };
 
     fetchDropdowns();
-  }, [formData.outletId, effectiveOutletId]);
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Load Existing Data on Edit
   useEffect(() => {
@@ -201,12 +229,19 @@ const AddMealStructure = () => {
 
         if (data) {
           const matchedOutlet = data.outletId || data.organizationId;
-          const matchedSubLocation = data.subOutletId || data.subLocationId;
+          const matchedSubUnit = data.subOutletId || data.subUnitId;
+          const matchedSegment =
+            data.proposalTypeId ||
+            data.segmentId ||
+            data.proposalTypeMasterId ||
+            data.proposalType?.id ||
+            data.segment?.id;
 
           setFormData({
             outletId: matchedOutlet ? String(matchedOutlet) : '',
-            subLocationId: matchedSubLocation ? String(matchedSubLocation) : '',
+            subOutletId: matchedSubUnit ? String(matchedSubUnit) : '',
             name: data.name || '',
+            proposalTypeId: matchedSegment ? String(matchedSegment) : '',
             mealTypeId: data.mealTypeId ? String(data.mealTypeId) : '',
             status: data.isActive !== false ? 'Active' : 'Inactive',
           });
@@ -331,15 +366,14 @@ const AddMealStructure = () => {
       if (!slot.kitchenMenuCategoryId) {
         newErrors[`kitchenMenuCategoryId_${index}`] = 'Category is required';
       }
-      if (!slot.mealSlotId) {
-        newErrors[`mealSlotId_${index}`] = 'Slot is required';
-      }
 
-      // Check duplicate category + mealSlot pair
-      if (slot.kitchenMenuCategoryId && slot.mealSlotId) {
-        const key = `${slot.kitchenMenuCategoryId}-${slot.mealSlotId}`;
+      // Check duplicate category (preserving legacy mealSlotId differentiation if present)
+      if (slot.kitchenMenuCategoryId) {
+        const key = slot.mealSlotId
+          ? `${slot.kitchenMenuCategoryId}-${slot.mealSlotId}`
+          : `${slot.kitchenMenuCategoryId}`;
         if (seenPairs.has(key)) {
-          newErrors[`duplicate_${index}`] = 'Duplicate Category and Slot combination';
+          newErrors[`duplicate_${index}`] = 'Duplicate Kitchen Category';
         } else {
           seenPairs.add(key);
         }
@@ -377,7 +411,7 @@ const AddMealStructure = () => {
         details: slots.map((s, index) => ({
           id: Number(s.id) || 0,
           kitchenMenuCategoryId: Number(s.kitchenMenuCategoryId),
-          mealSlotId: Number(s.mealSlotId),
+          ...(s.mealSlotId && Number(s.mealSlotId) > 0 ? { mealSlotId: Number(s.mealSlotId) } : {}),
           minimumItems: s.minimumItems !== '' && !isNaN(Number(s.minimumItems)) ? Number(s.minimumItems) : 0,
           maximumItems: s.maximumItems !== '' && !isNaN(Number(s.maximumItems)) ? Number(s.maximumItems) : 0,
           sequence: index + 1,
@@ -388,15 +422,21 @@ const AddMealStructure = () => {
             outletId: Number(formData.outletId),
           }
           : {}),
-        ...(formData.subLocationId && formData.subLocationId !== '0'
+        ...(formData.subOutletId && formData.subOutletId !== '0'
           ? {
-            subOutletId: Number(formData.subLocationId),
+            subOutletId: Number(formData.subOutletId),
+          }
+          : {}),
+        ...(formData.proposalTypeId && formData.proposalTypeId !== '0'
+          ? {
+            proposalTypeId: Number(formData.proposalTypeId),
+            segmentId: Number(formData.proposalTypeId),
           }
           : {}),
       };
 
       await saveOrUpdateMealStructure(payload);
-      navigate('/proposal/meal-structure-master');
+      navigate('/production/meal-structure-master');
     } catch (err) {
       console.error('Failed to save meal structure:', err);
       notify.error(err?.response?.data?.msg || 'Failed to save meal structure');
@@ -433,32 +473,20 @@ const AddMealStructure = () => {
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => navigate('/proposal/meal-structure-master')}
+                onClick={() => navigate('/production/meal-structure-master')}
                 className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Back to Meal Structures
               </button>
-              <HeaderActionButton
-                onClick={handleSave}
-                disabled={submitting}
-                icon={submitting ? Loader2 : Save}
-                label={submitting ? 'Saving...' : 'Save Structure'}
-              />
             </div>
           }
         />
 
         {/* Unified Main Form Card */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl shadow-2xs overflow-hidden">
-          {/* Section 1: Meal Structure Details */}
-          <div className="px-6 py-4 border-b border-gray-100">
-            <h2 className="text-sm font-bold text-gray-900">Meal Structure Details</h2>
-            {/* <p className="text-xs text-gray-400 mt-0.5">Define location, naming, and serving parameters</p> */}
-          </div>
-
           <div className="p-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {/* Unit */}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1.5">
@@ -470,7 +498,7 @@ const AddMealStructure = () => {
                   disabled={!showUnitDropdown || orgScopeLoading}
                   onChange={(e) => {
                     const val = e?.target?.value ?? e?.value ?? '';
-                    setFormData((prev) => ({ ...prev, outletId: val, subLocationId: '' }));
+                    setFormData((prev) => ({ ...prev, outletId: val, subOutletId: '' }));
                     if (errors.outletId) setErrors((prev) => ({ ...prev, outletId: '' }));
                   }}
                   options={outletOptions}
@@ -482,24 +510,24 @@ const AddMealStructure = () => {
                 )}
               </div>
 
-              {/* Sub-Location */}
+              {/* Sub-Unit */}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                  Sub-Location
+                  Sub-Unit
                 </label>
                 <SearchableSelect
-                  name="subLocationId"
-                  value={formData.subLocationId}
+                  name="subOutletId"
+                  value={formData.subOutletId}
                   disabled={!formData.outletId}
                   onChange={(e) => {
                     const val = e?.target?.value ?? e?.value ?? '';
-                    setFormData((prev) => ({ ...prev, subLocationId: val }));
+                    setFormData((prev) => ({ ...prev, subOutletId: val }));
                   }}
-                  options={subLocations.map((sl) => ({
-                    value: String(sl.id),
-                    label: sl.locationName || sl.name || `Sub Location #${sl.id}`,
+                  options={subUnits.map((su) => ({
+                    value: String(su.id),
+                    label: su.subOutletName || su.name || su.locationName || `Sub-Unit #${su.id}`,
                   }))}
-                  placeholder="Select Sub-Location"
+                  placeholder={!formData.outletId ? 'Select Unit First' : 'Select Sub-Unit'}
                   isClearable={true}
                 />
               </div>
@@ -523,6 +551,39 @@ const AddMealStructure = () => {
                     }`}
                 />
                 {errors.name && <p className="text-xs text-red-500 mt-1">{errors.name}</p>}
+              </div>
+
+              {/* Segment */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    Segment
+                  </label>
+                  <QuickAddIcon
+                    title="Add Segment"
+                    onClick={() => setIsAddSegmentOpen(true)}
+                  />
+                </div>
+                <SearchableSelect
+                  name="proposalTypeId"
+                  value={formData.proposalTypeId}
+                  onChange={(e) => {
+                    const val = e?.target?.value ?? e?.value ?? '';
+                    setFormData((prev) => ({ ...prev, proposalTypeId: val }));
+                    if (errors.proposalTypeId) {
+                      setErrors((prev) => ({ ...prev, proposalTypeId: '' }));
+                    }
+                  }}
+                  options={segments.map((seg) => ({
+                    value: String(seg.id),
+                    label: seg.name || seg.proposalTypeName || seg.segmentName || seg.label || `Segment #${seg.id}`,
+                  }))}
+                  placeholder="Select Segment"
+                  isClearable={true}
+                />
+                {errors.proposalTypeId && (
+                  <p className="text-xs text-red-500 mt-1">{errors.proposalTypeId}</p>
+                )}
               </div>
 
               {/* Meal Type */}
@@ -578,11 +639,7 @@ const AddMealStructure = () => {
           </div>
 
           {/* Section 2: Category Slots */}
-          <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-gray-900">Category Slots</h2>
-              {/* <p className="text-xs text-gray-400 mt-0.5">Drag rows by the handle to reorder. Serial numbers adjust automatically.</p> */}
-            </div>
+          <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end">
 
             <HeaderActionButton
               onClick={handleAddSlot}
@@ -598,8 +655,7 @@ const AddMealStructure = () => {
                 <thead>
                   <tr className="bg-gray-50/70 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
                     <th className="py-3 px-3.5 text-left w-20">Seq</th>
-                    <th className="py-3 px-3.5 text-left">Kitchen Category <span className="text-red-500">*</span></th>
-                    <th className="py-3 px-3.5 text-left">Slot Label <span className="text-red-500">*</span></th>
+                    <th className="py-3 px-3.5 text-left">Meal Items Category <span className="text-red-500">*</span></th>
                     <th className="py-3 px-3.5 text-left w-28">Min Items</th>
                     <th className="py-3 px-3.5 text-left w-28">Max Items</th>
                     <th className="py-3 px-3.5 text-center w-16">Actions</th>
@@ -608,7 +664,6 @@ const AddMealStructure = () => {
                 <tbody className="divide-y divide-gray-100 bg-white font-medium">
                   {slots.map((slot, index) => {
                     const catErr = errors[`kitchenMenuCategoryId_${index}`];
-                    const slotErr = errors[`mealSlotId_${index}`];
                     const maxErr = errors[`maximumItems_${index}`];
                     const dupErr = errors[`duplicate_${index}`];
                     const isDragging = draggedRowIndex === index;
@@ -669,34 +724,6 @@ const AddMealStructure = () => {
                             />
                             {catErr && (
                               <p className="text-[11px] text-red-500 mt-0.5">{catErr}</p>
-                            )}
-                          </td>
-
-                          {/* Slot Label */}
-                          <td className="py-2.5 px-3.5">
-                            <SearchableSelect
-                              name={`slot_${index}`}
-                              value={slot.mealSlotId}
-                              onChange={(e) => {
-                                const val = e?.target?.value ?? e?.value ?? '';
-                                handleSlotChange(index, 'mealSlotId', val);
-                                if (slotErr || dupErr) {
-                                  setErrors((prev) => ({
-                                    ...prev,
-                                    [`mealSlotId_${index}`]: '',
-                                    [`duplicate_${index}`]: '',
-                                  }));
-                                }
-                              }}
-                              options={mealSlots.map((s) => ({
-                                value: String(s.id),
-                                label: s.name || s.slotName || `Slot #${s.id}`,
-                              }))}
-                              placeholder="Select Slot Label"
-                              isClearable={false}
-                            />
-                            {slotErr && (
-                              <p className="text-[11px] text-red-500 mt-0.5">{slotErr}</p>
                             )}
                           </td>
 
@@ -762,7 +789,7 @@ const AddMealStructure = () => {
                         {/* Duplicate Combination Notice */}
                         {dupErr && (
                           <tr className="bg-red-50/60">
-                            <td colSpan={6} className="py-1 px-3.5 text-left text-[11px] text-red-600 font-medium">
+                            <td colSpan={5} className="py-1 px-3.5 text-left text-[11px] text-red-600 font-medium">
                               Row {index + 1}: {dupErr}
                             </td>
                           </tr>
@@ -778,7 +805,7 @@ const AddMealStructure = () => {
           {/* Integrated Footer Actions */}
           <div className="px-6 py-4 bg-gray-50/50 border-t border-gray-100 flex items-center justify-end gap-3">
             <Link
-              to="/proposal/meal-structure-master"
+              to="/production/meal-structure-master"
               className="px-4 py-2 text-xs font-semibold text-gray-700 bg-white border border-[#C3C6D1] rounded-lg hover:bg-gray-50 transition shadow-2xs"
             >
               Cancel
@@ -801,9 +828,8 @@ const AddMealStructure = () => {
         onClose={() => setIsAddMealTypeOpen(false)}
         zIndex="z-[60]"
         onSuccess={async (createdType) => {
-          const activeOrg = formData.outletId || effectiveOutletId || 18;
           try {
-            const typesRes = await getAllMealTypes(activeOrg);
+            const typesRes = await getAllMealTypes();
             const list = extractArray(typesRes);
             setMealTypes(list);
             const matched = findCreatedMasterItem(list, createdType);
@@ -815,6 +841,28 @@ const AddMealStructure = () => {
             }
           } catch (err) {
             console.error('Failed to reload meal types:', err);
+          }
+        }}
+      />
+
+      <ProposalTypeModal
+        isOpen={isAddSegmentOpen}
+        onClose={() => setIsAddSegmentOpen(false)}
+        zIndex="z-[60]"
+        onSuccess={async (createdSegment) => {
+          try {
+            const segRes = await getAllProposalTypes().catch(() => getProposalTypesLookup());
+            const list = extractArray(segRes).filter((s) => s?.isActive !== false);
+            setSegments(list);
+            const matched = findCreatedMasterItem(list, createdSegment);
+            if (matched?.id != null) {
+              setFormData((prev) => ({ ...prev, proposalTypeId: String(matched.id) }));
+              if (errors.proposalTypeId) {
+                setErrors((prev) => ({ ...prev, proposalTypeId: '' }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to reload segments:', err);
           }
         }}
       />

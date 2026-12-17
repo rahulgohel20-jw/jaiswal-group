@@ -25,9 +25,9 @@ export const MealStructurePreviewModal = ({
     if (!searchTerm.trim()) return slots;
     const q = searchTerm.toLowerCase();
     return slots.filter((slot, idx) => {
-      const name = (slot.mealSlotName || slot.slotName || slot.name || `Slot ${idx + 1}`).toLowerCase();
       const cat = (slot.kitchenMenuCategoryName || slot.categoryName || '').toLowerCase();
-      return name.includes(q) || cat.includes(q);
+      const name = (slot.mealSlotName || slot.slotName || slot.name || `Category ${idx + 1}`).toLowerCase();
+      return cat.includes(q) || name.includes(q);
     });
   }, [slots, searchTerm]);
 
@@ -61,7 +61,7 @@ export const MealStructurePreviewModal = ({
               </div>
               <p className="text-xs text-gray-500 truncate mt-0.5">
                 {mealTypeName ? `${mealTypeName} • ` : ''}
-                {slots.length} configured {slots.length === 1 ? 'course/slot' : 'courses/slots'}
+                {slots.length} configured {slots.length === 1 ? 'category' : 'categories'}
               </p>
             </div>
           </div>
@@ -81,7 +81,7 @@ export const MealStructurePreviewModal = ({
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search slot or category..."
+                placeholder="Search category..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-gray-200 focus:outline-none focus:border-[#084E92] bg-gray-50/50"
@@ -100,18 +100,18 @@ export const MealStructurePreviewModal = ({
           ) : slots.length === 0 ? (
             <div className="py-10 text-center text-gray-400 text-xs flex flex-col items-center justify-center gap-1.5">
               <UtensilsCrossed size={24} className="text-gray-300" />
-              <span>No courses or slots configured in this meal structure.</span>
+              <span>No categories configured in this meal structure.</span>
             </div>
           ) : filteredSlots.length === 0 ? (
             <div className="py-8 text-center text-gray-400 text-xs">
-              No slots match &quot;{searchTerm}&quot;
+              No categories match &quot;{searchTerm}&quot;
             </div>
           ) : (
             filteredSlots.map((slot, sIdx) => {
-              const slotName =
-                slot.mealSlotName || slot.slotName || slot.name || `Slot ${sIdx + 1}`;
               const catName =
                 slot.kitchenMenuCategoryName || slot.categoryName || '';
+              const slotName =
+                catName || slot.mealSlotName || slot.slotName || slot.name || `Category ${sIdx + 1}`;
               const min = slot.minimumItems ?? slot.minCount ?? 0;
               const max = slot.maximumItems ?? slot.maxCount ?? 0;
 
@@ -128,11 +128,6 @@ export const MealStructurePreviewModal = ({
                       <span className="text-xs font-semibold text-gray-800 truncate block">
                         {slotName}
                       </span>
-                      {catName && (
-                        <span className="text-[10px] text-gray-400 font-medium truncate block">
-                          Category: {catName}
-                        </span>
-                      )}
                     </div>
                   </div>
                   <span className="text-[10px] font-semibold text-gray-600 bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5 shrink-0 ml-2">

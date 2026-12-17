@@ -15,8 +15,11 @@ import {
 } from '@/components/ui/accordion-menu';
 import { Badge } from '@/components/ui/badge';
 import {
+  getProductionMasterActivePath,
   getProposalMasterActivePath,
+  isProductionMasterPath,
   isProposalMasterPath,
+  matchProductionMasterPath,
   matchProposalMasterPath,
 } from '@/hooks/use-menu';
 
@@ -33,6 +36,9 @@ export function MegaMenuMobile() {
     }
     if (isProposalMasterPath(pathname)) {
       return getProposalMasterActivePath(pathname);
+    }
+    if (isProductionMasterPath(pathname)) {
+      return getProductionMasterActivePath(pathname);
     }
     if (
       pathname === '/proposals-approval' ||
@@ -72,6 +78,11 @@ export function MegaMenuMobile() {
       const proposalMasterMatch = matchProposalMasterPath(pathname, path);
       if (proposalMasterMatch !== null) {
         return proposalMasterMatch;
+      }
+
+      const productionMasterMatch = matchProductionMasterPath(pathname, path);
+      if (productionMasterMatch !== null) {
+        return productionMasterMatch;
       }
 
       const isProposalApproval =

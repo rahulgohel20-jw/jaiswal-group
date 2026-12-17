@@ -102,9 +102,6 @@ export const AddDestinationModal = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">Add Destination</h3>
-              <p className="text-[11px] text-slate-500">
-                Select destination unit and optional distribution details
-              </p>
             </div>
           </div>
           <button

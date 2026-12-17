@@ -42,8 +42,12 @@ const STATUS_CONFIG = {
     label: 'Draft',
     textClass: 'text-slate-600',
   },
+  SEND_FOR_APPROVAL: {
+    label: 'Send For Approval',
+    textClass: 'text-[#084E92]',
+  },
   SUBMITTED: {
-    label: 'Submitted',
+    label: 'Send For Approval',
     textClass: 'text-[#084E92]',
   },
   PARTIALLY_APPROVED: {
@@ -72,9 +76,9 @@ const STATUS_CONFIG = {
   },
 };
 
-// Menu plan day status comes from `status` / `dayStatus` (distinct from overall `planStatus`).
+// Menu plan day status comes strictly from the day `status` key (distinct from parent `planStatus`).
 const getMenuPlanDayStatus = (item) =>
-  String(item?.dayStatus || item?.status || '').toUpperCase();
+  String(item?.status || item?.dayStatus || '').toUpperCase();
 
 const formatDateDot = (d) => {
   if (!d) return '—';
@@ -227,12 +231,10 @@ const DayWiseProductionPlan = () => {
       if (toDate) {
         payload.toDate = toDate;
       }
-      if (statusFilter && statusFilter !== 'All' && statusFilter !== 'All Status') {
-        if (statusFilter === 'PRODUCTION_PLANNED') {
-          payload.statuses = 'PRODUCTION_PLANNED';
-        } else {
-          payload.status = statusFilter;
-        }
+      if (statusFilter === 'APPROVED' || statusFilter === 'PRODUCTION_PLANNED') {
+        payload.status = [statusFilter];
+      } else {
+        payload.status = ['APPROVED', 'PRODUCTION_PLANNED'];
       }
 
       const res = await GetAllMenuPlanByDay(payload);
@@ -248,33 +250,8 @@ const DayWiseProductionPlan = () => {
 
       const total = Number(data.totalElements ?? data.total ?? list.length);
 
-      // Filter by menu plan day status (`status` / `dayStatus`), not parent `planStatus`.
-      // By default when "All" is selected, show APPROVED, PRODUCTION_PLANNED, and CLOSED days.
-      const normalizedFilter =
-        statusFilter && statusFilter !== 'All' && statusFilter !== 'All Status'
-          ? statusFilter.toUpperCase()
-          : '';
-      const filteredList = list.filter((item) => {
-        const dayStatus = getMenuPlanDayStatus(item);
-        const isPlanned =
-          dayStatus === 'PRODUCTION_PLANNED' || Boolean(item.isProductionPlanned);
-
-        if (!normalizedFilter) {
-          return (
-            dayStatus === 'APPROVED' ||
-            dayStatus === 'PRODUCTION_PLANNED' ||
-            dayStatus === 'CLOSED' ||
-            isPlanned
-          );
-        }
-        if (normalizedFilter === 'PRODUCTION_PLANNED') {
-          return isPlanned;
-        }
-        return dayStatus === normalizedFilter;
-      });
-
-      setDayPlans(filteredList);
-      setTotalCount(filteredList.length < list.length ? filteredList.length : total);
+      setDayPlans(list);
+      setTotalCount(total);
     } catch (err) {
       console.error('Failed to load day wise menu plans:', err);
       setDayPlans([]);
@@ -449,13 +426,9 @@ const DayWiseProductionPlan = () => {
         ),
         cell: ({ row }) => {
           const dayStatus = getMenuPlanDayStatus(row.original);
-          const displayStatus =
-            dayStatus === 'PRODUCTION_PLANNED' || Boolean(row.original.isProductionPlanned)
-              ? 'PRODUCTION_PLANNED'
-              : dayStatus || 'APPROVED';
           return (
             <div className="flex justify-center px-2">
-              {renderStatusBadge(displayStatus)}
+              {renderStatusBadge(dayStatus)}
             </div>
           );
         },
@@ -690,7 +663,11 @@ const DayWiseProductionPlan = () => {
           <div className="relative w-full sm:w-[178px] shrink-0">
             <Filter size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
             <Select
-              value={statusFilter && statusFilter !== 'All Status' ? statusFilter : 'All'}
+              value={
+                statusFilter === 'APPROVED' || statusFilter === 'PRODUCTION_PLANNED'
+                  ? statusFilter
+                  : 'All'
+              }
               onValueChange={(val) =>
                 setFilters((prev) => ({
                   ...prev,

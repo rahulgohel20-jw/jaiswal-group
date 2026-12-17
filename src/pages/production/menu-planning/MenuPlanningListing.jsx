@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   getCoreRowModel,
+  getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table';
@@ -51,8 +52,12 @@ const STATUS_CONFIG = {
     label: 'Draft',
     textClass: 'text-slate-600',
   },
+  SEND_FOR_APPROVAL: {
+    label: 'Send For Approval',
+    textClass: 'text-[#084E92]',
+  },
   SUBMITTED: {
-    label: 'Submitted',
+    label: 'Send For Approval',
     textClass: 'text-[#084E92]',
   },
   PARTIALLY_APPROVED: {
@@ -526,9 +531,10 @@ const MenuPlanListing = () => {
       setFilters((prev) => {
         const current = { pageIndex: prev.page, pageSize: prev.pageSize };
         const next = typeof updater === 'function' ? updater(current) : updater;
+        const sizeChanged = next.pageSize !== current.pageSize;
         return {
           ...prev,
-          page: next.pageIndex,
+          page: sizeChanged ? 0 : next.pageIndex,
           pageSize: next.pageSize,
         };
       });
@@ -548,6 +554,7 @@ const MenuPlanListing = () => {
     rowCount: totalCount,
     pageCount: Math.ceil(totalCount / pageSize) || 1,
     getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
 
@@ -711,7 +718,7 @@ const MenuPlanListing = () => {
             />
           </div>
 
-          {/* Status Filter: DRAFT -> SUBMITTED -> PARTIALLY_APPROVED / APPROVED / REJECTED */}
+          {/* Status Filter: DRAFT -> SEND_FOR_APPROVAL -> PARTIALLY_APPROVED / APPROVED / REJECTED */}
           <div className="md:col-span-2">
             <label className="text-xs font-semibold text-slate-700 block mb-1.5">
               Status
@@ -732,7 +739,7 @@ const MenuPlanListing = () => {
               <SelectContent>
                 <SelectItem value="All Status" className="text-xs">All Status</SelectItem>
                 <SelectItem value="DRAFT" className="text-xs">Draft</SelectItem>
-                <SelectItem value="SUBMITTED" className="text-xs">Submitted</SelectItem>
+                <SelectItem value="SEND_FOR_APPROVAL" className="text-xs">Send For Approval</SelectItem>
                 <SelectItem value="PARTIALLY_APPROVED" className="text-xs">Partially Approved</SelectItem>
                 <SelectItem value="APPROVED" className="text-xs">Approved</SelectItem>
                 <SelectItem value="REJECTED" className="text-xs">Rejected</SelectItem>

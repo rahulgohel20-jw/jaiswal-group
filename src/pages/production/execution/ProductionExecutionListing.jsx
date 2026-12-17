@@ -9,6 +9,7 @@ import {
   Calendar,
   ChefHat,
   ClipboardCheck,
+  Eye,
   Loader2,
   Search,
 } from 'lucide-react';
@@ -99,6 +100,15 @@ const ProductionExecutionListing = () => {
     () =>
       isAdmin ||
       hasPermission('Production Execution', 'view') ||
+      hasPermission('Production Execution', 'add') ||
+      hasPermission('Production Execution', 'edit') ||
+      hasPermission('Production Plans', 'edit'),
+    [isAdmin, hasPermission]
+  );
+
+  const canEditExecution = useMemo(
+    () =>
+      isAdmin ||
       hasPermission('Production Execution', 'add') ||
       hasPermission('Production Execution', 'edit') ||
       hasPermission('Production Plans', 'edit'),
@@ -266,20 +276,29 @@ const ProductionExecutionListing = () => {
   }, [fetchExecutions, scopeLoading]);
 
   const handleOpenExecution = useCallback(
-    (row) => {
+    (row, modeOverride = null) => {
       const targetPlanId = row?.productionPlanId ?? row?.id;
       if (!targetPlanId) return;
+      const rawStatus = String(row?.status || '')
+        .toUpperCase()
+        .replace(/[\s-]/g, '_');
+      const isCompleted = rawStatus === 'COMPLETED';
+      const resolvedMode = modeOverride || (isCompleted || !canEditExecution ? 'view' : 'edit');
       const targetMealTypeId = row?.mealTypeId;
-      const query = targetMealTypeId ? `?mealTypeId=${targetMealTypeId}` : '';
+      const search = new URLSearchParams();
+      if (targetMealTypeId) search.set('mealTypeId', String(targetMealTypeId));
+      if (resolvedMode === 'view') search.set('mode', 'view');
+      const query = search.toString() ? `?${search.toString()}` : '';
       navigate(`/production/execution/${targetPlanId}${query}`, {
         state: {
           productionPlanId: Number(targetPlanId),
           mealTypeId: targetMealTypeId ? Number(targetMealTypeId) : null,
+          mode: resolvedMode,
           executionSummary: row,
         },
       });
     },
-    [navigate]
+    [navigate, canEditExecution]
   );
 
   const columns = useMemo(
@@ -471,29 +490,35 @@ const ProductionExecutionListing = () => {
           const isCompleted = rawStatus === 'COMPLETED';
 
           return (
-            <div className="flex items-center justify-center px-2 whitespace-nowrap">
+            <div className="flex items-center justify-center gap-1 px-2 whitespace-nowrap">
+              {canEditExecution && !isCompleted && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenExecution(row.original, 'edit')}
+                  className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                  title="Record Production Execution"
+                >
+                  <ClipboardCheck size={15} />
+                </button>
+              )}
               {canExecute && (
                 <button
                   type="button"
-                  onClick={() => handleOpenExecution(row.original)}
-                  className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
-                  title={
-                    isCompleted
-                      ? 'View Execution Details'
-                      : 'Record Production Execution'
-                  }
+                  onClick={() => handleOpenExecution(row.original, 'view')}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-[#084E92] transition cursor-pointer"
+                  title="View Execution Details"
                 >
-                  <ClipboardCheck size={15} />
+                  <Eye size={15} />
                 </button>
               )}
             </div>
           );
         },
-        size: 80,
+        size: 90,
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, canExecute, handleOpenExecution]
+    [pageIndex, pageSize, canExecute, canEditExecution, handleOpenExecution]
   );
 
   const pagination = useMemo(

@@ -38,6 +38,12 @@ export const normalizeShiftClosingItem = (rawItem, idx, { isUnsavedRecord = fals
 
   const derived = calculateRowMetrics(actualQty, closingQtyStr);
 
+  const isAddedFinishedFood =
+    Boolean(rawItem.isAddedFinishedFood) ||
+    (Number(rawItem.allocationId || 0) === 0 &&
+      Number(rawItem.productionPlanItemId || 0) === 0 &&
+      Number(rawItem.kitchenMenuItemId || 0) > 0);
+
   return {
     ...rawItem,
     localKey: `${rawItem.productionPlanItemId ?? rawItem.id ?? rawItem.recipeId ?? rawItem.kitchenMenuItemId ?? idx}-${rawItem.batchNumber || 'nobatch'}-${idx}`,
@@ -48,6 +54,7 @@ export const normalizeShiftClosingItem = (rawItem, idx, { isUnsavedRecord = fals
       rawItem.name ||
       `Dish #${rawItem.recipeId || rawItem.kitchenMenuItemId || idx + 1}`,
     batchNumber: rawItem.batchNumber ?? rawItem.batchNo ?? '',
+    unitId: Number(rawItem.unitId ?? rawItem.uomId ?? rawItem.unit?.id ?? 0),
     uom: rawItem.uom || rawItem.uomSymbol || rawItem.unitSymbol || rawItem.unitName || 'kg',
     actualQty,
     closingQty: closingQtyStr,
@@ -55,6 +62,7 @@ export const normalizeShiftClosingItem = (rawItem, idx, { isUnsavedRecord = fals
     consumptionPct: derived.consumptionPct,
     disposition: rawItem.disposition ? String(rawItem.disposition).toUpperCase() : '',
     remarks: rawItem.remarks ?? '',
+    isAddedFinishedFood,
   };
 };
 
@@ -195,6 +203,13 @@ export const validateShiftClosing = (items = [], pax = {}, isSubmit = false) => 
       return;
     }
 
+    if (row.isAddedFinishedFood && isSubmit && actual <= 0) {
+      const msg = `Actual quantity for "${row.recipeName}" must be greater than 0.`;
+      errors.push(msg);
+      itemErrors[row.localKey] = 'Actual qty > 0 required';
+      return;
+    }
+
     if (hasClosing) {
       const closing = Number(row.closingQty);
       if (Number.isNaN(closing) || closing < 0 || closing > actual) {
@@ -245,23 +260,12 @@ export const buildShiftClosingPayload = ({
     const { consumedQty, consumptionPct } = calculateRowMetrics(row.actualQty, row.closingQty);
     const disp = row.disposition ? String(row.disposition).toUpperCase() : null;
 
-    // Strip display-only fields (`recipeName`, `uom`, `localKey`, UI/read aliases)
-    const {
-      recipeName: _recipeName,
-      uom: _uom,
-      localKey: _localKey,
-      actualQuantity: _actualQuantity,
-      closingQuantity: _closingQuantity,
-      consumedQuantity: _consumedQuantity,
-      ...restItem
-    } = row;
-
     return {
-      ...restItem,
       id: Number(row.id || 0),
       allocationId: Number(row.allocationId || 0),
       kitchenMenuItemId: Number(row.kitchenMenuItemId || 0),
       productionPlanItemId: Number(row.productionPlanItemId || 0),
+      unitId: Number(row.unitId ?? row.uomId ?? row.unit?.id ?? 0),
       batchNumber: row.batchNumber ?? '',
       actualQty: roundTo(Number(row.actualQty) || 0, 3),
       closingQty: closingVal,

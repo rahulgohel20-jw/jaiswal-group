@@ -533,16 +533,6 @@ export const ProductionPlanListing = () => {
               ? `MPL-${new Date().getFullYear()}-${String(menuPlanIdVal).padStart(4, '0')}`
               : '—');
 
-          const rawCompletedQty = Number(item.totalCompletedQty ?? item.completedQty ?? 0);
-          const completedQtyDisplay =
-            rawCompletedQty > 0
-              ? `${rawCompletedQty} meals`
-              : execSummary && execSummary.completedQtySum > 0
-                ? `${execSummary.completedQtySum} meals`
-                : item.totalCompletedQty != null
-                  ? `${item.totalCompletedQty} meals`
-                  : item.completedQty || '0 meals';
-
           return {
             id: item.id || item.productionPlanId || idx + 1,
             planCode: item.planCode || `PP-${new Date().getFullYear()}-${String(item.id || idx + 1).padStart(4, '0')}`,
@@ -555,8 +545,7 @@ export const ProductionPlanListing = () => {
             site: item.organizationName || item.siteName || item.site || 'Main Site',
             kitchen: item.productionLocationName || item.kitchenLocationName || item.kitchenName || item.subLocationName || item.kitchen || 'Central Kitchen',
             progress: Math.min(100, Math.max(0, progressVal)),
-            plannedQty: item.totalPlannedQty != null ? `${item.totalPlannedQty} meals` : item.totalPlannedPax != null ? `${item.totalPlannedPax} pax` : (item.plannedQty || '0 meals'),
-            completedQty: completedQtyDisplay,
+            totalItemsCount: Number(item.totalItemsCount ?? 0),
             status: String(item.status || 'DRAFT').toUpperCase(),
             raw: item,
           };
@@ -736,34 +725,22 @@ export const ProductionPlanListing = () => {
         size: 80,
       },
       {
-        id: 'totalPlannedQty',
-        accessorFn: (row) => row.plannedQty,
+        id: 'totalItemsCount',
+        accessorFn: (row) => row.totalItemsCount,
         header: ({ column }) => (
-          <DataGridColumnHeader title="PLANNED QTY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="TOTAL MEAL ITEMS PLANNED" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap truncate block" title={row.original.plannedQty}>
-            {row.original.plannedQty}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const count = Number(row.original.totalItemsCount ?? 0);
+          return (
+            <span className="font-semibold text-gray-900 text-xs whitespace-nowrap truncate block" title={String(count)}>
+              {count}
+            </span>
+          );
+        },
         meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
         enableSorting: false,
-        size: 98,
-      },
-      {
-        id: 'totalCompletedQty',
-        accessorFn: (row) => row.completedQty,
-        header: ({ column }) => (
-          <DataGridColumnHeader title="COMPLETED QTY" column={column} className="my-2 text-xs" />
-        ),
-        cell: ({ row }) => (
-          <span className="font-semibold text-gray-900 text-xs whitespace-nowrap truncate block" title={row.original.completedQty}>
-            {row.original.completedQty}
-          </span>
-        ),
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        enableSorting: false,
-        size: 112,
+        size: 170,
       },
       {
         id: 'status',
@@ -836,8 +813,12 @@ export const ProductionPlanListing = () => {
             canExecute;
 
           const rowMealTypeId = row.original.raw?.mealTypeId;
+          const executionMode = rawStatus === 'COMPLETED' ? 'view' : 'edit';
+          const execParams = new URLSearchParams();
+          if (rowMealTypeId) execParams.set('mealTypeId', String(rowMealTypeId));
+          if (executionMode === 'view') execParams.set('mode', 'view');
           const executionRoute = `/production/execution/${row.original.id}${
-            rowMealTypeId ? `?mealTypeId=${rowMealTypeId}` : ''
+            execParams.toString() ? `?${execParams.toString()}` : ''
           }`;
 
           return (
@@ -869,30 +850,6 @@ export const ProductionPlanListing = () => {
                 </button>
               )}
 
-              {showRecordExecution && (
-                <button
-                  type="button"
-                  title={
-                    rawStatus === 'COMPLETED'
-                      ? 'View Execution Details'
-                      : 'Record Production Execution'
-                  }
-                  onClick={() =>
-                    navigate(executionRoute, {
-                      state: {
-                        productionPlanId: Number(row.original.id),
-                        mealTypeId: rowMealTypeId ? Number(rowMealTypeId) : null,
-                        executionSummary: row.original.raw,
-                        returnTo: '/production/plans',
-                      },
-                    })
-                  }
-                  className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
-                >
-                  <ClipboardCheck size={15} />
-                </button>
-              )}
-
               {showPreparationWaste && (
                 <button
                   type="button"
@@ -915,6 +872,31 @@ export const ProductionPlanListing = () => {
                   className="p-1 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
                 >
                   <Scale size={15} />
+                </button>
+              )}
+
+              {showRecordExecution && (
+                <button
+                  type="button"
+                  title={
+                    rawStatus === 'COMPLETED'
+                      ? 'View Execution Details'
+                      : 'Record Production Execution'
+                  }
+                  onClick={() =>
+                    navigate(executionRoute, {
+                      state: {
+                        productionPlanId: Number(row.original.id),
+                        mealTypeId: rowMealTypeId ? Number(rowMealTypeId) : null,
+                        mode: executionMode,
+                        executionSummary: row.original.raw,
+                        returnTo: '/production/plans',
+                      },
+                    })
+                  }
+                  className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                >
+                  <ClipboardCheck size={15} />
                 </button>
               )}
 

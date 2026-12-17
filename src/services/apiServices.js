@@ -535,7 +535,7 @@ export const GetAllStoreByOrg = (payload) => {
   return POST('/sub-outlet/get-by-type', payload);
 };
 
-export const getAllOutletsWithSubOutlets = () => {
+export const getAllOutletsWithSubOutlets = () => {F
   return GET('/sub-outlet/get-all-outlets-with-suboutlets');
 };
 
@@ -1676,6 +1676,7 @@ export const getTransferById = (id) => {
 export const getBatchFlow = (params = {}) => {
   const cleanParams = { ...params };
   cleanParams.itemType = normalizeStockTransferItemType(cleanParams.itemType) || 'RAW_MATERIAL';
+  cleanParams.showFullConsumed = Boolean(cleanParams.showFullConsumed);
   return GET('/stock-transfer/batch-flow', cleanParams);
 };
 
@@ -1787,9 +1788,18 @@ export const saveAdjustment = (payload) => {
 // ---- Current Stock APIs ----
 export const getCurrentStockListGet = (params = {}) => {
   const queryParams = { ...params };
-  if (Array.isArray(queryParams.itemIds)) {
-    queryParams.itemIds = queryParams.itemIds.join(',');
-  }
+  ['itemIds', 'categoryIds'].forEach((listKey) => {
+    if (Array.isArray(queryParams[listKey])) {
+      const normalized = queryParams[listKey]
+        .map((v) => String(v ?? '').trim())
+        .filter((v) => v !== '');
+      if (normalized.length > 0) {
+        queryParams[listKey] = normalized.join(',');
+      } else {
+        delete queryParams[listKey];
+      }
+    }
+  });
   Object.keys(queryParams).forEach((key) => {
     if (queryParams[key] === undefined || queryParams[key] === null || queryParams[key] === '') {
       delete queryParams[key];
@@ -3172,12 +3182,24 @@ export const getDashboardSummary = (organizationId, subOutletId = null) => {
 };
 
 export const getAllMenuPlans = ({ page, pageNo, size, pageSize, ...payload } = {}) => {
-  return POST('/menu-plan/get-all', payload, {
-    params: {
-      page: page ?? pageNo ?? 0,
-      size: size ?? pageSize ?? 10,
+  const resolvedPage = page ?? pageNo ?? 0;
+  const resolvedSize = size ?? pageSize ?? 10;
+  return POST(
+    '/menu-plan/get-all',
+    {
+      ...payload,
+      page: resolvedPage,
+      pageNo: resolvedPage,
+      size: resolvedSize,
+      pageSize: resolvedSize,
     },
-  });
+    {
+      params: {
+        page: resolvedPage,
+        size: resolvedSize,
+      },
+    }
+  );
 };
 
 export const saveOrUpdateMenuPlan = (payload) => {
@@ -3248,8 +3270,16 @@ export const GenerateStoreIndent = (payload) => {
   return POST('/menu-plan/store-indent/generate', payload);
 };
 
-export const GetAllMenuPlanByDay = (payload) => {
-  return POST('/menu-plan/day/get-all', payload);
+export const GetAllMenuPlanByDay = (payload = {}) => {
+  const normalizedPayload = { ...payload };
+  if (normalizedPayload.status !== undefined && normalizedPayload.status !== null && normalizedPayload.status !== '') {
+    normalizedPayload.status = Array.isArray(normalizedPayload.status)
+      ? normalizedPayload.status
+      : [normalizedPayload.status];
+  } else {
+    delete normalizedPayload.status;
+  }
+  return POST('/menu-plan/day/get-all', normalizedPayload);
 };
 
 
@@ -3263,8 +3293,31 @@ export const GetPrepWaste = (payload) => {
 
 export const getPrepWaste = GetPrepWaste;
 
-export const SavePreWaste = (payload) => {
-  return POST('/production-plan/prep-waste/save', payload);
+export const SavePreWaste = (payload = {}) => {
+  const topMealTypeId = Number(payload.mealTypeId) || 0;
+  const normalizedPayload = {
+    ...payload,
+    entries: Array.isArray(payload.entries)
+      ? payload.entries.map((entry) => {
+          const { images, ...rest } = entry || {};
+          const resolvedImageUrl =
+            entry?.imageUrl != null
+              ? String(entry.imageUrl)
+              : Array.isArray(images) && images.length > 0
+                ? String(images[0] || '')
+                : '';
+
+          return {
+            ...rest,
+            imageUrl: resolvedImageUrl,
+            materialSource: rest.materialSource || 'RECIPE',
+            mealTypeId: Number(rest.mealTypeId || topMealTypeId) || 0,
+            unitId: Number(rest.unitId) || 0,
+          };
+        })
+      : [],
+  };
+  return POST('/production-plan/prep-waste/save', normalizedPayload);
 };
 
 // ---- Production Execution APIs ----

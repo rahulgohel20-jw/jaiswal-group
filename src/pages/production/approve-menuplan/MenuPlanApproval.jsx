@@ -40,6 +40,7 @@ import {
 
 const MENU_PLAN_STATUS = {
   DRAFT: 'DRAFT',
+  SEND_FOR_APPROVAL: 'SEND_FOR_APPROVAL',
   SUBMITTED: 'SUBMITTED',
   PARTIALLY_APPROVED: 'PARTIALLY_APPROVED',
   APPROVED: 'APPROVED',
@@ -50,6 +51,7 @@ const MENU_PLAN_STATUS = {
 };
 
 const ACTIONABLE_STATUSES = [
+  MENU_PLAN_STATUS.SEND_FOR_APPROVAL,
   MENU_PLAN_STATUS.SUBMITTED,
   MENU_PLAN_STATUS.PARTIALLY_APPROVED,
 ];
@@ -59,7 +61,7 @@ const ALL_STATUS = 'ALL';
 
 const STATUS_FILTER_OPTIONS = [
   { value: ALL_STATUS, label: 'All Status' },
-  { value: MENU_PLAN_STATUS.SUBMITTED, label: 'Submitted' },
+  { value: MENU_PLAN_STATUS.SEND_FOR_APPROVAL, label: 'Send For Approval' },
   { value: MENU_PLAN_STATUS.PARTIALLY_APPROVED, label: 'Partially Approved' },
   { value: MENU_PLAN_STATUS.APPROVED, label: 'Approved' },
   { value: MENU_PLAN_STATUS.REJECTED, label: 'Rejected' },
@@ -70,8 +72,12 @@ const STATUS_META = {
     label: 'Draft',
     textClass: 'text-slate-600',
   },
+  [MENU_PLAN_STATUS.SEND_FOR_APPROVAL]: {
+    label: 'Send For Approval',
+    textClass: 'text-[#2952E3]',
+  },
   [MENU_PLAN_STATUS.SUBMITTED]: {
-    label: 'Submitted',
+    label: 'Send For Approval',
     textClass: 'text-[#2952E3]',
   },
   [MENU_PLAN_STATUS.PARTIALLY_APPROVED]: {
@@ -343,18 +349,22 @@ function MenuPlanApprovalList() {
   }, [fetchMenuPlansForApproval]);
 
   useEffect(() => {
-    setPagination((p) => ({ ...p, pageIndex: 0 }));
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
   }, [debouncedQuery, statusFilter, selectedUnitId]);
 
   const counts = useMemo(() => {
     const c = {
-      [MENU_PLAN_STATUS.SUBMITTED]: 0,
+      [MENU_PLAN_STATUS.SEND_FOR_APPROVAL]: 0,
       [MENU_PLAN_STATUS.PARTIALLY_APPROVED]: 0,
       [MENU_PLAN_STATUS.APPROVED]: 0,
       [MENU_PLAN_STATUS.REJECTED]: 0,
     };
     menuPlans.forEach((mp) => {
-      if (c[mp.status] != null) c[mp.status] += 1;
+      if (mp.status === MENU_PLAN_STATUS.SUBMITTED) {
+        c[MENU_PLAN_STATUS.SEND_FOR_APPROVAL] += 1;
+      } else if (c[mp.status] != null) {
+        c[mp.status] += 1;
+      }
     });
     if (statusFilter !== ALL_STATUS && c[statusFilter] != null && totalElements > c[statusFilter]) {
       c[statusFilter] = totalElements;
@@ -362,10 +372,10 @@ function MenuPlanApprovalList() {
     return c;
   }, [menuPlans, statusFilter, totalElements]);
 
-  // Navigate to CreateMenuPlanning -> MenuRecipeCosting in Approve or Reject Mode
+  // Navigate to dedicated single-place Approve Menu Plan review screen
   const handleOpenApprovalFlow = useCallback(
     (mp, mode) => {
-      navigate('/production/menu-planning/create', {
+      navigate(`/production/approve-menu-plan/${mp.id}`, {
         state: {
           planId: mp.id,
           menuPlanId: mp.id,
@@ -572,8 +582,8 @@ function MenuPlanApprovalList() {
             icon={<ClipboardList size={18} />}
             iconBg="#EEF2FE"
             iconFg="#2952E3"
-            label="Submitted"
-            value={counts[MENU_PLAN_STATUS.SUBMITTED] ?? 0}
+            label="Send For Approval"
+            value={counts[MENU_PLAN_STATUS.SEND_FOR_APPROVAL] ?? 0}
           />
           <StatCard
             icon={<Clock size={18} />}

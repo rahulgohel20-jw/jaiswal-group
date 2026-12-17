@@ -82,7 +82,7 @@ export const CreateProductionPlan = () => {
   // Planning Source
   const initialPrefillData = navState.prefillData || null;
   const [selectedPlanObj, setSelectedPlanObj] = useState(incomingPlan || null);
-  const [prefillLoading, setPrefillLoading] = useState(false);
+  const [prefillLoading, setPrefillLoading] = useState(Boolean(editPlanId));
   const [prefillError, setPrefillError] = useState(null);
   const [rawPrefillData, setRawPrefillData] = useState(initialPrefillData);
 
@@ -383,10 +383,11 @@ export const CreateProductionPlan = () => {
       setStoreOptions(mergedList);
 
       if (mergedList.length > 0) {
+        const defaultUnitStore = mergedList.find((s) => !s.isSubUnit) || mergedList[0];
         setIssueStore((prev) => {
-          if (!prev) return '';
+          if (!prev) return defaultUnitStore?.name || '';
           const exists = mergedList.some((s) => s.name === prev || String(s.id) === String(prev));
-          return exists ? prev : '';
+          return exists ? prev : (defaultUnitStore?.name || '');
         });
       }
     } catch (err) {
@@ -1067,40 +1068,48 @@ export const CreateProductionPlan = () => {
     [fetchStoresForPlan, fetchKitchensForPlan, fetchSupervisorsForPlan, initialPrefillData]
   );
 
+  const loadEditPlan = useCallback(async () => {
+    if (!editPlanId) return false;
+    setPrefillLoading(true);
+    setPrefillError(null);
+    try {
+      const res = await getProductionPlanById(editPlanId);
+      const planData = res?.data?.data ?? res?.data;
+      if (planData && (planData.id || planData.planCode)) {
+        const combinedPlan = {
+          ...planData,
+          items: Array.isArray(planData.items) ? planData.items : [],
+          additionalMaterials: Array.isArray(planData.additionalMaterials)
+            ? planData.additionalMaterials
+            : [],
+          storeIndents: Array.isArray(planData.storeIndents) ? planData.storeIndents : [],
+        };
+        setSelectedPlanObj(combinedPlan);
+        populateFromPlan(combinedPlan);
+        notify.success(`Loaded Production Plan ${planData.planCode || editPlanId}`);
+        return true;
+      }
+      setPrefillError('Failed to load production plan details.');
+      return false;
+    } catch (err) {
+      console.error('Failed to load production plan for edit:', err);
+      const msg =
+        err?.response?.data?.message || 'Failed to fetch production plan for editing.';
+      notify.error(msg);
+      setPrefillError(msg);
+      return false;
+    } finally {
+      setPrefillLoading(false);
+    }
+  }, [editPlanId, populateFromPlan]);
+
   // Load Plan on mount: If editing an existing plan, call /production-plan/get/{id}
   useEffect(() => {
     let isMounted = true;
     const initPlan = async () => {
       if (editPlanId) {
-        setPrefillLoading(true);
-        setPrefillError(null);
-        try {
-          const res = await getProductionPlanById(editPlanId);
-          const planData = res?.data?.data ?? res?.data;
-          if (planData && (planData.id || planData.planCode)) {
-            if (!isMounted) return;
-            const combinedPlan = {
-              ...planData,
-              items: Array.isArray(planData.items) ? planData.items : [],
-              additionalMaterials: Array.isArray(planData.additionalMaterials) ? planData.additionalMaterials : [],
-              storeIndents: Array.isArray(planData.storeIndents) ? planData.storeIndents : [],
-            };
-            setSelectedPlanObj(combinedPlan);
-            populateFromPlan(combinedPlan);
-
-            notify.success(`Loaded Production Plan ${planData.planCode || editPlanId}`);
-            return;
-          }
-        } catch (err) {
-          console.error('Failed to load production plan for edit:', err);
-          if (isMounted) {
-            const msg = err?.response?.data?.message || 'Failed to fetch production plan for editing.';
-            notify.error(msg);
-            setPrefillError(msg);
-          }
-        } finally {
-          if (isMounted) setPrefillLoading(false);
-        }
+        await loadEditPlan();
+        return;
       }
 
       if (incomingPlan) {
@@ -1115,7 +1124,7 @@ export const CreateProductionPlan = () => {
           isActive: true,
           page: 0,
           pageSize: 20,
-          status: 'APPROVED',
+          status: ['APPROVED'],
         };
         const res = await GetAllMenuPlanByDay(payload);
         const data = res?.data?.data ?? res?.data ?? {};
@@ -1144,7 +1153,7 @@ export const CreateProductionPlan = () => {
     return () => {
       isMounted = false;
     };
-  }, [editPlanId, incomingPlan, initialPrefillData, executePrefill, populateFromPlan]);
+  }, [editPlanId, incomingPlan, initialPrefillData, executePrefill, loadEditPlan]);
 
   const toggleTransferRequired = (id) => {
     setDestinations((prev) =>
@@ -1232,21 +1241,14 @@ export const CreateProductionPlan = () => {
     }
   };
 
-  const handleContinue = () => {
-    if (destinations.length === 0) {
-      notify.warning('Please configure at least one destination outlet.');
-      return;
-    }
-    if (!supervisorId && !supervisorName && !supervisor) {
-      notify.warning('Please select a Production Supervisor.');
-      return;
-    }
-
-    notify.success('Step 1 saved. Proceeding to Recipe Allocation.');
+  const buildStep1NavigationState = () => {
     const matchedKitchen = kitchenOptions.find((kt) => kt.name === producingKitchen);
-    const matchedStore = storeOptions.find(
-      (st) => st.name === issueStore || String(st.id) === String(issueStore)
-    );
+    const defaultUnitStore = storeOptions.find((st) => !st.isSubUnit) || storeOptions[0] || null;
+    const matchedStore =
+      storeOptions.find(
+        (st) => st.name === issueStore || String(st.id) === String(issueStore)
+      ) || defaultUnitStore;
+    const resolvedIssueStoreName = issueStore || matchedStore?.name || '';
     const targetSubOutletId = Number(rawPrefillData?.subOutletId || selectedPlanObj?.subOutletId || 0);
     const isSubOutletMenuPlan = targetSubOutletId > 0;
 
@@ -1309,9 +1311,13 @@ export const CreateProductionPlan = () => {
     }
 
     const activePlanId = Number(editPlanId || rawPrefillData?.id || 0);
+    const resolvedIssueStoreId = Number(
+      matchedStore?.storeId || matchedStore?.id || rawPrefillData?.rawMaterialIssueStoreId || 0
+    );
 
-    navigate(`/production/plans/${activePlanId || 1}/allocation`, {
-      state: {
+    return {
+      activePlanId,
+      navStatePayload: {
         planCode,
         productionDate,
         startTime,
@@ -1320,8 +1326,8 @@ export const CreateProductionPlan = () => {
         supervisorId: supervisorId ? Number(supervisorId) : null,
         supervisorName: supervisorName || supervisor || '',
         priority,
-        issueStore,
-        issueStoreId: Number(matchedStore?.id || matchedStore?.storeId || rawPrefillData?.rawMaterialIssueStoreId || 0),
+        issueStore: resolvedIssueStoreName,
+        issueStoreId: resolvedIssueStoreId,
         stockInOrganizationId: resolvedStockInOrganizationId,
         stockInSubOutletId: resolvedStockInSubOutletId,
         stockInLocationId: resolvedStockInLocationId,
@@ -1335,6 +1341,7 @@ export const CreateProductionPlan = () => {
         notes,
         destinations,
         selectedPlan: selectedPlanObj,
+        dayPlan: selectedPlanObj,
         productionPlanId: activePlanId,
         planId: activePlanId,
         id: activePlanId,
@@ -1344,6 +1351,11 @@ export const CreateProductionPlan = () => {
           id: activePlanId,
           supervisorId: supervisorId ? Number(supervisorId) : null,
           supervisorName: supervisorName || supervisor || '',
+          rawMaterialIssueStoreName: resolvedIssueStoreName,
+          rawMaterialIssueStoreId: resolvedIssueStoreId,
+          stockInOrganizationId: resolvedStockInOrganizationId,
+          stockInSubOutletId: resolvedStockInSubOutletId,
+          stockInLocationId: resolvedStockInLocationId,
         },
         prefillData: {
           ...rawPrefillData,
@@ -1354,8 +1366,10 @@ export const CreateProductionPlan = () => {
           stockInOrganizationId: resolvedStockInOrganizationId,
           stockInSubOutletId: resolvedStockInSubOutletId,
           stockInLocationId: resolvedStockInLocationId,
-          issueStoreName: issueStore,
-          issueStoreId: Number(matchedStore?.id || matchedStore?.storeId || rawPrefillData?.rawMaterialIssueStoreId || 0),
+          issueStoreName: resolvedIssueStoreName,
+          rawMaterialIssueStoreName: resolvedIssueStoreName,
+          issueStoreId: resolvedIssueStoreId,
+          rawMaterialIssueStoreId: resolvedIssueStoreId,
           supervisorId: supervisorId ? Number(supervisorId) : null,
           supervisorName: supervisorName || supervisor || '',
         },
@@ -1367,6 +1381,23 @@ export const CreateProductionPlan = () => {
         additionalMaterials: rawPrefillData?.additionalMaterials || [],
         storeIndents: rawPrefillData?.storeIndents || [],
       },
+    };
+  };
+
+  const handleContinue = () => {
+    if (destinations.length === 0) {
+      notify.warning('Please configure at least one destination outlet.');
+      return;
+    }
+    if (!supervisorId && !supervisorName && !supervisor) {
+      notify.warning('Please select a Production Supervisor.');
+      return;
+    }
+
+    notify.success('Step 1 saved. Proceeding to Recipe Allocation.');
+    const { activePlanId, navStatePayload } = buildStep1NavigationState();
+    navigate(`/production/plans/${activePlanId || 1}/allocation`, {
+      state: navStatePayload,
     });
   };
 
@@ -1375,7 +1406,11 @@ export const CreateProductionPlan = () => {
       <div className="space-y-6 pb-16 pt-2">
         {/* Standardized PageHeader */}
         <PageHeader
-          title={isEditMode ? `Edit Production Plan: ${planCode}` : 'Create Production Plan'}
+          title={
+            isEditMode
+              ? `Edit Production Plan${!prefillLoading && planCode ? `: ${planCode}` : ''}`
+              : 'Create Production Plan'
+          }
           description=''
           actions={
             <button
@@ -1393,32 +1428,35 @@ export const CreateProductionPlan = () => {
         <PlanStepper
           currentStep={1}
           onStepClick={(num) => {
-            const activePlanId = Number(editPlanId || rawPrefillData?.id || 0);
-            if (num === 2)
+            if (isEditMode && prefillLoading) return;
+            const { activePlanId, navStatePayload } = buildStep1NavigationState();
+            if (num === 2) {
               navigate(`/production/plans/${activePlanId || 1}/allocation`, {
-                state: {
-                  destinations,
-                  selectedPlan: selectedPlanObj,
-                  prefillData: rawPrefillData,
-                  items: rawPrefillData?.items || [],
-                  additionalMaterials: rawPrefillData?.additionalMaterials || [],
-                  organizationId: rawPrefillData?.organizationId || selectedPlanObj?.organizationId || 40,
-                  organizationName: rawPrefillData?.organizationName || selectedPlanObj?.organizationName || summaryData?.outlet || '',
-                  subOutletId: rawPrefillData?.subOutletId || selectedPlanObj?.subOutletId || 0,
-                  subOutletName: rawPrefillData?.subOutletName || selectedPlanObj?.subOutletName || '',
-                  productionPlanId: activePlanId,
-                  planId: activePlanId,
-                  id: activePlanId,
-                  isEdit: Boolean(activePlanId),
-                },
+                state: navStatePayload,
               });
-            if (num === 3)
-              navigate(`/production/plans/${activePlanId || 1}/sourcing`, {
-                state: { productionPlanId: activePlanId },
-              });
+            }
+            if (num === 3) {
+              if (activePlanId > 0) {
+                navigate(`/production/plans/${activePlanId}/sourcing`, {
+                  state: navStatePayload,
+                });
+              } else {
+                notify.info('Proceeding to Step 2 first. Save Recipe Allocation to continue to Material Sourcing.');
+                navigate(`/production/plans/1/allocation`, {
+                  state: navStatePayload,
+                });
+              }
+            }
           }}
         />
 
+        {isEditMode && prefillLoading ? (
+          <div className="bg-white border border-[#E7EAF0] rounded-2xl py-24 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm shadow-xs">
+            <Loader2 size={24} className="animate-spin text-[#084E92]" />
+            <span className="font-medium">Loading production plan details...</span>
+          </div>
+        ) : (
+          <>
         {prefillError && (
           <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1428,7 +1466,11 @@ export const CreateProductionPlan = () => {
             <button
               type="button"
               onClick={() => {
-                if (selectedPlanObj) executePrefill(selectedPlanObj);
+                if (editPlanId) {
+                  loadEditPlan();
+                } else if (selectedPlanObj) {
+                  executePrefill(selectedPlanObj);
+                }
               }}
               className="text-xs font-semibold text-rose-800 underline hover:no-underline cursor-pointer"
             >
@@ -1526,9 +1568,6 @@ export const CreateProductionPlan = () => {
               <h3 className="text-sm font-bold text-gray-900">
                 Production Details
               </h3>
-              <p className="text-xs text-gray-500">
-                Define the basic details for this production plan.
-              </p>
             </div>
           </div>
 
@@ -1675,7 +1714,7 @@ export const CreateProductionPlan = () => {
                     ? 'text-emerald-700'
                     : statusUpper === 'REJECTED'
                       ? 'text-rose-600'
-                      : statusUpper === 'SUBMITTED'
+                      : statusUpper === 'SEND_FOR_APPROVAL' || statusUpper === 'SUBMITTED'
                         ? 'text-[#084E92]'
                         : 'text-amber-700';
 
@@ -1740,14 +1779,21 @@ export const CreateProductionPlan = () => {
         {/* Section 3: Destination Outlets (Stock-in location, dispatch mode & temp check removed as requested) */}
         <div className="bg-white border border-[#E7EAF0] rounded-2xl p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
-                <Building2 size={18} />
-              </div>
+            <div className="flex  space-between gap-2.5">
               <div>
                 <h3 className="text-sm font-bold text-gray-900">
-                  Destination Outlets
+                  Destination Units
                 </h3>
+              </div>
+              <div>
+                <button
+                type="button"
+                onClick={handleAddDestination}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
+                >
+                <Plus size={14} />
+                Add Destination
+              </button>
               </div>
             </div>
           </div>
@@ -1758,7 +1804,7 @@ export const CreateProductionPlan = () => {
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
-                    <th className="py-3 px-4">Destination Outlet</th>
+                    <th className="py-3 px-4">Destination Units</th>
                     <th className="py-3 px-4">Sub-Location</th>
                     <th className="py-3 px-4 text-center">Transfer Required</th>
                     <th className="py-3 px-4">Notes</th>
@@ -1772,7 +1818,7 @@ export const CreateProductionPlan = () => {
                         colSpan={5}
                         className="py-8 text-center text-gray-400 text-xs"
                       >
-                        No destination outlets configured. Click &quot;Add Destination&quot; below to add one.
+                        No destination units configured. Click &quot;Add Destination&quot; below to add one.
                       </td>
                     </tr>
                   ) : (
@@ -1832,14 +1878,6 @@ export const CreateProductionPlan = () => {
                 <span>Total Destinations:</span>
                 <span className="text-[#084E92] font-extrabold">{destinations.length}</span>
               </div>
-              <button
-                type="button"
-                onClick={handleAddDestination}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
-              >
-                <Plus size={14} />
-                Add Destination
-              </button>
             </div>
           </div>
         </div>
@@ -1872,6 +1910,8 @@ export const CreateProductionPlan = () => {
             </button>
           </div>
         </div>
+          </>
+        )}
 
         {/* Add Destination Modal */}
         <AddDestinationModal

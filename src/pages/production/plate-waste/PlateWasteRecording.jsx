@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
-  Calendar,
   Check,
   Info,
   Loader2,
@@ -18,9 +17,10 @@ import {
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
-import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { KpiCard } from '@/components/production/KpiCard';
+import { StatusBadge } from '@/components/production/StatusBadge';
+import SearchableSelect from '@/utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { getOrgIdFromToken, getUserIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
@@ -43,6 +43,16 @@ import {
   getTodayDateString,
   isApiSuccess,
 } from './plateWasteUtils';
+
+const formatDisplayDate = (dateStr) => {
+  if (!dateStr) return '—';
+  const str = String(dateStr).split('T')[0];
+  const parts = str.split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return str;
+};
 
 export const PlateWasteRecording = () => {
   const navigate = useNavigate();
@@ -87,6 +97,7 @@ export const PlateWasteRecording = () => {
   // Dropdown data
   const [mealTypes, setMealTypes] = useState([]);
   const [planChoices, setPlanChoices] = useState([]);
+  const [loadingPlans, setLoadingPlans] = useState(false);
   const [planDetails, setPlanDetails] = useState(null);
   const [loadingPlanShifts, setLoadingPlanShifts] = useState(false);
   const [plateWasteContextData, setPlateWasteContextData] = useState(null);
@@ -124,6 +135,7 @@ export const PlateWasteRecording = () => {
   useEffect(() => {
     let isMounted = true;
     const loadDropdowns = async () => {
+      setLoadingPlans(true);
       try {
         const [mtRes, execRes] = await Promise.all([
           getAllMealTypes(),
@@ -154,11 +166,20 @@ export const PlateWasteRecording = () => {
         execList.forEach((p) => {
           const id = Number(p.productionPlanId ?? p.id ?? 0);
           if (id <= 0) return;
+          const kName =
+            p.kitchenName ||
+            p.kitchenLocationName ||
+            p.subOutletName ||
+            p.organizationName ||
+            '—';
           if (!uniqueMap.has(id)) {
             uniqueMap.set(id, {
               id,
-              planCode: p.planCode || `PP-${id}`,
-              productionDate: p.productionDate || '',
+              planCode: p.planCode || p.productionPlanCode || `PP-${id}`,
+              productionDate: p.productionDate || p.planDate || p.date || '',
+              kitchenName: kName,
+              organizationName: p.organizationName || '',
+              subOutletName: p.subOutletName || '',
               organizationId: Number(p.organizationId || p.outletId || 0),
               subOutletId: Number(p.subOutletId || 0),
               subLocationId: Number(p.subLocationId || p.kitchenLocationId || 0),
@@ -168,20 +189,52 @@ export const PlateWasteRecording = () => {
             });
           } else {
             const existing = uniqueMap.get(id);
+            if (!existing.productionDate) {
+              existing.productionDate = p.productionDate || p.planDate || p.date || '';
+            }
+            if (existing.kitchenName === '—' && kName !== '—') {
+              existing.kitchenName = kName;
+            }
             existing.rawRows.push(p);
             existing.meals = extractMealTypesForPlan(existing.rawRows, mtList);
           }
         });
-        setPlanChoices(Array.from(uniqueMap.values()));
+
+        const list = Array.from(uniqueMap.values());
+        const initPlanId = Number(routeState?.productionPlanId || 0);
+        if (initPlanId > 0 && !list.some((p) => Number(p.id) === initPlanId)) {
+          list.unshift({
+            id: initPlanId,
+            planCode: routeState?.planCode || `PP-${initPlanId}`,
+            productionDate: routeState?.productionDate || '',
+            kitchenName:
+              routeState?.subOutletName ||
+              routeState?.subLocationName ||
+              routeState?.organizationName ||
+              '—',
+            organizationName: routeState?.organizationName || '',
+            subOutletName: routeState?.subOutletName || '',
+            organizationId: Number(routeState?.organizationId || 0),
+            subOutletId: Number(routeState?.subOutletId || 0),
+            subLocationId: Number(routeState?.subLocationId || 0),
+            mealTypeId: Number(routeState?.mealTypeId || 0),
+            rawRows: [],
+            meals: [],
+          });
+        }
+
+        setPlanChoices(list);
       } catch (err) {
         console.error('Failed to load plate waste dropdowns:', err);
+      } finally {
+        if (isMounted) setLoadingPlans(false);
       }
     };
     loadDropdowns();
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [routeState]);
 
   // Fetch full Production Plan (and Menu Plan Day / Menu Plan if needed) to restrict shifts to the plan's shifts
   useEffect(() => {
@@ -201,6 +254,29 @@ export const PlateWasteRecording = () => {
         const planData = await fetchPlanWithMenuShifts(planNum);
         if (!isMounted || seq !== planFetchSeqRef.current) return;
         setPlanDetails(planData);
+        if (planData && typeof planData === 'object') {
+          const pOrgId = Number(planData.organizationId || planData.outletId || 0);
+          if (pOrgId > 0) {
+            setOrganizationId((prev) =>
+              Number(routeState?.productionPlanId || 0) === planNum && prev
+                ? prev
+                : String(pOrgId)
+            );
+          }
+          if (planData.subOutletId !== undefined && planData.subOutletId !== null) {
+            setSubOutletId(
+              Number(planData.subOutletId) > 0 ? String(planData.subOutletId) : ''
+            );
+          }
+          if (planData.subLocationId !== undefined && planData.subLocationId !== null) {
+            setSubLocationId(
+              Number(planData.subLocationId) > 0 ? String(planData.subLocationId) : ''
+            );
+          }
+          if (planData.productionDate) {
+            setRecordingDate(String(planData.productionDate).split('T')[0]);
+          }
+        }
       } catch (err) {
         if (isMounted && seq === planFetchSeqRef.current) {
           console.warn('Could not load production plan shifts:', err);
@@ -456,10 +532,11 @@ export const PlateWasteRecording = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-fetch context when plan + meal type + org change in edit mode (new record)
+  // Re-fetch context when plan + meal type + org change in edit mode (new or switched plan/shift)
   useEffect(() => {
     if (recordId > 0 || plateWasteId > 0) return;
     if (!productionPlanId || !mealTypeId || !organizationId) return;
+    if (loadingPlanShifts) return;
 
     fetchPlateWasteDetails({
       id: 0,
@@ -478,6 +555,7 @@ export const PlateWasteRecording = () => {
     organizationId,
     subOutletId,
     subLocationId,
+    loadingPlanShifts,
     fetchPlateWasteDetails,
   ]);
 
@@ -605,22 +683,69 @@ export const PlateWasteRecording = () => {
     return { id: Number(mealTypeId), name: `Meal #${mealTypeId}` };
   }, [mealTypeId, availableMealTypes, mealTypes, routeState?.mealTypeName]);
 
-  const handlePlanChange = (newPlanId) => {
+  const productionPlanOptions = useMemo(
+    () =>
+      planChoices.map((plan) => {
+        const parts = [plan.planCode];
+        if (plan.productionDate) parts.push(`(${String(plan.productionDate).split('T')[0]})`);
+        if (plan.kitchenName && plan.kitchenName !== '—') parts.push(`- ${plan.kitchenName}`);
+        return {
+          value: String(plan.id),
+          label: parts.join(' '),
+        };
+      }),
+    [planChoices]
+  );
+
+  const mealTypeOptions = useMemo(() => {
+    const list = availableMealTypes.map((mt) => ({
+      value: String(mt.id),
+      label: mt.name || `Meal #${mt.id}`,
+    }));
+    if (fallbackSelectedMealOption) {
+      list.push({
+        value: String(fallbackSelectedMealOption.id),
+        label: fallbackSelectedMealOption.name,
+      });
+    }
+    return list;
+  }, [availableMealTypes, fallbackSelectedMealOption]);
+
+  const resetFetchedQuantities = useCallback(() => {
+    setRecordId(0);
+    setPlateWasteId(0);
+    setRecordStatus('DRAFT');
+    setPlateWasteContextData(null);
+    setContextError(null);
+    lastFetchedKeyRef.current = '';
+    setTotalProductionPax(0);
+    setPaxPlanned(0);
+    setTotalPaxServed(0);
+    setTotalMealDispatchedKg(0);
+    setKitchenNotUsedQty(0);
+    setServiceLeftoverQty(0);
+    setTotalPlateWasteKg(0);
+  }, []);
+
+  const handlePlanChange = (eOrVal) => {
+    const newPlanId = String(eOrVal?.target?.value ?? eOrVal?.value ?? eOrVal ?? '');
+    resetFetchedQuantities();
     setProductionPlanId(newPlanId);
     if (!newPlanId) {
+      setLoadingPlanShifts(false);
       setMealTypeId('');
       return;
     }
+    setLoadingPlanShifts(true);
     const selectedPlan = planChoices.find((p) => String(p.id) === String(newPlanId));
     if (selectedPlan) {
-      if (selectedPlan.organizationId && !organizationId) {
+      if (selectedPlan.organizationId) {
         setOrganizationId(String(selectedPlan.organizationId));
       }
-      if (selectedPlan.subOutletId && !subOutletId) {
-        setSubOutletId(String(selectedPlan.subOutletId));
-      }
-      if (selectedPlan.subLocationId && !subLocationId) {
-        setSubLocationId(String(selectedPlan.subLocationId));
+      setSubOutletId(selectedPlan.subOutletId ? String(selectedPlan.subOutletId) : '');
+      setSubLocationId(selectedPlan.subLocationId ? String(selectedPlan.subLocationId) : '');
+      if (selectedPlan.productionDate) {
+        setRecordingDate(String(selectedPlan.productionDate).split('T')[0]);
       }
       if (Array.isArray(selectedPlan.meals) && selectedPlan.meals.length > 0) {
         const stillValid = selectedPlan.meals.some(
@@ -637,23 +762,10 @@ export const PlateWasteRecording = () => {
     }
   };
 
-  const handleMealTypeChange = (nextMealTypeId) => {
+  const handleMealTypeChange = (eOrVal) => {
+    const nextMealTypeId = String(eOrVal?.target?.value ?? eOrVal?.value ?? eOrVal ?? '');
+    resetFetchedQuantities();
     setMealTypeId(nextMealTypeId);
-    if (!nextMealTypeId || !productionPlanId || !organizationId) return;
-
-    if (recordId > 0 || plateWasteId > 0) {
-      fetchPlateWasteDetails({
-        id: 0,
-        pwId: 0,
-        planId: Number(productionPlanId),
-        mtId: Number(nextMealTypeId),
-        orgId: Number(organizationId),
-        outletId: Number(subOutletId || 0),
-        locId: Number(subLocationId || 0),
-        force: true,
-        preserveDraftIdIfUnassigned: initialRecordMealTypeIdRef.current === 0,
-      });
-    }
   };
 
   const handlePhotoUpload = (e) => {
@@ -786,24 +898,67 @@ export const PlateWasteRecording = () => {
     }
   };
 
-  const statusBadgeColor =
-    recordStatus === 'SUBMITTED' || recordStatus === 'COMPLETED' || recordStatus === 'APPROVED'
-      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-      : 'bg-amber-50 text-amber-700 border-amber-200';
+  const selectedPlanChoice = useMemo(
+    () => planChoices.find((p) => String(p.id) === String(productionPlanId)) || null,
+    [planChoices, productionPlanId]
+  );
 
-  const statusDotColor =
-    recordStatus === 'SUBMITTED' || recordStatus === 'COMPLETED' || recordStatus === 'APPROVED'
-      ? 'bg-emerald-500'
-      : 'bg-amber-500';
+  const selectedPlanCode =
+    plateWasteContextData?.planCode ||
+    planDetails?.planCode ||
+    selectedPlanChoice?.planCode ||
+    routeState?.planCode ||
+    (productionPlanId ? `PP-${productionPlanId}` : '');
+
+  const displayProductionDate =
+    plateWasteContextData?.productionDate ||
+    planDetails?.productionDate ||
+    selectedPlanChoice?.productionDate ||
+    routeState?.productionDate ||
+    (recordId > 0 ? recordingDate : '');
+
+  const resolvedOrgLabel =
+    plateWasteContextData?.organizationName ||
+    planDetails?.organizationName ||
+    selectedPlanChoice?.organizationName ||
+    orgOptions.find((o) => o.value === String(organizationId))?.label ||
+    routeState?.organizationName ||
+    '';
+
+  const resolvedOutletKitchenLabel =
+    plateWasteContextData?.subOutletName ||
+    plateWasteContextData?.subLocationName ||
+    planDetails?.subOutletName ||
+    planDetails?.kitchenLocationName ||
+    (selectedPlanChoice?.kitchenName && selectedPlanChoice.kitchenName !== '—'
+      ? selectedPlanChoice.kitchenName
+      : '') ||
+    subLocationOptions.find((l) => l.value === String(subLocationId))?.label ||
+    subOutletOptions.find((o) => o.value === String(subOutletId))?.label ||
+    routeState?.subOutletName ||
+    routeState?.subLocationName ||
+    '';
+
+  const outletKitchenDisplay =
+    resolvedOrgLabel && resolvedOutletKitchenLabel && resolvedOrgLabel !== resolvedOutletKitchenLabel
+      ? `${resolvedOrgLabel} • ${resolvedOutletKitchenLabel}`
+      : resolvedOutletKitchenLabel || resolvedOrgLabel || '—';
 
   return (
     <Container>
       <div className="space-y-6 pb-16 pt-2">
         <PageHeader
-          title="Plate Waste Recording"
+          title={
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span>
+                Plate Waste Recording{selectedPlanCode ? ` (${selectedPlanCode})` : ''}
+              </span>
+              <StatusBadge status={recordStatus || 'DRAFT'} />
+            </div>
+          }
           description=""
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               {viewOnlyMode && !isStatusLocked && (
                 <button
                   type="button"
@@ -814,12 +969,14 @@ export const PlateWasteRecording = () => {
                   Edit Record
                 </button>
               )}
-              <HeaderActionButton
-                to="/production/plate-waste"
-                icon={ArrowLeft}
-                label="Back to List"
-                variant="ghost"
-              />
+              <button
+                type="button"
+                onClick={() => navigate('/production/plate-waste')}
+                className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to List
+              </button>
             </div>
           }
         />
@@ -840,174 +997,65 @@ export const PlateWasteRecording = () => {
           }
         />
 
-        {/* 1. Meal Context */}
-        <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar size={14} className="text-[#084E92]" />
-              1. Meal Context
-            </span>
-            <div className="flex items-center gap-2">
-              {loadingContext && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#084E92] font-medium">
-                  <Loader2 size={12} className="animate-spin" />
-                  Loading record...
-                </span>
-              )}
-              <span className="text-[11px] text-gray-400">Service identification</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                Recording Date
-              </span>
-              <input
-                type="date"
-                value={recordingDate}
+        {/* Header Context matching ShiftClosingForm: single line with Production Plan, Production Date, Meal Type (by plan shift), and Outlet / Kitchen */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                Production Plan <span className="text-rose-500">*</span>
+              </label>
+              <SearchableSelect
+                name="productionPlanId"
+                value={productionPlanId}
+                onChange={handlePlanChange}
+                options={productionPlanOptions}
                 disabled={isReadOnly}
-                onChange={(e) => setRecordingDate(e.target.value)}
-                className="w-full text-xs font-bold text-gray-800 bg-transparent outline-none mt-0.5 disabled:opacity-70"
+                placeholder={loadingPlans ? 'Loading plans...' : 'Select Production Plan'}
+                loading={loadingPlans}
               />
             </div>
 
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                Organization
-              </span>
-              <select
-                value={organizationId}
-                disabled={isReadOnly || recordId > 0}
-                onChange={(e) => {
-                  setOrganizationId(e.target.value);
-                  setSubOutletId('');
-                  setSubLocationId('');
-                }}
-                className="w-full text-xs font-bold text-gray-800 bg-transparent outline-none mt-0.5 disabled:opacity-70"
-              >
-                <option value="">Select Organization</option>
-                {orgOptions.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                Outlet / Sub-Outlet
-              </span>
-              <select
-                value={subOutletId}
-                disabled={isReadOnly}
-                onChange={(e) => {
-                  setSubOutletId(e.target.value);
-                  setSubLocationId('');
-                }}
-                className="w-full text-xs font-bold text-gray-800 bg-transparent outline-none mt-0.5 disabled:opacity-70"
-              >
-                <option value="">Select Outlet</option>
-                {subOutletOptions.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-                {routeState?.subOutletName &&
-                  subOutletId &&
-                  !subOutletOptions.some((o) => o.value === subOutletId) && (
-                    <option value={subOutletId}>{routeState.subOutletName}</option>
-                  )}
-              </select>
-            </div>
-
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                Sub-Location
-              </span>
-              <select
-                value={subLocationId}
-                disabled={isReadOnly}
-                onChange={(e) => setSubLocationId(e.target.value)}
-                className="w-full text-xs font-bold text-gray-800 bg-transparent outline-none mt-0.5 disabled:opacity-70"
-              >
-                <option value="">Select Location</option>
-                {subLocationOptions.map((loc) => (
-                  <option key={loc.value} value={loc.value}>
-                    {loc.label}
-                  </option>
-                ))}
-                {routeState?.subLocationName &&
-                  subLocationId &&
-                  !subLocationOptions.some((l) => l.value === subLocationId) && (
-                    <option value={subLocationId}>{routeState.subLocationName}</option>
-                  )}
-              </select>
-            </div>
-
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                Production Plan
-              </span>
-              <select
-                value={productionPlanId}
-                disabled={isReadOnly || recordId > 0}
-                onChange={(e) => handlePlanChange(e.target.value)}
-                className="w-full text-xs font-bold text-[#084E92] bg-transparent outline-none mt-0.5 disabled:opacity-70"
-              >
-                <option value="">Select Plan</option>
-                {planChoices.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.planCode}
-                  </option>
-                ))}
-                {routeState?.planCode &&
-                  productionPlanId &&
-                  !planChoices.some((p) => String(p.id) === String(productionPlanId)) && (
-                    <option value={productionPlanId}>{routeState.planCode}</option>
-                  )}
-              </select>
-            </div>
-
-            <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                  Meal Type
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadgeColor}`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${statusDotColor}`} />
-                  {recordStatus}
-                </span>
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                Production Date
+              </label>
+              <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800">
+                {formatDisplayDate(displayProductionDate)}
               </div>
-              <select
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                Meal Type <span className="text-rose-500">*</span>
+              </label>
+              <SearchableSelect
+                name="mealTypeId"
                 value={mealTypeId}
-                disabled={isReadOnly || !productionPlanId}
-                onChange={(e) => handleMealTypeChange(e.target.value)}
-                className="w-full text-xs font-bold text-gray-800 bg-transparent outline-none mt-0.5 disabled:opacity-70"
-              >
-                <option value="">
-                  {!productionPlanId
+                onChange={handleMealTypeChange}
+                options={mealTypeOptions}
+                disabled={isReadOnly || !productionPlanId || loadingPlanShifts}
+                placeholder={
+                  !productionPlanId
                     ? 'Select Plan First'
                     : loadingPlanShifts
                       ? 'Loading shifts...'
-                      : availableMealTypes.length === 0
+                      : mealTypeOptions.length === 0
                         ? 'No shifts available'
-                        : 'Select Meal'}
-                </option>
-                {availableMealTypes.map((mt) => (
-                  <option key={mt.id} value={String(mt.id)}>
-                    {mt.name}
-                  </option>
-                ))}
-                {fallbackSelectedMealOption && (
-                  <option value={String(fallbackSelectedMealOption.id)}>
-                    {fallbackSelectedMealOption.name}
-                  </option>
+                        : 'Select Meal Type'
+                }
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                Outlet / Kitchen
+              </label>
+              <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-2 text-xs font-bold text-gray-800">
+                <span className="truncate">{outletKitchenDisplay}</span>
+                {loadingContext && (
+                  <Loader2 size={13} className="animate-spin text-[#084E92] shrink-0" />
                 )}
-              </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1063,7 +1111,6 @@ export const PlateWasteRecording = () => {
                 <Utensils size={16} className="text-[#084E92]" />
                 <h3 className="text-sm font-bold text-gray-900">3. Record Meal Plate Waste</h3>
               </div>
-              <span className="text-[11px] text-rose-500 font-semibold">* Required fields</span>
             </div>
 
             {/* Production & PAX Metrics */}
@@ -1087,7 +1134,7 @@ export const PlateWasteRecording = () => {
 
               <div>
                 <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                  Total Pax Served <span className="text-rose-500">*</span>
+                Total Pax Served <span className="text-rose-500">*</span>
                 </label>
                 <div className="flex items-center h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white">
                   <input
@@ -1275,13 +1322,6 @@ export const PlateWasteRecording = () => {
             <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
               <Utensils size={16} className="text-[#084E92]" />
               <h3 className="text-sm font-bold text-gray-900">4. Meal–Level Calculation</h3>
-            </div>
-
-            <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-100 flex items-start gap-2.5 text-xs text-[#084E92]">
-              <Info size={16} className="shrink-0 mt-0.5" />
-              <span className="leading-snug">
-                Plate waste is measured collectively after meal service.
-              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 text-xs">

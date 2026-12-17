@@ -11,8 +11,8 @@ import {
   getShiftMenuSlots,
 } from '@/services/apiServices';
 import { extractArray, calculateTotalCost, calculateProposedRate } from '../types';
-import MealTypeModal from '@/pages/proposal/meal-type-master/MealTypeModal';
-import MealStructureModal from '@/pages/proposal/meal-structure-master/MealStructureModal';
+import MealTypeModal from '@/pages/production/meal-type-master/MealTypeModal';
+import MealStructureModal from '@/pages/production/meal-structure-master/MealStructureModal';
 import { MealStructurePreviewModal } from './MealStructurePreviewModal';
 
 export const AddShiftModal = ({
@@ -313,7 +313,7 @@ export const AddShiftModal = ({
               slotId: s.id || s.slotId || s.mealSlotId,
               proposalShiftId: savedShiftId,
               shiftId: savedShiftId,
-              slotName: s.slotName || s.mealSlotName || `Slot ${idx + 1}`,
+              slotName: s.kitchenMenuCategoryName || s.categoryName || s.slotName || s.mealSlotName || `Category ${idx + 1}`,
               items: s.items || [],
             }));
           }
@@ -335,7 +335,7 @@ export const AddShiftModal = ({
               slotId: d.mealSlotId || d.slotId || d.id,
               mealStructureDetailId: d.id,
               structureDetailId: d.id,
-              slotName: d.mealSlotName || d.slotName || d.name || `Slot ${idx + 1}`,
+              slotName: d.kitchenMenuCategoryName || d.categoryName || d.mealSlotName || d.slotName || d.name || `Category ${idx + 1}`,
               kitchenMenuCategoryId: d.kitchenMenuCategoryId || d.menuCategoryId || d.categoryId,
               kitchenMenuCategoryName: d.kitchenMenuCategoryName || d.categoryName || '',
               minItems: d.minimumItems ?? d.minCount ?? 1,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, BookOpen, ChevronDown, Loader2 } from 'lucide-react';
 import {
   Popover,
@@ -6,10 +6,15 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
+  getAllKitchenMenuItem,
   getEligibleSlotRecipes,
   getRecipeCosting,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
+import { mergePaginatedItems } from '@/utils/rawMaterialPagination';
+
+const KITCHEN_ITEMS_PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 350;
 
 const UNIT_SHORT_FORMS = {
   kilogram: 'kg',
@@ -48,43 +53,159 @@ const getShortUnit = (unit) => {
   return UNIT_SHORT_FORMS[cleaned] || unit;
 };
 
+const normalizeKitchenItem = (item) => ({
+  ...item,
+  id: item.kitchenMenuItemId ?? item.menuItemId ?? item.id,
+  nameEnglish:
+    item.nameEnglish ||
+    item.kitchenMenuItemName ||
+    item.recipeName ||
+    item.menuItemName ||
+    item.name ||
+    `Item #${item.kitchenMenuItemId ?? item.menuItemId ?? item.id}`,
+});
+
+const extractKitchenMenuItemsPage = (res, page = 1, pageSize = KITCHEN_ITEMS_PAGE_SIZE) => {
+  const payload = res?.data?.data ?? res?.data ?? {};
+  const rawList = Array.isArray(payload?.['Menu Item Details'])
+    ? payload['Menu Item Details']
+    : Array.isArray(payload?.items)
+      ? payload.items
+      : Array.isArray(payload?.content)
+        ? payload.content
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : Array.isArray(payload?.recipes)
+            ? payload.recipes
+            : Array.isArray(payload)
+              ? payload
+              : [];
+
+  const items = rawList.filter((m) => m?.isActive !== false).map(normalizeKitchenItem);
+
+  const totalPages = Number(payload?.totalPages ?? 0);
+  const totalItems = Number(
+    payload?.totalItems ??
+      payload?.totalCount ??
+      payload?.totalElements ??
+      payload?.total ??
+      0
+  );
+
+  let hasMore = false;
+  if (totalPages > 0) {
+    hasMore = page < totalPages;
+  } else if (totalItems > 0) {
+    hasMore = page * pageSize < totalItems;
+  } else {
+    hasMore = rawList.length >= pageSize;
+  }
+
+  return { items, hasMore };
+};
+
 const ItemMultiSelect = ({
   options = [],
   selectedIds = [],
+  resolveItemName,
   onToggle,
   onRemove,
   onClear,
+  onSearch,
+  onLoadMore,
+  hasMore = false,
   loading = false,
+  loadingMore = false,
   disabled = false,
+  emptyText = 'No eligible recipes for this slot.',
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const inputRef = useRef(null);
+  const scrollContainerRef = useRef(null);
+  const observerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (observerRef.current) observerRef.current.disconnect();
+    };
+  }, []);
+
+  const sentinelCallback = useCallback(
+    (node) => {
+      if (observerRef.current) observerRef.current.disconnect();
+      if (!node || loadingMore || !hasMore) return;
+
+      observerRef.current = new IntersectionObserver(
+        (entries) => {
+          if (entries[0]?.isIntersecting && hasMore && !loadingMore) {
+            onLoadMore?.();
+          }
+        },
+        { root: scrollContainerRef.current, threshold: 0.1 }
+      );
+      observerRef.current.observe(node);
+    },
+    [loadingMore, hasMore, onLoadMore]
+  );
+
+  const handleScroll = useCallback(
+    (e) => {
+      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+      if (scrollHeight - scrollTop - clientHeight < 60) {
+        if (hasMore && !loadingMore && onLoadMore) {
+          onLoadMore();
+        }
+      }
+    },
+    [hasMore, loadingMore, onLoadMore]
+  );
 
   const filteredOptions = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return options;
+    if (onSearch) {
+      const localMatches = options.filter((o) =>
+        (o.nameEnglish || o.name || o.menuItemName || '').toLowerCase().includes(term)
+      );
+      return localMatches.length > 0 ? localMatches : options;
+    }
     return options.filter((o) =>
       (o.nameEnglish || o.name || o.menuItemName || '').toLowerCase().includes(term)
     );
-  }, [options, query]);
+  }, [options, query, onSearch]);
 
   const isSelected = (id) => selectedIds.includes(String(id));
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen && query) {
+          setQuery('');
+          onSearch?.('');
+        }
+      }}
+    >
       <PopoverTrigger asChild>
         <div
           role="button"
           tabIndex={disabled ? -1 : 0}
-          className={`min-h-10 w-full border rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${disabled
+          className={`min-h-10 w-full border rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${
+            disabled
               ? 'bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none'
               : 'bg-white cursor-pointer hover:border-gray-400 focus-within:border-[#084E92] focus-within:ring-2 focus-within:ring-[#084E92]/15'
-            } border-[#C3C6D1]`}
+          } border-[#C3C6D1]`}
         >
           {selectedIds.map((selectedId) => {
             const itemObj = options.find((o) => String(o.id) === String(selectedId));
-            const name = itemObj?.nameEnglish || itemObj?.name || itemObj?.menuItemName || `Item #${selectedId}`;
+            const name =
+              itemObj?.nameEnglish ||
+              itemObj?.name ||
+              itemObj?.menuItemName ||
+              resolveItemName?.(selectedId) ||
+              `Item #${selectedId}`;
 
             return (
               <span
@@ -115,7 +236,7 @@ const ItemMultiSelect = ({
             disabled={disabled}
             placeholder={
               selectedIds.length === 0
-                ? loading
+                ? loading && options.length === 0
                   ? 'Loading items...'
                   : 'Search and select kitchen menu item...'
                 : ''
@@ -125,13 +246,16 @@ const ItemMultiSelect = ({
               if (!open) setOpen(true);
             }}
             onChange={(e) => {
-              setQuery(e.target.value);
+              const nextVal = e.target.value;
+              setQuery(nextVal);
+              onSearch?.(nextVal);
               if (!open) setOpen(true);
             }}
             className="flex-1 min-w-24 bg-transparent text-xs text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
           />
 
           <div className="flex items-center gap-1 ml-auto shrink-0">
+            {loading && <Loader2 size={13} className="animate-spin text-[#084E92]" />}
             {selectedIds.length > 0 && !disabled && (
               <X
                 size={14}
@@ -140,6 +264,7 @@ const ItemMultiSelect = ({
                   e.stopPropagation();
                   onClear();
                   setQuery('');
+                  onSearch?.('');
                 }}
               />
             )}
@@ -155,37 +280,61 @@ const ItemMultiSelect = ({
         align="start"
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="p-1 w-[--radix-popover-trigger-width] min-w-64 max-h-60 overflow-y-auto bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs"
+        className="p-0 w-[--radix-popover-trigger-width] min-w-64 bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs overflow-hidden"
       >
-        {loading ? (
-          <div className="flex items-center justify-center gap-2 py-4 text-gray-400">
-            <Loader2 size={14} className="animate-spin text-[#084E92]" />
-            Loading items...
-          </div>
-        ) : filteredOptions.length === 0 ? (
-          <p className="px-3 py-3 text-gray-400 text-center">No eligible recipes for this slot.</p>
-        ) : (
-          filteredOptions.map((opt) => {
-            const optId = String(opt.id);
-            const selected = isSelected(optId);
-            const label = opt.nameEnglish || opt.name || opt.menuItemName;
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleScroll}
+          className="p-1 max-h-60 overflow-y-auto"
+        >
+          {loading && filteredOptions.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-4 text-gray-400">
+              <Loader2 size={14} className="animate-spin text-[#084E92]" />
+              Loading items...
+            </div>
+          ) : filteredOptions.length === 0 ? (
+            <p className="px-3 py-3 text-gray-400 text-center">{emptyText}</p>
+          ) : (
+            <>
+              {filteredOptions.map((opt) => {
+                const optId = String(opt.id);
+                const selected = isSelected(optId);
+                const label = opt.nameEnglish || opt.name || opt.menuItemName;
 
-            return (
-              <label
-                key={optId}
-                className="flex items-center gap-2 px-3 py-2 text-gray-700 hover:bg-blue-50/70 rounded-lg cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  onChange={() => onToggle(opt)}
-                  className="accent-[#084E92] rounded"
-                />
-                <span className="truncate">{label}</span>
-              </label>
-            );
-          })
-        )}
+                return (
+                  <label
+                    key={optId}
+                    className="flex items-center gap-2 px-3 py-2 text-gray-700 hover:bg-blue-50/70 rounded-lg cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => onToggle(opt)}
+                      className="accent-[#084E92] rounded"
+                    />
+                    <span className="truncate">{label}</span>
+                  </label>
+                );
+              })}
+
+              {hasMore && (
+                <div
+                  ref={sentinelCallback}
+                  className="flex items-center justify-center gap-1.5 py-2 text-[11px] text-gray-400"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 size={12} className="animate-spin text-[#084E92]" />
+                      Loading more...
+                    </>
+                  ) : (
+                    <span>Scroll for more</span>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -203,14 +352,34 @@ const AddKitchenItemModal = ({
   initialSelectedMenuItemIds = [],
 }) => {
   const [selectedSlotDetailId, setSelectedSlotDetailId] = useState('');
+  const [showAllMenuItems, setShowAllMenuItems] = useState(false);
+
   const [menuItems, setMenuItems] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [savingSlot, setSavingSlot] = useState(false);
 
+  // Server pagination & search state for "Show all menu items"
+  const [kitchenPage, setKitchenPage] = useState(1);
+  const [hasMoreKitchenItems, setHasMoreKitchenItems] = useState(false);
+  const [loadingMoreKitchenItems, setLoadingMoreKitchenItems] = useState(false);
+  const [kitchenSearch, setKitchenSearch] = useState('');
+
+  const itemCacheRef = useRef(new Map());
+  const kitchenSearchRef = useRef('');
+  const kitchenSearchTimerRef = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const kitchenReqKeyRef = useRef('');
+
   // Auto-resolve slot object from preselected ID or first available slot
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setShowAllMenuItems(false);
+      setKitchenSearch('');
+      kitchenSearchRef.current = '';
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+      return;
+    }
 
     if (preselectedSlotDetailId) {
       setSelectedSlotDetailId(String(preselectedSlotDetailId));
@@ -228,6 +397,12 @@ const AddKitchenItemModal = ({
     }
   }, [isOpen, preselectedSlotDetailId, initialSelectedMenuItemIds, slots]);
 
+  useEffect(() => {
+    return () => {
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+    };
+  }, []);
+
   const activeSlotObj = useMemo(() => {
     return (
       (slots || []).find(
@@ -241,13 +416,16 @@ const AddKitchenItemModal = ({
     activeSlotObj?.mealSlotName ||
     'Category';
 
-  // Fetch eligible recipes for this slot's category + shift meal type + unit
+  // Fetch eligible recipes (default mode)
   useEffect(() => {
+    if (!isOpen || showAllMenuItems) return;
+
     const categoryId = activeSlotObj?.kitchenMenuCategoryId;
     const mealTypeId = activeShift?.mealTypeId;
 
-    if (!isOpen || !categoryId || !mealTypeId || !unitId) {
+    if (!categoryId || !mealTypeId || !unitId) {
       setMenuItems([]);
+      setHasMoreKitchenItems(false);
       return;
     }
 
@@ -255,6 +433,7 @@ const AddKitchenItemModal = ({
 
     const fetchEligibleItems = async () => {
       setLoadingItems(true);
+      setHasMoreKitchenItems(false);
       try {
         const res = await getEligibleSlotRecipes({
           kitchenMenuCategoryId: Number(categoryId),
@@ -267,24 +446,13 @@ const AddKitchenItemModal = ({
           ? data
           : data.items || data.content || data.recipes || [];
 
-        // Normalize so the rest of the modal keeps using `item.id` as the kitchen menu item id
-        const normalized = rawList.map((item) => ({
-          ...item,
-          id: item.kitchenMenuItemId ?? item.menuItemId ?? item.id,
-          nameEnglish:
-            item.nameEnglish ||
-            item.kitchenMenuItemName ||
-            item.recipeName ||
-            item.menuItemName ||
-            item.name,
-        }));
-
-        // De-duplicate by id
+        const normalized = rawList.map(normalizeKitchenItem);
         const seen = new Set();
         const unique = normalized.filter((it) => {
           const key = String(it.id);
           if (seen.has(key)) return false;
           seen.add(key);
+          itemCacheRef.current.set(key, it);
           return true;
         });
 
@@ -301,12 +469,141 @@ const AddKitchenItemModal = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, activeSlotObj, activeShift?.mealTypeId, unitId]);
+  }, [isOpen, showAllMenuItems, activeSlotObj, activeShift?.mealTypeId, unitId]);
+
+  // Fetch all kitchen menu items with pagination and search (when toggled ON)
+  useEffect(() => {
+    if (!isOpen || !showAllMenuItems) return;
+
+    let cancelled = false;
+    const trimmedSearch = kitchenSearch.trim();
+    const reqKey = `ALL::${trimmedSearch}`;
+    kitchenReqKeyRef.current = reqKey;
+    loadingMoreRef.current = false;
+    setKitchenPage(1);
+    setHasMoreKitchenItems(false);
+    setLoadingMoreKitchenItems(false);
+
+    const fetchAllKitchenItems = async () => {
+      setLoadingItems(true);
+      try {
+        const params = {
+          page: 1,
+          size: KITCHEN_ITEMS_PAGE_SIZE,
+          isAsc: true,
+        };
+        if (trimmedSearch) {
+          params.search = trimmedSearch;
+        }
+
+        const res = await getAllKitchenMenuItem(params);
+        if (cancelled || kitchenReqKeyRef.current !== reqKey) return;
+
+        const { items, hasMore } = extractKitchenMenuItemsPage(
+          res,
+          1,
+          KITCHEN_ITEMS_PAGE_SIZE
+        );
+
+        items.forEach((it) => {
+          if (it?.id != null) {
+            itemCacheRef.current.set(String(it.id), it);
+          }
+        });
+
+        setMenuItems(mergePaginatedItems([], items, 1));
+        setKitchenPage(1);
+        setHasMoreKitchenItems(hasMore);
+      } catch (err) {
+        console.error('Failed to load kitchen menu items:', err);
+        if (!cancelled) {
+          setMenuItems([]);
+          setHasMoreKitchenItems(false);
+        }
+      } finally {
+        if (!cancelled) setLoadingItems(false);
+      }
+    };
+
+    fetchAllKitchenItems();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, showAllMenuItems, kitchenSearch]);
+
+  const handleKitchenSearch = useCallback(
+    (term) => {
+      if (!showAllMenuItems) return;
+      const trimmed = (term ?? '').trim();
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+      if (trimmed === kitchenSearchRef.current) return;
+      kitchenSearchTimerRef.current = setTimeout(() => {
+        kitchenSearchRef.current = trimmed;
+        setKitchenSearch(trimmed);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [showAllMenuItems]
+  );
+
+  const handleLoadMoreKitchenItems = useCallback(async () => {
+    if (
+      !showAllMenuItems ||
+      !hasMoreKitchenItems ||
+      loadingMoreRef.current ||
+      loadingItems
+    ) {
+      return;
+    }
+
+    const reqKey = kitchenReqKeyRef.current;
+    const activeSearch = kitchenSearchRef.current;
+    const nextPage = kitchenPage + 1;
+    loadingMoreRef.current = true;
+    setLoadingMoreKitchenItems(true);
+
+    try {
+      const params = {
+        page: nextPage,
+        size: KITCHEN_ITEMS_PAGE_SIZE,
+        isAsc: true,
+      };
+      if (activeSearch) {
+        params.search = activeSearch;
+      }
+
+      const res = await getAllKitchenMenuItem(params);
+      if (kitchenReqKeyRef.current !== reqKey) return;
+
+      const { items, hasMore } = extractKitchenMenuItemsPage(
+        res,
+        nextPage,
+        KITCHEN_ITEMS_PAGE_SIZE
+      );
+
+      items.forEach((it) => {
+        if (it?.id != null) {
+          itemCacheRef.current.set(String(it.id), it);
+        }
+      });
+
+      setMenuItems((prev) => mergePaginatedItems(prev, items, nextPage));
+      setKitchenPage(nextPage);
+      setHasMoreKitchenItems(hasMore);
+    } catch (err) {
+      console.error('Failed to load more kitchen menu items:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreKitchenItems(false);
+    }
+  }, [showAllMenuItems, hasMoreKitchenItems, loadingItems, kitchenPage]);
 
   if (!isOpen) return null;
 
   const handleToggle = (item) => {
     const strId = String(item.id);
+    if (item?.id != null) {
+      itemCacheRef.current.set(strId, item);
+    }
     setSelectedIds((prev) =>
       prev.includes(strId) ? prev.filter((id) => id !== strId) : [...prev, strId]
     );
@@ -330,7 +627,13 @@ const AddKitchenItemModal = ({
       return;
     }
 
-    const chosenItems = menuItems.filter((m) => selectedIds.includes(String(m.id)));
+    const chosenItems = selectedIds
+      .map(
+        (id) =>
+          menuItems.find((m) => String(m.id) === String(id)) ||
+          itemCacheRef.current.get(String(id))
+      )
+      .filter(Boolean);
 
     setSavingSlot(true);
     try {
@@ -358,7 +661,10 @@ const AddKitchenItemModal = ({
 
               return {
                 ...item,
-                costPerPortion: cData.costPerPerson !== undefined && cData.costPerPerson !== null ? cData.costPerPerson : (item.price || 0),
+                costPerPortion:
+                  cData.costPerPerson !== undefined && cData.costPerPerson !== null
+                    ? cData.costPerPerson
+                    : item.price || 0,
                 portionQuantity: portionQty ? String(portionQty) : '150',
                 perPersonConsumptionUnitSymbol: unitSymbol,
                 portionUnitSymbol: unitSymbol,
@@ -413,7 +719,8 @@ const AddKitchenItemModal = ({
                 {initialSelectedMenuItemIds.length > 0 ? 'Edit Recipe' : 'Add Recipe'}
               </h3>
               <p className="text-xs text-gray-500">
-                Shift: {activeShift?.mealTypeName} • Category: <strong className="text-slate-800">{activeCategoryName}</strong>
+                Shift: {activeShift?.mealTypeName} • Category:{' '}
+                <strong className="text-slate-800">{activeCategoryName}</strong>
               </p>
             </div>
           </div>
@@ -426,30 +733,55 @@ const AddKitchenItemModal = ({
           </button>
         </div>
 
-        {/* Content Body: Only MenuItem Dropdown */}
+        {/* Content Body */}
         <div className="p-6 space-y-3">
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-gray-700">
                 Meal Item(s) <span className="text-red-500">*</span>
               </label>
-              <span className="text-[11px] font-semibold text-[#084E92] bg-blue-50 px-2 py-0.5 rounded-md">
-                {activeCategoryName}
-              </span>
+              <div className="flex items-center gap-2.5">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showAllMenuItems}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setShowAllMenuItems(checked);
+                      if (!checked) {
+                        setKitchenSearch('');
+                        kitchenSearchRef.current = '';
+                      }
+                    }}
+                    className="w-3.5 h-3.5 rounded border-gray-300 accent-[#084E92] cursor-pointer"
+                  />
+                  <span>Show all menu items</span>
+                </label>
+              </div>
             </div>
 
             <ItemMultiSelect
+              key={showAllMenuItems ? 'all-menu-items' : 'eligible-menu-items'}
               options={menuItems}
               selectedIds={selectedIds}
+              resolveItemName={(id) => {
+                const cached = itemCacheRef.current.get(String(id));
+                return cached?.nameEnglish || cached?.name || cached?.menuItemName || '';
+              }}
               onToggle={handleToggle}
               onRemove={handleRemove}
               onClear={handleClear}
+              onSearch={showAllMenuItems ? handleKitchenSearch : undefined}
+              onLoadMore={showAllMenuItems ? handleLoadMoreKitchenItems : undefined}
+              hasMore={showAllMenuItems && hasMoreKitchenItems}
               loading={loadingItems}
-              disabled={loadingItems}
+              loadingMore={loadingMoreKitchenItems}
+              emptyText={
+                showAllMenuItems
+                  ? 'No kitchen menu items found.'
+                  : 'No eligible recipes for this slot.'
+              }
             />
-            <span className="text-[10px] text-slate-400 mt-1.5 block">
-              Showing eligible recipes for {activeCategoryName} in this shift.
-            </span>
           </div>
         </div>
 

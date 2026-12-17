@@ -353,7 +353,7 @@ export const StepBasicDetails = ({
 
   const validate = () => {
     const err = {};
-    if (!data.proposalTypeId) err.proposalType = 'Proposal type is required';
+    if (!data.proposalTypeId) err.proposalType = 'Segment is required';
     if (!data.clientName?.trim()) err.clientName = 'Client name is required';
     if (!data.clientContactPerson?.trim()) err.clientContactPerson = 'Contact person is required';
     const cleanPhone = (data.clientPhone || '').replace(/\D/g, '');
@@ -384,7 +384,7 @@ export const StepBasicDetails = ({
     e?.preventDefault?.();
     const err = {};
     if (!data.proposalTypeId) {
-      err.proposalType = 'Proposal type is required';
+      err.proposalType = 'Segment is required';
     }
     const cleanEmail = (data.clientEmail || '').trim();
     if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -424,10 +424,10 @@ export const StepBasicDetails = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {/* Proposal Type */}
+          {/* Segment */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-              Proposal Type <span className="text-red-500">*</span>
+              Segment <span className="text-red-500">*</span>
             </label>
             <select
               value={
@@ -468,7 +468,7 @@ export const StepBasicDetails = ({
                 errors.proposalType ? 'border-red-500' : 'border-[#C3C6D1] focus:border-[#084E92]'
               }`}
             >
-              <option value="">Select proposal type</option>
+              <option value="">Select segment</option>
               {proposalTypes.map((pt) => (
                 <option key={pt.id != null ? `pt-${pt.id}` : pt.value} value={pt.id != null ? String(pt.id) : pt.value}>
                   {pt.label}

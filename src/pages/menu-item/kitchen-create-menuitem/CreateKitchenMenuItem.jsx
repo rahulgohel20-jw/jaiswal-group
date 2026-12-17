@@ -285,11 +285,7 @@ const CreateKitchenMenuItem = () => {
                 {/* Standardized PageHeader with Back Button & Header Actions */}
                 <PageHeader
                     title={isEdit ? "Update Menu Item" : "Create Menu Item"}
-                    description={
-                        isEdit
-                            ? "Update menu item basic details and category."
-                            : "Create a new menu item and configure its category and details."
-                    }
+                    description=''
                     actions={
                         <button
                             type="button"

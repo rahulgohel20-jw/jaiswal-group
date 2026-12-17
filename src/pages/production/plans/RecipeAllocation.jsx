@@ -21,6 +21,13 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { PlanStepper } from './components/PlanStepper';
 import RightDrawerRecipeSnapshot from '@/pages/production/menu-planning/RightDrawerRecipeSnapshot';
 import SearchableSelect from '@/utils/SearchableSelect';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
+import {
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import {
   Select,
   SelectContent,
@@ -33,7 +40,6 @@ import {
   getProductionPlanById,
   generateProductionPlanStoreIndent,
   GetAllStoreByOrg,
-  getAllRawMaterial,
   getAllRawMaterialItems,
   getAllRawMaterialCategoryType,
   getAllRawMaterialCategory,
@@ -500,7 +506,12 @@ export const RecipeAllocation = () => {
   const planCode = state.planCode || prefillData.planCode || `PP-${new Date().getFullYear()}-001`;
   const productionDate = state.productionDate || prefillData.productionDate || new Date().toISOString().split('T')[0];
   const producingKitchen = state.producingKitchen || prefillData.productionLocationName || 'Main Kitchen';
-  const issueStore = state.issueStore || prefillData.issueStoreName || prefillData.issueStore || 'Main Store';
+  const initialIssueStore =
+    state.issueStore ||
+    prefillData.rawMaterialIssueStoreName ||
+    prefillData.issueStoreName ||
+    prefillData.issueStore ||
+    '';
   const organizationId = Number(state.selectedPlan?.organizationId || prefillData.organizationId || state.organizationId || 40);
   const organizationName = state.selectedPlan?.organizationName || prefillData.organizationName || state.organizationName || 'PDEU';
   const subOutletId = Number(state.selectedPlan?.subOutletId || prefillData.subOutletId || state.subOutletId || 0);
@@ -535,7 +546,7 @@ export const RecipeAllocation = () => {
   // - When menu plan is at subunit level: pass stockInLocationId as the store id, stockInSubOutletId = 0
   // - stockInOrganizationId = organizationId
   const [storeOptions, setStoreOptions] = useState(state.storeOptions || []);
-  const [selectedStore, setSelectedStore] = useState(issueStore);
+  const [selectedStore, setSelectedStore] = useState(initialIssueStore);
 
   useEffect(() => {
     let isMounted = true;
@@ -597,9 +608,25 @@ export const RecipeAllocation = () => {
     return () => { isMounted = false; };
   }, [organizationId, subOutletId, state.storeOptions]);
 
-  const matchedStore = storeOptions.find(
-    (st) => st.name === selectedStore || String(st.id) === String(selectedStore)
+  const defaultUnitStore = useMemo(
+    () => storeOptions.find((st) => !st.isSubUnit) || storeOptions[0] || null,
+    [storeOptions]
   );
+
+  useEffect(() => {
+    if (storeOptions.length === 0) return;
+    const hasMatch = storeOptions.some(
+      (st) => st.name === selectedStore || String(st.id) === String(selectedStore)
+    );
+    if (!hasMatch && defaultUnitStore) {
+      setSelectedStore(defaultUnitStore.name);
+    }
+  }, [storeOptions, selectedStore, defaultUnitStore]);
+
+  const matchedStore =
+    storeOptions.find(
+      (st) => st.name === selectedStore || String(st.id) === String(selectedStore)
+    ) || defaultUnitStore;
 
   const stockInOrganizationId = Number(
     state.stockInOrganizationId ||
@@ -963,9 +990,17 @@ export const RecipeAllocation = () => {
     { id: 3, name: 'Capital Goods' },
   ]);
   const [categoriesList, setCategoriesList] = useState([]);
-  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [backendCategoryItems, setBackendCategoryItems] = useState([]);
   const [loadingCategoryRM, setLoadingCategoryRM] = useState(false);
+  const [materialPage, setMaterialPage] = useState(1);
+  const [hasMoreMaterials, setHasMoreMaterials] = useState(false);
+  const [loadingMoreMaterials, setLoadingMoreMaterials] = useState(false);
+  const [materialSearch, setMaterialSearch] = useState('');
+  const materialSearchRef = useRef('');
+  const materialSearchTimerRef = useRef(null);
+  const materialFetchKeyRef = useRef('');
+  const loadingMoreMaterialsRef = useRef(false);
   const [allRawMaterials, setAllRawMaterials] = useState([]);
   const [materialsByType, setMaterialsByType] = useState({});
   const [loadingMaterials, setLoadingMaterials] = useState(false);
@@ -1262,6 +1297,7 @@ export const RecipeAllocation = () => {
     );
   });
   const [selectedAdditionalShift, setSelectedAdditionalShift] = useState('');
+  const [pendingGlobalShift, setPendingGlobalShift] = useState(null);
   const [newMatShift, setNewMatShift] = useState('');
   const [expandedAdditionalMatKey, setExpandedAdditionalMatKey] = useState(null);
   const [newMatId, setNewMatId] = useState(0);
@@ -1273,22 +1309,6 @@ export const RecipeAllocation = () => {
   const [newMatQty, setNewMatQty] = useState('');
   const [newMatUom, setNewMatUom] = useState('Pcs');
   const [showAddMaterial, setShowAddMaterial] = useState(false);
-
-  // Sync Additional Raw Material shift selection (never "ALL")
-  useEffect(() => {
-    if (mealStructureOptions.length > 0) {
-      const hasSelected = mealStructureOptions.some((o) => o.value === selectedAdditionalShift);
-      if (!selectedAdditionalShift || !hasSelected) {
-        setSelectedAdditionalShift(mealStructureOptions[0].value);
-      }
-      const hasNewShift = mealStructureOptions.some((o) => o.value === newMatShift);
-      if (!newMatShift || !hasNewShift) {
-        setNewMatShift(
-          hasSelected ? selectedAdditionalShift : mealStructureOptions[0].value
-        );
-      }
-    }
-  }, [mealStructureOptions, selectedAdditionalShift, newMatShift]);
 
   const isAdditionalMatInShift = useCallback(
     (mat, shiftVal) => {
@@ -1321,14 +1341,45 @@ export const RecipeAllocation = () => {
     [mealStructureOptions]
   );
 
-  const filteredAdditionalMaterials = useMemo(() => {
-    if (!selectedAdditionalShift || mealStructureOptions.length === 0) {
-      return additionalMaterials;
+  // Sync Additional Raw Material shift selection (no "All Shifts"; reflects common shift across all items)
+  useEffect(() => {
+    if (mealStructureOptions.length === 0) return;
+    const hasNewShift = mealStructureOptions.some((o) => o.value === newMatShift);
+    if (!newMatShift || !hasNewShift) {
+      setNewMatShift(mealStructureOptions[0].value);
     }
-    return additionalMaterials.filter((m) =>
-      isAdditionalMatInShift(m, selectedAdditionalShift)
+
+    if (additionalMaterials.length === 0) {
+      const hasSelected = mealStructureOptions.some((o) => o.value === selectedAdditionalShift);
+      if (!selectedAdditionalShift || !hasSelected) {
+        setSelectedAdditionalShift(mealStructureOptions[0].value);
+      }
+      return;
+    }
+
+    const itemShifts = new Set(
+      additionalMaterials.map(
+        (m) =>
+          (m.shiftValue && mealStructureOptions.some((o) => o.value === m.shiftValue)
+            ? m.shiftValue
+            : mealStructureOptions.find((o) => isAdditionalMatInShift(m, o.value))?.value) || ''
+      )
     );
-  }, [additionalMaterials, selectedAdditionalShift, mealStructureOptions, isAdditionalMatInShift]);
+    if (itemShifts.size === 1) {
+      const singleShift = Array.from(itemShifts)[0];
+      if (singleShift && selectedAdditionalShift !== singleShift) {
+        setSelectedAdditionalShift(singleShift);
+      }
+    } else if (selectedAdditionalShift !== '') {
+      setSelectedAdditionalShift('');
+    }
+  }, [
+    mealStructureOptions,
+    additionalMaterials,
+    selectedAdditionalShift,
+    newMatShift,
+    isAdditionalMatInShift,
+  ]);
 
   const [saving, setSaving] = useState(false);
 
@@ -1348,14 +1399,70 @@ export const RecipeAllocation = () => {
     return [];
   };
 
-  // Fetch Category Types & Materials on Mount
+  // Format raw material item consistently for dropdown options and payload resolution
+  const formatRawMaterialItem = useCallback((item, fallbackCatName = '', fallbackTypeName = '', fallbackTypeId = 0) => {
+    const id = item.id || item.rawMaterialId;
+    const name = item.nameEnglish || item.rawMaterialName || item.name || item.materialName || 'Item';
+    const catId = item.rawMaterialCat?.id || item.rawMaterialCatId || item.category?.id || item.catId || 0;
+    const catName =
+      item.rawMaterialCat?.nameEnglish ||
+      item.rawMaterialCat?.name ||
+      item.rawMaterialCategoryName ||
+      item.categoryName ||
+      item.category?.nameEnglish ||
+      item.category?.name ||
+      item.catName ||
+      fallbackCatName ||
+      '';
+    const typeId =
+      item.rawMaterialCatType?.id ||
+      item.rawMaterialCatTypeId ||
+      item.categoryTypeId ||
+      item.typeId ||
+      fallbackTypeId ||
+      0;
+    const typeName =
+      item.rawMaterialCatType?.nameEnglish ||
+      item.rawMaterialCatType?.name ||
+      item.typeName ||
+      fallbackTypeName ||
+      '';
+    const uomId = item.unit?.id || item.unitId || item.uomId || item.displayUomId || item.canonicalUomId || 0;
+    const uomName =
+      item.unit?.nameEnglish ||
+      item.unit?.name ||
+      item.unit?.symbolEnglish ||
+      item.uomName ||
+      item.unitName ||
+      item.baseUom ||
+      'kg';
+    const rate = item.supplierRate ?? item.rate ?? item.lastPurchaseRate ?? 0;
+
+    return {
+      id,
+      rawMaterialId: id,
+      name,
+      rawMaterialName: name,
+      categoryName: catName,
+      catId,
+      rawMaterialCatId: catId,
+      typeName,
+      typeId,
+      rawMaterialCatTypeId: typeId,
+      uomId,
+      unitId: uomId,
+      uomName,
+      unitName: uomName,
+      rate,
+    };
+  }, []);
+
+  // Fetch Category Types & Categories on Mount (never call unpaginated getAllRawMaterial / getAllRawMaterialItems on mount)
   useEffect(() => {
     let isMounted = true;
-    const fetchCategoryTypesAndItems = async () => {
+    const fetchCategoryTypesAndCategories = async () => {
       try {
         setLoadingMaterials(true);
-        // 1. Fetch raw material category types
-        let fetchedTypes = [];
         try {
           const typesRes = await getAllRawMaterialCategoryType();
           const typesList =
@@ -1365,7 +1472,7 @@ export const RecipeAllocation = () => {
             typesRes?.data ||
             [];
           if (isMounted && Array.isArray(typesList) && typesList.length > 0) {
-            fetchedTypes = typesList.map((t) => ({
+            const fetchedTypes = typesList.map((t) => ({
               id: t.id || t.rawMaterialCatTypeId || t.catTypeId,
               name: t.nameEnglish || t.name || t.categoryTypeName || t.typeName || t.categoryType || 'Type',
               nameEnglish: t.nameEnglish || t.name || 'Type',
@@ -1376,7 +1483,6 @@ export const RecipeAllocation = () => {
           console.warn('getAllRawMaterialCategoryType note:', e);
         }
 
-        // 1b. Fetch categories for category filter
         try {
           const catRes = await getAllRawMaterialCategory();
           const catData = catRes?.data?.data ?? catRes?.data ?? [];
@@ -1395,214 +1501,43 @@ export const RecipeAllocation = () => {
         } catch (eCat) {
           console.warn('getAllRawMaterialCategory note:', eCat);
         }
-
-        // 2. Fetch all raw materials
-        let rawList = [];
-        try {
-          const res2 = await getAllRawMaterialItems(null, 0, true, '', '', '', organizationId, subOutletId);
-          rawList = extractRawMaterials(res2);
-        } catch (e2) {
-          console.warn('getAllRawMaterialItems note:', e2);
-        }
-
-        if (rawList.length === 0) {
-          try {
-            const res1 = await getAllRawMaterial(1, 200);
-            rawList = extractRawMaterials(res1);
-          } catch (e1) {
-            console.warn('getAllRawMaterial note:', e1);
-          }
-        }
-
-        const formattedRawList = rawList.map((item) => {
-          const id = item.id || item.rawMaterialId;
-          const name = item.nameEnglish || item.rawMaterialName || item.name || item.materialName || 'Item';
-          const catId = item.rawMaterialCat?.id || item.rawMaterialCatId || item.category?.id || item.catId || 0;
-          const catName =
-            item.rawMaterialCat?.nameEnglish ||
-            item.rawMaterialCat?.name ||
-            item.rawMaterialCategoryName ||
-            item.categoryName ||
-            item.category?.nameEnglish ||
-            item.category?.name ||
-            item.catName ||
-            '';
-          const typeId =
-            item.rawMaterialCatType?.id ||
-            item.rawMaterialCatTypeId ||
-            item.categoryTypeId ||
-            item.typeId ||
-            0;
-          const typeName =
-            item.rawMaterialCatType?.nameEnglish ||
-            item.rawMaterialCatType?.name ||
-            item.typeName ||
-            '';
-          const uomId = item.unit?.id || item.unitId || item.uomId || 0;
-          const uomName =
-            item.unit?.nameEnglish ||
-            item.unit?.name ||
-            item.unit?.symbolEnglish ||
-            item.uomName ||
-            item.unitName ||
-            item.baseUom ||
-            'kg';
-          const rate = item.supplierRate ?? item.rate ?? item.lastPurchaseRate ?? 0;
-
-          return {
-            id,
-            rawMaterialId: id,
-            name,
-            rawMaterialName: name,
-            categoryName: catName,
-            catId,
-            rawMaterialCatId: catId,
-            typeName,
-            typeId,
-            rawMaterialCatTypeId: typeId,
-            uomId,
-            unitId: uomId,
-            uomName,
-            unitName: uomName,
-            rate,
-          };
-        });
-
-        if (isMounted && formattedRawList.length > 0) {
-          setAllRawMaterials(formattedRawList);
-          setMaterialsByType((prev) => ({
-            ...prev,
-            'Raw Material': formattedRawList,
-          }));
-        }
-
-        // 3. For consumable and capital goods category types, fetch via getRawMaterialByType
-        const typesToIterate = fetchedTypes.length > 0 ? fetchedTypes : categoryTypes;
-        typesToIterate.forEach(async (t) => {
-          const tId = t.id;
-          const tName = t.name || t.nameEnglish || '';
-          if (tId) {
-            try {
-              const res = await getRawMaterialByType(tId);
-              const items = extractRawMaterials(res);
-              if (isMounted && Array.isArray(items) && items.length > 0) {
-                const formatted = items.map((it) => {
-                  const itId = it.id || it.rawMaterialId;
-                  const itName = it.nameEnglish || it.rawMaterialName || it.name || it.materialName || 'Item';
-                  const itCatId = it.rawMaterialCat?.id || it.rawMaterialCatId || it.category?.id || it.catId || 0;
-                  const itCatName =
-                    it.rawMaterialCat?.nameEnglish ||
-                    it.rawMaterialCat?.name ||
-                    it.rawMaterialCategoryName ||
-                    it.categoryName ||
-                    it.category?.nameEnglish ||
-                    it.category?.name ||
-                    tName;
-                  const itUomId = it.unit?.id || it.unitId || it.uomId || 0;
-                  const itUomName =
-                    it.unit?.nameEnglish ||
-                    it.unit?.name ||
-                    it.unit?.symbolEnglish ||
-                    it.uomName ||
-                    it.unitName ||
-                    it.baseUom ||
-                    'kg';
-                  const itRate = it.supplierRate ?? it.rate ?? it.lastPurchaseRate ?? 0;
-                  return {
-                    id: itId,
-                    rawMaterialId: itId,
-                    name: itName,
-                    rawMaterialName: itName,
-                    categoryName: itCatName,
-                    catId: itCatId,
-                    rawMaterialCatId: itCatId,
-                    typeName: tName,
-                    typeId: tId,
-                    rawMaterialCatTypeId: tId,
-                    uomId: itUomId,
-                    unitId: itUomId,
-                    uomName: itUomName,
-                    unitName: itUomName,
-                    rate: itRate,
-                  };
-                });
-                setMaterialsByType((prev) => ({
-                  ...prev,
-                  [tName]: formatted,
-                  [tId]: formatted,
-                }));
-              }
-            } catch (e) {
-              console.warn(`Could not load items for category type ${tName}:`, e);
-            }
-          }
-        });
       } catch (err) {
-        console.error('Failed to load raw material types & items:', err);
+        console.error('Failed to load raw material categories:', err);
       } finally {
         if (isMounted) setLoadingMaterials(false);
       }
     };
 
-    fetchCategoryTypesAndItems();
+    fetchCategoryTypesAndCategories();
     return () => {
       isMounted = false;
     };
-  }, [organizationId, subOutletId]);
+  }, []);
 
-  // Load items when changing material type if not cached yet
+  // Reset category & item selection when changing material type
   const handleMaterialTypeChange = async (typeName) => {
     setNewMatType(typeName);
+    setSelectedCategoryIds([]);
+    setBackendCategoryItems([]);
+    setMaterialPage(1);
+    setHasMoreMaterials(false);
+    setMaterialSearch('');
+    materialSearchRef.current = '';
     setNewMatName('');
     setNewMatId(0);
     setNewMatUnitId(0);
-    const matchedType = categoryTypes.find((t) => (t.name || t.nameEnglish || '').toLowerCase() === typeName.toLowerCase());
+
+    const isRawType = String(typeName || '').toLowerCase().includes('raw');
+    const matchedType = categoryTypes.find(
+      (t) => (t.name || t.nameEnglish || '').toLowerCase() === String(typeName || '').toLowerCase()
+    );
     const typeId = matchedType?.id;
-    if (typeId && !materialsByType[typeName] && !materialsByType[typeId]) {
+    if (!isRawType && typeId && !materialsByType[typeName] && !materialsByType[typeId]) {
       try {
         const res = await getRawMaterialByType(typeId);
         const items = extractRawMaterials(res);
         if (Array.isArray(items) && items.length > 0) {
-          const formatted = items.map((it) => {
-            const itId = it.id || it.rawMaterialId;
-            const itName = it.nameEnglish || it.rawMaterialName || it.name || it.materialName || 'Item';
-            const itCatId = it.rawMaterialCat?.id || it.rawMaterialCatId || it.category?.id || it.catId || 0;
-            const itCatName =
-              it.rawMaterialCat?.nameEnglish ||
-              it.rawMaterialCat?.name ||
-              it.rawMaterialCategoryName ||
-              it.categoryName ||
-              it.category?.nameEnglish ||
-              it.category?.name ||
-              typeName;
-            const itUomId = it.unit?.id || it.unitId || it.uomId || it.displayUomId || it.canonicalUomId || 0;
-            const itUomName =
-              it.unit?.nameEnglish ||
-              it.unit?.name ||
-              it.unit?.symbolEnglish ||
-              it.uomName ||
-              it.unitName ||
-              it.baseUom ||
-              'kg';
-            const itRate = it.supplierRate ?? it.rate ?? it.lastPurchaseRate ?? 0;
-            return {
-              id: itId,
-              rawMaterialId: itId,
-              name: itName,
-              rawMaterialName: itName,
-              categoryName: itCatName,
-              catId: itCatId,
-              rawMaterialCatId: itCatId,
-              typeName,
-              typeId,
-              rawMaterialCatTypeId: typeId,
-              uomId: itUomId,
-              unitId: itUomId,
-              uomName: itUomName,
-              unitName: itUomName,
-              rate: itRate,
-            };
-          });
+          const formatted = items.map((it) => formatRawMaterialItem(it, typeName, typeName, typeId));
           setMaterialsByType((prev) => ({
             ...prev,
             [typeName]: formatted,
@@ -1615,136 +1550,237 @@ export const RecipeAllocation = () => {
     }
   };
 
-  // Build distinct category list from allRawMaterials and categoriesList
+  // Category options filtered by active Material Type when categories carry typeId, otherwise all categories
   const distinctCategories = useMemo(() => {
+    const matchedType = categoryTypes.find(
+      (t) => (t.name || t.nameEnglish || '').toLowerCase() === String(newMatType || '').toLowerCase()
+    );
+    const typeFiltered = matchedType?.id
+      ? categoriesList.filter((c) => Number(c.typeId) === Number(matchedType.id))
+      : [];
+    const sourceCats = typeFiltered.length > 0 ? typeFiltered : categoriesList;
+
     const map = new Map();
-    (allRawMaterials || []).forEach((m) => {
-      const name = m.categoryName || m.category;
-      const id = m.catId || m.rawMaterialCatId || name;
-      if (name && !map.has(String(name).toLowerCase())) {
-        map.set(String(name).toLowerCase(), { id, name });
-      }
-    });
-    (categoriesList || []).forEach((c) => {
-      if (c.name && !map.has(String(c.name).toLowerCase())) {
-        map.set(String(c.name).toLowerCase(), { id: c.id, name: c.name });
+    sourceCats.forEach((c) => {
+      if (c.name && !map.has(String(c.id || c.name))) {
+        map.set(String(c.id || c.name), { id: c.id, name: c.name });
       }
     });
     return Array.from(map.values());
-  }, [allRawMaterials, categoriesList]);
+  }, [categoriesList, categoryTypes, newMatType]);
 
-  // Fetch backend raw materials dynamically when category is selected via getRawMaterialByCategory API
+  const isAllCategoriesSelected = useMemo(
+    () =>
+      distinctCategories.length > 0 &&
+      distinctCategories.every((c) => selectedCategoryIds.includes(String(c.id || c.name))),
+    [distinctCategories, selectedCategoryIds]
+  );
+
+  // Merge loaded items into allRawMaterials lookup cache without duplicating entries
+  const cacheRawMaterials = useCallback((formattedList) => {
+    if (!Array.isArray(formattedList) || formattedList.length === 0) return;
+    setAllRawMaterials((prev) => mergePaginatedItems(prev, formattedList, 2, (it) => String(it?.rawMaterialId || it?.id)));
+  }, []);
+
+  // Load items when categories change:
+  // - All Categories selected -> paginated getAllRawMaterialItems (pageSize = 20) + server search
+  // - Specific category/categories selected -> getRawMaterialByCategory with cat_id_list
   useEffect(() => {
-    if (!selectedCategoryFilter) {
+    let isMounted = true;
+
+    if (selectedCategoryIds.length === 0) {
+      materialFetchKeyRef.current = '';
+      loadingMoreMaterialsRef.current = false;
       setBackendCategoryItems([]);
+      setMaterialPage(1);
+      setHasMoreMaterials(false);
+      setLoadingCategoryRM(false);
+      setLoadingMoreMaterials(false);
       return;
     }
-    let isMounted = true;
-    const matchedCat = distinctCategories.find(
-      (c) =>
-        String(c.id) === String(selectedCategoryFilter) ||
-        String(c.name).toLowerCase() === String(selectedCategoryFilter).toLowerCase()
-    );
-    const catId = matchedCat?.id || selectedCategoryFilter;
-    if (!catId) return;
 
-    const fetchByCategory = async () => {
+    const searchTerm = materialSearch.trim();
+    const catKey = isAllCategoriesSelected
+      ? `ALL::${searchTerm}`
+      : `CAT:${selectedCategoryIds.join(',')}`;
+    materialFetchKeyRef.current = catKey;
+    loadingMoreMaterialsRef.current = false;
+    setMaterialPage(1);
+    setHasMoreMaterials(false);
+    setLoadingMoreMaterials(false);
+
+    const loadItems = async () => {
       setLoadingCategoryRM(true);
       try {
-        const res = await getRawMaterialByCategory({ cat_id_list: catId, page: 0, size: 200 });
-        const data = res?.data?.data ?? res?.data ?? [];
-        const list = Array.isArray(data)
-          ? data
-          : data?.["Raw Material Details"] || data?.rawMaterials || data?.items || data?.content || [];
-        if (isMounted && Array.isArray(list)) {
-          const formatted = list.map((item) => {
-            const id = item.id || item.rawMaterialId;
-            const name = item.nameEnglish || item.rawMaterialName || item.name || item.materialName || 'Item';
-            const uomId = item.unit?.id || item.unitId || item.uomId || 0;
-            const uomName =
-              item.unit?.nameEnglish ||
-              item.unit?.name ||
-              item.unit?.symbolEnglish ||
-              item.uomName ||
-              item.unitName ||
-              item.baseUom ||
-              'kg';
-            const rate = item.supplierRate ?? item.rate ?? item.lastPurchaseRate ?? 0;
-            return {
-              id,
-              rawMaterialId: id,
-              name,
-              rawMaterialName: name,
-              categoryName: item.rawMaterialCat?.nameEnglish || item.categoryName || matchedCat?.name || '',
-              catId: item.rawMaterialCat?.id || item.rawMaterialCatId || catId,
-              rawMaterialCatId: item.rawMaterialCat?.id || item.rawMaterialCatId || catId,
-              uomId,
-              unitId: uomId,
-              uomName,
-              unitName: uomName,
-              rate,
-            };
+        if (isAllCategoriesSelected) {
+          const res = await getAllRawMaterialItems(
+            0,
+            0,
+            true,
+            searchTerm,
+            1,
+            RAW_MATERIAL_PAGE_SIZE,
+            organizationId,
+            subOutletId
+          );
+          if (!isMounted || materialFetchKeyRef.current !== catKey) return;
+
+          const { items: rawPage, hasMore } = extractRawMaterialPage(res, 1, RAW_MATERIAL_PAGE_SIZE);
+          const formatted = rawPage.map((item) => formatRawMaterialItem(item));
+          cacheRawMaterials(formatted);
+          setBackendCategoryItems(mergePaginatedItems([], formatted, 1));
+          setMaterialPage(1);
+          setHasMoreMaterials(hasMore);
+        } else {
+          const catIds = selectedCategoryIds
+            .map((val) => {
+              const matchedCat = distinctCategories.find(
+                (c) => String(c.id || c.name) === String(val)
+              );
+              return matchedCat?.id || val;
+            })
+            .filter(Boolean);
+
+          if (catIds.length === 0) {
+            setBackendCategoryItems([]);
+            return;
+          }
+
+          const res = await getRawMaterialByCategory({
+            cat_id_list: catIds,
+            page: 0,
+            size: 200,
           });
-          setBackendCategoryItems(formatted);
+          if (!isMounted || materialFetchKeyRef.current !== catKey) return;
+
+          const list = extractRawMaterials(res);
+          const formatted = (Array.isArray(list) ? list : []).map((item) =>
+            formatRawMaterialItem(item)
+          );
+          cacheRawMaterials(formatted);
+          setBackendCategoryItems(mergePaginatedItems([], formatted, 1));
+          setHasMoreMaterials(false);
         }
       } catch (err) {
-        console.warn('getRawMaterialByCategory error in RecipeAllocation:', err);
+        console.warn('Error fetching materials for category filter in RecipeAllocation:', err);
+        if (isMounted && materialFetchKeyRef.current === catKey) {
+          setBackendCategoryItems([]);
+          setHasMoreMaterials(false);
+        }
       } finally {
         if (isMounted) setLoadingCategoryRM(false);
       }
     };
-    fetchByCategory();
+
+    loadItems();
     return () => {
       isMounted = false;
     };
-  }, [selectedCategoryFilter, distinctCategories]);
+  }, [
+    selectedCategoryIds,
+    isAllCategoriesSelected,
+    materialSearch,
+    distinctCategories,
+    organizationId,
+    subOutletId,
+    formatRawMaterialItem,
+    cacheRawMaterials,
+  ]);
 
-  // Current items for selected material type & category filter
+  useEffect(() => {
+    return () => {
+      if (materialSearchTimerRef.current) {
+        clearTimeout(materialSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleMaterialSearch = useCallback((term) => {
+    const trimmed = (term ?? '').trim();
+    if (materialSearchTimerRef.current) {
+      clearTimeout(materialSearchTimerRef.current);
+    }
+    if (trimmed === materialSearchRef.current) return;
+    materialSearchTimerRef.current = setTimeout(() => {
+      materialSearchRef.current = trimmed;
+      setMaterialSearch(trimmed);
+    }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  const handleLoadMoreMaterials = useCallback(async () => {
+    if (
+      !isAllCategoriesSelected ||
+      !hasMoreMaterials ||
+      loadingMoreMaterialsRef.current ||
+      loadingCategoryRM
+    ) {
+      return;
+    }
+
+    const reqKey = materialFetchKeyRef.current;
+    const activeSearch = materialSearchRef.current;
+    const nextPage = materialPage + 1;
+    loadingMoreMaterialsRef.current = true;
+    setLoadingMoreMaterials(true);
+
+    try {
+      const res = await getAllRawMaterialItems(
+        0,
+        0,
+        true,
+        activeSearch,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE,
+        organizationId,
+        subOutletId
+      );
+      if (materialFetchKeyRef.current !== reqKey) return;
+
+      const { items: rawPage, hasMore } = extractRawMaterialPage(
+        res,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      const formatted = rawPage.map((item) => formatRawMaterialItem(item));
+      cacheRawMaterials(formatted);
+      setBackendCategoryItems((prev) => mergePaginatedItems(prev, formatted, nextPage));
+      setMaterialPage(nextPage);
+      setHasMoreMaterials(hasMore);
+    } catch (err) {
+      console.warn('Failed to load more raw materials in RecipeAllocation:', err);
+    } finally {
+      loadingMoreMaterialsRef.current = false;
+      setLoadingMoreMaterials(false);
+    }
+  }, [
+    isAllCategoriesSelected,
+    hasMoreMaterials,
+    loadingCategoryRM,
+    materialPage,
+    organizationId,
+    subOutletId,
+    formatRawMaterialItem,
+    cacheRawMaterials,
+  ]);
+
+  // Current items for selected categories / material type
   const currentAvailableItems = useMemo(() => {
-    let baseList = [];
+    if (selectedCategoryIds.length > 0) {
+      return backendCategoryItems;
+    }
+    const isRawType = String(newMatType || '').toLowerCase().includes('raw');
+    if (isRawType) {
+      return [];
+    }
     const matchedType = categoryTypes.find(
       (t) => (t.name || t.nameEnglish || '').toLowerCase() === newMatType.toLowerCase()
     );
     const byName = materialsByType[newMatType];
     const byId = matchedType ? materialsByType[matchedType.id] : null;
-
-    if (Array.isArray(byName) && byName.length > 0) baseList = byName;
-    else if (Array.isArray(byId) && byId.length > 0) baseList = byId;
-    else if (Array.isArray(allRawMaterials) && allRawMaterials.length > 0) {
-      const filtered = allRawMaterials.filter((item) => {
-        const typeStr = (item.typeName || item.categoryName || '').toLowerCase();
-        const search = newMatType.toLowerCase();
-        return (
-          typeStr.includes(search) ||
-          (search.includes('consum') && typeStr.includes('consum')) ||
-          (search.includes('capital') && typeStr.includes('capital')) ||
-          (search.includes('dispos') && typeStr.includes('dispos')) ||
-          (search.includes('raw') && !typeStr.includes('consum') && !typeStr.includes('capital') && !typeStr.includes('dispos'))
-        );
-      });
-      baseList = filtered.length > 0 ? filtered : allRawMaterials;
-    } else if (Array.isArray(materialsByType['Raw Material']) && materialsByType['Raw Material'].length > 0) {
-      baseList = materialsByType['Raw Material'];
-    }
-
-    if (selectedCategoryFilter) {
-      if (backendCategoryItems.length > 0) {
-        return backendCategoryItems;
-      }
-      const filterLower = String(selectedCategoryFilter).toLowerCase();
-      return baseList.filter((m) => {
-        const catName = String(m.categoryName || m.category || '').toLowerCase();
-        const catId = String(m.catId || m.rawMaterialCatId || '');
-        return (
-          catName === filterLower ||
-          catName.includes(filterLower) ||
-          catId === String(selectedCategoryFilter)
-        );
-      });
-    }
-
-    return baseList;
-  }, [materialsByType, newMatType, categoryTypes, allRawMaterials, selectedCategoryFilter, backendCategoryItems]);
+    if (Array.isArray(byName) && byName.length > 0) return byName;
+    if (Array.isArray(byId) && byId.length > 0) return byId;
+    return [];
+  }, [selectedCategoryIds, backendCategoryItems, materialsByType, newMatType, categoryTypes]);
 
   const handleMaterialNameChange = (val) => {
     setNewMatName(val);
@@ -1796,7 +1832,9 @@ export const RecipeAllocation = () => {
     const qty = Number(newMatQty) || 0;
     const rate = Number(newMatRate) || 0;
     const chosenShiftOpt =
-      mealStructureOptions.find((o) => o.value === (newMatShift || selectedAdditionalShift)) ||
+      mealStructureOptions.find(
+        (o) => o.value === (newMatShift || selectedAdditionalShift)
+      ) ||
       mealStructureOptions[0] ||
       null;
 
@@ -1857,7 +1895,6 @@ export const RecipeAllocation = () => {
 
     setAdditionalMaterials((prev) => [...prev, newEntry]);
     if (chosenShiftOpt?.value) {
-      setSelectedAdditionalShift(chosenShiftOpt.value);
       setNewMatShift(chosenShiftOpt.value);
     }
     setExpandedAdditionalMatKey(matClientKey);
@@ -1873,6 +1910,42 @@ export const RecipeAllocation = () => {
 
   const getAdditionalMatKey = (mat, idx) =>
     mat.clientKey || (mat.id > 0 ? `am-${mat.id}` : `am-idx-${idx}`);
+
+  const confirmApplyGlobalShift = () => {
+    if (!pendingGlobalShift) return;
+    setAdditionalMaterials((prev) =>
+      prev.map((m) => ({
+        ...m,
+        shiftValue: pendingGlobalShift.value,
+        mealTypeId: Number(pendingGlobalShift.mealTypeId || 0),
+        mealTypeName: pendingGlobalShift.label || '',
+        mealStructureId: Number(pendingGlobalShift.mealStructureId || 0),
+        mealStructureName: pendingGlobalShift.label || '',
+      }))
+    );
+    setSelectedAdditionalShift(pendingGlobalShift.value);
+    setNewMatShift(pendingGlobalShift.value);
+    notify.success(`Applied ${pendingGlobalShift.label} shift to all additional raw materials.`);
+    setPendingGlobalShift(null);
+  };
+
+  const handleAdditionalShiftChange = (matKey, shiftVal) => {
+    const chosenShiftOpt = mealStructureOptions.find((o) => o.value === shiftVal);
+    if (!chosenShiftOpt) return;
+    setAdditionalMaterials((prev) =>
+      prev.map((m, idx) => {
+        if (getAdditionalMatKey(m, idx) !== matKey) return m;
+        return {
+          ...m,
+          shiftValue: chosenShiftOpt.value,
+          mealTypeId: Number(chosenShiftOpt.mealTypeId || 0),
+          mealTypeName: chosenShiftOpt.label || '',
+          mealStructureId: Number(chosenShiftOpt.mealStructureId || 0),
+          mealStructureName: chosenShiftOpt.label || '',
+        };
+      })
+    );
+  };
 
   const handleRemoveMaterialItem = (matKey) => {
     setAdditionalMaterials((prev) =>
@@ -2956,7 +3029,7 @@ export const RecipeAllocation = () => {
       productionsuboutletId: Number(productionsuboutletId || 0),
       rawMaterialIssueLocationId: Number(stockInLocationId || 0),
       rawMaterialIssueStoreId: Number(state.issueStoreId || stockInSubOutletId || stockInLocationId || 0),
-      rawMaterialIssueStoreName: issueStore || '',
+      rawMaterialIssueStoreName: selectedStore || matchedStore?.name || initialIssueStore || '',
       rawMaterialIssueSubOutletId: Number(stockInSubOutletId || 0),
       remarks: state.notes || prefillData?.remarks || '',
       servingDate: productionDate || prefillData?.servingDate || new Date().toISOString().split('T')[0],
@@ -3129,8 +3202,8 @@ export const RecipeAllocation = () => {
           producingKitchen,
           productionLocationId,
           productionsuboutletId,
-          issueStore: selectedStore,
-          issueStoreId: isSubOutletMenuPlan ? stockInLocationId : stockInSubOutletId,
+          issueStore: selectedStore || matchedStore?.name || initialIssueStore || '',
+          issueStoreId: isSubUnitStoreSelected ? stockInLocationId : stockInSubOutletId,
           stockInOrganizationId,
           stockInSubOutletId,
           stockInLocationId,
@@ -3152,8 +3225,8 @@ export const RecipeAllocation = () => {
             stockInOrganizationId,
             stockInSubOutletId,
             stockInLocationId,
-            issueStore: selectedStore,
-            issueStoreId: isSubOutletMenuPlan ? stockInLocationId : stockInSubOutletId,
+            issueStore: selectedStore || matchedStore?.name || initialIssueStore || '',
+            issueStoreId: isSubUnitStoreSelected ? stockInLocationId : stockInSubOutletId,
             organizationId,
             subOutletId,
             items:
@@ -3192,7 +3265,12 @@ export const RecipeAllocation = () => {
           producingKitchen,
           productionLocationId: Number(productionLocationId || 0),
           productionsuboutletId: Number(productionsuboutletId || 0),
-          issueStore,
+          issueStore: selectedStore || matchedStore?.name || initialIssueStore || '',
+          issueStoreId: isSubUnitStoreSelected ? stockInLocationId : stockInSubOutletId,
+          stockInOrganizationId,
+          stockInSubOutletId,
+          stockInLocationId,
+          storeOptions,
           recipes,
           additionalMaterials,
           mealTypeId,
@@ -3254,10 +3332,19 @@ export const RecipeAllocation = () => {
               if (pId > 0) {
                 navigate(`/production/plans/edit/${pId}`, { state: { ...state, planId: pId, isEdit: true } });
               } else {
-                navigate('/production/plans/create', { state });
+                navigate('/production/plans/create', {
+                  state: {
+                    ...state,
+                    dayPlan: state.dayPlan || state.selectedPlan || prefillData,
+                    items: recipes,
+                    additionalMaterials,
+                  },
+                });
               }
             }
-            if (num === 3) navigate(`/production/plans/${pId || planId}/sourcing`, { state });
+            if (num === 3 && !saving) {
+              handleContinue();
+            }
           }}
         />
 
@@ -3502,7 +3589,6 @@ export const RecipeAllocation = () => {
                               <div className="space-y-2.5">
                                 <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
                                   <span className="flex items-center gap-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-[#084E92]" />
                                     Destination Splits for {recipe.recipeName}
                                   </span>
                                   <div className="flex items-center gap-3 text-[11px]">
@@ -3639,7 +3725,7 @@ export const RecipeAllocation = () => {
                 <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2 flex-wrap">
                   <span>Additional Raw Materials & Consumables</span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-200">
-                    {filteredAdditionalMaterials.length} Items in Shift ({additionalMaterials.length} Total)
+                    {additionalMaterials.length} Items
                   </span>
                 </h4>
                 <p className="text-[11px] text-gray-500 mt-0.5">
@@ -3649,22 +3735,19 @@ export const RecipeAllocation = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-              {/* Shift Selection (No "All Shifts" option) */}
+              {/* Global Shift Selection (applies to all additional raw materials after confirmation) */}
               {mealStructureOptions.length > 0 && (
                 <Select
                   value={selectedAdditionalShift}
                   onValueChange={(val) => {
-                    setSelectedAdditionalShift(val);
-                    setNewMatShift(val);
-                    const matching = additionalMaterials.filter((m) =>
-                      isAdditionalMatInShift(m, val)
-                    );
-                    if (matching.length > 0) {
-                      const idx = additionalMaterials.indexOf(matching[0]);
-                      setExpandedAdditionalMatKey(getAdditionalMatKey(matching[0], idx));
-                    } else {
-                      setExpandedAdditionalMatKey(null);
+                    const chosenOpt = mealStructureOptions.find((o) => o.value === val);
+                    if (!chosenOpt) return;
+                    if (additionalMaterials.length === 0) {
+                      setSelectedAdditionalShift(val);
+                      setNewMatShift(val);
+                      return;
                     }
+                    setPendingGlobalShift(chosenOpt);
                   }}
                 >
                   <SelectTrigger className="w-[180px] h-9 border-[#C3C6D1] rounded-xl bg-white text-xs font-medium">
@@ -3688,8 +3771,10 @@ export const RecipeAllocation = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (!showAddMaterial && selectedAdditionalShift) {
-                    setNewMatShift(selectedAdditionalShift);
+                  if (!showAddMaterial) {
+                    setNewMatShift(
+                      selectedAdditionalShift || mealStructureOptions[0]?.value || ''
+                    );
                   }
                   setShowAddMaterial(!showAddMaterial);
                 }}
@@ -3740,31 +3825,37 @@ export const RecipeAllocation = () => {
                   </select>
                 </div>
 
-                {/* Category Filter Dropdown with SearchableSelect */}
+                {/* Multi-select Category Filter Dropdown with All Categories option */}
                 <div className="sm:col-span-4">
                   <label className="text-[11px] font-semibold text-gray-600 block mb-1">
                     Category Filter
                   </label>
-                  <SearchableSelect
-                    value={selectedCategoryFilter}
-                    onChange={(e) => {
-                      setSelectedCategoryFilter(e.target.value);
+                  <MultiSelectFilter
+                    options={distinctCategories.map((c) => ({
+                      value: String(c.id || c.name),
+                      label: c.name,
+                    }))}
+                    selected={selectedCategoryIds}
+                    onChange={(newIds) => {
+                      setSelectedCategoryIds(newIds);
+                      setMaterialSearch('');
+                      materialSearchRef.current = '';
                       setNewMatName('');
                       setNewMatId(0);
+                      setNewMatUnitId(0);
                     }}
-                    options={[
-                      { value: '', label: 'All Categories' },
-                      ...distinctCategories.map((c) => ({
-                        value: String(c.id || c.name),
-                        label: c.name,
-                      })),
-                    ]}
-                    placeholder="All Categories"
-                    className="w-full"
+                    loading={loadingMaterials}
+                    placeholder="Select categories..."
+                    loadingPlaceholder="Loading categories..."
+                    allLabel="All Categories"
+                    allSelectedLabel={`All Categories (${distinctCategories.length})`}
+                    emptyText="No categories found."
+                    fallbackLabelPrefix="Category"
+                    className="h-9! rounded-lg! border-slate-200!"
                   />
                 </div>
 
-                {/* Material Item Selector with SearchableSelect */}
+                {/* Material Item Selector with SearchableSelect (paginated when All Categories is selected) */}
                 <div className="sm:col-span-5">
                   <label className="text-[11px] font-semibold text-gray-600 block mb-1">
                     Item Name <span className="text-rose-500">*</span>
@@ -3772,13 +3863,28 @@ export const RecipeAllocation = () => {
                   <SearchableSelect
                     value={newMatName}
                     loading={loadingCategoryRM}
+                    disabled={
+                      selectedCategoryIds.length === 0 &&
+                      String(newMatType || '').toLowerCase().includes('raw')
+                    }
+                    hasMore={isAllCategoriesSelected && hasMoreMaterials}
+                    loadingMore={loadingMoreMaterials}
+                    onLoadMore={handleLoadMoreMaterials}
+                    onSearch={isAllCategoriesSelected ? handleMaterialSearch : undefined}
                     onChange={(e) => handleMaterialNameChange(e.target.value)}
                     options={currentAvailableItems.map((item) => ({
                       value: item.rawMaterialName || item.name || item.materialName,
                       label: `${item.rawMaterialName || item.name || item.materialName}${item.uomName || item.unitName ? ` (${item.uomName || item.unitName})` : ''}`,
                     }))}
-                    placeholder={loadingCategoryRM ? "Loading items..." : `Select ${newMatType}...`}
-                    className="w-full"
+                    placeholder={
+                      selectedCategoryIds.length === 0 &&
+                      String(newMatType || '').toLowerCase().includes('raw')
+                        ? 'Select category or All Categories first...'
+                        : loadingCategoryRM
+                          ? 'Loading items...'
+                          : `Select ${newMatType}...`
+                    }
+                    className="h-9"
                   />
                 </div>
               </div>
@@ -3790,7 +3896,12 @@ export const RecipeAllocation = () => {
                     Shift <span className="text-rose-500">*</span>
                   </label>
                   <select
-                    value={newMatShift || selectedAdditionalShift}
+                    value={
+                      newMatShift ||
+                      selectedAdditionalShift ||
+                      mealStructureOptions[0]?.value ||
+                      ''
+                    }
                     onChange={(e) => setNewMatShift(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none"
                   >
@@ -3848,10 +3959,9 @@ export const RecipeAllocation = () => {
           )}
 
           {/* Table of Added Additional Materials */}
-          {filteredAdditionalMaterials.length === 0 ? (
+          {additionalMaterials.length === 0 ? (
             <div className="py-6 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl">
-              No additional materials added for{' '}
-              {mealStructureOptions.find((o) => o.value === selectedAdditionalShift)?.label || 'this shift'}.
+              No additional materials added yet.
             </div>
           ) : (
             <div className="border border-gray-100 rounded-xl overflow-hidden">
@@ -3867,8 +3977,7 @@ export const RecipeAllocation = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredAdditionalMaterials.map((mat) => {
-                    const actualIdx = additionalMaterials.indexOf(mat);
+                  {additionalMaterials.map((mat, actualIdx) => {
                     const matKey = getAdditionalMatKey(mat, actualIdx);
                     const isMatExpanded = expandedAdditionalMatKey === matKey;
                     const matchedRm =
@@ -3907,6 +4016,12 @@ export const RecipeAllocation = () => {
                       mat.mealStructureName ||
                       mealStructureOptions.find((o) => isAdditionalMatInShift(mat, o.value))?.label ||
                       'Shift';
+                    const currentMatShiftValue =
+                      (mat.shiftValue && mealStructureOptions.some((o) => o.value === mat.shiftValue)
+                        ? mat.shiftValue
+                        : mealStructureOptions.find((o) => isAdditionalMatInShift(mat, o.value))?.value) ||
+                      mealStructureOptions[0]?.value ||
+                      '';
                     const matAllocs = mat.allocations || [];
                     const matAllocQtySum = matAllocs.reduce(
                       (sum, a) => sum + (Number(a.allocatedQty) || 0),
@@ -3960,9 +4075,24 @@ export const RecipeAllocation = () => {
                             </span>
                           </td>
                           <td className="py-2.5 px-3">
-                            <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                              {shiftLabel}
-                            </span>
+                            {mealStructureOptions.length > 0 ? (
+                              <select
+                                value={currentMatShiftValue}
+                                onChange={(e) => handleAdditionalShiftChange(matKey, e.target.value)}
+                                aria-label={`Select shift for ${resolvedName}`}
+                                className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:border-[#084E92] focus:outline-none cursor-pointer"
+                              >
+                                {mealStructureOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                {shiftLabel}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1">
@@ -4010,7 +4140,6 @@ export const RecipeAllocation = () => {
                               <div className="space-y-2.5">
                                 <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
                                   <span className="flex items-center gap-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-[#084E92]" />
                                     Destination Splits for {resolvedName}
                                   </span>
                                   <div className="flex items-center gap-3 text-[11px]">
@@ -4214,6 +4343,61 @@ export const RecipeAllocation = () => {
           allRawMaterials={allRawMaterials}
           materialsByType={materialsByType}
         />
+      )}
+      {/* Confirmation Modal for Global Shift Change on Additional Raw Materials */}
+      {pendingGlobalShift && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-2xl p-6 space-y-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-global-shift-title"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 border border-blue-200">
+                  <Package size={18} />
+                </div>
+                <div className="space-y-1">
+                  <h3 id="confirm-global-shift-title" className="text-sm font-bold text-slate-900">
+                    Apply Shift to All Additional Raw Materials
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Are you sure you want to set the shift to{' '}
+                    <strong className="text-slate-900">{pendingGlobalShift.label}</strong> for all{' '}
+                    <strong className="text-slate-900">{additionalMaterials.length}</strong>{' '}
+                    additional raw material item{additionalMaterials.length === 1 ? '' : 's'}?
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingGlobalShift(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close confirmation"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingGlobalShift(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmApplyGlobalShift}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
+              >
+                Confirm & Apply
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </Container>
   );

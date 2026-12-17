@@ -86,7 +86,9 @@ const INITIAL_FILTERS = {
 
 const CHILD_ROUTES = [
   '/production/prep-waste/create',
+  '/production/prep-waste/view',
   '/production/plans/:planId/prep-waste',
+  '/production/plans/:planId/prep-waste/view',
 ];
 
 const PreparationWasteListing = () => {
@@ -360,7 +362,12 @@ const PreparationWasteListing = () => {
         resolvedMealTypeId = Number(mealTypes[0].id);
       }
 
-      navigate(`/production/plans/${targetPlanId}/prep-waste`, {
+      const targetPath =
+        mode === 'view'
+          ? `/production/plans/${targetPlanId}/prep-waste/view`
+          : `/production/plans/${targetPlanId}/prep-waste`;
+
+      navigate(targetPath, {
         state: {
           mode,
           prepWasteRecord: row,
@@ -408,17 +415,21 @@ const PreparationWasteListing = () => {
             className="text-[#43474F] font-semibold uppercase text-[11px]"
           />
         ),
-        cell: ({ row }) => (
-          <button
-            type="button"
-            onClick={() => handleOpenEntry(row.original, 'edit')}
-            className="px-1.5 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap truncate max-w-full"
-          >
-            {row.original.planCode ||
-              row.original.prepWasteCode ||
-              `PP-${row.original.productionPlanId || row.original.id}`}
-          </button>
-        ),
+        cell: ({ row }) => {
+          const rawStatus = String(row.original.status || '').toUpperCase();
+          const isLocked = rawStatus === 'APPROVED' || rawStatus === 'COMPLETED';
+          return (
+            <button
+              type="button"
+              onClick={() => handleOpenEntry(row.original, isLocked ? 'view' : 'edit')}
+              className="px-1.5 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap truncate max-w-full"
+            >
+              {row.original.planCode ||
+                row.original.prepWasteCode ||
+                `PP-${row.original.productionPlanId || row.original.id}`}
+            </button>
+          );
+        },
         size: 108,
       },
       {

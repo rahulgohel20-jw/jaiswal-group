@@ -497,8 +497,8 @@ export const CreateProposal = () => {
           : null;
 
     if (!effectiveProposalTypeId) {
-      notify.warning('Proposal type ID is required');
-      throw new Error('Proposal type ID is required');
+      notify.warning('Segment is required');
+      throw new Error('Segment ID is required');
     }
 
     // Validation for phone and email

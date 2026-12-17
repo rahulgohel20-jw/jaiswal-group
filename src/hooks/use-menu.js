@@ -1,23 +1,33 @@
 export const PROPOSAL_MASTER_ROUTES = [
-  '/proposal/meal-type-master',
-  '/proposal/meal-slot-master',
-  '/proposal/meal-structure-master',
-  '/proposal/meal-structure/',
   '/proposal/man-power-master',
   '/proposal/cost-type-master',
+  '/proposal/segment-master',
   '/proposal/proposal-type-master',
   '/proposal/proposal-type',
+];
+
+export const PRODUCTION_MASTER_ROUTES = [
+  '/production/meal-type-master',
+  '/production/meal-structure-master',
+  '/production/meal-structure/',
 ];
 
 export const isProposalMasterPath = (pathname) =>
   PROPOSAL_MASTER_ROUTES.some((prefix) => pathname.startsWith(prefix));
 
+export const isProductionMasterPath = (pathname) =>
+  PRODUCTION_MASTER_ROUTES.some((prefix) => pathname.startsWith(prefix));
+
 export const getProposalMasterActivePath = (pathname) => {
-  if (pathname.startsWith('/proposal/meal-structure/')) {
-    return '/proposal/meal-structure-master';
+  if (pathname.startsWith('/proposal/segment-master') || pathname.startsWith('/proposal/proposal-type')) {
+    return '/proposal/segment-master';
   }
-  if (pathname.startsWith('/proposal/proposal-type')) {
-    return '/proposal/proposal-type-master';
+  return pathname;
+};
+
+export const getProductionMasterActivePath = (pathname) => {
+  if (pathname.startsWith('/production/meal-structure/')) {
+    return '/production/meal-structure-master';
   }
   return pathname;
 };
@@ -26,14 +36,19 @@ export const matchProposalMasterPath = (pathname, path) => {
   if (!isProposalMasterPath(pathname)) return null;
   if (path === '/proposal' || path === '/proposals') return false;
   if (
-    pathname.startsWith('/proposal/meal-structure/') &&
-    path === '/proposal/meal-structure-master'
+    (pathname.startsWith('/proposal/segment-master') || pathname.startsWith('/proposal/proposal-type')) &&
+    path === '/proposal/segment-master'
   ) {
     return true;
   }
+  return null;
+};
+
+export const matchProductionMasterPath = (pathname, path) => {
+  if (!isProductionMasterPath(pathname)) return null;
   if (
-    pathname.startsWith('/proposal/proposal-type') &&
-    path === '/proposal/proposal-type-master'
+    pathname.startsWith('/production/meal-structure/') &&
+    path === '/production/meal-structure-master'
   ) {
     return true;
   }
@@ -50,6 +65,10 @@ export const useMenu = (pathname) => {
     const proposalMasterMatch = matchProposalMasterPath(pathname, path);
     if (proposalMasterMatch !== null) {
       return proposalMasterMatch;
+    }
+    const productionMasterMatch = matchProductionMasterPath(pathname, path);
+    if (productionMasterMatch !== null) {
+      return productionMasterMatch;
     }
     if (isVendorPriceApproval) {
       if (path === '/material/vendor-price-approval') return true;

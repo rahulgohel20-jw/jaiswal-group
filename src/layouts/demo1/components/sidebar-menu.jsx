@@ -20,8 +20,11 @@ import { filterMenuByPermissions } from '@/utils/permissions';
 import { useAuth } from '@/auth/context/auth-context';
 import { buildEventSsoUrl } from '@/utils/eventSso';
 import {
+  getProductionMasterActivePath,
   getProposalMasterActivePath,
+  isProductionMasterPath,
   isProposalMasterPath,
+  matchProductionMasterPath,
   matchProposalMasterPath,
 } from '@/hooks/use-menu';
 
@@ -43,6 +46,9 @@ export function SidebarMenu() {
     }
     if (isProposalMasterPath(pathname)) {
       return getProposalMasterActivePath(pathname);
+    }
+    if (isProductionMasterPath(pathname)) {
+      return getProductionMasterActivePath(pathname);
     }
     if (
       pathname === '/proposals-approval' ||
@@ -94,6 +100,11 @@ export function SidebarMenu() {
       const proposalMasterMatch = matchProposalMasterPath(pathname, path);
       if (proposalMasterMatch !== null) {
         return proposalMasterMatch;
+      }
+
+      const productionMasterMatch = matchProductionMasterPath(pathname, path);
+      if (productionMasterMatch !== null) {
+        return productionMasterMatch;
       }
 
       const isProposalApproval =

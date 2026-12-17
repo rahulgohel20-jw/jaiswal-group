@@ -72,7 +72,13 @@ export const normalizeUsageItems = (list = [], ingredient = null) => {
       (qtyVal > 0 && rateVal > 0 ? qtyVal * rateVal : 0)
     );
 
-    const defaultIssueQty = Number(qtyVal.toFixed(3));
+    const rawIssueQty =
+      u.allocatedIssueQty !== undefined && u.allocatedIssueQty !== null
+        ? Number(u.allocatedIssueQty)
+        : u.issueQty !== undefined && u.issueQty !== null
+          ? Number(u.issueQty)
+          : qtyVal;
+    const defaultIssueQty = Number(rawIssueQty.toFixed(3));
 
     return {
       usageKey:
@@ -100,6 +106,8 @@ export const normalizeUsageItems = (list = [], ingredient = null) => {
 export const IngredientDetailsModal = ({
   isOpen,
   onClose,
+  mode = 'view',
+  fetchKey = 0,
   ingredient,
   ingredientName = 'Paneer',
   productionPlanId = 0,
@@ -107,6 +115,7 @@ export const IngredientDetailsModal = ({
   onUpdateUsageIssueQty,
   onUsagesLoaded,
 }) => {
+  const isEditable = mode === 'edit';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [usageList, setUsageList] = useState([]);
@@ -132,13 +141,6 @@ export const IngredientDetailsModal = ({
       return;
     }
 
-    if (Array.isArray(initialUsages)) {
-      setUsageList(initialUsages);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-
     let isMounted = true;
     const fetchUsage = async () => {
       setLoading(true);
@@ -154,8 +156,20 @@ export const IngredientDetailsModal = ({
         const data = res?.data?.data ?? res?.data ?? [];
         const list = extractUsageList(data);
         const mapped = normalizeUsageItems(list, ingredient);
-        setUsageList(mapped);
-        onUsagesLoaded?.(mapped);
+        const editedByKey =
+          initialUsages && !Array.isArray(initialUsages)
+            ? initialUsages.editedByKey
+            : null;
+        const merged =
+          editedByKey && Object.keys(editedByKey).length > 0
+            ? mapped.map((row) =>
+                Object.prototype.hasOwnProperty.call(editedByKey, row.usageKey)
+                  ? { ...row, issueQty: editedByKey[row.usageKey] }
+                  : row
+              )
+            : mapped;
+        setUsageList(merged);
+        onUsagesLoaded?.(merged);
       } catch (err) {
         console.warn('Failed to load raw material usage:', err);
         if (isMounted) {
@@ -176,9 +190,10 @@ export const IngredientDetailsModal = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, rawMaterialId, productionPlanId, initialUsages]);
+  }, [isOpen, fetchKey, rawMaterialId, productionPlanId]);
 
   const handleIssueQtyEdit = (usageKey, valueStr) => {
+    if (!isEditable) return;
     const rawVal = valueStr === '' ? '' : valueStr;
     setUsageList((prev) =>
       prev.map((row) =>
@@ -209,9 +224,13 @@ export const IngredientDetailsModal = ({
               <UtensilsCrossed size={20} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-gray-900">Ingredient Details</h3>
+              <h3 className="text-sm font-bold text-gray-900">
+                {isEditable ? 'Edit Issue Quantity' : 'Ingredient Details'}
+              </h3>
               <p className="text-xs text-gray-500">
-                View ingredient requirements and estimated costs across recipes.
+                {isEditable
+                  ? 'Adjust issue quantities across recipes for this ingredient.'
+                  : 'View ingredient requirements and estimated costs across recipes.'}
               </p>
             </div>
           </div>
@@ -277,17 +296,23 @@ export const IngredientDetailsModal = ({
                       {alloc.quantity} {alloc.unit}
                     </td>
                     <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center justify-center gap-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          step="any"
-                          value={alloc.issueQty ?? ''}
-                          onChange={(e) => handleIssueQtyEdit(alloc.usageKey, e.target.value)}
-                          className="h-7 w-20 px-2 rounded-lg border border-[#C3C6D1] bg-white text-xs font-semibold text-center text-gray-800 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]"
-                        />
-                        <span className="text-[11px] text-gray-500">{alloc.unit}</span>
-                      </div>
+                      {isEditable ? (
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={alloc.issueQty ?? ''}
+                            onChange={(e) => handleIssueQtyEdit(alloc.usageKey, e.target.value)}
+                            className="h-7 w-20 px-2 rounded-lg border border-[#C3C6D1] bg-white text-xs font-semibold text-center text-gray-800 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]"
+                          />
+                          <span className="text-[11px] text-gray-500">{alloc.unit}</span>
+                        </div>
+                      ) : (
+                        <span className="font-semibold text-gray-800">
+                          {alloc.issueQty ?? 0} {alloc.unit}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right text-gray-500 whitespace-nowrap">
                       ₹ {alloc.rate}

@@ -57,7 +57,7 @@ const ProposalTypeModal = ({
   const validate = () => {
     const newErrors = {};
     if (!formData.name.trim()) {
-      newErrors.name = 'Proposal type name is required';
+      newErrors.name = 'Segment name is required';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -113,14 +113,14 @@ const ProposalTypeModal = ({
 
       notify.success(
         isEdit
-          ? 'Proposal type updated successfully'
-          : 'Proposal type added successfully'
+          ? 'Segment updated successfully'
+          : 'Segment added successfully'
       );
       onSuccess?.(payload);
       onClose();
     } catch (err) {
-      console.error('Failed to save proposal type:', err);
-      notify.error(err?.response?.data?.msg || err?.response?.data?.message || 'Failed to save proposal type');
+      console.error('Failed to save segment:', err);
+      notify.error(err?.response?.data?.msg || err?.response?.data?.message || 'Failed to save segment');
     } finally {
       setLoading(false);
     }
@@ -139,7 +139,7 @@ const ProposalTypeModal = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-gray-900">
-                {isEdit ? 'Edit Proposal Type' : 'Add Proposal Type'}
+                {isEdit ? 'Edit Segment' : 'Add Segment'}
               </h3>
             </div>
           </div>
@@ -159,7 +159,7 @@ const ProposalTypeModal = ({
             {/* Name Field */}
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                Proposal Type Name <span className="text-red-500">*</span>
+                Segment Name <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -187,7 +187,7 @@ const ProposalTypeModal = ({
                 value={formData.description}
                 onChange={handleChange}
                 rows={3}
-                placeholder="Enter description for this proposal type..."
+                placeholder="Enter description for this segment..."
                 className="w-full p-3 text-xs rounded-xl border border-[#C3C6D1] bg-white focus:outline-none focus:ring-2 focus:ring-[#084E92]/20 focus:border-[#084E92] transition resize-none"
               />
             </div>
@@ -233,7 +233,7 @@ const ProposalTypeModal = ({
               className="inline-flex items-center gap-2 px-5 py-2 text-xs font-medium text-white bg-[#084E92] rounded-xl hover:bg-[#00376C] transition shadow-xs disabled:opacity-60 cursor-pointer"
             >
               {loading && <Loader2 size={14} className="animate-spin" />}
-              {isEdit ? 'Update Proposal Type' : 'Save Proposal Type'}
+              {isEdit ? 'Update Segment' : 'Save Segment'}
             </button>
           </div>
         </form>

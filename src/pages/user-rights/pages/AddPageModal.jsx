@@ -8,6 +8,7 @@ import {
 } from '@/services/apiServices';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import SearchableSelect from '@/utils/SearchableSelect';
 
 const emptyForm = { pagename: '', moduleId: '' };
 
@@ -51,6 +52,11 @@ const AddPageModal = ({ isOpen, onClose, onSaved, initialData, isViewOnly = fals
   }, [isOpen, initialData]);
 
   const set = (key, val) => setForm((f) => ({ ...f, [key]: val }));
+
+  const moduleOptions = modules.map((m) => ({
+    value: String(m.id ?? m.name),
+    label: m.name || `Module #${m.id}`,
+  }));
 
   if (!isOpen) return null;
 
@@ -146,21 +152,18 @@ const AddPageModal = ({ isOpen, onClose, onSaved, initialData, isViewOnly = fals
               <label className="text-xs font-semibold uppercase tracking-wide text-gray-500">
                 Module Name
               </label>
-              <select
-                value={form.moduleId}
-                onChange={(e) => set('moduleId', e.target.value)}
-                disabled={isViewOnly || modulesLoading}
-                className="mt-1.5 w-full border border-[#C3C6D1] rounded-lg px-3 py-2 outline-none focus:border-[#084E92] bg-white disabled:bg-gray-50"
-              >
-                <option value="">
-                  {modulesLoading ? 'Loading modules...' : 'Select module'}
-                </option>
-                {modules.map((m) => (
-                  <option key={m.id ?? m.name} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+              <div className="mt-1.5">
+                <SearchableSelect
+                  options={moduleOptions}
+                  value={form.moduleId}
+                  onChange={(e) => set('moduleId', e.target.value)}
+                  disabled={isViewOnly || modulesLoading}
+                  loading={modulesLoading}
+                  placeholder={modulesLoading ? 'Loading modules...' : 'Select module'}
+                  isClearable={!isViewOnly}
+                  className="h-10"
+                />
+              </div>
             </div>
           </div>
         </div>

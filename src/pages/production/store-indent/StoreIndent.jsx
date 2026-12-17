@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useLocation, useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Calendar,
   Utensils,
   Store,
@@ -101,17 +103,38 @@ const getPlanStatusMeta = (status) => {
   );
 };
 
-const isShiftAllowedForIndent = (shift) => {
-  const shiftStatus = String(
-    shift?.status || shift?.shiftStatus || shift?.approvalStatus || ''
-  )
+const EXCLUDED_INDENT_STATUSES = ['REJECTED', 'CANCELLED'];
+
+const getDayId = (day) => Number(day?.id ?? day?.menuPlanDayId ?? day?.dayId ?? 0);
+
+// Sufficient when (Live Qty - Committed Qty + Pipeline Qty) >= Required Qty
+const isRowStockSufficient = (row) => {
+  const live = Number(row?.liveStockQty ?? 0);
+  const committed = Number(row?.priorCommittedQty ?? 0);
+  const pipeline = Number(row?.pipelineInboundQty ?? 0);
+  const required = Number(row?.requiredQty ?? 0);
+  const netAvailable = Number((live - committed + pipeline).toFixed(6));
+  const roundedRequired = Number(required.toFixed(6));
+  return netAvailable >= roundedRequired;
+};
+
+const getShiftStatus = (shift) =>
+  String(shift?.status || shift?.shiftStatus || shift?.approvalStatus || '')
     .trim()
     .toUpperCase();
+
+const getDayStatus = (day) =>
+  String(day?.status || day?.dayStatus || '')
+    .trim()
+    .toUpperCase();
+
+const isShiftAllowedForIndent = (shift) => {
+  const shiftStatus = getShiftStatus(shift);
   return !shiftStatus || ALLOWED_INDENT_SHIFT_STATUSES.includes(shiftStatus);
 };
 
 const isDayAllowedForIndent = (day) => {
-  const dayStatus = String(day?.status || day?.dayStatus || '').trim().toUpperCase();
+  const dayStatus = getDayStatus(day);
   if (dayStatus) {
     return ALLOWED_INDENT_DAY_STATUSES.includes(dayStatus);
   }
@@ -119,6 +142,26 @@ const isDayAllowedForIndent = (day) => {
     return day.shifts.some(isShiftAllowedForIndent);
   }
   return true;
+};
+
+const getEligibleDaysForPlan = (plan) => {
+  const rawDays = Array.isArray(plan?.days) ? plan.days : [];
+  if (rawDays.length === 0) return [];
+
+  const strictDays = rawDays.filter(isDayAllowedForIndent);
+  if (strictDays.length > 0) return strictDays;
+
+  return rawDays.filter((day) => !EXCLUDED_INDENT_STATUSES.includes(getDayStatus(day)));
+};
+
+const getEligibleShiftsForDay = (day) => {
+  const rawShifts = Array.isArray(day?.shifts) ? day.shifts : [];
+  if (rawShifts.length === 0) return [];
+
+  const strictShifts = rawShifts.filter(isShiftAllowedForIndent);
+  if (strictShifts.length > 0) return strictShifts;
+
+  return rawShifts.filter((s) => !EXCLUDED_INDENT_STATUSES.includes(getShiftStatus(s)));
 };
 
 const normalizeProcurementRef = (ref, fallbackUom = '') => {
@@ -266,7 +309,17 @@ const extractIndentItemsList = (resData) => {
 };
 
 const StoreIndent = () => {
+  const { planId: routePlanId } = useParams();
+  const location = useLocation();
   const { units, selectedUnitId, effectiveOutletId, companyId, getSubOutlets } = useOrgScope();
+
+  const routeMenuPlan = location.state?.menuPlan || null;
+  const preselectedPlanId = useMemo(() => {
+    const rawId = routePlanId || location.state?.planId || routeMenuPlan?.id;
+    const num = Number(rawId);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }, [routePlanId, location.state?.planId, routeMenuPlan?.id]);
+  const hidePlanSelector = Boolean(preselectedPlanId);
 
   // State: Loading
   const [loadingPlans, setLoadingPlans] = useState(false);
@@ -277,7 +330,7 @@ const StoreIndent = () => {
   const [allMenuPlans, setAllMenuPlans] = useState([]);
   const [planDropdownOpen, setPlanDropdownOpen] = useState(false);
   const [planSearch, setPlanSearch] = useState('');
-  const [selectedPlanId, setSelectedPlanId] = useState(null); // Single ID
+  const [selectedPlanId, setSelectedPlanId] = useState(() => preselectedPlanId || null); // Single ID
 
   // Cache for fully fetched menu plan details: { [planId]: planData }
   const [plansCache, setPlansCache] = useState({});
@@ -399,8 +452,26 @@ const StoreIndent = () => {
   }, []);
 
   useEffect(() => {
-    fetchMenuPlans();
-  }, [fetchMenuPlans]);
+    if (preselectedPlanId && Number(selectedPlanId) !== Number(preselectedPlanId)) {
+      lastInitializedPlanRef.current = null;
+      lastStoreScopeKeyRef.current = '';
+      setSelectedPlanId(preselectedPlanId);
+      setSelectedDayIds([]);
+      setSelectedMealTypeIds([]);
+      setSelectedStores([]);
+      setGeneratedRows([]);
+      setIndentSummary(null);
+      setResponseStores([]);
+      setHasGenerated(false);
+      setSelectedRowKeys(new Set());
+    }
+  }, [preselectedPlanId, selectedPlanId]);
+
+  useEffect(() => {
+    if (!hidePlanSelector) {
+      fetchMenuPlans();
+    }
+  }, [fetchMenuPlans, hidePlanSelector]);
 
   // 2. Fetch full details for selected menu plan into plansCache
   useEffect(() => {
@@ -412,12 +483,16 @@ const StoreIndent = () => {
       setLoadingDetails(true);
       try {
         const res = await getMenuPlanById(selectedPlanId);
-        const data = res?.data?.data ?? res?.data;
+        const rawData = res?.data?.data ?? res?.data;
+        const data = rawData?.menuPlan ?? rawData;
         if (data && isMounted) {
           setPlansCache((prev) => ({ ...prev, [selectedPlanId]: data }));
         }
       } catch (err) {
         console.error('Failed to load menu plan full details:', err);
+        if (isMounted) {
+          notify.error(err, 'Failed to load menu plan days and shifts.');
+        }
       } finally {
         if (isMounted) setLoadingDetails(false);
       }
@@ -429,24 +504,29 @@ const StoreIndent = () => {
     };
   }, [selectedPlanId, plansCache]);
 
-  // Selected plan data from cache or summary list
+  // Selected plan data from cache, summary list, or route state
   const selectedPlan = useMemo(() => {
     if (!selectedPlanId) return null;
-    return plansCache[selectedPlanId] || allMenuPlans.find((p) => p.id === selectedPlanId) || null;
-  }, [selectedPlanId, plansCache, allMenuPlans]);
+    return (
+      plansCache[selectedPlanId] ||
+      allMenuPlans.find((p) => Number(p.id) === Number(selectedPlanId)) ||
+      (routeMenuPlan && Number(routeMenuPlan.id) === Number(selectedPlanId) ? routeMenuPlan : null)
+    );
+  }, [selectedPlanId, plansCache, allMenuPlans, routeMenuPlan]);
 
-  // 3. Populate Available Days from selected plan (APPROVED, PARTIALLY_APPROVED, PARTIALLY_PRODUCTION_PLANNED)
+  // 3. Populate Available Days from selected plan
   const availableDays = useMemo(() => {
     if (!selectedPlan || !Array.isArray(selectedPlan.days)) return [];
-    return selectedPlan.days
-      .filter(isDayAllowedForIndent)
-      .map((day, idx) => ({
+    return getEligibleDaysForPlan(selectedPlan).map((day, idx) => {
+      const resolvedDayId = getDayId(day);
+      return {
         ...day,
-        id: Number(day.id),
+        id: resolvedDayId,
         planId: selectedPlan.id,
         planCode: selectedPlan.planCode,
-        uniqueKey: `${selectedPlan.id}-${day.id || idx}-${day.planDate}`,
-      }));
+        uniqueKey: `${selectedPlan.id}-${resolvedDayId || idx}-${day.planDate}`,
+      };
+    });
   }, [selectedPlan]);
 
   // Initialize multi-selected Days when full plan details load for a plan
@@ -459,30 +539,28 @@ const StoreIndent = () => {
     }
     const cachedPlan = plansCache[selectedPlanId];
     if (!cachedPlan || !Array.isArray(cachedPlan.days)) return;
-    if (lastInitializedPlanRef.current === selectedPlanId) return;
+    if (Number(lastInitializedPlanRef.current) === Number(selectedPlanId)) return;
 
-    lastInitializedPlanRef.current = selectedPlanId;
-    const eligibleDays = cachedPlan.days.filter(isDayAllowedForIndent);
-    const allDayIds = eligibleDays.map((d) => Number(d.id)).filter((id) => id > 0);
+    lastInitializedPlanRef.current = Number(selectedPlanId);
+    const eligibleDays = getEligibleDaysForPlan(cachedPlan);
+    const allDayIds = eligibleDays.map(getDayId).filter((id) => id > 0);
     setSelectedDayIds(allDayIds);
 
     const allMealIds = [];
     const seen = new Set();
     eligibleDays.forEach((day) => {
-      if (Array.isArray(day.shifts)) {
-        day.shifts.filter(isShiftAllowedForIndent).forEach((s) => {
-          const mtId = Number(s.mealTypeId || s.id);
-          if (mtId > 0 && !seen.has(mtId)) {
-            seen.add(mtId);
-            allMealIds.push(mtId);
-          }
-        });
-      }
+      getEligibleShiftsForDay(day).forEach((s) => {
+        const mtId = Number(s.mealTypeId || s.id);
+        if (mtId > 0 && !seen.has(mtId)) {
+          seen.add(mtId);
+          allMealIds.push(mtId);
+        }
+      });
     });
     setSelectedMealTypeIds(allMealIds);
   }, [selectedPlanId, plansCache]);
 
-  // 4. Populate Available Shifts (APPROVED only) from selected days (or all eligible days if none selected)
+  // 4. Populate Available Shifts from selected days (or all eligible days if none selected)
   const availableShifts = useMemo(() => {
     const shifts = [];
     const seenShiftKeys = new Set();
@@ -493,19 +571,17 @@ const StoreIndent = () => {
         : availableDays;
 
     targetDays.forEach((day) => {
-      if (Array.isArray(day.shifts)) {
-        day.shifts.filter(isShiftAllowedForIndent).forEach((s) => {
-          const mealTypeId = Number(s.mealTypeId || s.id);
-          if (!mealTypeId || seenShiftKeys.has(mealTypeId)) return;
-          seenShiftKeys.add(mealTypeId);
-          shifts.push({
-            id: Number(s.id),
-            mealTypeId,
-            mealTypeName: s.mealTypeName || `Shift #${mealTypeId}`,
-            mealTypeCode: s.mealTypeCode || '',
-          });
+      getEligibleShiftsForDay(day).forEach((s) => {
+        const mealTypeId = Number(s.mealTypeId || s.id);
+        if (!mealTypeId || seenShiftKeys.has(mealTypeId)) return;
+        seenShiftKeys.add(mealTypeId);
+        shifts.push({
+          id: Number(s.id),
+          mealTypeId,
+          mealTypeName: s.mealTypeName || `Shift #${mealTypeId}`,
+          mealTypeCode: s.mealTypeCode || '',
         });
-      }
+      });
     });
 
     return shifts;
@@ -760,8 +836,7 @@ const StoreIndent = () => {
     const seenMealTypeIds = new Set();
 
     targetDays.forEach((day) => {
-      if (!Array.isArray(day.shifts)) return;
-      day.shifts.filter(isShiftAllowedForIndent).forEach((s) => {
+      getEligibleShiftsForDay(day).forEach((s) => {
         const mtId = Number(s.mealTypeId || s.id);
         if (!selectedMealTypeIds.includes(mtId)) return;
         if (mtId > 0 && !seenMealTypeIds.has(mtId)) {
@@ -941,7 +1016,13 @@ const StoreIndent = () => {
       setIndentSummary(apiSummary);
       setResponseStores(apiSelectedStores);
       setHasGenerated(true);
-      setSelectedRowKeys(new Set(mappedRows.map((r) => r.rowKey)));
+      setSelectedRowKeys(
+        new Set(
+          mappedRows
+            .filter((r) => !isRowStockSufficient(r) && Number(r.shortageQty) > 0)
+            .map((r) => r.rowKey)
+        )
+      );
 
       notify.success(
         mappedRows.length > 0
@@ -960,8 +1041,16 @@ const StoreIndent = () => {
     }
   };
 
+  const selectableRows = useMemo(
+    () => generatedRows.filter((r) => !isRowStockSufficient(r)),
+    [generatedRows]
+  );
+
   // Row selection & editing handlers
   const handleToggleRow = (rowKey) => {
+    const targetRow = generatedRows.find((r) => r.rowKey === rowKey);
+    if (targetRow && isRowStockSufficient(targetRow)) return;
+
     setSelectedRowKeys((prev) => {
       const next = new Set(prev);
       if (next.has(rowKey)) {
@@ -974,17 +1063,19 @@ const StoreIndent = () => {
   };
 
   const handleToggleSelectAll = () => {
-    if (generatedRows.length > 0 && selectedRowKeys.size === generatedRows.length) {
+    if (selectableRows.length === 0) return;
+    const allSelectableChecked = selectableRows.every((r) => selectedRowKeys.has(r.rowKey));
+    if (allSelectableChecked) {
       setSelectedRowKeys(new Set());
     } else {
-      setSelectedRowKeys(new Set(generatedRows.map((r) => r.rowKey)));
+      setSelectedRowKeys(new Set(selectableRows.map((r) => r.rowKey)));
     }
   };
 
   const handleShortageQtyChange = (rowKey, value) => {
     setGeneratedRows((prev) =>
       prev.map((row) => {
-        if (row.rowKey !== rowKey) return row;
+        if (row.rowKey !== rowKey || isRowStockSufficient(row)) return row;
         if (value === '') {
           return { ...row, shortageQty: '' };
         }
@@ -999,7 +1090,11 @@ const StoreIndent = () => {
 
   const handleRowStoreChange = (rowKey, storeName) => {
     setGeneratedRows((prev) =>
-      prev.map((row) => (row.rowKey === rowKey ? { ...row, store: storeName } : row))
+      prev.map((row) =>
+        row.rowKey === rowKey && !isRowStockSufficient(row)
+          ? { ...row, store: storeName }
+          : row
+      )
     );
   };
 
@@ -1015,8 +1110,16 @@ const StoreIndent = () => {
   };
 
   const selectedItems = useMemo(
-    () => generatedRows.filter((r) => selectedRowKeys.has(r.rowKey)),
+    () =>
+      generatedRows.filter(
+        (r) => selectedRowKeys.has(r.rowKey) && !isRowStockSufficient(r)
+      ),
     [generatedRows, selectedRowKeys]
+  );
+
+  const prEligibleItems = useMemo(
+    () => selectedItems.filter((item) => Number(item.shortageQty) > 0),
+    [selectedItems]
   );
 
   // Export to CSV
@@ -1075,8 +1178,7 @@ const StoreIndent = () => {
       notify.warning('Please select at least one item to generate a Purchase Requisition.');
       return;
     }
-    const hasPositiveQty = selectedItems.some((item) => Number(item.shortageQty) > 0);
-    if (!hasPositiveQty) {
+    if (prEligibleItems.length === 0) {
       notify.warning('Selected items must have Shortage Qty greater than 0.');
       return;
     }
@@ -1099,7 +1201,7 @@ const StoreIndent = () => {
       return;
     }
 
-    const validItems = selectedItems.filter((item) => Number(item.shortageQty) > 0);
+    const validItems = prEligibleItems;
     if (validItems.length === 0) {
       notify.warning('Please ensure selected items have Shortage Qty greater than 0.');
       return;
@@ -1266,30 +1368,57 @@ const StoreIndent = () => {
         {/* ========================================================= */}
         <PageHeader
           title="Store Indent"
+          badge={
+            hidePlanSelector && selectedPlan ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#EFF4FF] text-[#084E92] border border-blue-100">
+                  {selectedPlan.planCode || `#${selectedPlan.id}`}
+                </span>
+                {selectedPlan.status && (() => {
+                  const statusMeta = getPlanStatusMeta(selectedPlan.status);
+                  return (
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusMeta.className}`}>
+                      {statusMeta.label}
+                    </span>
+                  );
+                })()}
+              </div>
+            ) : undefined
+          }
           description=""
           actions={
-            <HeaderActionButton
-              onClick={handleGenerateIndent}
-              disabled={
-                generatingIndent ||
-                loadingDetails ||
-                !selectedPlanId ||
-                selectedStores.length === 0
-              }
-              title={
-                selectedPlanId && selectedStores.length === 0
-                  ? 'Please select at least one store before generating store indent'
-                  : undefined
-              }
-              icon={
-                generatingIndent ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  Sparkles
-                )
-              }
-              label={generatingIndent ? 'Generating...' : 'Generate'}
-            />
+            <div className="flex items-center gap-3 flex-wrap">
+              <HeaderActionButton
+                onClick={handleGenerateIndent}
+                disabled={
+                  generatingIndent ||
+                  loadingDetails ||
+                  !selectedPlanId ||
+                  selectedStores.length === 0
+                }
+                title={
+                  selectedPlanId && selectedStores.length === 0
+                    ? 'Please select at least one store before generating store indent'
+                    : undefined
+                }
+                icon={
+                  generatingIndent ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    Sparkles
+                  )
+                }
+                label={generatingIndent ? 'Generating...' : 'Generate'}
+              />
+              {hidePlanSelector && (
+                <HeaderActionButton
+                  variant="ghost"
+                  to="/production/store-indent"
+                  icon={ArrowLeft}
+                  label="Back to List"
+                />
+              )}
+            </div>
           }
         />
 
@@ -1297,41 +1426,36 @@ const StoreIndent = () => {
         {/* SECTION 1: MENU PLAN & STORE SELECTION CARD */}
         {/* ========================================================= */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-2xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-
-            {/* Include Pipeline Stock Toggle */}
-            {/* <div className="flex gap-2.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5">
-              <span className="text-xs font-semibold text-slate-700">
-                Include Pipeline Stock
+          {hidePlanSelector && selectedPlan && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 pb-3 text-xs text-slate-600">
+              <span>
+                <span className="font-semibold text-slate-500">Menu Plan:</span>{' '}
+                <span className="font-bold text-[#084E92]">{selectedPlan.planCode || `#${selectedPlan.id}`}</span>
               </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={includePipelineStock}
-                onClick={() => setIncludePipelineStock((prev) => !prev)}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${includePipelineStock ? 'bg-[#084E92]' : 'bg-slate-300'
-                  }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-200 ${includePipelineStock ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                />
-              </button>
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${includePipelineStock
-                  ? 'bg-blue-50 text-[#084E92]'
-                  : 'bg-slate-200 text-slate-600'
-                  }`}
-              >
-                {includePipelineStock ? 'ON' : 'OFF'}
-              </span>
-            </div> */}
-          </div>
+              {selectedPlan.organizationName && (
+                <span>
+                  <span className="font-semibold text-slate-500">Unit:</span>{' '}
+                  <span className="font-semibold text-slate-800">{selectedPlan.organizationName}</span>
+                </span>
+              )}
+              {(selectedPlan.fromDate || selectedPlan.toDate) && (
+                <span>
+                  <span className="font-semibold text-slate-500">Dates:</span>{' '}
+                  <span className="font-medium text-slate-700">
+                    {formatDateDisplay(selectedPlan.fromDate)} - {formatDateDisplay(selectedPlan.toDate)}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
 
-          {/* Single-line Grid of 4 Filters: Menu Plan, Days (Multi), Shifts (Multi), Store Selection (Multi) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {/* 1. Menu Plan Single-Select */}
-            <div className="relative" ref={planDropdownRef}>
+          {/* Filter Grid: 3 Columns when opened for a Menu Plan, 4 Columns otherwise */}
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${hidePlanSelector ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3.5`}
+          >
+            {/* 1. Menu Plan Single-Select (hidden when opened from Menu Plan listing Actions) */}
+            {!hidePlanSelector && (
+              <div className="relative" ref={planDropdownRef}>
               <label className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1 h-4">
                 Select Menu Plan
               </label>
@@ -1448,6 +1572,7 @@ const StoreIndent = () => {
                 </div>
               )}
             </div>
+            )}
 
             {/* 2. Menu Plan Days Multi-Select */}
             <div className="relative" ref={dayDropdownRef}>
@@ -1867,36 +1992,38 @@ const StoreIndent = () => {
             </div>
 
             {/* Table */}
-            <div className="w-full overflow-x-auto show-scrollbar">
-              <table className="w-full min-w-[980px] text-left text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50/70 border-b border-slate-200 text-[11px] text-slate-500 font-bold">
-                  <tr>
-                    <th className="py-2.5 px-3 w-8 text-center">
+                  <tr className="whitespace-nowrap">
+                    <th className="py-2.5 px-2 w-8 text-center">
                       <input
                         type="checkbox"
                         checked={
-                          generatedRows.length > 0 &&
-                          selectedRowKeys.size === generatedRows.length
+                          selectableRows.length > 0 &&
+                          selectableRows.every((r) => selectedRowKeys.has(r.rowKey))
                         }
+                        disabled={selectableRows.length === 0}
                         onChange={handleToggleSelectAll}
-                        className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer"
+                        className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       />
                     </th>
-                    <th className="py-2.5 px-2 w-10 text-center">S.No</th>
-                    <th className="py-2.5 px-3">Raw Material</th>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3 text-right">Required Qty</th>
-                    <th className="py-2.5 px-3 text-right">Available Stock</th>
-                    <th className="py-2.5 px-3 text-right">Shortage Qty</th>
-                    <th className="py-2.5 px-3 text-right">Est. Cost</th>
-                    <th className="py-2.5 px-3 text-center">Unit</th>
-                    <th className="py-2.5 px-3">Store</th>
+                    <th className="py-2.5 px-1.5 w-9 text-center">S.No</th>
+                    <th className="py-2.5 px-2">Raw Material</th>
+                    <th className="py-2.5 px-2">Category</th>
+                    <th className="py-2.5 px-2 text-right">Required Qty</th>
+                    <th className="py-2.5 px-2 text-right">Available</th>
+                    <th className="py-2.5 px-2 text-right">Committed</th>
+                    <th className="py-2.5 px-2 text-right">Pipeline</th>
+                    <th className="py-2.5 px-2 text-right">Shortage Qty</th>
+                    <th className="py-2.5 px-2 text-center">Unit</th>
+                    <th className="py-2.5 px-2">Store</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {generatedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-12 text-center text-slate-400 text-xs">
+                      <td colSpan={11} className="py-12 text-center text-slate-400 text-xs">
                         {generatingIndent
                           ? 'Generating store indent raw material requirements...'
                           : hasGenerated
@@ -1906,10 +2033,10 @@ const StoreIndent = () => {
                     </tr>
                   ) : (
                     generatedRows.map((row, idx) => {
-                      const isSelected = selectedRowKeys.has(row.rowKey);
+                      const isSufficient = isRowStockSufficient(row);
+                      const isSelected = !isSufficient && selectedRowKeys.has(row.rowKey);
                       const numericShortage = Number(row.shortageQty) || 0;
                       const hasShortage = numericShortage > 0;
-                      const rowCost = getRowShortfallCost(row);
                       const procRefs = Array.isArray(row.openProcurementReferences)
                         ? row.openProcurementReferences
                         : [];
@@ -1919,22 +2046,36 @@ const StoreIndent = () => {
                       return (
                         <React.Fragment key={row.rowKey}>
                           <tr
-                            className={`hover:bg-slate-50/60 transition-colors ${isSelected ? 'bg-blue-50/20' : ''
-                              }`}
+                            title={
+                              isSufficient
+                                ? 'Sufficient stock available — read-only'
+                                : undefined
+                            }
+                            className={`transition-colors ${
+                              isSelected
+                                ? 'bg-blue-50/20 hover:bg-slate-50/60'
+                                : 'hover:bg-slate-50/60'
+                            }`}
                           >
-                            <td className="py-2.5 px-3 text-center">
+                            <td className="py-2.5 px-2 text-center">
                               <input
                                 type="checkbox"
                                 checked={isSelected}
+                                disabled={isSufficient}
                                 onChange={() => handleToggleRow(row.rowKey)}
-                                className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer"
+                                title={
+                                  isSufficient
+                                    ? 'Sufficient stock available — read-only'
+                                    : 'Select for Purchase Requisition'
+                                }
+                                className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                               />
                             </td>
-                            <td className="py-2.5 px-2 text-center font-medium text-slate-500">
+                            <td className="py-2.5 px-1.5 text-center font-medium text-slate-500">
                               {idx + 1}
                             </td>
-                            <td className="py-2.5 px-3 font-bold text-slate-900">
-                              <div className="flex items-center gap-1.5">
+                            <td className="py-2.5 px-2 font-bold text-slate-900">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
                                   type="button"
                                   onClick={() => setViewingMaterial(row)}
@@ -1978,64 +2119,71 @@ const StoreIndent = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-slate-600">{row.category}</td>
-                            <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
+                              {row.category}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-bold text-slate-900 whitespace-nowrap">
                               {formatQty(row.requiredQty)} {row.uom}
                             </td>
-                            <td className="py-2.5 px-3 text-right text-slate-700 whitespace-nowrap">
-                              <div>
-                                {formatQty(row.availableStock)} {row.uom}
-                              </div>
-                              {row.priorCommittedQty > 0 && (
-                                <div className="text-[10px] text-amber-600 font-medium">
-                                  Committed: {formatQty(row.priorCommittedQty)} {row.uom}
-                                </div>
-                              )}
-                              {row.pipelineInboundQty > 0 && (
-                                <div className="text-[10px] text-[#084E92] font-medium">
-                                  Pipeline: {formatQty(row.pipelineInboundQty)} {row.uom}
-                                </div>
-                              )}
+                            <td className="py-2.5 px-2 text-right font-semibold text-slate-700 whitespace-nowrap">
+                              {formatQty(row.availableStock)} {row.uom}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-extrabold whitespace-nowrap">
-                              {isSelected ? (
-                                <div className="inline-flex items-center justify-end gap-1.5">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={row.shortageQty}
-                                    onChange={(e) =>
-                                      handleShortageQtyChange(row.rowKey, e.target.value)
-                                    }
-                                    className="w-22 h-7 px-2 text-right text-xs font-bold border border-blue-300 rounded-md bg-white text-slate-900 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
-                                  />
-                                  <span className="text-[11px] font-medium text-slate-500">
-                                    {row.uom}
-                                  </span>
-                                </div>
+                            <td
+                              className={`py-2.5 px-2 text-right font-semibold whitespace-nowrap ${
+                                row.priorCommittedQty > 0
+                                  ? 'text-amber-600'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatQty(row.priorCommittedQty)} {row.uom}
+                            </td>
+                            <td
+                              className={`py-2.5 px-2 text-right font-semibold whitespace-nowrap ${
+                                row.pipelineInboundQty > 0
+                                  ? 'text-[#084E92]'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatQty(row.pipelineInboundQty)} {row.uom}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-extrabold whitespace-nowrap">
+                              {isSelected && !isSufficient ? (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.shortageQty}
+                                  onChange={(e) =>
+                                    handleShortageQtyChange(row.rowKey, e.target.value)
+                                  }
+                                  className="w-18 h-7 px-2 text-right text-xs font-bold border border-blue-300 rounded-md bg-white text-slate-900 focus:outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
+                                />
                               ) : (
                                 <span
-                                  className={hasShortage ? 'text-red-500' : 'text-emerald-600'}
+                                  className={
+                                    isSufficient
+                                      ? 'text-emerald-700'
+                                      : hasShortage
+                                        ? 'text-red-500'
+                                        : 'text-emerald-600'
+                                  }
                                 >
-                                  {formatQty(row.shortageQty)} {row.uom}
+                                  {formatQty(row.shortageQty)}
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-semibold text-slate-800 whitespace-nowrap">
-                              {rowCost > 0 ? formatCurrencyINR(rowCost) : '—'}
-                            </td>
-                            <td className="py-2.5 px-3 text-center text-slate-500 font-medium">
+                            <td className="py-2.5 px-2 text-center font-medium text-slate-500 whitespace-nowrap">
                               {row.uom}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-2">
                               {Array.isArray(row.storeStocks) && row.storeStocks.length > 0 ? (
                                 <select
                                   value={row.store}
+                                  disabled={isSufficient}
                                   onChange={(e) =>
                                     handleRowStoreChange(row.rowKey, e.target.value)
                                   }
-                                  className="w-36 h-7 text-xs border border-slate-200 rounded-md bg-white px-2 focus:outline-none focus:border-[#084E92] text-slate-800"
+                                  className="w-28 h-7 text-xs border rounded-md px-1.5 focus:outline-none focus:border-[#084E92] border-slate-200 bg-white text-slate-800 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                 >
                                   {row.storeStocks.map((st, sIdx) => (
                                     <option
@@ -2049,10 +2197,11 @@ const StoreIndent = () => {
                               ) : (
                                 <select
                                   value={row.store}
+                                  disabled={isSufficient}
                                   onChange={(e) =>
                                     handleRowStoreChange(row.rowKey, e.target.value)
                                   }
-                                  className="w-36 h-7 text-xs border border-slate-200 rounded-md bg-white px-2 focus:outline-none focus:border-[#084E92] text-slate-800"
+                                  className="w-28 h-7 text-xs border rounded-md px-1.5 focus:outline-none focus:border-[#084E92] border-slate-200 bg-white text-slate-800 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                 >
                                   {selectedStores.map((st) => (
                                     <option key={String(st.id)} value={st.name}>
@@ -2068,7 +2217,7 @@ const StoreIndent = () => {
                           </tr>
                           {hasProcRefs && isProcExpanded && (
                             <tr className="bg-slate-50/60">
-                              <td colSpan={10} className="px-4 py-3">
+                              <td colSpan={11} className="px-4 py-3">
                                 <div className="bg-white border border-blue-100 rounded-xl overflow-hidden shadow-2xs">
                                   <button
                                     type="button"
@@ -2104,17 +2253,17 @@ const StoreIndent = () => {
             {/* Bottom Generate Purchase Requisition Action */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-t border-slate-100">
               <span className="text-xs text-slate-500">
-                {selectedRowKeys.size} of {generatedRows.length} raw materials selected.
+                {prEligibleItems.length} of {generatedRows.length} raw materials ready for PR (shortage &gt; 0).
               </span>
 
               <button
                 type="button"
                 onClick={handleOpenPrModal}
-                disabled={generatingPr || selectedRowKeys.size === 0 || generatedRows.length === 0}
+                disabled={generatingPr || prEligibleItems.length === 0 || generatedRows.length === 0}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#084E92] hover:bg-[#00376C] text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-md disabled:bg-slate-300 disabled:cursor-not-allowed"
               >
                 <ShoppingCart size={14} />
-                <span>Purchase Requisition ({selectedRowKeys.size} Items)</span>
+                <span>Purchase Requisition ({prEligibleItems.length} Items)</span>
               </button>
             </div>
           </div>
@@ -2143,7 +2292,7 @@ const StoreIndent = () => {
                       Generate Purchase Requisition
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Specify the required delivery date for the selected {selectedItems.length} item(s).
+                      Specify the required delivery date for the selected {prEligibleItems.length} item(s).
                     </p>
                   </div>
                 </div>
@@ -2202,7 +2351,7 @@ const StoreIndent = () => {
                 {/* Selected Items Summary */}
                 <div>
                   <h4 className="text-[11px] font-bold text-slate-700 uppercase tracking-wide mb-2">
-                    Selected Items ({selectedItems.filter((i) => Number(i.shortageQty) > 0).length})
+                    Selected Items ({prEligibleItems.length})
                   </h4>
                   <div className="border border-slate-200 rounded-xl overflow-hidden max-h-52 overflow-y-auto">
                     <table className="w-full text-left text-xs">
@@ -2215,7 +2364,7 @@ const StoreIndent = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {selectedItems.map((item) => (
+                        {prEligibleItems.map((item) => (
                           <tr key={item.rowKey}>
                             <td className="py-2 px-3 font-semibold text-slate-800">
                               {item.rawMaterialName}

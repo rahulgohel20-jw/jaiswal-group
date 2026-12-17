@@ -40,12 +40,48 @@ const formatDate = (dateStr) => {
 };
 
 const getBatchAvailableQty = (b) => {
+  if (!b) return 0;
+  if (
+    b.isFullConsumed === true ||
+    b.fullConsumed === true ||
+    b.fullyConsumed === true ||
+    b.isConsumed === true ||
+    b.consumed === true
+  ) {
+    return 0;
+  }
   if (b.initialAvailableQuantity !== undefined && b.initialAvailableQuantity !== null) {
     return Number(b.initialAvailableQuantity);
   }
+  if (b.availableQuantity !== undefined && b.availableQuantity !== null) {
+    return Number(b.availableQuantity);
+  }
   const rem = Number(b.remainingQuantity ?? 0);
   const cons = Number(b.consumedQuantity ?? 0);
+  if (rem <= 0 && typeof b.status === 'string' && b.status.trim().toUpperCase().includes('CONSUMED')) {
+    return 0;
+  }
   return rem + cons > 0 ? rem + cons : rem;
+};
+
+const isConsumedBatch = (b) => {
+  if (!b) return false;
+  if (
+    b.isFullConsumed === true ||
+    b.fullConsumed === true ||
+    b.fullyConsumed === true ||
+    b.isConsumed === true ||
+    b.consumed === true
+  ) {
+    return true;
+  }
+  if (typeof b.status === 'string') {
+    const st = b.status.trim().toUpperCase();
+    if (['CONSUMED', 'FULL_CONSUMED', 'FULLY_CONSUMED', 'EXHAUSTED', 'EMPTY'].includes(st)) {
+      return true;
+    }
+  }
+  return getBatchAvailableQty(b) <= 0;
 };
 
 const FifoBatchVisualizerModal = ({
@@ -72,6 +108,7 @@ const FifoBatchVisualizerModal = ({
   isSelectionMode = false,
   viewOnly = false,
   readOnly = false,
+  showFullConsumed: showFullConsumedProp = false,
 }) => {
   const allowBatchSelection = Boolean(!viewOnly && !readOnly && (onSaveBatches || isSelectionMode));
   const effectiveItemId = item?.itemId || itemId;
@@ -84,6 +121,7 @@ const FifoBatchVisualizerModal = ({
   );
 
   const [editableQuantity, setEditableQuantity] = useState(initialQty || 0);
+  const [showFullConsumed, setShowFullConsumed] = useState(Boolean(showFullConsumedProp));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [batchData, setBatchData] = useState(null);
@@ -94,6 +132,7 @@ const FifoBatchVisualizerModal = ({
     if (isOpen) {
       const q = initialQty > 0 ? initialQty : 0;
       setEditableQuantity(q);
+      setShowFullConsumed(Boolean(showFullConsumedProp));
 
       // Pre-populate selections from item.selectedBatches if provided
       const initialMap = {};
@@ -113,7 +152,7 @@ const FifoBatchVisualizerModal = ({
       }
       setAllocatedMap(initialMap);
     }
-  }, [isOpen, initialQty, item?.selectedBatches, item?.batchBreakdown]);
+  }, [isOpen, initialQty, showFullConsumedProp, item?.selectedBatches, item?.batchBreakdown]);
 
   // Fetch batches when parameters change
   useEffect(() => {
@@ -156,6 +195,7 @@ const FifoBatchVisualizerModal = ({
             requestedQuantity,
             unitId: safeUnitId,
             toOrganizationId: Number(toOrganizationId),
+            showFullConsumed: Boolean(showFullConsumed),
             ...(fromSubOutletId != null && fromSubOutletId !== '' ? { fromSubOutletId: Number(fromSubOutletId) } : {}),
             ...(fromSubLocationId != null && fromSubLocationId !== '' ? { fromSubLocationId: Number(fromSubLocationId) } : {}),
             ...(toSubOutletId != null && toSubOutletId !== '' ? { toSubOutletId: Number(toSubOutletId) } : {}),
@@ -191,9 +231,12 @@ const FifoBatchVisualizerModal = ({
     unitId,
     fromOrganizationId,
     fromSubOutletId,
+    fromSubLocationId,
     toOrganizationId,
     toSubOutletId,
+    toSubLocationId,
     brandId,
+    showFullConsumed,
   ]);
 
   const targetRequiredQty = useMemo(() => {
@@ -202,7 +245,8 @@ const FifoBatchVisualizerModal = ({
     return isNaN(q) || q < 0 ? 0 : q;
   }, [allowBatchSelection, initialQty, editableQuantity]);
 
-  // Source batches from getBatchFlow response sorted chronologically by Expiry Date (FEFO)
+  // Source batches from getBatchFlow response sorted chronologically by Expiry Date (FEFO),
+  // keeping active batches ahead of fully consumed (read-only) batches.
   const sourceBatches = useMemo(() => {
     const list = Array.isArray(batchData?.sourceBatches)
       ? batchData.sourceBatches
@@ -211,6 +255,9 @@ const FifoBatchVisualizerModal = ({
       : [];
 
     return [...list].sort((a, b) => {
+      const aConsumed = isConsumedBatch(a);
+      const bConsumed = isConsumedBatch(b);
+      if (aConsumed !== bConsumed) return aConsumed ? 1 : -1;
       const dateA = a.expiryDate ? new Date(a.expiryDate).getTime() : Infinity;
       const dateB = b.expiryDate ? new Date(b.expiryDate).getTime() : Infinity;
       return dateA - dateB;
@@ -301,9 +348,11 @@ const FifoBatchVisualizerModal = ({
     return Math.abs(totalAllocated - targetRequiredQty) < 0.0001 && targetRequiredQty > 0 && activeAllocatedCount > 0;
   }, [totalAllocated, targetRequiredQty, activeAllocatedCount]);
 
-  // Earliest expiring batch ID
+  // Earliest expiring active batch ID
   const earliestExpiringBatchId = useMemo(() => {
-    const withExpiry = sourceBatches.filter((b) => b.expiryDate && getBatchAvailableQty(b) > 0);
+    const withExpiry = sourceBatches.filter(
+      (b) => b.expiryDate && !isConsumedBatch(b) && getBatchAvailableQty(b) > 0
+    );
     return withExpiry.length > 0 ? withExpiry[0].batchId : null;
   }, [sourceBatches]);
 
@@ -421,6 +470,7 @@ const FifoBatchVisualizerModal = ({
     const newMap = {};
 
     for (const b of sourceBatches) {
+      if (isConsumedBatch(b)) continue;
       const avail = getBatchAvailableQty(b);
       if (avail <= 0) continue;
 
@@ -450,11 +500,11 @@ const FifoBatchVisualizerModal = ({
    * Checkbox Toggle Handler with Case 1, 2, 3 Logic
    */
   const handleCheckboxToggle = (batch) => {
+    if (isConsumedBatch(batch)) return;
     const bId = batch.batchId;
     const available = getBatchAvailableQty(batch);
 
     if (available <= 0) {
-      notify.warning('This batch has 0 available stock.');
       return;
     }
 
@@ -753,19 +803,32 @@ const FifoBatchVisualizerModal = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
               {/* Left Panel: Source Batches */}
               <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-3 min-w-0">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100 gap-2">
+                <div className="flex items-center justify-between pb-2 border-b border-gray-100 gap-2 flex-wrap">
                   <span className="text-xs font-bold text-gray-900 uppercase tracking-wide">
                     {allowBatchSelection
                       ? `Available Source Batches (${sourceBatches.length})`
                       : `Source Transferred Batches (${viewTransferredBatches.length})`}
                   </span>
-                  <span className="text-xs font-semibold text-gray-500">
-                    Total: <strong className="text-gray-900">
-                      {allowBatchSelection
-                        ? `${Number(calculatedAvailableStock).toFixed(2)} ${effectiveUnit}`
-                        : `${Number(totalReceivedQuantity).toFixed(2)} ${effectiveUnit}`}
-                    </strong>
-                  </span>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    {allowBatchSelection && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 hover:text-gray-900 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showFullConsumed}
+                          onChange={(e) => setShowFullConsumed(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
+                        />
+                        <span>Show Consumed</span>
+                      </label>
+                    )}
+                    <span className="text-xs font-semibold text-gray-500">
+                      Total: <strong className="text-gray-900">
+                        {allowBatchSelection
+                          ? `${Number(calculatedAvailableStock).toFixed(2)} ${effectiveUnit}`
+                          : `${Number(totalReceivedQuantity).toFixed(2)} ${effectiveUnit}`}
+                      </strong>
+                    </span>
+                  </div>
                 </div>
 
                 <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
@@ -777,42 +840,45 @@ const FifoBatchVisualizerModal = ({
                     ) : (
                       sourceBatches.map((batch, idx) => {
                         const bId = batch.batchId || batch.id || idx;
+                        const consumed = isConsumedBatch(batch);
                         const available = getBatchAvailableQty(batch);
-                        const isSelected = Boolean(allocatedMap[bId] && allocatedMap[bId] > 0);
+                        const isSelected = !consumed && Boolean(allocatedMap[bId] && allocatedMap[bId] > 0);
                         const allocatedQty = allocatedMap[bId] || 0;
-                        const isEarliestExpiry = bId === earliestExpiringBatchId;
+                        const isEarliestExpiry = !consumed && bId === earliestExpiringBatchId;
                         const expiryDateStr = formatDate(batch.expiryDate);
                         const rate = Number(batch.unitRate ?? batch.rate ?? 0);
 
                         const batchLabel = batch.batchNumber || batch.batchCode || batch.referenceCode || `Batch #${bId}`;
-                        const canFulfillEntirely = available >= targetRequiredQty;
+                        const canFulfillEntirely = !consumed && available >= targetRequiredQty;
 
                         return (
                           <div
                             key={bId}
-                            onClick={() => handleCheckboxToggle(batch)}
-                            className={`rounded-xl border transition-all flex flex-col cursor-pointer overflow-hidden ${
+                            onClick={consumed ? undefined : () => handleCheckboxToggle(batch)}
+                            className={`rounded-xl border transition-all flex flex-col overflow-hidden ${
                               isSelected
-                                ? 'border-[#084E92] bg-blue-50/20 shadow-xs ring-1 ring-[#084E92]/30'
-                                : available <= 0
-                                ? 'border-gray-200 bg-gray-50/60 opacity-50 cursor-not-allowed'
-                                : 'border-gray-200 bg-white hover:border-[#084E92]/40 hover:shadow-xs'
+                                ? 'border-[#084E92] bg-blue-50/20 shadow-xs ring-1 ring-[#084E92]/30 cursor-pointer'
+                                : consumed || available <= 0
+                                ? 'border-gray-200 bg-slate-50/80 opacity-75 cursor-default'
+                                : 'border-gray-200 bg-white hover:border-[#084E92]/40 hover:shadow-xs cursor-pointer'
                             }`}
                           >
                             {/* Top Section: Row 1 & Row 2 */}
                             <div className="p-3 space-y-2">
-                              {/* Row 1: Checkbox + Batch Number + Ref Code on Left; Expires First on Right */}
+                              {/* Row 1: Checkbox + Batch Number + Ref Code on Left; Status/Expires First on Right */}
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2.5 min-w-0">
                                   <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
                                     <button
                                       type="button"
-                                      disabled={available <= 0}
+                                      disabled={consumed || available <= 0}
                                       onClick={() => handleCheckboxToggle(batch)}
-                                      className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition border cursor-pointer ${
-                                        isSelected
-                                          ? 'bg-[#084E92] border-[#084E92] text-white'
-                                          : 'bg-white border-gray-300 hover:border-gray-400 text-transparent'
+                                      className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition border ${
+                                        consumed || available <= 0
+                                          ? 'bg-gray-100 border-gray-300 text-transparent cursor-not-allowed'
+                                          : isSelected
+                                          ? 'bg-[#084E92] border-[#084E92] text-white cursor-pointer'
+                                          : 'bg-white border-gray-300 hover:border-gray-400 text-transparent cursor-pointer'
                                       }`}
                                     >
                                       <Check size={12} strokeWidth={3} />
@@ -830,13 +896,17 @@ const FifoBatchVisualizerModal = ({
                                   </div>
                                 </div>
 
-                                {/* Right side of Row 1: Expires First */}
-                                {isEarliestExpiry && (
+                                {/* Right side of Row 1: Consumed Read-Only badge or Expires First */}
+                                {consumed ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                                    Consumed · Read Only
+                                  </span>
+                                ) : isEarliestExpiry ? (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200 shrink-0">
                                     <Clock size={11} className="text-[#084E92]" />
                                     Expires First
                                   </span>
-                                )}
+                                ) : null}
                               </div>
 
                               {/* Row 2: Expiry on Left; Rate on Right */}
@@ -877,7 +947,11 @@ const FifoBatchVisualizerModal = ({
                                 className="flex items-center gap-1 shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                {isSelected ? (
+                                {consumed ? (
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-medium text-slate-500 bg-white border border-slate-200">
+                                    Read Only
+                                  </span>
+                                ) : isSelected ? (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold text-white bg-[#084E92] shadow-2xs">
                                     <Check size={11} strokeWidth={3} />
                                     Selected: {allocatedQty} {effectiveUnit}

@@ -18,10 +18,18 @@ export const PlanStepper = ({ currentStep = 1, onStepClick }) => {
           return (
             <React.Fragment key={step.number}>
               <div
+                role="button"
+                tabIndex={0}
                 className={`flex items-center gap-3.5 cursor-pointer transition select-none ${
-                  isActive ? 'opacity-100' : isDone ? 'opacity-90' : 'opacity-40'
+                  isActive ? 'opacity-100' : isDone ? 'opacity-90 hover:opacity-100' : 'opacity-70 hover:opacity-100'
                 }`}
                 onClick={() => onStepClick?.(step.number)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onStepClick?.(step.number);
+                  }
+                }}
               >
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${

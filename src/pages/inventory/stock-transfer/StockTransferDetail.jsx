@@ -676,9 +676,6 @@ const StockTransferDetail = () => {
                 </span>
               )}
             </div>
-            <p className="text-[#667085] text-xs mt-0.5">
-              Internal inventory movement details and manifest.
-            </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">

@@ -91,7 +91,7 @@ import {
   StoreClientPage,
   WishlistPage,
 } from '@/pages/store-client';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import AddAssetsMaintenanceLog from '../pages/assest-management/assest-maintenance/AddAssetsMaintenanceLog';
 import AssetsMaintenance from '../pages/assest-management/assest-maintenance/AssetsMaintenance';
 import ExportAssetsQR from '../pages/assest-management/assest-qr/ExportAssetsQR';
@@ -147,6 +147,7 @@ import StockTransferReqReceiveList from '../pages/inventory/stock-transfer-reque
 import StockTransfer from '../pages/inventory/stock-transfer/StockTransfer';
 import StockTransferDetail from '../pages/inventory/stock-transfer/StockTransferDetail';
 import StockTransferRequest from '../pages/inventory/stock-transfer/StockTransferRequest';
+import StoreKitchenStock from '../pages/inventory/current-stock/StoreKitchenStock';
 import { IssuesDashboard } from '../pages/Issues/IssuesDashboard';
 import KycInformation from '../pages/kyc-info/user-kycInformation/KycInformation';
 import VendorKycInfo from '../pages/kyc-info/vendor-kycInformation/VendorKycInfo';
@@ -168,11 +169,13 @@ import CreateMenuItemConsumption from '../pages/menu-item/menuitem-consumption/C
 import MenuItemConsumption from '../pages/menu-item/menuitem-consumption/MenuItemConsumption';
 import UserProfile from '../pages/my-profile/UserProfile';
 import MenuPlanApproval from '../pages/production/approve-menuplan/MenuPlanApproval';
+import MenuPlanApprovalReview from '../pages/production/approve-menuplan/MenuPlanApprovalReview';
 import CreateMenuPlanning from '../pages/production/menu-planning/CreateMenuPlanning';
 import MenuPlanDetails from '../pages/production/menu-planning/MealPlanDetails';
 import MenuPlanListing from '../pages/production/menu-planning/MenuPlanningListing';
 import MenuRecipeCosting from '../pages/production/menu-planning/MenuRecipeCosting';
 import StoreIndent from '../pages/production/store-indent/StoreIndent';
+import StoreIndentList from '../pages/production/store-indent/StoreIndentList';
 import DayWiseProductionPlan from '../pages/production/day-wise-plan/DayWiseProductionPlan';
 import ProductionPlanListing from '../pages/production/plans/ProductionPlanListing';
 import CreateProductionPlan from '../pages/production/plans/CreateProductionPlan';
@@ -185,14 +188,18 @@ import ProductionExecution from '../pages/production/execution/ProductionExecuti
 import ProductionExecutionListing from '../pages/production/execution/ProductionExecutionListing';
 import PreparationWasteEntry from '../pages/production/prep-waste/PreparationWasteEntry';
 import PreparationWasteListing from '../pages/production/prep-waste/PreparationWasteListing';
+import PreparationWasteView from '../pages/production/prep-waste/PreparationWasteView';
 import FoodTransferListing from '../pages/production/transfers/FoodTransferListing';
 import FoodTransferTracker from '../pages/production/transfers/FoodTransferTracker';
 import ShiftClosingList from '../pages/production/shift-closing/ShiftClosingList';
 import ShiftClosingForm from '../pages/production/shift-closing/ShiftClosingForm';
+import ShiftClosingView from '../pages/production/shift-closing/ShiftClosingView';
+import LeftoverFoodTransfer from '../pages/production/leftover-transfer/LeftoverFoodTransfer';
 import ProductionCosting from '../pages/production/costing/ProductionCosting';
 import RmcCosting from '../pages/production/rmc-costing/RmcCosting';
 import PlateWasteRegister from '../pages/production/plate-waste/PlateWasteRegister';
 import PlateWasteRecording from '../pages/production/plate-waste/PlateWasteRecording';
+import PlateWasteView from '../pages/production/plate-waste/PlateWasteView';
 import TaskViewDashboard from '../pages/Projectscreen/TaskViewDashboard/TaskViewDashboard';
 import PurchaseOrderApproved from '../pages/purchase-approved-order/PurchaseOrderApproved';
 import DebitCreditEligibleInvoices from '../pages/purchase-credit-debite-note/DebitCreditEligibleInvoices';
@@ -258,13 +265,18 @@ import ProposalListing from '../pages/proposal/ProposalListing';
 import ProposalApproval from '../pages/proposal/ProposalApproval';
 import ProposalView from '../pages/proposal/ProposalView';
 import CreateProposal from '../pages/proposal/create-proposal/CreateProposal';
-import MealTypeListing from '../pages/proposal/meal-type-master/MealTypeListing';
-import MealSlotListing from '../pages/proposal/meal-slot-master/MealSlotListing';
-import MealStructureListing from '../pages/proposal/meal-structure-master/MealStructureListing';
-import AddMealStructure from '../pages/proposal/meal-structure-master/AddMealStructure';
+import MealTypeListing from '../pages/production/meal-type-master/MealTypeListing';
+// import MealSlotListing from '../pages/proposal/meal-slot-master/MealSlotListing';
+import MealStructureListing from '../pages/production/meal-structure-master/MealStructureListing';
+import AddMealStructure from '../pages/production/meal-structure-master/AddMealStructure';
 import ManPowerListing from '../pages/proposal/manpower-master/ManPowerListing';
 import CostTypeListing from '../pages/proposal/costtype-master/CostTypeListing';
 import ProposalTypeListing from '../pages/proposal/proposal-type-master/ProposalTypeListing';
+
+function LegacyMealStructureEditRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/production/meal-structure/edit-meal-structure/${id}`} replace />;
+}
 
 export function AppRoutingSetup() {
   return (
@@ -564,15 +576,10 @@ export function AppRoutingSetup() {
           <Route path="/menu-item/view-recipe/:id" element={<ViewItemRecipe />} />
           <Route path="/menu-item/update-recipe/:id" element={<CreateItemRecipe />} />
 
-          <Route path="/proposal/meal-type-master" element={<MealTypeListing />} />
-          <Route path="/proposal/meal-slot-master" element={<MealSlotListing />} />
-          <Route path="/proposal/meal-structure-master" element={<MealStructureListing />} />
-          <Route path="/proposal/meal-structure/add-meal-structure" element={<AddMealStructure />} />
-          <Route path="/proposal/meal-structure/edit-meal-structure/:id" element={<AddMealStructure />} />
-          {/* <Route path="/proposal/man-power-master" element={<ManPowerListing />} /> */}
-          {/* <Route path="/proposal/cost-type-master" element={<CostTypeListing />} /> */}
-          {/* <Route path="/proposal/proposal-type-master" element={<ProposalTypeListing />} />
-          <Route path="/proposal/proposal-type" element={<ProposalTypeListing />} /> */}
+          <Route path="/production/meal-type-master" element={<MealTypeListing />} />
+          <Route path="/production/meal-structure-master" element={<MealStructureListing />} />
+          <Route path="/production/meal-structure/add-meal-structure" element={<AddMealStructure />} />
+          <Route path="/production/meal-structure/edit-meal-structure/:id" element={<AddMealStructure />} />
 
           <Route
             path="/production/menu-planning"
@@ -592,7 +599,23 @@ export function AppRoutingSetup() {
             element={<MenuPlanApproval />}
           />
           <Route
+            path="/production/approve-menu-plan/review"
+            element={<MenuPlanApprovalReview />}
+          />
+          <Route
+            path="/production/approve-menu-plan/:id"
+            element={<MenuPlanApprovalReview />}
+          />
+          <Route
             path="/production/store-indent"
+            element={<StoreIndentList />}
+          />
+          <Route
+            path="/production/store-indent/generate"
+            element={<StoreIndent />}
+          />
+          <Route
+            path="/production/store-indent/generate/:planId"
             element={<StoreIndent />}
           />
           <Route
@@ -618,17 +641,22 @@ export function AppRoutingSetup() {
           <Route path="/production/plans/:planId/execution" element={<ProductionExecution />} />
           <Route path="/production/prep-waste" element={<PreparationWasteListing />} />
           <Route path="/production/prep-waste/create" element={<PreparationWasteEntry />} />
+          <Route path="/production/prep-waste/view" element={<PreparationWasteView />} />
           <Route path="/production/plans/:planId/prep-waste" element={<PreparationWasteEntry />} />
+          <Route path="/production/plans/:planId/prep-waste/view" element={<PreparationWasteView />} />
           <Route path="/production/transfers" element={<FoodTransferListing />} />
           <Route path="/production/transfers/:stockTransferId" element={<FoodTransferTracker />} />
           <Route path="/production/shift-closing" element={<ShiftClosingList />} />
           <Route path="/production/shift-closing/entry" element={<ShiftClosingForm />} />
+          <Route path="/production/shift-closing/view" element={<ShiftClosingView />} />
+          <Route path="/production/leftover-transfer" element={<LeftoverFoodTransfer />} />
           <Route path="/production/costing" element={<ProductionCosting />} />
           <Route path="/production/plans/:planId/costing" element={<ProductionCosting />} />
           <Route path="/production/rmc-costing" element={<RmcCosting />} />
           <Route path="/production/plans/:planId/rmc-costing" element={<RmcCosting />} />
           <Route path="/production/plate-waste" element={<PlateWasteRegister />} />
           <Route path="/production/plate-waste/create" element={<PlateWasteRecording />} />
+          <Route path="/production/plate-waste/view" element={<PlateWasteView />} />
 
           <Route
             path="/menu-item/captain-recipe"
@@ -716,13 +744,14 @@ export function AppRoutingSetup() {
           <Route path="/proposals/create" element={<CreateProposal />} />
           <Route path="/proposal/edit/:id" element={<CreateProposal />} />
           <Route path="/proposals/:id/edit" element={<CreateProposal />} />
-          <Route path="/proposal/meal-type-master" element={<MealTypeListing />} />
-          <Route path="/proposal/meal-slot-master" element={<MealSlotListing />} />
-          <Route path="/proposal/meal-structure-master" element={<MealStructureListing />} />
-          <Route path="/proposal/meal-structure/add-meal-structure" element={<AddMealStructure />} />
-          <Route path="/proposal/meal-structure/edit-meal-structure/:id" element={<AddMealStructure />} />
+          <Route path="/proposal/meal-type-master" element={<Navigate to="/production/meal-type-master" replace />} />
+          {/* <Route path="/proposal/meal-slot-master" element={<MealSlotListing />} /> */}
+          <Route path="/proposal/meal-structure-master" element={<Navigate to="/production/meal-structure-master" replace />} />
+          <Route path="/proposal/meal-structure/add-meal-structure" element={<Navigate to="/production/meal-structure/add-meal-structure" replace />} />
+          <Route path="/proposal/meal-structure/edit-meal-structure/:id" element={<LegacyMealStructureEditRedirect />} />
           <Route path="/proposal/man-power-master" element={<ManPowerListing />} />
           <Route path="/proposal/cost-type-master" element={<CostTypeListing />} />
+          <Route path="/proposal/segment-master" element={<ProposalTypeListing />} />
           <Route path="/proposal/proposal-type-master" element={<ProposalTypeListing />} />
           <Route path="/proposal/proposal-type" element={<ProposalTypeListing />} />
 
@@ -805,6 +834,7 @@ export function AppRoutingSetup() {
           <Route path='/inventory/general-stock-ledger' element={<GeneralStockLedger />} />
           <Route path='/inventory/general-stock-ledger/view/:id' element={<GeneralStockLedgerViewDetails />} />
           <Route path='/inventory/general-stock-ledger/view' element={<GeneralStockLedgerViewDetails />} />
+          <Route path='/inventory/current-stock' element={<StoreKitchenStock />} />
 
           <Route
             path="/inventory/raw-material-barcode"

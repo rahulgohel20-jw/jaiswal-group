@@ -75,6 +75,15 @@ const getStatusColorClass = (status) => {
   return 'text-slate-600';
 };
 
+const VALID_TRANSFER_STATUSES = new Set([
+  'All Status',
+  'PENDING',
+  'APPROVED',
+  'IN_TRANSIT',
+  'REJECTED',
+  'CLOSED',
+]);
+
 const INITIAL_FILTERS = {
   search: '',
   productionPlanId: '',
@@ -122,10 +131,14 @@ export const FoodTransferListing = () => {
     destinationOrganizationId,
     destinationSubOutletId,
     destinationLocationId,
-    status: statusFilter,
+    status: rawStatusFilter,
     page: pageIndex,
     pageSize,
   } = filters;
+
+  const statusFilter = VALID_TRANSFER_STATUSES.has(rawStatusFilter)
+    ? rawStatusFilter
+    : 'All Status';
 
   const [searchInput, setSearchInput] = useState(search);
   const [mealTypes, setMealTypes] = useState([]);
@@ -944,26 +957,17 @@ export const FoodTransferListing = () => {
                   <SelectItem value="All Status" className="text-xs">
                     All Status
                   </SelectItem>
-                  <SelectItem value="DRAFT" className="text-xs">
-                    Draft
+                  <SelectItem value="PENDING" className="text-xs">
+                    Pending
                   </SelectItem>
                   <SelectItem value="APPROVED" className="text-xs">
                     Approved
                   </SelectItem>
-                  <SelectItem value="PENDING" className="text-xs">
-                    Pending
-                  </SelectItem>
-                  <SelectItem value="READY_TO_DISPATCH" className="text-xs">
-                    Ready to Dispatch
-                  </SelectItem>
-                  <SelectItem value="DISPATCHED" className="text-xs">
-                    Dispatched
-                  </SelectItem>
                   <SelectItem value="IN_TRANSIT" className="text-xs">
                     In Transit
                   </SelectItem>
-                  <SelectItem value="COMPLETED" className="text-xs">
-                    Completed
+                  <SelectItem value="REJECTED" className="text-xs">
+                    Rejected
                   </SelectItem>
                   <SelectItem value="CLOSED" className="text-xs">
                     Closed

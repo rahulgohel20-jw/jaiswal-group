@@ -6,22 +6,28 @@ import {
   Scale,
   Save,
   CheckCircle2,
-  Edit3,
   Check,
   Loader2,
   AlertTriangle,
   Lock,
+  Eye,
+  Pencil,
+  Package,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { KpiCard } from '@/components/production/KpiCard';
-import { StatusBadge } from '@/components/production/StatusBadge';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
-import { getUserIdFromToken } from '@/utils/auth';
+import SearchableSelect from '@/utils/SearchableSelect';
+import { useOrgScope } from '@/hooks/useOrgScope';
+import { getOrgIdFromToken, getUserIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
 import {
   getAllMealTypes,
+  getCurrentStockListGet,
   getProductionExecution,
   saveProductionExecutionItem,
   saveProductionExecutionDraft,
@@ -64,23 +70,262 @@ const formatDisplayDate = (dateStr) => {
   return str;
 };
 
-const mapRecipeItem = (r) => ({
-  ...r,
-  itemId: Number(r.itemId ?? r.id),
-  actualQuantity: r.actualQuantity ?? r.plannedQuantity ?? 0,
-  batchNumber: r.batchNumber ?? '',
-  preparationWaste: r.preparationWaste ?? 0,
-  cookingLoss: r.cookingLoss ?? 0,
-  qualityCheck: (r.qualityCheck || 'PASSED').toUpperCase(),
-  completionTime: r.completionTime ?? '',
-  remarks: r.remarks ?? '',
-  plannedQuantity: Number(r.plannedQuantity ?? 0),
-  yieldPct: r.yieldPct ?? 0,
-  status: (r.status || 'NOT_STARTED').toUpperCase(),
-  isStockCredited: Boolean(r.isStockCredited),
-  isActualAdjusted: Boolean(r.isActualAdjusted),
-  uomSymbol: r.uomSymbol || 'kg',
+const formatQty = (val, decimals = 3) => {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '0';
+  return Number(num.toFixed(decimals)).toString();
+};
+
+const normalizeMaterialUsageItem = (
+  m,
+  idx,
+  fallbackMealTypeId = 0,
+  defaultSource = 'RECIPE'
+) => {
+  const requiredQty = Number(
+    m?.requiredQty ?? m?.requiredQuantity ?? m?.plannedQty ?? 0
+  );
+  const rawConsumed =
+    m?.consumedQty ?? m?.actualUsedQty ?? m?.actualQty ?? m?.usedQty;
+  const consumedQty =
+    rawConsumed !== undefined && rawConsumed !== null && rawConsumed !== ''
+      ? Number(rawConsumed)
+      : requiredQty;
+
+  return {
+    localKey: `mat-${m?.id || 0}-${m?.rawMaterialId || 0}-${m?.captainRecipeId || 0}-${idx}`,
+    id: Number(m?.id ?? 0),
+    rawMaterialId: Number(m?.rawMaterialId ?? m?.materialId ?? 0),
+    rawMaterialName:
+      m?.rawMaterialName ||
+      m?.materialName ||
+      m?.itemName ||
+      m?.name ||
+      (m?.rawMaterialId ? `Material #${m.rawMaterialId}` : `Material ${idx + 1}`),
+    rawMaterialCategoryName:
+      m?.rawMaterialCategoryName || m?.categoryName || '',
+    captainRecipeId: Number(m?.captainRecipeId ?? 0),
+    captainRecipeName: m?.captainRecipeName || '',
+    materialSource: m?.materialSource || m?.sourceType || defaultSource,
+    mealTypeId: Number(m?.mealTypeId ?? fallbackMealTypeId ?? 0),
+    uomId: Number(m?.uomId ?? m?.unitId ?? 0),
+    uomSymbol:
+      m?.uomSymbol || m?.unitSymbol || m?.uomName || m?.unitName || 'kg',
+    requiredQty: Number.isFinite(requiredQty) ? requiredQty : 0,
+    consumedQty: Number.isFinite(consumedQty) ? consumedQty : 0,
+    unitRate: Number(m?.unitRate ?? m?.rate ?? 0) || 0,
+    remarks: m?.remarks ?? '',
+  };
+};
+
+const normalizeReusedGoodItem = (g, idx) => ({
+  localKey: `reused-${g?.id || 0}-${g?.kitchenMenuItemId || 0}-${idx}`,
+  id: Number(g?.id ?? 0),
+  kitchenMenuItemId: Number(g?.kitchenMenuItemId ?? 0),
+  itemName:
+    g?.recipeName ||
+    g?.itemName ||
+    g?.kitchenMenuItemName ||
+    g?.rawMaterialName ||
+    `Item ${idx + 1}`,
+  batchNumber: g?.batchNumber ?? '',
+  reusedQty: Number(g?.reusedQty ?? g?.qty ?? 0) || 0,
+  sourceMealTypeId: Number(g?.sourceMealTypeId ?? 0),
+  sourceProductionPlanId: Number(g?.sourceProductionPlanId ?? 0),
+  sourceShiftClosingId: Number(g?.sourceShiftClosingId ?? 0),
+  unitId: Number(g?.unitId ?? g?.uomId ?? 0),
+  uomSymbol: g?.uomSymbol || g?.unitSymbol || g?.unitName || 'kg',
+  unitRate: Number(g?.unitRate ?? g?.rate ?? 0) || 0,
+  remarks: g?.remarks ?? '',
 });
+
+const calcTotalConsumedQty = (
+  rawMaterials = [],
+  additionalMaterials = [],
+  reusedFinishedGoods = []
+) => {
+  const sumList = (list) =>
+    (Array.isArray(list) ? list : []).reduce(
+      (sum, m) => sum + (Number(m?.consumedQty) || 0),
+      0
+    );
+  const sumReused = (Array.isArray(reusedFinishedGoods) ? reusedFinishedGoods : []).reduce(
+    (sum, g) => sum + (Number(g?.reusedQty) || 0),
+    0
+  );
+  return Number((sumList(rawMaterials) + sumList(additionalMaterials) + sumReused).toFixed(3));
+};
+
+const calcRecipePrepWaste = ({
+  rawMaterials = [],
+  additionalMaterials = [],
+  reusedFinishedGoods = [],
+  actualQuantity = 0,
+  cookingLoss = 0,
+}) => {
+  const totalCount =
+    (Array.isArray(rawMaterials) ? rawMaterials.length : 0) +
+    (Array.isArray(additionalMaterials) ? additionalMaterials.length : 0) +
+    (Array.isArray(reusedFinishedGoods) ? reusedFinishedGoods.length : 0);
+  if (totalCount === 0) return null;
+  const totalConsumed = calcTotalConsumedQty(
+    rawMaterials,
+    additionalMaterials,
+    reusedFinishedGoods
+  );
+  const actual = Number(actualQuantity) || 0;
+  const loss = Number(cookingLoss) || 0;
+  return Math.max(0, Number((totalConsumed - actual - loss).toFixed(3)));
+};
+
+const findMatchingPlanItem = (recipeRow, planData) => {
+  const planItems = Array.isArray(planData?.items) ? planData.items : [];
+  if (planItems.length === 0 || !recipeRow) return null;
+
+  const byItemId = planItems.find(
+    (it) => Number(it.id ?? it.itemId ?? it.productionPlanItemId ?? 0) === Number(recipeRow.itemId)
+  );
+  if (byItemId) return byItemId;
+
+  const menuItemId = Number(recipeRow.kitchenMenuItemId || 0);
+  const mealTypeId = Number(recipeRow.mealTypeId || 0);
+  if (menuItemId > 0) {
+    const byMenuAndMeal = planItems.find(
+      (it) =>
+        Number(it.kitchenMenuItemId || 0) === menuItemId &&
+        (!mealTypeId || Number(it.mealTypeId || 0) === mealTypeId)
+    );
+    if (byMenuAndMeal) return byMenuAndMeal;
+  }
+
+  const nameLower = String(recipeRow.recipeName || '').trim().toLowerCase();
+  if (nameLower) {
+    return (
+      planItems.find(
+        (it) =>
+          String(it.recipeName || it.kitchenMenuItemName || it.itemName || '')
+            .trim()
+            .toLowerCase() === nameLower
+      ) || null
+    );
+  }
+  return null;
+};
+
+const serializeMaterialPayload = (m, fallbackMealTypeId = 0) => ({
+  captainRecipeId: Number(m.captainRecipeId) || 0,
+  consumedQty: Number(m.consumedQty) || 0,
+  id: Number(m.id) || 0,
+  materialSource: m.materialSource || 'RECIPE',
+  mealTypeId: Number(m.mealTypeId || fallbackMealTypeId) || 0,
+  rawMaterialId: Number(m.rawMaterialId) || 0,
+  remarks: String(m.remarks || '').trim(),
+  requiredQty: Number(m.requiredQty) || 0,
+  unitRate: Number(m.unitRate) || 0,
+  uomId: Number(m.uomId) || 0,
+});
+
+const serializeReusedGoodPayload = (g) => ({
+  batchNumber: String(g.batchNumber || '').trim(),
+  id: Number(g.id) || 0,
+  kitchenMenuItemId: Number(g.kitchenMenuItemId) || 0,
+  remarks: String(g.remarks || '').trim(),
+  reusedQty: Number(g.reusedQty) || 0,
+  sourceMealTypeId: Number(g.sourceMealTypeId) || 0,
+  sourceProductionPlanId: Number(g.sourceProductionPlanId) || 0,
+  sourceShiftClosingId: Number(g.sourceShiftClosingId) || 0,
+  unitId: Number(g.unitId) || 0,
+  unitRate: Number(g.unitRate) || 0,
+});
+
+const mapRecipeItem = (r, planData = null) => {
+  const itemId = Number(r.itemId ?? r.id);
+  const mealTypeId = Number(r.mealTypeId ?? 0);
+  const matchedPlanItem = findMatchingPlanItem(
+    {
+      itemId,
+      kitchenMenuItemId: r.kitchenMenuItemId,
+      mealTypeId,
+      recipeName: r.recipeName,
+    },
+    planData
+  );
+
+  const rawMatSource =
+    Array.isArray(r.rawMaterials) && r.rawMaterials.length > 0
+      ? r.rawMaterials
+      : Array.isArray(r.materials) && r.materials.length > 0
+        ? r.materials
+        : Array.isArray(matchedPlanItem?.rawMaterials)
+          ? matchedPlanItem.rawMaterials
+          : [];
+
+  const planLevelAdditional = Array.isArray(planData?.additionalMaterials)
+    ? planData.additionalMaterials.filter(
+        (am) => Number(am.productionPlanItemId || am.itemId || 0) === itemId
+      )
+    : [];
+  const addMatSource =
+    Array.isArray(r.additionalMaterials) && r.additionalMaterials.length > 0
+      ? r.additionalMaterials
+      : Array.isArray(matchedPlanItem?.additionalMaterials) &&
+          matchedPlanItem.additionalMaterials.length > 0
+        ? matchedPlanItem.additionalMaterials
+        : planLevelAdditional;
+
+  const reusedSource =
+    Array.isArray(r.reusedFinishedGoods) && r.reusedFinishedGoods.length > 0
+      ? r.reusedFinishedGoods
+      : Array.isArray(matchedPlanItem?.reusedFinishedGoods)
+        ? matchedPlanItem.reusedFinishedGoods
+        : [];
+
+  const rawMaterials = rawMatSource.map((m, idx) =>
+    normalizeMaterialUsageItem(m, idx, mealTypeId, 'RECIPE')
+  );
+  const additionalMaterials = addMatSource.map((m, idx) =>
+    normalizeMaterialUsageItem(m, idx, mealTypeId, 'ADDITIONAL')
+  );
+  const reusedFinishedGoods = reusedSource.map(normalizeReusedGoodItem);
+
+  const actualQuantity = r.actualQuantity ?? r.plannedQuantity ?? 0;
+  const cookingLoss = r.cookingLoss ?? 0;
+  const status = (r.status || 'NOT_STARTED').toUpperCase();
+  const computedPrepWaste = calcRecipePrepWaste({
+    rawMaterials,
+    additionalMaterials,
+    reusedFinishedGoods,
+    actualQuantity,
+    cookingLoss,
+  });
+  const shouldUseComputedPrepWaste =
+    computedPrepWaste !== null &&
+    (r.preparationWaste === undefined ||
+      r.preparationWaste === null ||
+      status === 'NOT_STARTED');
+
+  return {
+    ...r,
+    itemId,
+    actualQuantity,
+    batchNumber: r.batchNumber ?? '',
+    preparationWaste: shouldUseComputedPrepWaste
+      ? computedPrepWaste
+      : Number(r.preparationWaste ?? 0),
+    cookingLoss,
+    qualityCheck: (r.qualityCheck || 'PASSED').toUpperCase(),
+    completionTime: r.completionTime ?? '',
+    remarks: r.remarks ?? '',
+    plannedQuantity: Number(r.plannedQuantity ?? 0),
+    status,
+    isStockCredited: Boolean(r.isStockCredited),
+    isActualAdjusted: Boolean(r.isActualAdjusted),
+    uomSymbol: r.uomSymbol || 'kg',
+    rawMaterials,
+    additionalMaterials,
+    reusedFinishedGoods,
+  };
+};
 
 export const ProductionExecution = () => {
   const navigate = useNavigate();
@@ -107,6 +352,7 @@ export const ProductionExecution = () => {
   const [planDetails, setPlanDetails] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const { effectiveOutletId, selectedUnitId, selfOrg } = useOrgScope();
 
   // Server data
   const [productionContext, setProductionContext] = useState({});
@@ -115,10 +361,17 @@ export const ProductionExecution = () => {
   const [productionNotes, setProductionNotes] = useState('');
   const [planStatus, setPlanStatus] = useState('NOT_STARTED');
 
+  // Finished food stock for reuse as raw material
+  const [finishedFoodStock, setFinishedFoodStock] = useState([]);
+  const [loadingFinishedFood, setLoadingFinishedFood] = useState(false);
+  const [selectedFinishedFoodByItem, setSelectedFinishedFoodByItem] = useState({});
+
   // Local editing state
   const [expandedId, setExpandedId] = useState(null);
+  const [openRemarksIds, setOpenRemarksIds] = useState(new Set());
   const [changedItemIds, setChangedItemIds] = useState(new Set());
   const [notesDirty, setNotesDirty] = useState(false);
+  const [forceEditMode, setForceEditMode] = useState(false);
 
   // Per-action loading flags (prevent double clicks)
   const [savingItemIds, setSavingItemIds] = useState(new Set());
@@ -130,6 +383,17 @@ export const ProductionExecution = () => {
   const [showCompleteConfirm, setShowCompleteConfirm] = useState(false);
 
   const fetchSeqRef = useRef(0);
+  const planDetailsRef = useRef(null);
+  const changedItemIdsRef = useRef(changedItemIds);
+  changedItemIdsRef.current = changedItemIds;
+
+  const isUrlOrStateView =
+    location.state?.mode === 'view' ||
+    String(searchParams.get('mode') || '').toLowerCase() === 'view';
+
+  useEffect(() => {
+    setForceEditMode(false);
+  }, [resolvedPlanId, location.state?.mode]);
 
   // Load Meal Types lookup
   useEffect(() => {
@@ -176,7 +440,7 @@ export const ProductionExecution = () => {
         const ctx = data.productionContext || {};
         const summary = data.progressSummary || {};
         const rawRecipes = Array.isArray(data.recipes) ? data.recipes : [];
-        const mapped = rawRecipes.map(mapRecipeItem);
+        const mapped = rawRecipes.map((r) => mapRecipeItem(r, planDetailsRef.current));
 
         setProductionContext(ctx);
         setProgressSummary(summary);
@@ -186,7 +450,7 @@ export const ProductionExecution = () => {
         setChangedItemIds(new Set());
         setNotesDirty(false);
         setExpandedId((prev) =>
-          mapped.some((m) => m.itemId === prev) ? prev : mapped[0]?.itemId ?? null
+          mapped.some((m) => m.itemId === prev) ? prev : null
         );
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
@@ -209,20 +473,55 @@ export const ProductionExecution = () => {
   useEffect(() => {
     if (!resolvedPlanId) {
       setPlanDetails(null);
+      planDetailsRef.current = null;
       return;
     }
     let isMounted = true;
     fetchPlanWithMenuShifts(resolvedPlanId)
       .then((data) => {
-        if (isMounted) setPlanDetails(data);
+        if (isMounted) {
+          planDetailsRef.current = data;
+          setPlanDetails(data);
+        }
       })
       .catch(() => {
-        if (isMounted) setPlanDetails(null);
+        if (isMounted) {
+          planDetailsRef.current = null;
+          setPlanDetails(null);
+        }
       });
     return () => {
       isMounted = false;
     };
   }, [resolvedPlanId]);
+
+  // Hydrate recipe raw materials / additional materials / reused goods when planDetails loads
+  useEffect(() => {
+    if (!planDetails) return;
+    setRecipes((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      let didChange = false;
+      const next = prev.map((row) => {
+        if (changedItemIdsRef.current?.has(row.itemId)) return row;
+        const needsRaw = !row.rawMaterials || row.rawMaterials.length === 0;
+        const needsAdd = !row.additionalMaterials || row.additionalMaterials.length === 0;
+        const needsReused = !row.reusedFinishedGoods || row.reusedFinishedGoods.length === 0;
+        if (!needsRaw && !needsAdd && !needsReused) return row;
+
+        const hydrated = mapRecipeItem(row, planDetails);
+        if (
+          hydrated.rawMaterials.length !== (row.rawMaterials?.length || 0) ||
+          hydrated.additionalMaterials.length !== (row.additionalMaterials?.length || 0) ||
+          hydrated.reusedFinishedGoods.length !== (row.reusedFinishedGoods?.length || 0)
+        ) {
+          didChange = true;
+          return hydrated;
+        }
+        return row;
+      });
+      return didChange ? next : prev;
+    });
+  }, [planDetails]);
 
   const availableMealTypes = useMemo(() => {
     const planScoped = extractMealTypesForPlan(
@@ -248,29 +547,322 @@ export const ProductionExecution = () => {
   }, [planDetails, productionContext, recipes, mealTypes, selectedMealTypeId]);
 
   const isPlanCompleted = planStatus === 'COMPLETED';
+  const isExplicitViewMode = isUrlOrStateView && !forceEditMode;
+  const isViewMode = isPlanCompleted || isExplicitViewMode;
   const isAllDayView = !selectedMealTypeId;
 
+  const resolvedOrgId = Number(
+    productionContext?.organizationId ||
+    planDetails?.organizationId ||
+    location.state?.executionSummary?.organizationId ||
+    selectedUnitId ||
+    effectiveOutletId ||
+    selfOrg?.id ||
+    getOrgIdFromToken() ||
+    0
+  );
+  const resolvedSubOutletId = Number(
+    productionContext?.subOutletId ||
+    productionContext?.productionSubOutletId ||
+    planDetails?.productionSubOutletId ||
+    planDetails?.productionsuboutletId ||
+    planDetails?.subOutletId ||
+    0
+  );
+  const resolvedSubLocationId = Number(
+    productionContext?.kitchenLocationId ||
+    productionContext?.subLocationId ||
+    planDetails?.productionLocationId ||
+    planDetails?.kitchenLocationId ||
+    0
+  );
+  const resolvedBrandId = Number(
+    productionContext?.brandId ||
+    planDetails?.brandId ||
+    0
+  );
+
+  // Fetch FINISHED_FOOD current stock via getCurrentStockListGet
+  useEffect(() => {
+    if (isViewMode || !resolvedOrgId) return;
+    let isMounted = true;
+    const loadFinishedFood = async () => {
+      setLoadingFinishedFood(true);
+      try {
+        const params = {
+          itemType: 'FINISHED_FOOD',
+          organizationId: resolvedOrgId,
+        };
+        if (resolvedSubOutletId > 0) params.subOutletId = resolvedSubOutletId;
+        if (resolvedSubLocationId > 0) params.subLocationId = resolvedSubLocationId;
+        if (resolvedBrandId > 0) params.brandId = resolvedBrandId;
+
+        const res = await getCurrentStockListGet(params);
+        if (!isMounted) return;
+
+        const rawStock = res?.data?.data ?? res?.data ?? [];
+        const list = Array.isArray(rawStock)
+          ? rawStock
+          : Array.isArray(rawStock?.content)
+            ? rawStock.content
+            : Array.isArray(rawStock?.list)
+              ? rawStock.list
+              : Array.isArray(rawStock?.['Current Stock Details'])
+                ? rawStock['Current Stock Details']
+                : [];
+
+        const normalized = list
+          .map((s, idx) => {
+            const itemId = Number(s.kitchenMenuItemId ?? s.itemId ?? s.id ?? 0);
+            const batchNumber = s.batchNumber || s.batchNo || '';
+            return {
+              stockKey: `${itemId}-${batchNumber}-${idx}`,
+              kitchenMenuItemId: itemId,
+              itemName:
+                s.itemName ||
+                s.kitchenMenuItemName ||
+                s.recipeName ||
+                s.nameEnglish ||
+                s.name ||
+                (itemId ? `Finished Food #${itemId}` : `Item #${idx + 1}`),
+              batchNumber,
+              currentStock: Number(
+                s.currentStock ??
+                  s.availableStock ??
+                  s.availableQty ??
+                  s.stock ??
+                  s.quantity ??
+                  0
+              ),
+              unitId: Number(s.unitId ?? s.uomId ?? s.unit?.id ?? 0),
+              uomSymbol:
+                s.unitSymbol ||
+                s.uomSymbol ||
+                s.unitName ||
+                s.uomName ||
+                s.unit?.symbolEnglish ||
+                s.unit?.nameEnglish ||
+                'kg',
+              unitRate: Number(
+                s.unitRate ?? s.rate ?? s.avgRate ?? s.costRate ?? s.price ?? 0
+              ),
+              sourceMealTypeId: Number(s.sourceMealTypeId ?? s.mealTypeId ?? 0),
+              sourceProductionPlanId: Number(
+                s.sourceProductionPlanId ?? s.productionPlanId ?? 0
+              ),
+              sourceShiftClosingId: Number(
+                s.sourceShiftClosingId ?? s.shiftClosingId ?? 0
+              ),
+            };
+          })
+          .filter((s) => s.kitchenMenuItemId > 0);
+
+        setFinishedFoodStock(normalized);
+      } catch (err) {
+        console.warn('Failed to load FINISHED_FOOD current stock:', err);
+        if (isMounted) setFinishedFoodStock([]);
+      } finally {
+        if (isMounted) setLoadingFinishedFood(false);
+      }
+    };
+    loadFinishedFood();
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    isViewMode,
+    resolvedOrgId,
+    resolvedSubOutletId,
+    resolvedSubLocationId,
+    resolvedBrandId,
+  ]);
+
+  const finishedFoodOptions = useMemo(
+    () =>
+      finishedFoodStock.map((ff) => {
+        const parts = [ff.itemName];
+        if (ff.batchNumber) parts.push(`[${ff.batchNumber}]`);
+        parts.push(`(Avail: ${formatQty(ff.currentStock, 3)} ${ff.uomSymbol})`);
+        return {
+          value: ff.stockKey,
+          label: parts.join(' '),
+        };
+      }),
+    [finishedFoodStock]
+  );
+
   const isRecipeReadOnly = (row) => {
-    if (isPlanCompleted) return true;
+    if (isViewMode) return true;
     if (row.status === 'COMPLETED' && row.isActualAdjusted !== false) {
       return true;
     }
     return false;
   };
 
+  const handleSwitchToEditMode = () => {
+    if (isPlanCompleted) return;
+    setForceEditMode(true);
+    if (searchParams.has('mode')) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('mode');
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+
   const toggleExpand = (itemId) => {
     setExpandedId((prev) => (prev === itemId ? null : itemId));
   };
 
-  const updateRecipeField = (itemId, field, value) => {
-    setRecipes((prev) =>
-      prev.map((r) => (r.itemId === itemId ? { ...r, [field]: value } : r))
-    );
+  const toggleItemRemarks = (itemId) => {
+    setOpenRemarksIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  };
+
+  const markItemDirty = (itemId) => {
     setChangedItemIds((prev) => {
       const next = new Set(prev);
       next.add(itemId);
       return next;
     });
+  };
+
+  const updateRecipeField = (itemId, field, value) => {
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.itemId !== itemId) return r;
+        const nextRow = { ...r, [field]: value };
+        if (field === 'actualQuantity' || field === 'cookingLoss') {
+          const computedPrepWaste = calcRecipePrepWaste(nextRow);
+          if (computedPrepWaste !== null) {
+            nextRow.preparationWaste = computedPrepWaste;
+          }
+        }
+        return nextRow;
+      })
+    );
+    markItemDirty(itemId);
+  };
+
+  const updateRecipeMaterialField = (itemId, listKey, localKey, field, value) => {
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.itemId !== itemId) return r;
+        const currentList = Array.isArray(r[listKey]) ? r[listKey] : [];
+        const nextList = currentList.map((m) =>
+          m.localKey === localKey ? { ...m, [field]: value } : m
+        );
+        const nextRow = { ...r, [listKey]: nextList };
+        if (field === 'consumedQty') {
+          const computedPrepWaste = calcRecipePrepWaste(nextRow);
+          if (computedPrepWaste !== null) {
+            nextRow.preparationWaste = computedPrepWaste;
+          }
+        }
+        return nextRow;
+      })
+    );
+    markItemDirty(itemId);
+  };
+
+  const updateRecipeReusedGoodField = (itemId, localKey, field, value) => {
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.itemId !== itemId) return r;
+        const currentList = Array.isArray(r.reusedFinishedGoods)
+          ? r.reusedFinishedGoods
+          : [];
+        const nextList = currentList.map((g) =>
+          g.localKey === localKey ? { ...g, [field]: value } : g
+        );
+        const nextRow = { ...r, reusedFinishedGoods: nextList };
+        if (field === 'reusedQty') {
+          const computedPrepWaste = calcRecipePrepWaste(nextRow);
+          if (computedPrepWaste !== null) {
+            nextRow.preparationWaste = computedPrepWaste;
+          }
+        }
+        return nextRow;
+      })
+    );
+    markItemDirty(itemId);
+  };
+
+  const handleAddFinishedFoodToRecipe = (itemId) => {
+    const selectedKey = selectedFinishedFoodByItem[itemId];
+    if (!selectedKey) {
+      notify.warning('Please select a finished food item to add.');
+      return;
+    }
+    const stockItem = finishedFoodStock.find((ff) => ff.stockKey === selectedKey);
+    if (!stockItem) return;
+
+    const targetRow = recipes.find((r) => r.itemId === itemId);
+    const alreadyAdded = (targetRow?.reusedFinishedGoods || []).some(
+      (g) =>
+        Number(g.kitchenMenuItemId) === Number(stockItem.kitchenMenuItemId) &&
+        String(g.batchNumber || '') === String(stockItem.batchNumber || '')
+    );
+    if (alreadyAdded) {
+      notify.info(`"${stockItem.itemName}" is already added for this meal item.`);
+      return;
+    }
+
+    const newEntry = {
+      localKey: `reused-${stockItem.kitchenMenuItemId}-${Date.now()}`,
+      id: 0,
+      kitchenMenuItemId: stockItem.kitchenMenuItemId,
+      itemName: stockItem.itemName,
+      batchNumber: stockItem.batchNumber,
+      reusedQty: stockItem.currentStock > 0 ? Math.min(1, stockItem.currentStock) : 0,
+      availableStock: stockItem.currentStock,
+      sourceMealTypeId: stockItem.sourceMealTypeId,
+      sourceProductionPlanId: stockItem.sourceProductionPlanId,
+      sourceShiftClosingId: stockItem.sourceShiftClosingId,
+      unitId: stockItem.unitId,
+      uomSymbol: stockItem.uomSymbol,
+      unitRate: stockItem.unitRate,
+      remarks: '',
+    };
+
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.itemId !== itemId) return r;
+        const nextList = [...(r.reusedFinishedGoods || []), newEntry];
+        const nextRow = { ...r, reusedFinishedGoods: nextList };
+        const computedPrepWaste = calcRecipePrepWaste(nextRow);
+        if (computedPrepWaste !== null) {
+          nextRow.preparationWaste = computedPrepWaste;
+        }
+        return nextRow;
+      })
+    );
+    setSelectedFinishedFoodByItem((prev) => ({ ...prev, [itemId]: '' }));
+    markItemDirty(itemId);
+  };
+
+  const handleRemoveFinishedFoodFromRecipe = (itemId, localKey) => {
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.itemId !== itemId) return r;
+        const nextList = (r.reusedFinishedGoods || []).filter(
+          (g) => g.localKey !== localKey
+        );
+        const nextRow = { ...r, reusedFinishedGoods: nextList };
+        const computedPrepWaste = calcRecipePrepWaste(nextRow);
+        if (computedPrepWaste !== null) {
+          nextRow.preparationWaste = computedPrepWaste;
+        }
+        return nextRow;
+      })
+    );
+    markItemDirty(itemId);
   };
 
   // Switch Meal Type (warn if unsaved changes)
@@ -313,6 +905,24 @@ export const ProductionExecution = () => {
       notify.warning(`Cooking loss must be 0 or greater (${row.recipeName}).`);
       return false;
     }
+    const invalidMaterial = [...(row.rawMaterials || []), ...(row.additionalMaterials || [])].find(
+      (m) => m.consumedQty === '' || Number.isNaN(Number(m.consumedQty)) || Number(m.consumedQty) < 0
+    );
+    if (invalidMaterial) {
+      notify.warning(
+        `Consumed quantity must be 0 or greater for "${invalidMaterial.rawMaterialName}" (${row.recipeName}).`
+      );
+      return false;
+    }
+    const invalidReused = (row.reusedFinishedGoods || []).find(
+      (g) => g.reusedQty === '' || Number.isNaN(Number(g.reusedQty)) || Number(g.reusedQty) < 0
+    );
+    if (invalidReused) {
+      notify.warning(
+        `Reused quantity must be 0 or greater for "${invalidReused.itemName}" (${row.recipeName}).`
+      );
+      return false;
+    }
     if (markComplete) {
       if (!String(row.batchNumber || '').trim()) {
         notify.warning(`Batch number is required to mark "${row.recipeName}" complete.`);
@@ -346,17 +956,25 @@ export const ProductionExecution = () => {
     });
 
     try {
+      const fallbackMealId = Number(row.mealTypeId || selectedMealTypeId) || 0;
       const payload = {
-        productionPlanId: Number(resolvedPlanId),
-        itemId: Number(row.itemId),
-        batchNumber: String(row.batchNumber || '').trim(),
         actualQuantity: Number(row.actualQuantity),
-        preparationWaste: Number(row.preparationWaste) || 0,
-        cookingLoss: Number(row.cookingLoss) || 0,
-        qualityCheck: row.qualityCheck || 'PASSED',
+        additionalMaterials: (row.additionalMaterials || []).map((m) =>
+          serializeMaterialPayload(m, fallbackMealId)
+        ),
+        batchNumber: String(row.batchNumber || '').trim(),
         completionTime: String(row.completionTime || '').trim(),
+        cookingLoss: Number(row.cookingLoss) || 0,
+        itemId: Number(row.itemId),
         markComplete: Boolean(markComplete),
+        preparationWaste: Number(row.preparationWaste) || 0,
+        productionPlanId: Number(resolvedPlanId),
+        qualityCheck: row.qualityCheck || 'PASSED',
+        rawMaterials: (row.rawMaterials || []).map((m) =>
+          serializeMaterialPayload(m, fallbackMealId)
+        ),
         remarks: String(row.remarks || '').trim(),
+        reusedFinishedGoods: (row.reusedFinishedGoods || []).map(serializeReusedGoodPayload),
         userId: Number(getUserIdFromToken()) || 1,
       };
 
@@ -378,7 +996,7 @@ export const ProductionExecution = () => {
         return next;
       });
 
-      // Refetch to get backend-computed yieldPct, actualUnitRate, status, and summary
+      // Refetch to get backend-computed actualUnitRate, status, and summary
       await fetchExecution(selectedMealTypeId);
     } catch (err) {
       console.error('Failed to save recipe batch:', err);
@@ -394,7 +1012,7 @@ export const ProductionExecution = () => {
 
   // 4.3 Save Draft (only changed items + notes)
   const handleSaveDraft = async () => {
-    if (isPlanCompleted || savingDraft) return;
+    if (isViewMode || savingDraft) return;
     if (changedItemIds.size === 0 && !notesDirty) {
       notify.info('No unsaved changes to save.');
       return;
@@ -412,18 +1030,28 @@ export const ProductionExecution = () => {
         mealTypeId: selectedMealTypeId ? Number(selectedMealTypeId) : null,
         productionNotes: String(productionNotes || ''),
         userId: Number(getUserIdFromToken()) || 1,
-        items: changedRows.map((r) => ({
-          itemId: Number(r.itemId),
-          batchNumber: String(r.batchNumber || '').trim(),
-          actualQuantity: Number(r.actualQuantity) || 0,
-          preparationWaste: Number(r.preparationWaste) || 0,
-          cookingLoss: Number(r.cookingLoss) || 0,
-          qualityCheck: r.qualityCheck || 'PASSED',
-          completionTime: String(r.completionTime || '').trim(),
-          // Preserve current recipe status; never mark COMPLETED via draft
-          status: r.status === 'COMPLETED' ? 'COMPLETED' : r.status || 'IN_PROGRESS',
-          remarks: String(r.remarks || '').trim(),
-        })),
+        items: changedRows.map((r) => {
+          const fallbackMealId = Number(r.mealTypeId || selectedMealTypeId) || 0;
+          return {
+            actualQuantity: Number(r.actualQuantity) || 0,
+            additionalMaterials: (r.additionalMaterials || []).map((m) =>
+              serializeMaterialPayload(m, fallbackMealId)
+            ),
+            batchNumber: String(r.batchNumber || '').trim(),
+            completionTime: String(r.completionTime || '').trim(),
+            cookingLoss: Number(r.cookingLoss) || 0,
+            itemId: Number(r.itemId),
+            preparationWaste: Number(r.preparationWaste) || 0,
+            qualityCheck: r.qualityCheck || 'PASSED',
+            rawMaterials: (r.rawMaterials || []).map((m) =>
+              serializeMaterialPayload(m, fallbackMealId)
+            ),
+            remarks: String(r.remarks || '').trim(),
+            reusedFinishedGoods: (r.reusedFinishedGoods || []).map(serializeReusedGoodPayload),
+            // Preserve current recipe status; never mark COMPLETED via draft
+            status: r.status === 'COMPLETED' ? 'COMPLETED' : r.status || 'IN_PROGRESS',
+          };
+        }),
       };
 
       const res = await saveProductionExecutionDraft(payload);
@@ -446,7 +1074,7 @@ export const ProductionExecution = () => {
 
   // 4.4 Complete Production
   const handleRequestComplete = () => {
-    if (isPlanCompleted || completing) return;
+    if (isViewMode || completing) return;
     if (changedItemIds.size > 0 || notesDirty) {
       notify.warning('Please save your unsaved changes before completing production.');
       return;
@@ -479,42 +1107,38 @@ export const ProductionExecution = () => {
     }
   };
 
-  // Summary metrics from backend (no client recalculation of yieldPct/rates)
+  const mealTypeOptions = useMemo(
+    () => [
+      { value: '', label: 'All Day' },
+      ...availableMealTypes.map((mt) => ({
+        value: String(mt.id),
+        label: mt.name,
+      })),
+    ],
+    [availableMealTypes]
+  );
+
+  // Summary metrics
   const recipesCount = progressSummary.recipesCount ?? recipes.length;
   const uomUnit = progressSummary.uomSymbol || 'kg';
   const plannedOutputQty = Number(progressSummary.plannedOutputQty ?? 0);
-  const actualOutputQty = Number(progressSummary.actualOutputQty ?? 0);
+  const liveActualOutputQty = recipes.reduce(
+    (sum, r) => sum + (Number(r.actualQuantity) || 0),
+    0
+  );
+  const actualOutputQty =
+    changedItemIds.size > 0
+      ? liveActualOutputQty
+      : Number(progressSummary.actualOutputQty ?? liveActualOutputQty);
   const overallProgress = Math.min(100, Math.max(0, Number(progressSummary.progressPct ?? 0)));
-  const completedCount =
-    progressSummary.completedCount ??
-    progressSummary.completed ??
-    recipes.filter((r) => r.status === 'COMPLETED').length;
-  const inProgressCount =
-    progressSummary.inProgressCount ??
-    progressSummary.inProgress ??
-    recipes.filter((r) => r.status === 'IN_PROGRESS').length;
-  const notStartedCount =
-    progressSummary.notStartedCount ??
-    progressSummary.notStarted ??
-    recipes.filter((r) => r.status === 'NOT_STARTED').length;
 
   return (
     <Container>
-      <div className="space-y-6 pb-16 pt-2">
+      <div className="space-y-5 pb-16 pt-2">
+        {/* Standardized PageHeader matching PreparationWasteEntry */}
         <PageHeader
           title="Production Execution"
           description=""
-          badge={
-            <div className="flex items-center gap-2">
-              <StatusBadge status={planStatus} />
-              {isPlanCompleted && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                  <Lock size={11} />
-                  Read-Only
-                </span>
-              )}
-            </div>
-          }
           actions={
             <div className="flex items-center gap-3">
               <button
@@ -525,7 +1149,17 @@ export const ProductionExecution = () => {
                 <ArrowLeft className="w-4 h-4" />
                 Back to List
               </button>
-              {!isPlanCompleted && (
+              {isExplicitViewMode && !isPlanCompleted && (
+                <button
+                  type="button"
+                  onClick={handleSwitchToEditMode}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#084E92] text-xs font-semibold text-[#084E92] bg-white hover:bg-blue-50 transition cursor-pointer"
+                >
+                  <Pencil size={13} />
+                  Edit Execution
+                </button>
+              )}
+              {!isViewMode && (
                 <HeaderActionButton
                   onClick={handleRequestComplete}
                   icon={completing ? Loader2 : Check}
@@ -536,6 +1170,21 @@ export const ProductionExecution = () => {
             </div>
           }
         />
+
+        {isViewMode && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-[#084E92] font-semibold">
+            {isPlanCompleted ? (
+              <Lock size={15} className="shrink-0" />
+            ) : (
+              <Eye size={15} className="shrink-0" />
+            )}
+            <span>
+              {isPlanCompleted
+                ? 'This production execution is completed and locked in read-only view mode.'
+                : 'Viewing production execution details in read-only mode.'}
+            </span>
+          </div>
+        )}
 
         <PageErrorAlert
           error={error}
@@ -550,74 +1199,78 @@ export const ProductionExecution = () => {
           </div>
         ) : (
           <>
-            {/* Plan Strip */}
-            <div className="bg-white border border-[#E7EAF0] rounded-2xl p-4 shadow-xs">
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
-                    Plan Code
-                  </span>
-                  <span className="text-xs font-bold text-[#084E92] mt-0.5 block">
+            {/* Production Context (no outer border container, matching PreparationWasteEntry) */}
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                    Production Plan
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-[#084E92] truncate">
                     {productionContext.planCode || `PP-${resolvedPlanId}`}
-                  </span>
+                  </div>
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Production Date
-                  </span>
-                  <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800">
                     {formatDisplayDate(productionContext.productionDate)}
-                  </span>
+                  </div>
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Meal Type
-                  </span>
-                  <select
+                  </label>
+                  <SearchableSelect
+                    name="mealTypeId"
                     value={selectedMealTypeId}
-                    onChange={(e) => handleMealTypeChange(e.target.value)}
+                    onChange={(e) =>
+                      handleMealTypeChange(String(e?.target?.value ?? e?.value ?? ''))
+                    }
+                    options={mealTypeOptions}
                     disabled={loading}
-                    className="w-full text-xs font-bold text-gray-900 bg-transparent outline-none cursor-pointer mt-0.5"
-                  >
-                    <option value="">All Day</option>
-                    {availableMealTypes.map((mt) => (
-                      <option key={mt.id} value={String(mt.id)}>
-                        {mt.name}
-                      </option>
-                    ))}
-                  </select>
+                    isClearable={false}
+                    placeholder="All Day"
+                  />
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Kitchen
-                  </span>
-                  <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800 truncate">
                     {productionContext.kitchenName || productionContext.kitchen || '—'}
-                  </span>
+                  </div>
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Supervisor
-                  </span>
-                  <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800 truncate">
                     {productionContext.supervisorName || productionContext.supervisor || '—'}
-                  </span>
+                  </div>
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Start Time
-                  </span>
-                  <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800">
                     {productionContext.startTime || '—'}
-                  </span>
+                  </div>
                 </div>
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                     Planned Completion
-                  </span>
-                  <span className="text-xs font-bold text-gray-800 mt-0.5 block">
+                  </label>
+                  <div className="h-10.5 px-3 rounded-lg border border-gray-200 bg-white flex items-center text-xs font-bold text-gray-800">
                     {productionContext.plannedCompletionTime || '—'}
-                  </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -625,11 +1278,11 @@ export const ProductionExecution = () => {
             {/* Production Progress KPIs */}
             <div className="space-y-3">
               <span className="text-xs font-bold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#084E92]" />
+             
                 Production Progress
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <KpiCard icon={UtensilsCrossed} label="Recipes" value={recipesCount} tone="default" />
+                <KpiCard icon={UtensilsCrossed} label="Meal Items" value={recipesCount} tone="default" />
                 <KpiCard
                   icon={Scale}
                   label="Planned Output"
@@ -657,14 +1310,14 @@ export const ProductionExecution = () => {
               </div>
             </div>
 
-            {/* Recipe Execution Table */}
+            {/* Meal Item Execution Table */}
             <div className="bg-white border border-[#E7EAF0] rounded-2xl shadow-xs overflow-hidden">
               <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-3">
-                    <h3 className="text-sm font-bold text-gray-900">Recipe Execution</h3>
+                    <h3 className="text-sm font-bold text-gray-900">Meal Item Execution</h3>
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-200">
-                      {recipes.length} Recipes
+                      {recipes.length} {recipes.length === 1 ? 'Meal Item' : 'Meal Items'}
                     </span>
                     {changedItemIds.size > 0 && (
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
@@ -673,55 +1326,91 @@ export const ProductionExecution = () => {
                     )}
                   </div>
                 </div>
-
-                {/* Counters pill */}
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    • {completedCount} Completed
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-200">
-                    • {inProgressCount} In Progress
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600 border border-gray-200">
-                    • {notStartedCount} Not Started
-                  </span>
-                </div>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="w-full">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
-                      <th className="py-3 px-4">Recipe</th>
-                      {isAllDayView && <th className="py-3 px-4">Meal Type</th>}
-                      <th className="py-3 px-4">Planned Qty</th>
-                      <th className="py-3 px-4">Actual Qty</th>
-                      <th className="py-3 px-4">Variance</th>
-                      <th className="py-3 px-4">Yield %</th>
-                      <th className="py-3 px-4">Actual Rate</th>
-                      <th className="py-3 px-4">Status</th>
+                    <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wide whitespace-nowrap">
+                      <th className="py-2.5 px-2">Meal Item</th>
+                      {isAllDayView && <th className="py-2.5 px-1.5">Meal Type</th>}
+                      <th className="py-2.5 px-1.5">
+                        Batch No. {!isViewMode && <span className="text-rose-500">*</span>}
+                      </th>
+                      <th className="py-2.5 px-1.5">Planned Qty</th>
+                      <th className="py-2.5 px-1.5">
+                        Actual Qty {!isViewMode && <span className="text-rose-500">*</span>}
+                      </th>
+                      <th className="py-2.5 px-1.5">Variance</th>
+                      <th className="py-2.5 px-1.5">Prep Waste</th>
+                      <th className="py-2.5 px-1.5">Cooking Loss</th>
+                      <th className="py-2.5 px-1.5">Quality Check</th>
+                      <th className="py-2.5 px-1.5">
+                        Completion Time {!isViewMode && <span className="text-rose-500">*</span>}
+                      </th>
+                      <th className="py-2.5 px-1.5">Actual Rate</th>
+                      {!isViewMode && <th className="py-2.5 px-1.5 text-center">Action</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {recipes.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={isAllDayView ? 8 : 7}
+                          colSpan={10 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0)}
                           className="py-12 text-center text-xs text-slate-400"
                         >
-                          No recipes found for this production plan / meal type.
+                          No meal items found for this production plan / meal type.
                         </td>
                       </tr>
                     ) : (
                       recipes.map((row) => {
                         const isExpanded = expandedId === row.itemId;
+                        const isRemarksOpen = openRemarksIds.has(row.itemId);
+                        const hasRemarks = Boolean(String(row.remarks || '').trim());
                         const rowReadOnly = isRecipeReadOnly(row);
                         const isSavingThis = savingItemIds.has(row.itemId);
                         const isDirty = changedItemIds.has(row.itemId);
+                        const tableColSpan =
+                          10 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0);
                         const variance = Number(
                           ((Number(row.actualQuantity) || 0) - row.plannedQuantity).toFixed(2)
                         );
                         const unitLabel = row.uomSymbol || 'kg';
+                        const rawMatList = Array.isArray(row.rawMaterials) ? row.rawMaterials : [];
+                        const addMatList = Array.isArray(row.additionalMaterials)
+                          ? row.additionalMaterials
+                          : [];
+                        const combinedMaterials = [
+                          ...rawMatList.map((m) => ({ ...m, _listKey: 'rawMaterials' })),
+                          ...addMatList.map((m) => ({ ...m, _listKey: 'additionalMaterials' })),
+                        ];
+                        const reusedList = Array.isArray(row.reusedFinishedGoods)
+                          ? row.reusedFinishedGoods
+                          : [];
+                        const hasMaterials =
+                          combinedMaterials.length > 0 || reusedList.length > 0;
+                        const totalMaterialConsumed = calcTotalConsumedQty(
+                          rawMatList,
+                          addMatList,
+                          reusedList
+                        );
+                        const totalMaterialRequired = Number(
+                          combinedMaterials
+                            .reduce((sum, m) => sum + (Number(m.requiredQty) || 0), 0)
+                            .toFixed(3)
+                        );
+                        const totalMaterialCost =
+                          combinedMaterials.reduce(
+                            (sum, m) =>
+                              sum + (Number(m.consumedQty) || 0) * (Number(m.unitRate) || 0),
+                            0
+                          ) +
+                          reusedList.reduce(
+                            (sum, fg) =>
+                              sum + (Number(fg.reusedQty) || 0) * (Number(fg.unitRate) || 0),
+                            0
+                          );
+                        const totalUsageCount = combinedMaterials.length + reusedList.length;
 
                         return (
                           <React.Fragment key={row.itemId}>
@@ -729,59 +1418,129 @@ export const ProductionExecution = () => {
                               className={`hover:bg-slate-50/50 transition ${isDirty ? 'bg-amber-50/20' : ''
                                 }`}
                             >
-                              <td className="py-3.5 px-4 font-bold text-gray-900">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpand(row.itemId)}
-                                  className="inline-flex items-center gap-2 hover:text-[#084E92] cursor-pointer text-left"
-                                >
-                                  <span>{row.recipeName}</span>
-                                  <span className="text-[10px] font-normal text-gray-400">
-                                    {isExpanded ? '[-] Hide' : '[+] View'}
-                                  </span>
-                                </button>
+                              <td className="py-3 px-2 font-bold text-gray-900">
+                                <div className="flex items-center gap-1 flex-nowrap whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpand(row.itemId)}
+                                    title={row.recipeName}
+                                    className="inline-flex items-center gap-1 hover:text-[#084E92] cursor-pointer text-left min-w-0"
+                                  >
+                                    <span className="truncate max-w-[105px]">{row.recipeName}</span>
+                                    <span className="text-[10px] font-normal text-[#084E92] whitespace-nowrap shrink-0">
+                                      {isExpanded ? '[-] Hide' : '[+] View'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleItemRemarks(row.itemId)}
+                                    title={
+                                      hasRemarks
+                                        ? `Item remarks: ${row.remarks}`
+                                        : isRemarksOpen
+                                          ? 'Close item remarks'
+                                          : 'Add item remarks'
+                                    }
+                                    className={`p-1 rounded-md transition cursor-pointer shrink-0 ${
+                                      isRemarksOpen || hasRemarks
+                                        ? 'text-[#084E92] bg-blue-50 hover:bg-blue-100'
+                                        : 'text-slate-400 hover:text-[#084E92] hover:bg-blue-50'
+                                    }`}
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                </div>
                                 {row.recipeCategoryName && (
-                                  <span className="block text-[10px] font-medium text-slate-400 mt-0.5">
+                                  <span className="block text-[10px] font-medium text-slate-400 mt-0.5 truncate max-w-[155px]">
                                     {row.recipeCategoryName}
                                   </span>
                                 )}
+                                {isRemarksOpen && (
+                                  <div className="mt-1.5">
+                                    {rowReadOnly ? (
+                                      <span className="text-xs font-normal text-slate-600">
+                                        {row.remarks || 'No remarks'}
+                                      </span>
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        value={row.remarks}
+                                        onChange={(e) =>
+                                          updateRecipeField(row.itemId, 'remarks', e.target.value)
+                                        }
+                                        placeholder="Item remarks..."
+                                        className="w-40 h-7 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-normal text-gray-700 focus:border-[#084E92] focus:outline-none"
+                                      />
+                                    )}
+                                  </div>
+                                )}
                               </td>
+
                               {isAllDayView && (
-                                <td className="py-3.5 px-4">
+                                <td className="py-3 px-1.5 whitespace-nowrap">
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
                                     {row.mealTypeName || row.mealType || '—'}
                                   </span>
                                 </td>
                               )}
-                              <td className="py-3.5 px-4 font-semibold text-gray-700">
-                                {row.plannedQuantity.toFixed(1)} {unitLabel}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <div
-                                  className={`inline-flex items-center h-8 px-2 rounded-lg border text-xs ${rowReadOnly
-                                    ? 'bg-slate-100 border-slate-200 text-slate-600'
-                                    : 'bg-white border-[#C3C6D1]'
-                                    }`}
-                                >
+
+                              {/* Batch Number */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span className="text-[11px] font-semibold text-gray-800">
+                                    {row.batchNumber || '—'}
+                                  </span>
+                                ) : (
                                   <input
-                                    type="number"
-                                    min="0"
-                                    step="0.1"
-                                    disabled={rowReadOnly}
-                                    value={row.actualQuantity}
+                                    type="text"
+                                    value={row.batchNumber}
                                     onChange={(e) =>
                                       updateRecipeField(
                                         row.itemId,
-                                        'actualQuantity',
-                                        e.target.value === '' ? '' : Number(e.target.value)
+                                        'batchNumber',
+                                        e.target.value
                                       )
                                     }
-                                    className="w-16 bg-transparent outline-none text-right font-bold text-gray-800 disabled:cursor-not-allowed"
+                                    placeholder="BATCH-01"
+                                    className="w-[78px] h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none"
                                   />
-                                  <span className="ml-1 text-[11px] text-gray-400">{unitLabel}</span>
-                                </div>
+                                )}
                               </td>
-                              <td className="py-3.5 px-4 font-semibold">
+
+                              {/* Planned Qty */}
+                              <td className="py-3 px-1.5 text-[11px] font-semibold text-gray-700 whitespace-nowrap tabular-nums">
+                                {row.plannedQuantity.toFixed(1)} {unitLabel}
+                              </td>
+
+                              {/* Actual Qty */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span className="text-[11px] font-bold text-gray-900 tabular-nums">
+                                    {formatQty(row.actualQuantity, 2)} {unitLabel}
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] focus-within:border-[#084E92]">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.1"
+                                      value={row.actualQuantity}
+                                      onChange={(e) =>
+                                        updateRecipeField(
+                                          row.itemId,
+                                          'actualQuantity',
+                                          e.target.value === '' ? '' : Number(e.target.value)
+                                        )
+                                      }
+                                      className="w-11 bg-transparent outline-none text-right font-bold text-gray-800"
+                                    />
+                                    <span className="ml-0.5 text-[10px] text-gray-400">{unitLabel}</span>
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Variance */}
+                              <td className="py-3 px-1.5 text-[11px] font-semibold whitespace-nowrap tabular-nums">
                                 <span
                                   className={
                                     variance < 0
@@ -794,246 +1553,517 @@ export const ProductionExecution = () => {
                                   {variance > 0 ? `+${variance}` : variance} {unitLabel}
                                 </span>
                               </td>
-                              <td className="py-3.5 px-4 font-bold text-gray-900">
-                                {Number(row.yieldPct ?? 0).toFixed(1)}%
+
+                              {/* Prep Waste */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span className="text-[11px] font-semibold text-amber-700 tabular-nums">
+                                    {formatQty(row.preparationWaste, 3)} {unitLabel}
+                                  </span>
+                                ) : hasMaterials ? (
+                                  <span
+                                    title={`Auto: RM Used (${formatQty(totalMaterialConsumed, 3)}) − Actual (${formatQty(row.actualQuantity, 2)}) − Loss (${formatQty(row.cookingLoss, 2)})`}
+                                    className="inline-flex items-center h-7 px-1.5 rounded-lg border border-amber-200 bg-amber-50/40 text-[11px] font-bold text-amber-800 tabular-nums"
+                                  >
+                                    {formatQty(row.preparationWaste, 3)} {unitLabel}
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] focus-within:border-[#084E92]">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.1"
+                                      value={row.preparationWaste}
+                                      onChange={(e) =>
+                                        updateRecipeField(
+                                          row.itemId,
+                                          'preparationWaste',
+                                          e.target.value === '' ? '' : Number(e.target.value)
+                                        )
+                                      }
+                                      className="w-9 bg-transparent outline-none text-right font-medium text-gray-800"
+                                    />
+                                    <span className="ml-0.5 text-[10px] text-gray-400">{unitLabel}</span>
+                                  </div>
+                                )}
                               </td>
-                              <td className="py-3.5 px-4 font-semibold text-slate-700">
+
+                              {/* Cooking Loss */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span className="text-[11px] font-semibold text-gray-800 tabular-nums">
+                                    {formatQty(row.cookingLoss, 3)} {unitLabel}
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] focus-within:border-[#084E92]">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.1"
+                                      value={row.cookingLoss}
+                                      onChange={(e) =>
+                                        updateRecipeField(
+                                          row.itemId,
+                                          'cookingLoss',
+                                          e.target.value === '' ? '' : Number(e.target.value)
+                                        )
+                                      }
+                                      className="w-9 bg-transparent outline-none text-right font-medium text-gray-800"
+                                    />
+                                    <span className="ml-0.5 text-[10px] text-gray-400">{unitLabel}</span>
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Quality Check */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      row.qualityCheck === 'PASSED'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : row.qualityCheck === 'REJECTED'
+                                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    }`}
+                                  >
+                                    {row.qualityCheck || 'PASSED'}
+                                  </span>
+                                ) : (
+                                  <select
+                                    value={row.qualityCheck}
+                                    onChange={(e) =>
+                                      updateRecipeField(
+                                        row.itemId,
+                                        'qualityCheck',
+                                        e.target.value
+                                      )
+                                    }
+                                    className="h-7 px-1 rounded-lg border border-[#C3C6D1] bg-white text-[11px] font-semibold text-gray-800 focus:outline-none focus:border-[#084E92]"
+                                  >
+                                    <option value="PASSED">PASSED</option>
+                                    <option value="PENDING">PENDING</option>
+                                    <option value="REJECTED">REJECTED</option>
+                                  </select>
+                                )}
+                              </td>
+
+                              {/* Completion Time */}
+                              <td className="py-3 px-1.5 whitespace-nowrap">
+                                {rowReadOnly ? (
+                                  <span className="text-[11px] font-semibold text-gray-800">
+                                    {row.completionTime || '—'}
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    placeholder="11:05 AM"
+                                    value={row.completionTime}
+                                    onChange={(e) =>
+                                      updateRecipeField(
+                                        row.itemId,
+                                        'completionTime',
+                                        e.target.value
+                                      )
+                                    }
+                                    className="w-[66px] h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] font-medium text-gray-800 focus:border-[#084E92] focus:outline-none"
+                                  />
+                                )}
+                              </td>
+
+                              {/* Actual Rate */}
+                              <td className="py-3 px-1.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap tabular-nums">
                                 ₹{Number(row.actualUnitRate ?? row.estimatedUnitRate ?? 0).toFixed(2)}
                               </td>
-                              <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-2 whitespace-nowrap">
-                                  <StatusBadge status={row.status} variant="plain" dot={false} />
-                                  {row.isStockCredited && (
-                                    <span
-                                      title="Stock adjusted"
-                                      className="text-[10px] font-semibold text-emerald-600"
-                                    >
-                                      (Stock Synced)
+
+                              {/* Action */}
+                              {!isViewMode && (
+                                <td className="py-3 px-1.5 whitespace-nowrap text-center">
+                                  {rowReadOnly ? (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                                      <Lock size={11} />
+                                      Locked
                                     </span>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isSavingThis}
+                                        onClick={() => handleSaveItem(row, false)}
+                                        title="Save Meal Item"
+                                        className="p-1 rounded-md border border-[#084E92] text-[#084E92] bg-white hover:bg-blue-50 transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        {isSavingThis ? (
+                                          <Loader2 size={12} className="animate-spin" />
+                                        ) : (
+                                          <Save size={12} />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isSavingThis}
+                                        onClick={() => handleSaveItem(row, true)}
+                                        title="Mark Item Complete"
+                                        className="p-1 rounded-md bg-[#084E92] text-white hover:bg-[#063c70] transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Check size={12} />
+                                      </button>
+                                    </div>
                                   )}
-                                </div>
-                              </td>
+                                </td>
+                              )}
                             </tr>
 
-                            {/* Expanded Update Recipe Batch Panel */}
+                            {/* Expanded Dropdown: Raw Material Usage (+ FINISHED_FOOD Reuse) */}
                             {isExpanded && (
                               <tr className="bg-blue-50/30">
                                 <td
-                                  colSpan={isAllDayView ? 8 : 7}
+                                  colSpan={tableColSpan}
                                   className="p-4 border-b border-blue-100"
                                 >
-                                  <div className="bg-white rounded-xl border border-blue-200 p-5 shadow-2xs space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
+                                  <div className="bg-white rounded-xl border border-blue-200 p-4 shadow-2xs space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-100">
                                       <div className="flex items-center gap-2">
-                                        <Edit3 size={15} className="text-[#084E92]" />
                                         <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider">
-                                          Update Recipe Batch
+                                          Raw Material Usage
                                         </h4>
-                                        <span className="text-[11px] text-gray-400">
-                                          {rowReadOnly
-                                            ? 'Read-only (stock already adjusted)'
-                                            : 'Record exact kitchen measurements and waste'}
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                                          {totalUsageCount} {totalUsageCount === 1 ? 'Item' : 'Items'}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
+                                        <span>
+                                          Total Required:{' '}
+                                          <strong className="text-slate-900 tabular-nums">
+                                            {formatQty(totalMaterialRequired, 3)}
+                                          </strong>
+                                        </span>
+                                        <span>
+                                          Total Used:{' '}
+                                          <strong className="text-[#084E92] tabular-nums">
+                                            {formatQty(totalMaterialConsumed, 3)}
+                                          </strong>
+                                        </span>
+                                        <span>
+                                          Total Cost:{' '}
+                                          <strong className="text-slate-900 tabular-nums">
+                                            ₹{totalMaterialCost.toFixed(2)}
+                                          </strong>
                                         </span>
                                       </div>
                                     </div>
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Batch Number <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                          type="text"
-                                          disabled={rowReadOnly}
-                                          value={row.batchNumber}
-                                          onChange={(e) =>
-                                            updateRecipeField(
-                                              row.itemId,
-                                              'batchNumber',
-                                              e.target.value
-                                            )
-                                          }
-                                          placeholder="e.g. BATCH-PP007-03"
-                                          className="w-full h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-bold text-gray-700 disabled:bg-gray-50 disabled:cursor-not-allowed focus:border-[#084E92] focus:outline-none"
-                                        />
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Planned Quantity
-                                        </label>
-                                        <input
-                                          type="text"
-                                          readOnly
-                                          value={`${row.plannedQuantity.toFixed(1)} ${unitLabel}`}
-                                          className="w-full h-9 px-3 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-700 cursor-not-allowed"
-                                        />
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-700 block mb-1">
-                                          Actual Quantity <span className="text-rose-500">*</span>
-                                        </label>
-                                        <div
-                                          className={`flex items-center h-9 px-3 rounded-xl border ${rowReadOnly
-                                            ? 'bg-gray-50 border-gray-200'
-                                            : 'bg-white border-[#084E92] ring-1 ring-[#084E92]'
-                                            }`}
-                                        >
-                                          <input
-                                            type="number"
-                                            min="0"
-                                            step="0.1"
-                                            disabled={rowReadOnly}
-                                            value={row.actualQuantity}
-                                            onChange={(e) =>
-                                              updateRecipeField(
-                                                row.itemId,
-                                                'actualQuantity',
-                                                e.target.value === '' ? '' : Number(e.target.value)
-                                              )
-                                            }
-                                            className="w-full bg-transparent outline-none text-xs font-bold text-gray-900 disabled:cursor-not-allowed"
-                                          />
-                                          <span className="text-xs text-gray-400">{unitLabel}</span>
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Preparation Waste
-                                        </label>
-                                        <div className="flex items-center h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white">
-                                          <input
-                                            type="number"
-                                            min="0"
-                                            step="0.1"
-                                            disabled={rowReadOnly}
-                                            value={row.preparationWaste}
-                                            onChange={(e) =>
-                                              updateRecipeField(
-                                                row.itemId,
-                                                'preparationWaste',
-                                                e.target.value === '' ? '' : Number(e.target.value)
-                                              )
-                                            }
-                                            className="w-full bg-transparent outline-none text-xs font-medium text-gray-800 disabled:cursor-not-allowed"
-                                          />
-                                          <span className="text-xs text-gray-400">{unitLabel}</span>
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Cooking Loss
-                                        </label>
-                                        <div className="flex items-center h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white">
-                                          <input
-                                            type="number"
-                                            min="0"
-                                            step="0.1"
-                                            disabled={rowReadOnly}
-                                            value={row.cookingLoss}
-                                            onChange={(e) =>
-                                              updateRecipeField(
-                                                row.itemId,
-                                                'cookingLoss',
-                                                e.target.value === '' ? '' : Number(e.target.value)
-                                              )
-                                            }
-                                            className="w-full bg-transparent outline-none text-xs font-medium text-gray-800 disabled:cursor-not-allowed"
-                                          />
-                                          <span className="text-xs text-gray-400">{unitLabel}</span>
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Quality Check
-                                        </label>
-                                        <select
-                                          disabled={rowReadOnly}
-                                          value={row.qualityCheck}
-                                          onChange={(e) =>
-                                            updateRecipeField(
-                                              row.itemId,
-                                              'qualityCheck',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-full h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#084E92] disabled:bg-gray-50 disabled:cursor-not-allowed"
-                                        >
-                                          <option value="PASSED">PASSED</option>
-                                          <option value="PENDING">PENDING</option>
-                                          <option value="REJECTED">REJECTED</option>
-                                        </select>
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Completion Time <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                          type="text"
-                                          disabled={rowReadOnly}
-                                          placeholder="e.g. 11:05 AM"
-                                          value={row.completionTime}
-                                          onChange={(e) =>
-                                            updateRecipeField(
-                                              row.itemId,
-                                              'completionTime',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-full h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium text-gray-800 disabled:bg-gray-50 disabled:cursor-not-allowed focus:border-[#084E92] focus:outline-none"
-                                        />
-                                      </div>
-
-                                      <div>
-                                        <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                                          Remarks
-                                        </label>
-                                        <input
-                                          type="text"
-                                          disabled={rowReadOnly}
-                                          placeholder="Enter any remarks about this batch..."
-                                          value={row.remarks}
-                                          onChange={(e) =>
-                                            updateRecipeField(row.itemId, 'remarks', e.target.value)
-                                          }
-                                          className="w-full h-9 px-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium text-gray-800 disabled:bg-gray-50 disabled:cursor-not-allowed focus:border-[#084E92] focus:outline-none"
-                                        />
-                                      </div>
-                                    </div>
-
+                                    {/* Add FINISHED_FOOD as Raw Material */}
                                     {!rowReadOnly && (
-                                      <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+                                      <div className="flex flex-wrap items-center gap-2 max-w-md">
+                                        <div className="flex-1 min-w-[200px]">
+                                          <SearchableSelect
+                                            name={`finishedFood-${row.itemId}`}
+                                            value={selectedFinishedFoodByItem[row.itemId] || ''}
+                                            onChange={(e) =>
+                                              setSelectedFinishedFoodByItem((prev) => ({
+                                                ...prev,
+                                                [row.itemId]: String(
+                                                  e?.target?.value ?? e?.value ?? ''
+                                                ),
+                                              }))
+                                            }
+                                            options={finishedFoodOptions}
+                                            loading={loadingFinishedFood}
+                                            disabled={loadingFinishedFood}
+                                            placeholder={
+                                              loadingFinishedFood
+                                                ? 'Loading finished food stock...'
+                                                : finishedFoodOptions.length === 0
+                                                  ? 'No finished food stock available'
+                                                  : 'Select finished food from stock...'
+                                            }
+                                          />
+                                        </div>
                                         <button
                                           type="button"
-                                          disabled={isSavingThis}
-                                          onClick={() => handleSaveItem(row, false)}
-                                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-[#084E92] bg-white border border-[#084E92] hover:bg-blue-50/60 transition cursor-pointer disabled:opacity-50"
+                                          onClick={() => handleAddFinishedFoodToRecipe(row.itemId)}
+                                          disabled={
+                                            loadingFinishedFood ||
+                                            !selectedFinishedFoodByItem[row.itemId]
+                                          }
+                                          className="inline-flex items-center gap-1 h-10 px-3.5 rounded-lg bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
                                         >
-                                          {isSavingThis ? (
-                                            <Loader2 size={14} className="animate-spin" />
-                                          ) : (
-                                            <Save size={14} />
-                                          )}
-                                          Save Recipe
+                                          <Plus size={14} />
+                                          Add
                                         </button>
-                                        <button
-                                          type="button"
-                                          disabled={isSavingThis}
-                                          onClick={() => handleSaveItem(row, true)}
-                                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer disabled:opacity-50"
-                                        >
-                                          {isSavingThis ? (
-                                            <Loader2 size={14} className="animate-spin" />
-                                          ) : (
-                                            <Check size={14} />
-                                          )}
-                                          Mark Recipe Complete
-                                        </button>
+                                      </div>
+                                    )}
+
+                                    {/* Raw Materials Table */}
+                                    {combinedMaterials.length === 0 ? (
+                                      <div className="py-5 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-xs text-slate-400">
+                                        No raw materials mapped for this meal item.
+                                      </div>
+                                    ) : (
+                                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                        <table className="w-full text-xs text-left border-collapse">
+                                          <thead>
+                                            <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                              <th className="py-2.5 px-3 whitespace-nowrap">Raw Material</th>
+                                              <th className="py-2.5 px-3 whitespace-nowrap">Source</th>
+                                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Required Qty</th>
+                                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Actual Used Qty</th>
+                                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Variance</th>
+                                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Unit Rate</th>
+                                              <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Cost</th>
+                                              <th className="py-2.5 px-3 whitespace-nowrap">Remarks</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-slate-100">
+                                            {combinedMaterials.map((mat) => {
+                                              const consumedNum = Number(mat.consumedQty) || 0;
+                                              const requiredNum = Number(mat.requiredQty) || 0;
+                                              const matVariance = Number(
+                                                (consumedNum - requiredNum).toFixed(3)
+                                              );
+                                              const matTotalCost = consumedNum * (Number(mat.unitRate) || 0);
+                                              const isAdditional =
+                                                mat._listKey === 'additionalMaterials' ||
+                                                String(mat.materialSource || '').toUpperCase() === 'ADDITIONAL';
+
+                                              return (
+                                                <tr key={`${mat._listKey}-${mat.localKey}`} className="hover:bg-slate-50/60">
+                                                  <td className="py-2.5 px-3">
+                                                    <span className="font-semibold text-slate-900 block">
+                                                      {mat.rawMaterialName}
+                                                    </span>
+                                                    {(mat.rawMaterialCategoryName || mat.captainRecipeName) && (
+                                                      <span className="text-[10px] text-slate-400 block">
+                                                        {mat.captainRecipeName
+                                                          ? `Captain: ${mat.captainRecipeName}`
+                                                          : mat.rawMaterialCategoryName}
+                                                      </span>
+                                                    )}
+                                                  </td>
+                                                  <td className="py-2.5 px-3">
+                                                    <span
+                                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                                        isAdditional
+                                                          ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                                          : 'bg-slate-100 text-slate-700'
+                                                      }`}
+                                                    >
+                                                      {mat.materialSource || (isAdditional ? 'ADDITIONAL' : 'RECIPE')}
+                                                    </span>
+                                                  </td>
+                                                  <td className="py-2.5 px-3 text-right font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                                                    {formatQty(requiredNum, 3)} {mat.uomSymbol}
+                                                  </td>
+                                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                                    {rowReadOnly ? (
+                                                      <span className="font-bold text-[#084E92] tabular-nums">
+                                                        {formatQty(consumedNum, 3)} {mat.uomSymbol}
+                                                      </span>
+                                                    ) : (
+                                                      <div className="inline-flex items-center h-8 px-2 rounded-lg border border-[#C3C6D1] bg-white focus-within:border-[#084E92]">
+                                                        <input
+                                                          type="number"
+                                                          min="0"
+                                                          step="0.001"
+                                                          value={mat.consumedQty}
+                                                          onChange={(e) =>
+                                                            updateRecipeMaterialField(
+                                                              row.itemId,
+                                                              mat._listKey,
+                                                              mat.localKey,
+                                                              'consumedQty',
+                                                              e.target.value === ''
+                                                                ? ''
+                                                                : Number(e.target.value)
+                                                            )
+                                                          }
+                                                          className="w-20 bg-transparent outline-none text-right text-xs font-bold text-gray-900"
+                                                        />
+                                                        <span className="ml-1 text-[11px] text-gray-400">
+                                                          {mat.uomSymbol}
+                                                        </span>
+                                                      </div>
+                                                    )}
+                                                  </td>
+                                                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                                                    <span
+                                                      className={
+                                                        matVariance > 0
+                                                          ? 'text-rose-600'
+                                                          : matVariance < 0
+                                                            ? 'text-emerald-700'
+                                                            : 'text-slate-500'
+                                                      }
+                                                    >
+                                                      {matVariance > 0 ? `+${matVariance}` : matVariance}{' '}
+                                                      {mat.uomSymbol}
+                                                    </span>
+                                                  </td>
+                                                  <td className="py-2.5 px-3 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                                                    ₹{Number(mat.unitRate || 0).toFixed(2)}
+                                                  </td>
+                                                  <td className="py-2.5 px-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                                                    ₹{matTotalCost.toFixed(2)}
+                                                  </td>
+                                                  <td className="py-2.5 px-3">
+                                                    {rowReadOnly ? (
+                                                      <span className="text-slate-600">
+                                                        {mat.remarks || '—'}
+                                                      </span>
+                                                    ) : (
+                                                      <input
+                                                        type="text"
+                                                        value={mat.remarks}
+                                                        onChange={(e) =>
+                                                          updateRecipeMaterialField(
+                                                            row.itemId,
+                                                            mat._listKey,
+                                                            mat.localKey,
+                                                            'remarks',
+                                                            e.target.value
+                                                          )
+                                                        }
+                                                        placeholder="Optional remarks..."
+                                                        className="w-36 h-8 px-2.5 rounded-lg border border-[#C3C6D1] bg-white text-xs text-gray-800 focus:border-[#084E92] focus:outline-none"
+                                                      />
+                                                    )}
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    )}
+
+                                    {/* Finished Food Used as Raw Material (reusedFinishedGoods) */}
+                                    {reusedList.length > 0 && (
+                                      <div className="space-y-2 pt-2 border-t border-gray-100">
+                                        <div className="flex items-center gap-2">
+                                          <h5 className="text-xs font-bold text-gray-900 uppercase tracking-wider">
+                                            Finished Food Used (FINISHED_FOOD)
+                                          </h5>
+                                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-100">
+                                            {reusedList.length}
+                                          </span>
+                                        </div>
+                                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                          <table className="w-full text-xs text-left border-collapse">
+                                            <thead>
+                                              <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                                <th className="py-2 px-3">Finished Food</th>
+                                                <th className="py-2 px-3">Batch No.</th>
+                                                <th className="py-2 px-3 text-right">Used Qty</th>
+                                                <th className="py-2 px-3 text-right">Unit Rate</th>
+                                                <th className="py-2 px-3 text-right">Total Cost</th>
+                                                <th className="py-2 px-3">Remarks</th>
+                                                {!rowReadOnly && (
+                                                  <th className="py-2 px-3 text-center">Action</th>
+                                                )}
+                                              </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                              {reusedList.map((fg) => {
+                                                const fgQty = Number(fg.reusedQty) || 0;
+                                                const fgCost = fgQty * (Number(fg.unitRate) || 0);
+                                                return (
+                                                  <tr key={fg.localKey} className="hover:bg-slate-50/60">
+                                                    <td className="py-2 px-3">
+                                                      <span className="font-semibold text-slate-900 block">
+                                                        {fg.itemName}
+                                                      </span>
+                                                      {fg.availableStock !== undefined && (
+                                                        <span className="text-[10px] text-slate-400">
+                                                          Avail: {formatQty(fg.availableStock, 3)} {fg.uomSymbol}
+                                                        </span>
+                                                      )}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-slate-600">
+                                                      {fg.batchNumber || '—'}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right whitespace-nowrap">
+                                                      {rowReadOnly ? (
+                                                        <span className="font-bold text-[#084E92] tabular-nums">
+                                                          {formatQty(fgQty, 3)} {fg.uomSymbol}
+                                                        </span>
+                                                      ) : (
+                                                        <div className="inline-flex items-center h-8 px-2 rounded-lg border border-[#C3C6D1] bg-white focus-within:border-[#084E92]">
+                                                          <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.001"
+                                                            value={fg.reusedQty}
+                                                            onChange={(e) =>
+                                                              updateRecipeReusedGoodField(
+                                                                row.itemId,
+                                                                fg.localKey,
+                                                                'reusedQty',
+                                                                e.target.value === ''
+                                                                  ? ''
+                                                                  : Number(e.target.value)
+                                                              )
+                                                            }
+                                                            className="w-20 bg-transparent outline-none text-right text-xs font-bold text-gray-900"
+                                                          />
+                                                          <span className="ml-1 text-[11px] text-gray-400">
+                                                            {fg.uomSymbol}
+                                                          </span>
+                                                        </div>
+                                                      )}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right text-slate-700 tabular-nums">
+                                                      ₹{Number(fg.unitRate || 0).toFixed(2)}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-bold text-slate-900 tabular-nums">
+                                                      ₹{fgCost.toFixed(2)}
+                                                    </td>
+                                                    <td className="py-2 px-3">
+                                                      {rowReadOnly ? (
+                                                        <span className="text-slate-600">
+                                                          {fg.remarks || '—'}
+                                                        </span>
+                                                      ) : (
+                                                        <input
+                                                          type="text"
+                                                          value={fg.remarks}
+                                                          onChange={(e) =>
+                                                            updateRecipeReusedGoodField(
+                                                              row.itemId,
+                                                              fg.localKey,
+                                                              'remarks',
+                                                              e.target.value
+                                                            )
+                                                          }
+                                                          placeholder="Optional remarks..."
+                                                          className="w-36 h-8 px-2.5 rounded-lg border border-[#C3C6D1] bg-white text-xs text-gray-800 focus:border-[#084E92] focus:outline-none"
+                                                        />
+                                                      )}
+                                                    </td>
+                                                    {!rowReadOnly && (
+                                                      <td className="py-2 px-3 text-center">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            handleRemoveFinishedFoodFromRecipe(
+                                                              row.itemId,
+                                                              fg.localKey
+                                                            )
+                                                          }
+                                                          title="Remove finished food"
+                                                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                                        >
+                                                          <Trash2 size={13} />
+                                                        </button>
+                                                      </td>
+                                                    )}
+                                                  </tr>
+                                                );
+                                              })}
+                                            </tbody>
+                                          </table>
+                                        </div>
                                       </div>
                                     )}
                                   </div>
@@ -1054,28 +2084,33 @@ export const ProductionExecution = () => {
               <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
                 Production Notes
               </label>
-              <div className="relative">
-                <textarea
-                  rows={3}
-                  maxLength={500}
-                  disabled={isPlanCompleted}
-                  value={productionNotes}
-                  onChange={(e) => {
-                    setProductionNotes(e.target.value);
-                    setNotesDirty(true);
-                  }}
-                  placeholder="Enter production notes..."
-                  className="w-full p-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none disabled:bg-gray-50 disabled:cursor-not-allowed"
-                />
-                <span className="absolute right-3 bottom-2.5 text-[10px] text-gray-400 font-medium">
-                  {productionNotes.length}/500
-                </span>
-              </div>
+              {isViewMode ? (
+                <div className="w-full p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs font-medium text-gray-800 whitespace-pre-wrap min-h-[60px]">
+                  {productionNotes?.trim() ? productionNotes : 'No production notes recorded.'}
+                </div>
+              ) : (
+                <div className="relative">
+                  <textarea
+                    rows={3}
+                    maxLength={500}
+                    value={productionNotes}
+                    onChange={(e) => {
+                      setProductionNotes(e.target.value);
+                      setNotesDirty(true);
+                    }}
+                    placeholder="Enter production notes..."
+                    className="w-full p-3 rounded-xl border border-[#C3C6D1] bg-white text-xs font-medium focus:border-[#084E92] focus:outline-none"
+                  />
+                  <span className="absolute right-3 bottom-2.5 text-[10px] text-gray-400 font-medium">
+                    {productionNotes.length}/500
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-gray-200">
-              {!isPlanCompleted && (
+            {!isViewMode && (
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-gray-200">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
@@ -1104,8 +2139,8 @@ export const ProductionExecution = () => {
                     Complete Production
                   </button>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
 

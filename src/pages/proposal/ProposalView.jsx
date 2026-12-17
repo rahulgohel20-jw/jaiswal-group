@@ -661,7 +661,7 @@ export const ProposalView = () => {
             {/* Right Column */}
             <div className="space-y-2 w-full min-w-0">
               <div className="flex items-center justify-between py-1 border-b border-gray-50 gap-2 min-w-0">
-                <span className="text-gray-500 shrink-0">Proposal Type:</span>
+                <span className="text-gray-500 shrink-0">Segment:</span>
                 <span className="font-semibold text-gray-900 text-right truncate">{formatText(p.proposalTypeName || p.proposalType)}</span>
               </div>
               <div className="flex items-center justify-between py-1 border-b border-gray-50 gap-2 min-w-0">
@@ -1271,7 +1271,7 @@ export const ProposalView = () => {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-semibold text-[#084E92] bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
-                        {tableItems.length} Recipes / Slots
+                        {tableItems.length} Recipes / Categories
                       </span>
                     </div>
                   </div>
@@ -1288,7 +1288,6 @@ export const ProposalView = () => {
                           <thead>
                             <tr className="bg-gray-50/80 text-[10px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
                               <th className="py-2 px-3 w-8 text-center">#</th>
-                              <th className="py-2 px-3">Meal Slot</th>
                               <th className="py-2 px-3">Category</th>
                               <th className="py-2 px-3">Recipe / Food Item</th>
                               <th className="py-2 px-3 text-right">RMC Cost / Month</th>
@@ -1301,9 +1300,6 @@ export const ProposalView = () => {
                               <tr key={slot.id || sIdx} className="hover:bg-gray-50/50">
                                 <td className="py-2 px-3 text-center text-gray-400 text-[11px]">{sIdx + 1}</td>
                                 <td className="py-2 px-3 font-semibold text-gray-900">
-                                  {formatText(slot.slotName)}
-                                </td>
-                                <td className="py-2 px-3 text-gray-600">
                                   {formatText(slot.categoryName)}
                                 </td>
                                 <td className="py-2 px-3 font-medium text-[#084E92]">{slot.foodName}</td>

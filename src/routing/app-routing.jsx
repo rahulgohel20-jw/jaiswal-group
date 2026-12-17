@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/auth/context/auth-context';
+import { recordRouteRender } from '@/utils/routeHistory';
 import { useLocation } from 'react-router-dom';
 import { useLoadingBar } from 'react-top-loading-bar';
 import { AppRoutingSetup } from './app-routing-setup';
@@ -18,6 +19,7 @@ export function AppRouting() {
   const [firstLoad, setFirstLoad] = useState(true);
   const location = useLocation();
   const path = location.pathname.trim();
+  recordRouteRender(path);
 
   useEffect(() => {
     if (firstLoad) {

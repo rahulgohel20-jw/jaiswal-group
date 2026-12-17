@@ -102,7 +102,7 @@ const getStatusBadgeClasses = (status, isSelectedCard = false) => {
     if (s === 'APPROVED') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
     if (s === 'REJECTED') return 'bg-rose-50 text-rose-700 border-rose-200';
     if (s === 'PARTIALLY_APPROVED') return 'bg-amber-50 text-amber-700 border-amber-200';
-    if (s === 'SUBMITTED') return 'bg-blue-50 text-[#084E92] border-blue-200';
+    if (s === 'SEND_FOR_APPROVAL' || s === 'SUBMITTED') return 'bg-blue-50 text-[#084E92] border-blue-200';
     return 'bg-slate-100 text-slate-700 border-slate-200';
 };
 
@@ -376,7 +376,7 @@ const MenuRecipeCosting = () => {
     const [decisionModal, setDecisionModal] = useState({
         isOpen: false,
         scope: 'PLAN', // 'PLAN' | 'DAYS' | 'SHIFT'
-        action: 'SUBMITTED', // 'SUBMITTED' | 'APPROVED' | 'REJECTED'
+        action: 'SEND_FOR_APPROVAL', // 'SEND_FOR_APPROVAL' | 'APPROVED' | 'REJECTED'
         title: '',
         subtitle: '',
         remarks: '',
@@ -425,13 +425,58 @@ const MenuRecipeCosting = () => {
 
     // Build destination list for an item merging saved backend destinations + route destinations
     const buildDestinationsForItem = useCallback(
-        (rawDestinations = []) => {
+        (rawDestinations = [], { defaultPax = '', defaultQty = '' } = {}) => {
             const savedList = Array.isArray(rawDestinations) ? rawDestinations : [];
+
+            const applyDefaultAllocation = (destList) => {
+                if (!Array.isArray(destList) || destList.length === 0) return [];
+                const targetPaxNum = Number(defaultPax) || 0;
+                const hasAnyAllocatedPax = destList.some((d) => Number(d.plannedPax) > 0);
+                const hasAnyAllocatedQty = destList.some((d) => Number(d.plannedQty) > 0);
+                if (hasAnyAllocatedPax || hasAnyAllocatedQty || targetPaxNum <= 0) {
+                    return destList;
+                }
+
+                const planOrgId = Number(planData?.organizationId || selectedOrgUnitId || 0);
+                const planSubId = Number(planData?.subOutletId || subUnitId || 0);
+
+                let defaultIdx = destList.findIndex((d) => d.isDefault === true);
+                if (defaultIdx === -1 && planOrgId > 0) {
+                    defaultIdx = destList.findIndex(
+                        (d) =>
+                            Number(d.destinationOutletId) === planOrgId &&
+                            Number(d.destinationSubOutletId || 0) === planSubId
+                    );
+                }
+                if (defaultIdx === -1 && planOrgId > 0) {
+                    defaultIdx = destList.findIndex((d) => Number(d.destinationOutletId) === planOrgId);
+                }
+                if (defaultIdx === -1) {
+                    defaultIdx = 0;
+                }
+
+                const targetQtyNum = Number(defaultQty) || 0;
+                return destList.map((d, idx) =>
+                    idx === defaultIdx
+                        ? {
+                            ...d,
+                            plannedPax: String(defaultPax),
+                            plannedQty:
+                                targetQtyNum > 0
+                                    ? String(defaultQty)
+                                    : d.plannedQty !== undefined && d.plannedQty !== null
+                                        ? String(d.plannedQty)
+                                        : '',
+                            isAutoDefaultPax: true,
+                        }
+                        : d
+                );
+            };
 
             // If the recipe already has destinations configured/saved, return ONLY those destinations.
             // Do NOT re-inject deleted destinations!
             if (savedList.length > 0) {
-                return savedList.map((sd, idx) => {
+                const mappedSaved = savedList.map((sd, idx) => {
                     const outId = Number(sd.destinationOutletId ?? sd.organizationId ?? 0);
                     const subId =
                         sd.destinationSubOutletId ?? sd.subOutletId
@@ -463,8 +508,10 @@ const MenuRecipeCosting = () => {
                         weightUnitId: null,
                         loadingCost: false,
                         remarks: sd.remarks || '',
+                        ...(sd.isDefault ? { isDefault: true } : {}),
                     };
                 });
+                return applyDefaultAllocation(mappedSaved);
             }
 
             // Only if brand new recipe with no destinations, initialize from plan / route templates
@@ -509,12 +556,23 @@ const MenuRecipeCosting = () => {
                             weightUnitId: null,
                             loadingCost: false,
                             remarks: d.notes || d.remarks || '',
+                            ...(d.isDefault ? { isDefault: true } : {}),
                         };
                     });
 
-            return baseTemplates.map((tpl) => ({ ...tpl }));
+            return applyDefaultAllocation(baseTemplates.map((tpl) => ({ ...tpl })));
         },
-        [planData?.destinations, planData?.destinationOutlets, routeDestinationTemplates, units, scopeSubOutlets]
+        [
+            planData?.destinations,
+            planData?.destinationOutlets,
+            planData?.organizationId,
+            planData?.subOutletId,
+            selectedOrgUnitId,
+            subUnitId,
+            routeDestinationTemplates,
+            units,
+            scopeSubOutlets,
+        ]
     );
 
     // 1. Fetch Plan Details
@@ -683,10 +741,10 @@ const MenuRecipeCosting = () => {
         return allDaysList.slice(startIndex, startIndex + 7);
     }, [allDaysList, isMultiWeek, selectedWeek]);
 
-    // Only days with SUBMITTED status can be multi-selected for batch approval/rejection
+    // Only days with SEND_FOR_APPROVAL (or legacy SUBMITTED) status can be multi-selected for batch approval/rejection
     const submittedDayIds = useMemo(() => {
         return allDaysList
-            .filter((d) => (d.status || '').toUpperCase() === 'SUBMITTED')
+            .filter((d) => ['SEND_FOR_APPROVAL', 'SUBMITTED'].includes((d.status || '').toUpperCase()))
             .map((d) => Number(d.id));
     }, [allDaysList]);
 
@@ -833,7 +891,13 @@ const MenuRecipeCosting = () => {
                 const normalizedFromDate = normalizeToIsoDate(r.fromDate || r.rateFromDate || '');
                 const normalizedToDate = normalizeToIsoDate(r.toDate || r.rateToDate || '');
 
-                const builtDestinations = buildDestinationsForItem(r.destinations);
+                const resolvedActualPax = String(r.actualPax ?? r.plannedPax ?? activeShift.plannedPax ?? '');
+                const resolvedPlannedQtyStr =
+                    r.plannedQty !== undefined && r.plannedQty !== null ? String(r.plannedQty) : '';
+                const builtDestinations = buildDestinationsForItem(r.destinations, {
+                    defaultPax: resolvedActualPax,
+                    defaultQty: resolvedPlannedQtyStr,
+                });
 
                 return {
                     ...r,
@@ -848,9 +912,8 @@ const MenuRecipeCosting = () => {
                     rateSource: r.rateSource || 'LAST_PURCHASE',
                     costPerPortion:
                         r.costPerPortion !== undefined && r.costPerPortion !== null ? r.costPerPortion : 0,
-                    totalPlannedQty:
-                        r.plannedQty !== undefined && r.plannedQty !== null ? String(r.plannedQty) : '',
-                    actualPax: String(r.actualPax ?? r.plannedPax ?? activeShift.plannedPax ?? ''),
+                    totalPlannedQty: resolvedPlannedQtyStr,
+                    actualPax: resolvedActualPax,
                     plannedQty: r.plannedQty !== undefined && r.plannedQty !== null ? r.plannedQty : 0,
                     portionQuantity: quantity,
                     perPersonConsumptionUnitSymbol: shortUnit,
@@ -906,13 +969,89 @@ const MenuRecipeCosting = () => {
                     if (it.rowKey === item.rowKey || it.kitchenMenuItemId === item.kitchenMenuItemId) {
                         if (it.recipeCostingData === costingData) return it;
                         changed = true;
+                        const nextTotalPlannedQty =
+                            costingData.scaledWeight != null ? String(costingData.scaledWeight) : it.totalPlannedQty;
+                        const nextPlannedQty =
+                            costingData.scaledWeight != null ? Number(costingData.scaledWeight) || 0 : it.plannedQty;
+                        const itemTotalPaxNum = Number(it.actualPax) || Number(it.plannedPax) || 0;
+                        const updatedDestinations = Array.isArray(it.destinations)
+                            ? it.destinations.map((d) => {
+                                const shouldSyncQty =
+                                    costingData.scaledWeight != null &&
+                                    (d.isAutoDefaultPax ||
+                                        (it.destinations.filter((dd) => Number(dd.plannedPax) > 0).length === 1 &&
+                                            Number(d.plannedPax) > 0 &&
+                                            Number(d.plannedPax) === itemTotalPaxNum &&
+                                            !(Number(d.plannedQty) > 0)));
+                                if (!shouldSyncQty) return d;
+                                return {
+                                    ...d,
+                                    plannedQty: String(costingData.scaledWeight),
+                                };
+                            })
+                            : it.destinations;
                         return {
                             ...it,
                             recipeCostingData: costingData,
                             captainRecipes: costingData.captainRecipes || costingData.captainReceipes || it.captainRecipes || [],
                             costPerPortion: costingData.costPerPerson != null ? costingData.costPerPerson : it.costPerPortion,
-                            totalPlannedQty: costingData.scaledWeight != null ? String(costingData.scaledWeight) : it.totalPlannedQty,
-                            plannedQty: costingData.scaledWeight != null ? Number(costingData.scaledWeight) || 0 : it.plannedQty,
+                            totalPlannedQty: nextTotalPlannedQty,
+                            plannedQty: nextPlannedQty,
+                            destinations: updatedDestinations,
+                        };
+                    }
+                    return it;
+                });
+            }
+            return changed ? updated : prev;
+        });
+    }, []);
+
+    const handleUpdateRecipeRawMaterials = useCallback((targetKey, updatedMaterials, meta = {}) => {
+        setSlotRecipes((prev) => {
+            let changed = false;
+            const updated = {};
+            for (const [sKey, list] of Object.entries(prev)) {
+                updated[sKey] = list.map((it) => {
+                    if (
+                        it.rowKey === targetKey ||
+                        String(it.id) === String(targetKey) ||
+                        String(it.kitchenMenuItemId) === String(targetKey)
+                    ) {
+                        changed = true;
+                        const nextCostPerPortion =
+                            meta.costPerPortion !== undefined && meta.costPerPortion !== null
+                                ? meta.costPerPortion
+                                : it.costPerPortion;
+                        const nextRemovedIds =
+                            Array.isArray(meta.removedRawMaterialIds)
+                                ? meta.removedRawMaterialIds
+                                : it.removedRawMaterialIds || [];
+                        return {
+                            ...it,
+                            rawMaterials: updatedMaterials,
+                            hasModifiedRawMaterials: true,
+                            removedRawMaterialIds: nextRemovedIds,
+                            costPerPortion: nextCostPerPortion,
+                            ...(it.recipeCostingData
+                                ? {
+                                    recipeCostingData: {
+                                        ...it.recipeCostingData,
+                                        ingredients: updatedMaterials.filter(
+                                            (m) => m.materialSource !== 'ADDITIONAL_RM'
+                                        ),
+                                        addOnIngredients: updatedMaterials.filter(
+                                            (m) => m.materialSource === 'ADDITIONAL_RM'
+                                        ),
+                                        ...(meta.directCost !== undefined
+                                            ? { totalIngredientCost: meta.directCost }
+                                            : {}),
+                                        ...(meta.costPerPortion !== undefined
+                                            ? { costPerPerson: meta.costPerPortion }
+                                            : {}),
+                                    },
+                                }
+                                : {}),
                         };
                     }
                     return it;
@@ -1291,7 +1430,13 @@ const MenuRecipeCosting = () => {
                     : {
                         ...it,
                         destinations: (it.destinations || []).map((d) =>
-                            d.destKey === dest.destKey ? { ...d, [field]: value } : d
+                            d.destKey === dest.destKey
+                                ? {
+                                    ...d,
+                                    [field]: value,
+                                    ...(DEST_CALC_FIELDS.includes(field) ? { isAutoDefaultPax: false } : {}),
+                                }
+                                : d
                         ),
                     }
             ),
@@ -1314,11 +1459,26 @@ const MenuRecipeCosting = () => {
 
         setSlotRecipes((prev) => ({
             ...prev,
-            [slotKey]: (prev[slotKey] || []).map((it) =>
-                it.rowKey === targetRowKey
-                    ? { ...it, totalPlannedQty: value, plannedQty: value !== '' ? Number(value) : 0 }
-                    : it
-            ),
+            [slotKey]: (prev[slotKey] || []).map((it) => {
+                if (it.rowKey !== targetRowKey) return it;
+                const activeDests = (it.destinations || []).filter((d) => d.selected !== false);
+                const autoDefaultDest =
+                    activeDests.length === 1 && activeDests[0].isAutoDefaultPax
+                        ? activeDests[0]
+                        : null;
+                return {
+                    ...it,
+                    totalPlannedQty: value,
+                    plannedQty: value !== '' ? Number(value) : 0,
+                    ...(autoDefaultDest
+                        ? {
+                            destinations: (it.destinations || []).map((d) =>
+                                d.destKey === autoDefaultDest.destKey ? { ...d, plannedQty: value } : d
+                            ),
+                        }
+                        : {}),
+                };
+            }),
         }));
 
         const timerKey = `${targetRowKey}-qty`;
@@ -1333,12 +1493,17 @@ const MenuRecipeCosting = () => {
     const handleActualPaxChange = (slotKey, targetRowKey, value, item) => {
         if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
 
+        const currentSlotItem = (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
+        const currentDests = currentSlotItem.destinations || item.destinations || [];
+        const isDestActive = (d) => d.selected !== false;
+        const allocatedDests = currentDests.filter((d) => isDestActive(d) && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax));
+        const singleAutoDefaultDest =
+            allocatedDests.length === 1 && allocatedDests[0].isAutoDefaultPax ? allocatedDests[0] : null;
+
         // Validation: Actual PAX cannot be less than already allocated destination PAX
-        if (value !== '' && Number(value) >= 0) {
+        // unless the single default destination is auto-synced to follow Actual PAX
+        if (value !== '' && Number(value) >= 0 && !singleAutoDefaultDest) {
             const valNum = Number(value);
-            const currentSlotItem = (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
-            const currentDests = currentSlotItem.destinations || item.destinations || [];
-            const isDestActive = (d) => d.selected !== false;
             const allocatedPaxSum = currentDests
                 .filter(isDestActive)
                 .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
@@ -1353,9 +1518,24 @@ const MenuRecipeCosting = () => {
 
         setSlotRecipes((prev) => ({
             ...prev,
-            [slotKey]: (prev[slotKey] || []).map((it) =>
-                it.rowKey === targetRowKey ? { ...it, actualPax: value } : it
-            ),
+            [slotKey]: (prev[slotKey] || []).map((it) => {
+                if (it.rowKey !== targetRowKey) return it;
+                const itDests = it.destinations || [];
+                const itAllocated = itDests.filter((d) => isDestActive(d) && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax));
+                const itAutoDefault =
+                    itAllocated.length === 1 && itAllocated[0].isAutoDefaultPax ? itAllocated[0] : null;
+                return {
+                    ...it,
+                    actualPax: value,
+                    ...(itAutoDefault
+                        ? {
+                            destinations: itDests.map((d) =>
+                                d.destKey === itAutoDefault.destKey ? { ...d, plannedPax: value } : d
+                            ),
+                        }
+                        : {}),
+                };
+            }),
         }));
 
         const timerKey = `${targetRowKey}-pax`;
@@ -1574,6 +1754,29 @@ const MenuRecipeCosting = () => {
                         if (source === 'weight' && cData.scaledPax != null) {
                             patch.actualPax = String(cData.scaledPax);
                         }
+
+                        if (Array.isArray(it.destinations) && it.destinations.some((d) => d.isAutoDefaultPax)) {
+                            const activeAllocated = it.destinations.filter(
+                                (d) => d.selected !== false && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax)
+                            );
+                            if (activeAllocated.length === 1 && activeAllocated[0].isAutoDefaultPax) {
+                                const autoKey = activeAllocated[0].destKey;
+                                patch.destinations = it.destinations.map((d) =>
+                                    d.destKey === autoKey
+                                        ? {
+                                            ...d,
+                                            ...(source === 'pax' && cData.scaledWeight != null
+                                                ? { plannedQty: String(cData.scaledWeight) }
+                                                : {}),
+                                            ...(source === 'weight' && cData.scaledPax != null
+                                                ? { plannedPax: String(cData.scaledPax) }
+                                                : {}),
+                                        }
+                                        : d
+                                );
+                            }
+                        }
+
                         return { ...it, ...patch };
                     }),
                 }));
@@ -1793,7 +1996,16 @@ const MenuRecipeCosting = () => {
                 const resolvedImg = resolveItemImage(item);
                 const normalizedFromDate = normalizeToIsoDate(item.fromDate || item.rateFromDate || '');
                 const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
-                const builtDestinations = buildDestinationsForItem(item.destinations);
+                const defaultActualPaxStr = String(activeShift.plannedPax ?? '');
+                const defaultPlannedQtyStr = item.plannedQty
+                    ? String(item.plannedQty)
+                    : item.recipeCostingData?.scaledWeight != null
+                        ? String(item.recipeCostingData.scaledWeight)
+                        : '';
+                const builtDestinations = buildDestinationsForItem(item.destinations, {
+                    defaultPax: defaultActualPaxStr,
+                    defaultQty: defaultPlannedQtyStr,
+                });
 
                 return {
                     costPerPortion: Number(item.costPerPortion ?? item.price ?? 0),
@@ -1805,12 +2017,8 @@ const MenuRecipeCosting = () => {
                     mealStructureId: Number(activeShift.mealStructureId),
                     mealTypeId: Number(activeShift.mealTypeId),
                     plannedPax: Number(activeShift.plannedPax) || 0,
-                    actualPax: String(activeShift.plannedPax ?? ''),
-                    totalPlannedQty: item.plannedQty
-                        ? String(item.plannedQty)
-                        : item.recipeCostingData?.scaledWeight != null
-                            ? String(item.recipeCostingData.scaledWeight)
-                            : '',
+                    actualPax: defaultActualPaxStr,
+                    totalPlannedQty: defaultPlannedQtyStr,
                     plannedQty:
                         Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
                     portionSize: Number(portionQty) || 150,
@@ -1858,18 +2066,25 @@ const MenuRecipeCosting = () => {
 
         return ingredients.map((ing) => {
             const requiredQty =
-                Number(ing.convertedIngredientWeight ?? ing.baseIngredientWeight ?? ing.displayQty ?? 0) || 0;
+                Number(
+                    ing.requiredQty ??
+                    ing.convertedIngredientWeight ??
+                    ing.baseIngredientWeight ??
+                    ing.displayQty ??
+                    0
+                ) || 0;
 
             return {
                 id: Number(ing.id) || 0,
                 rawMaterialId: Number(ing.rawMaterialId) || 0,
                 uomId: Number(ing.uomId ?? ing.baseUomId ?? ing.displayUomId ?? 0) || 0,
+                materialSource: ing.materialSource || (ing.isAddOn ? 'ADDITIONAL_RM' : 'RECIPE'),
                 // use API value if present, else derive from total / pax
                 quantityPerPortion:
                     Number(ing.quantityPerPortion) || (pax > 0 ? requiredQty / pax : 0),
                 requiredQty,
-                unitRate: Number(ing.baseUomRate ?? ing.unitRate ?? ing.displayUnitRate ?? ing.stockUnitRate ?? 0) || 0,
-                totalMaterialCost: Number(ing.amount ?? ing.totalIngredientCost ?? 0) || 0,
+                unitRate: Number(ing.unitRate ?? ing.baseUomRate ?? ing.displayUnitRate ?? ing.stockUnitRate ?? 0) || 0,
+                totalMaterialCost: Number(ing.totalMaterialCost ?? ing.amount ?? ing.totalIngredientCost ?? 0) || 0,
                 rateSource: ing.rateSource || rateSource || 'LAST_PURCHASE',
                 remarks: ing.remarks || '',
             };
@@ -1987,6 +2202,8 @@ const MenuRecipeCosting = () => {
                 // Use existing costing data; fetch it if this item doesn't have it yet
                 let costingData = r.recipeCostingData;
                 if (
+                    !r.hasModifiedRawMaterials &&
+                    (!Array.isArray(r.rawMaterials) || r.rawMaterials.length === 0) &&
                     (!Array.isArray(costingData?.ingredients) || costingData.ingredients.length === 0) &&
                     (!Array.isArray(costingData?.captainRecipes) || costingData.captainRecipes.length === 0)
                 ) {
@@ -2083,6 +2300,12 @@ const MenuRecipeCosting = () => {
                             ? r.captainRecipes
                             : [];
 
+                const rawMaterialsToSave = r.hasModifiedRawMaterials
+                    ? r.rawMaterials || []
+                    : Array.isArray(costingData?.ingredients) && costingData.ingredients.length > 0
+                        ? costingData.ingredients
+                        : r.rawMaterials || [];
+
                 mappedSlotRecipes.push({
                     costPerPortion: Number(r.costPerPortion) || 0,
                     destinations: mappedDestinations,
@@ -2092,7 +2315,7 @@ const MenuRecipeCosting = () => {
                     portionSize: headerPortionSize || 150,
                     portionUnitId: resolvedPortionUnitId || 0,
                     rateSource,
-                    rawMaterials: mapRawMaterials(costingData?.ingredients, rateSource, pax),
+                    rawMaterials: mapRawMaterials(rawMaterialsToSave, rateSource, pax),
                     captainRecipes: mapCaptainRecipes(captainRecipesList, rateSource, pax),
                     remarks: r.remarks || '',
                     sequenceOrder: idx + 1,
@@ -2231,7 +2454,7 @@ const MenuRecipeCosting = () => {
         let title = '';
         let subtitle = '';
 
-        if (action === 'SUBMITTED') {
+        if (action === 'SEND_FOR_APPROVAL') {
             title = 'Send Menuplan for Approval';
             subtitle = planLabel;
         } else if (action === 'APPROVED') {
@@ -2320,7 +2543,7 @@ const MenuRecipeCosting = () => {
                         setSelectedDayIdsForApproval((prev) =>
                             prev.filter((id) =>
                                 updatedPlan.days.some(
-                                    (d) => Number(d.id) === id && (d.status || '').toUpperCase() === 'SUBMITTED'
+                                    (d) => Number(d.id) === id && ['SEND_FOR_APPROVAL', 'SUBMITTED'].includes((d.status || '').toUpperCase())
                                 )
                             )
                         );
@@ -2362,8 +2585,8 @@ const MenuRecipeCosting = () => {
                     rejectionReason: action === 'REJECTED' ? rejectionReason.trim() : '',
                     remarks:
                         remarks.trim() ||
-                        (action === 'SUBMITTED'
-                            ? 'Submitted Menu Plan for Approval'
+                        (action === 'SEND_FOR_APPROVAL'
+                            ? 'Sent Menu Plan for Approval'
                             : action === 'APPROVED'
                                 ? 'Menu Plan Approved'
                                 : 'Menu Plan Rejected'),
@@ -2372,7 +2595,7 @@ const MenuRecipeCosting = () => {
                 });
 
                 setDecisionModal((prev) => ({ ...prev, isOpen: false, submitting: false }));
-                if (action === 'SUBMITTED') {
+                if (action === 'SEND_FOR_APPROVAL') {
                     navigate('/production/menu-planning');
                 } else {
                     navigate('/production/approve-menu-plan');
@@ -2385,7 +2608,7 @@ const MenuRecipeCosting = () => {
     };
 
     const planStatusLabel = (planData?.status || 'DRAFT').toUpperCase();
-    const isPlanSubmitted = ['SUBMITTED', 'APPROVED'].includes(planStatusLabel);
+    const isPlanSubmitted = ['SEND_FOR_APPROVAL', 'SUBMITTED', 'APPROVED'].includes(planStatusLabel);
 
     const activeDayStatusLabel = (activeDay?.status || 'DRAFT').toUpperCase();
     const activeShiftStatusLabel = (
@@ -2393,7 +2616,7 @@ const MenuRecipeCosting = () => {
         activeDayStatusLabel ||
         'DRAFT'
     ).toUpperCase();
-    const canActionActiveShift = ['SUBMITTED', 'DRAFT'].includes(activeShiftStatusLabel);
+    const canActionActiveShift = ['SEND_FOR_APPROVAL', 'SUBMITTED', 'DRAFT'].includes(activeShiftStatusLabel);
 
     return (
         <Container>
@@ -2623,7 +2846,7 @@ const MenuRecipeCosting = () => {
                                 {visibleDays.map((day) => {
                                     const isSelected = day.id === selectedDayId;
                                     const dayStatus = (day.status || '').toUpperCase();
-                                    const isDaySubmitted = dayStatus === 'SUBMITTED';
+                                    const isDaySubmitted = ['SEND_FOR_APPROVAL', 'SUBMITTED'].includes(dayStatus);
                                     const isChecked = selectedDayIdsForApproval.includes(Number(day.id));
                                     const dateObj = new Date(day.planDate);
                                     const isCompactWeek = visibleDays.length >= 5;
@@ -3426,7 +3649,7 @@ const MenuRecipeCosting = () => {
                                     <button
                                         type="button"
                                         disabled={isPlanSubmitted}
-                                        onClick={() => openDecisionModal('PLAN', 'SUBMITTED')}
+                                        onClick={() => openDecisionModal('PLAN', 'SEND_FOR_APPROVAL')}
                                         className="px-6 py-2.5 text-xs font-semibold cursor-pointer rounded-xl bg-[#084E92] text-white hover:bg-[#063c70] transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2 justify-center shadow-xs"
                                     >
                                         <Send size={14} />
@@ -3497,7 +3720,7 @@ const MenuRecipeCosting = () => {
                                             autoFocus
                                         />
                                     </div>
-                                ) : decisionModal.action === 'SUBMITTED' ? (
+                                ) : decisionModal.action === 'SEND_FOR_APPROVAL' ? (
                                     <p className="text-xs text-slate-600 leading-relaxed">
                                         Whole plan{' '}
                                         <strong className="text-slate-900">
@@ -3737,6 +3960,7 @@ const MenuRecipeCosting = () => {
                         1
                     }
                     onCostingCalculated={handleCostingCalculatedFromSidebar}
+                    onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
                 />
 
                 {isDestinationInfoOpen && (

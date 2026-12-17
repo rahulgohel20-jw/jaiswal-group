@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router';
+import {
+    getCurrentPathname,
+    getPreviousPathname,
+    matchesRoutePattern,
+    registerModuleRoute,
+} from '@/utils/routeHistory';
 
 /**
  * Persists filters/selections when returning from child actions/routes,
@@ -8,34 +14,35 @@ import { useLocation } from 'react-router';
 export function useModuleState(moduleKey, initialValues, childRoutePrefixes = []) {
     const location = useLocation();
     const storageKey = `ERP_MODULE_${moduleKey}`;
-    const lastPathKey = `ERP_LAST_PATH_${moduleKey}`;
+    const childPrefixesRef = useRef(childRoutePrefixes);
+    childPrefixesRef.current = childRoutePrefixes;
+    const ownerPathRef = useRef(location.pathname);
 
     const [state, setState] = useState(() => {
         try {
             const raw = sessionStorage.getItem(storageKey);
-            const lastPath = sessionStorage.getItem(lastPathKey) || '';
+            const prevPath = getPreviousPathname();
 
             if (raw) {
                 const parsed = JSON.parse(raw);
 
-                // Check if returning from a child route (e.g., /generate-grn-invoice or /edit)
+                // Check if returning from a child route (e.g., /view-recipe/12, /details/5, or /edit)
                 const isFromChildRoute = childRoutePrefixes.some((prefix) =>
-                    lastPath.includes(prefix)
+                    matchesRoutePattern(prevPath, prefix)
                 );
-                
+
                 const hasExplicitFlag = Boolean(
-                    location.state?.fromChild || 
-                    location.state?.preserveFilter || 
+                    location.state?.fromChild ||
+                    location.state?.preserveFilter ||
                     window.history.state?.usr?.fromChild
                 );
 
-                // If coming back from the child generator screen, KEEP the state
+                // If coming back from a child screen, KEEP the state
                 if (isFromChildRoute || hasExplicitFlag) {
                     return parsed;
                 }
 
-                // If coming from another module entirely (e.g. Purchase Order -> Purchase Invoice)
-                // Clear state
+                // If coming from another module entirely, clear state
                 sessionStorage.removeItem(storageKey);
                 return initialValues;
             }
@@ -45,7 +52,13 @@ export function useModuleState(moduleKey, initialValues, childRoutePrefixes = []
         return initialValues;
     });
 
-    // 1. Persist state on change
+    // Register this module's owner and child routes so navigating elsewhere clears stale keys
+    useEffect(() => {
+        ownerPathRef.current = location.pathname;
+        registerModuleRoute(storageKey, location.pathname, childPrefixesRef.current);
+    }, [storageKey, location.pathname]);
+
+    // Persist state on change
     useEffect(() => {
         try {
             sessionStorage.setItem(storageKey, JSON.stringify(state));
@@ -54,17 +67,34 @@ export function useModuleState(moduleKey, initialValues, childRoutePrefixes = []
         }
     }, [storageKey, state]);
 
-    // 2. Track current location so when user goes to child route and comes back, we know where they came from
+    // Clean up module state on unmount if navigating to a non-child route
     useEffect(() => {
         return () => {
-            sessionStorage.setItem(lastPathKey, location.pathname);
-        };
-    }, [lastPathKey, location.pathname]);
+            const nextPath = getCurrentPathname();
+            const ownerPath = ownerPathRef.current;
+            if (!nextPath || nextPath === ownerPath) return;
 
-    const resetModuleState = () => {
-        sessionStorage.removeItem(storageKey);
+            const isChild = childPrefixesRef.current.some((prefix) =>
+                matchesRoutePattern(nextPath, prefix)
+            );
+            if (!isChild) {
+                try {
+                    sessionStorage.removeItem(storageKey);
+                } catch {
+                    // Ignore storage errors
+                }
+            }
+        };
+    }, [storageKey]);
+
+    const resetModuleState = useCallback(() => {
+        try {
+            sessionStorage.removeItem(storageKey);
+        } catch {
+            // Ignore storage errors
+        }
         setState(initialValues);
-    };
+    }, [storageKey, initialValues]);
 
     return [state, setState, resetModuleState];
 }

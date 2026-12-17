@@ -6,6 +6,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
+  ArrowRightLeft,
   Calendar,
   ClipboardCheck,
   Eye,
@@ -73,7 +74,10 @@ const INITIAL_FILTERS = {
   pageSize: 10,
 };
 
-const CHILD_ROUTES = ['/production/shift-closing/entry'];
+const CHILD_ROUTES = [
+  '/production/shift-closing/entry',
+  '/production/shift-closing/view',
+];
 
 export const ShiftClosingList = () => {
   const navigate = useNavigate();
@@ -352,8 +356,12 @@ export const ShiftClosingList = () => {
   );
 
   const handleOpenRow = useCallback(
-    async (row) => {
+    async (row, targetMode) => {
       if (openingRowKey) return;
+
+      const resolvedMode =
+        targetMode ||
+        (String(row?.status || '').toUpperCase() === 'CLOSED' ? 'view' : 'edit');
 
       const hasExplicitPlanId =
         row?.productionPlanId !== undefined &&
@@ -461,7 +469,12 @@ export const ShiftClosingList = () => {
           data.shiftClosingId ?? data.id ?? resolvedShiftClosingId ?? 0
         );
 
-        navigate('/production/shift-closing/entry', {
+        const targetPath =
+          resolvedMode === 'view'
+            ? '/production/shift-closing/view'
+            : '/production/shift-closing/entry';
+
+        navigate(targetPath, {
           state: {
             id: finalId,
             shiftClosingId: finalShiftClosingId,
@@ -548,10 +561,11 @@ export const ShiftClosingList = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const isClosed = String(r.status || '').toUpperCase() === 'CLOSED';
           return (
             <button
               type="button"
-              onClick={() => handleOpenRow(r)}
+              onClick={() => handleOpenRow(r, isClosed ? 'view' : 'edit')}
               className="px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap"
             >
               {r.planCode || (r.productionPlanId ? `PP-${r.productionPlanId}` : '—')}
@@ -730,23 +744,32 @@ export const ShiftClosingList = () => {
           const isRowLoading = openingRowKey === getRowActionKey(row.original);
           return (
             <div className="flex items-center justify-center gap-1 px-2 whitespace-nowrap">
+              {!isClosed && (
+                <button
+                  type="button"
+                  disabled={Boolean(openingRowKey)}
+                  onClick={() => handleOpenRow(row.original, 'edit')}
+                  title="Edit Shift Closing"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  {isRowLoading ? (
+                    <Loader2 size={15} className="animate-spin text-[#084E92]" />
+                  ) : (
+                    <Pencil size={15} />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={Boolean(openingRowKey)}
-                onClick={() => handleOpenRow(row.original)}
-                title={isClosed ? 'View Shift Closing' : 'Edit Shift Closing'}
-                className={
-                  isClosed
-                    ? 'p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer disabled:opacity-50'
-                    : 'p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50'
-                }
+                onClick={() => handleOpenRow(row.original, 'view')}
+                title="View Shift Closing"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
               >
                 {isRowLoading ? (
                   <Loader2 size={15} className="animate-spin text-[#084E92]" />
-                ) : isClosed ? (
-                  <Eye size={16} />
                 ) : (
-                  <Pencil size={15} />
+                  <Eye size={16} />
                 )}
               </button>
             </div>
@@ -804,6 +827,23 @@ export const ShiftClosingList = () => {
         <PageHeader
           title="Shift Closing"
           description=""
+          actions={
+            <button
+              type="button"
+              onClick={() =>
+                navigate('/production/leftover-transfer', {
+                  state: {
+                    organizationId: organizationId || undefined,
+                    subOutletId: subOutletId || undefined,
+                  },
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <ArrowRightLeft size={14} />
+              Leftover Food Transfer
+            </button>
+          }
         />
 
         <PageErrorAlert

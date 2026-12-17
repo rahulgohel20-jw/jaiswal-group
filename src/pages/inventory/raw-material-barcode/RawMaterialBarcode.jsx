@@ -819,7 +819,7 @@ const RawMaterialBarcode = () => {
         {/* Page Header */}
         <PageHeader
           title="Raw Material Barcode"
-          description="Filter stock batches and select items to generate and print barcodes."
+          description=''
           actions={
             <HeaderActionButton
               onClick={handleOpenPrintModal}

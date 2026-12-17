@@ -803,7 +803,7 @@ export const RmcCosting = () => {
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
                 <Building2 size={12} className="text-[#084E92]" />
-                Material Centre / Sub-Outlet
+                Sub-Outlet
               </label>
               <Select
                 value={subOutletId}
