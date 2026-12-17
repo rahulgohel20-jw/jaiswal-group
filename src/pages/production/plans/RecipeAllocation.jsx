@@ -129,8 +129,15 @@ const buildRecipeAllocFromDest = (d, item, idx, dIdx, organizationId, organizati
   destinationLocationId:
     d.destinationLocationId || d.subLocationId ? Number(d.destinationLocationId || d.subLocationId) : null,
   destinationLocationName:
-    d.destinationLocationName ||
-    (d.destinationSubOutletId ? 'Sub-Unit' : d.subLocation || 'Main Kitchen'),
+    (d.destinationLocationName && d.destinationLocationName !== 'Main Kitchen'
+      ? d.destinationLocationName
+      : '') ||
+    (d.destinationSubOutletId
+      ? d.destinationSubOutletName || d.subUnitName || ''
+      : d.subLocation && d.subLocation !== 'Main Kitchen'
+        ? d.subLocation
+        : '') ||
+    '-',
   allocatedPax: 0,
   allocatedQty: 0,
   portionSize: Number(item?.portionSize ?? 0.1),
@@ -168,7 +175,11 @@ const extractUniqueDestinationsFromItems = (items = [], fallbackOrgId = 0, fallb
           destinationSubOutletName: alloc.destinationSubOutletName || null,
           destinationLocationId: locId > 0 ? locId : null,
           destinationLocationName:
-            alloc.destinationLocationName || (subId > 0 ? 'Sub-Unit' : 'Main Kitchen'),
+            (alloc.destinationLocationName && alloc.destinationLocationName !== 'Main Kitchen'
+              ? alloc.destinationLocationName
+              : '') ||
+            alloc.destinationSubOutletName ||
+            '-',
           transferRequired: alloc.requiresTransfer !== undefined ? Boolean(alloc.requiresTransfer) : true,
           notes: alloc.remarks || '',
         });
@@ -202,7 +213,7 @@ const buildDefaultAdditionalAllocations = (
       destinationSubOutletId: Number(subOutletId || 0) > 0 ? Number(subOutletId) : null,
       destinationSubOutletName: Number(subOutletId || 0) > 0 ? subOutletName || null : null,
       destinationLocationId: null,
-      destinationLocationName: subOutletName || 'Main Kitchen',
+      destinationLocationName: subOutletName || '-',
       transferRequired: false,
       notes: '',
     });
@@ -243,7 +254,15 @@ const buildDefaultAdditionalAllocations = (
         : null,
       destinationLocationId: locId,
       destinationLocationName:
-        d.destinationLocationName || (subId ? 'Sub-Unit' : d.subLocation || 'Main Kitchen'),
+        (d.destinationLocationName && d.destinationLocationName !== 'Main Kitchen'
+          ? d.destinationLocationName
+          : '') ||
+        (subId
+          ? d.destinationSubOutletName || d.subUnitName || ''
+          : d.subLocation && d.subLocation !== 'Main Kitchen'
+            ? d.subLocation
+            : '') ||
+        '-',
       allocatedQty: assignDefault ? Number(totalQty || 0) : 0,
       requiresTransfer:
         d.transferRequired !== undefined ? Boolean(d.transferRequired) : !assignDefault,
@@ -295,7 +314,10 @@ const normalizeAdditionalMaterial = (
         destinationLocationId: a.destinationLocationId
           ? Number(a.destinationLocationId)
           : null,
-        destinationLocationName: a.destinationLocationName || 'Main Kitchen',
+        destinationLocationName:
+          a.destinationLocationName && a.destinationLocationName !== 'Main Kitchen'
+            ? a.destinationLocationName
+            : a.destinationSubOutletName || '-',
         allocatedQty: Number(a.allocatedQty ?? 0),
         requiresTransfer:
           a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
@@ -326,7 +348,15 @@ const normalizeAdditionalMaterial = (
             destinationLocationId:
               d.destinationLocationId || d.subLocationId ? Number(d.destinationLocationId || d.subLocationId) : null,
             destinationLocationName:
-              d.destinationLocationName || (d.destinationSubOutletId ? 'Sub-Unit' : d.subLocation || 'Main Kitchen'),
+              (d.destinationLocationName && d.destinationLocationName !== 'Main Kitchen'
+                ? d.destinationLocationName
+                : '') ||
+              (d.destinationSubOutletId
+                ? d.destinationSubOutletName || d.subUnitName || ''
+                : d.subLocation && d.subLocation !== 'Main Kitchen'
+                  ? d.subLocation
+                  : '') ||
+              '-',
             allocatedQty: 0,
             requiresTransfer: d.transferRequired !== undefined ? Boolean(d.transferRequired) : true,
             remarks: d.notes || '',
@@ -732,7 +762,10 @@ export const RecipeAllocation = () => {
                   destinationSubOutletId: a.destinationSubOutletId || null,
                   destinationSubOutletName: a.destinationSubOutletName || null,
                   destinationLocationId: a.destinationLocationId || null,
-                  destinationLocationName: a.destinationLocationName || 'Main Kitchen',
+                  destinationLocationName:
+                    a.destinationLocationName && a.destinationLocationName !== 'Main Kitchen'
+                      ? a.destinationLocationName
+                      : a.destinationSubOutletName || '-',
                   allocatedPax: Number(a.allocatedPax ?? 0),
                   allocatedQty: Number(a.allocatedQty ?? 0),
                   portionSize: Number(a.portionSize ?? item.portionSize ?? 0.1),
@@ -796,7 +829,7 @@ export const RecipeAllocation = () => {
             destinationSubOutletId: null,
             destinationSubOutletName: null,
             destinationLocationId: null,
-            destinationLocationName: 'Main Kitchen',
+            destinationLocationName: '-',
             allocatedPax: 32,
             allocatedQty: 3.2,
             portionSize: 0.1,
@@ -1131,7 +1164,8 @@ export const RecipeAllocation = () => {
                             destinationSubOutletId: a.destinationSubOutletId ?? existAlloc?.destinationSubOutletId ?? null,
                             destinationSubOutletName: a.destinationSubOutletName ?? existAlloc?.destinationSubOutletName ?? null,
                             destinationLocationId: a.destinationLocationId ?? existAlloc?.destinationLocationId ?? null,
-                            destinationLocationName: a.destinationLocationName ?? existAlloc?.destinationLocationName ?? 'Main Kitchen',
+                            destinationLocationName:
+                              a.destinationLocationName ?? existAlloc?.destinationLocationName ?? '-',
                             allocatedPax: Number(existAlloc?.allocatedPax ?? a.allocatedPax ?? 0),
                             allocatedQty: Number(existAlloc?.allocatedQty ?? a.allocatedQty ?? 0),
                             portionSize: Number(existAlloc?.portionSize ?? a.portionSize ?? it.portionSize ?? 0.1),
@@ -1259,7 +1293,7 @@ export const RecipeAllocation = () => {
         destinationSubOutletId: subOutletId > 0 ? subOutletId : null,
         destinationSubOutletName: subOutletId > 0 ? subOutletName || null : null,
         destinationLocationId: null,
-        destinationLocationName: subOutletName || 'Main Kitchen',
+        destinationLocationName: subOutletName || '-',
         transferRequired: false,
         notes: '',
       },
@@ -3625,7 +3659,7 @@ export const RecipeAllocation = () => {
                                       <thead>
                                         <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
                                           <th className="py-2 px-3 text-left">Destination Outlet</th>
-                                          <th className="py-2 px-3 text-left">Sub-Location</th>
+                                          <th className="py-2 px-3 text-left">Sub-Unit</th>
                                           <th className="py-2 px-3 text-center">Planned PAX</th>
                                           <th className="py-2 px-3 text-center">Planned Quantity</th>
                                           <th className="py-2 px-3 text-center">Transfer Required</th>
@@ -3639,7 +3673,12 @@ export const RecipeAllocation = () => {
                                               {alloc.destinationOrganizationName || alloc.destinationSubOutletName || 'Outlet'}
                                             </td>
                                             <td className="py-2.5 px-3 text-gray-500">
-                                              {alloc.destinationSubOutletName || alloc.destinationLocationName || 'Main Kitchen'}
+                                              {alloc.destinationSubOutletName ||
+                                                (alloc.destinationLocationName &&
+                                                alloc.destinationLocationName !== 'Main Kitchen'
+                                                  ? alloc.destinationLocationName
+                                                  : '') ||
+                                                '-'}
                                             </td>
                                             <td className="py-2.5 px-3 text-center">
                                               <input
@@ -4174,7 +4213,7 @@ export const RecipeAllocation = () => {
                                       <thead>
                                         <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
                                           <th className="py-2 px-3 text-left">Destination Outlet</th>
-                                          <th className="py-2 px-3 text-left">Sub-Location</th>
+                                          <th className="py-2 px-3 text-left">Sub-Unit</th>
                                           <th className="py-2 px-3 text-center">Allocated Quantity</th>
                                           <th className="py-2 px-3 text-center">Transfer Required</th>
                                           <th className="py-2 px-3 text-center">Action</th>
@@ -4205,8 +4244,11 @@ export const RecipeAllocation = () => {
                                               </td>
                                               <td className="py-2.5 px-3 text-gray-500">
                                                 {alloc.destinationSubOutletName ||
-                                                  alloc.destinationLocationName ||
-                                                  'Main Kitchen'}
+                                                  (alloc.destinationLocationName &&
+                                                  alloc.destinationLocationName !== 'Main Kitchen'
+                                                    ? alloc.destinationLocationName
+                                                    : '') ||
+                                                  '-'}
                                               </td>
                                               <td className="py-2.5 px-3 text-center font-bold text-gray-900">
                                                 <div className="flex items-center justify-center gap-1">

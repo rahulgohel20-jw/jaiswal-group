@@ -75,7 +75,7 @@ export const AddDestinationModal = ({
         foundSubUnit.name ||
         foundSubUnit.locationName ||
         `Sub-Unit #${foundSubUnit.id}`
-      : 'Main Kitchen';
+      : '';
 
     onConfirm({
       destinationOrganizationId: Number(selectedUnitId),
@@ -84,7 +84,7 @@ export const AddDestinationModal = ({
       destinationSubOutletId: selectedSubUnitId ? Number(selectedSubUnitId) : null,
       destinationLocationId: null,
       subUnitName,
-      subLocation: subUnitName,
+      subLocation: subUnitName || '-',
       deliveryTime: deliveryTime || '',
       notes: notes.trim(),
       transferRequired: isTransferRequired,

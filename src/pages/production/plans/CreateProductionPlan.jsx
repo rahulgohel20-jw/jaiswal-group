@@ -806,13 +806,14 @@ export const CreateProductionPlan = () => {
                     destinationLocationId: locId,
                     destinationLocationName: alloc.destinationLocationName || '',
                     outlet:
-                      alloc.destinationSubOutletName ||
                       alloc.destinationOrganizationName ||
                       data.organizationName ||
+                      alloc.destinationSubOutletName ||
                       'Outlet',
                     subLocation:
+                      alloc.destinationSubOutletName ||
                       alloc.destinationLocationName ||
-                      (alloc.destinationSubOutletName ? 'Sub-Unit' : 'Main Kitchen'),
+                      '-',
                     transferRequired:
                       alloc.requiresTransfer !== undefined
                         ? Boolean(alloc.requiresTransfer)
@@ -853,10 +854,12 @@ export const CreateProductionPlan = () => {
                 d.organizationName ||
                 `Outlet ${idx + 1}`,
               subLocation:
+                d.subUnitName ||
+                d.destinationSubOutletName ||
                 d.subLocation ||
                 d.subLocationName ||
                 d.storeSubLocationName ||
-                'Main Kitchen',
+                '-',
               transferRequired:
                 d.transferRequired !== undefined
                   ? Boolean(d.transferRequired)
@@ -875,8 +878,8 @@ export const CreateProductionPlan = () => {
               destinationOrganizationId: data.organizationId,
               destinationSubOutletId: data.subOutletId || null,
               destinationLocationId: null,
-              outlet: data.subOutletName || data.organizationName || 'Outlet',
-              subLocation: 'Main Kitchen',
+              outlet: data.organizationName || data.subOutletName || 'Outlet',
+              subLocation: data.subOutletName || '-',
               transferRequired: true,
               notes: '',
             },
@@ -1016,13 +1019,14 @@ export const CreateProductionPlan = () => {
                   destinationLocationId: locId,
                   destinationLocationName: alloc.destinationLocationName || '',
                   outlet:
-                    alloc.destinationSubOutletName ||
                     alloc.destinationOrganizationName ||
                     plan.organizationName ||
+                    alloc.destinationSubOutletName ||
                     'Outlet',
                   subLocation:
+                    alloc.destinationSubOutletName ||
                     alloc.destinationLocationName ||
-                    (alloc.destinationSubOutletName ? 'Sub-Unit' : 'Main Kitchen'),
+                    '-',
                   transferRequired:
                     alloc.requiresTransfer !== undefined
                       ? Boolean(alloc.requiresTransfer)
@@ -1045,7 +1049,7 @@ export const CreateProductionPlan = () => {
             destinationSubOutletId: d.destinationSubOutletId || 0,
             destinationLocationId: d.destinationLocationId || 0,
             outlet: d.outlet || d.destinationOutletName || d.outletName || 'Outlet',
-            subLocation: d.subLocation || d.subLocationName || 'Main Kitchen',
+            subLocation: d.subUnitName || d.destinationSubOutletName || d.subLocation || d.subLocationName || '-',
             transferRequired: d.transferRequired !== undefined ? Boolean(d.transferRequired) : true,
             notes: d.notes || d.remarks || '',
           }))
@@ -1058,7 +1062,7 @@ export const CreateProductionPlan = () => {
             destinationSubOutletId: d.destinationSubOutletId || 0,
             destinationLocationId: d.destinationLocationId || 0,
             outlet: d.outlet || d.destinationOutletName || d.outletName || 'Outlet',
-            subLocation: d.subLocation || d.subLocationName || 'Main Kitchen',
+            subLocation: d.subUnitName || d.destinationSubOutletName || d.subLocation || d.subLocationName || '-',
             transferRequired: d.transferRequired !== undefined ? Boolean(d.transferRequired) : true,
             notes: d.notes || d.remarks || '',
           }))
@@ -1778,24 +1782,18 @@ export const CreateProductionPlan = () => {
 
         {/* Section 3: Destination Outlets (Stock-in location, dispatch mode & temp check removed as requested) */}
         <div className="bg-white border border-[#E7EAF0] rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex  space-between gap-2.5">
-              <div>
-                <h3 className="text-sm font-bold text-gray-900">
-                  Destination Units
-                </h3>
-              </div>
-              <div>
-                <button
-                type="button"
-                onClick={handleAddDestination}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
-                >
-                <Plus size={14} />
-                Add Destination
-              </button>
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-bold text-gray-900">
+              Destination Units
+            </h3>
+            <button
+              type="button"
+              onClick={handleAddDestination}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer shrink-0"
+            >
+              <Plus size={14} />
+              Add Destination
+            </button>
           </div>
 
           {/* Destination Outlets Table (no checkbox selection, no planned pax, no delivery time) */}
@@ -1805,7 +1803,7 @@ export const CreateProductionPlan = () => {
                 <thead>
                   <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider">
                     <th className="py-3 px-4">Destination Units</th>
-                    <th className="py-3 px-4">Sub-Location</th>
+                    <th className="py-3 px-4">Sub-Unit</th>
                     <th className="py-3 px-4 text-center">Transfer Required</th>
                     <th className="py-3 px-4">Notes</th>
                     <th className="py-3 px-4 text-center">Action</th>
@@ -1818,7 +1816,7 @@ export const CreateProductionPlan = () => {
                         colSpan={5}
                         className="py-8 text-center text-gray-400 text-xs"
                       >
-                        No destination units configured. Click &quot;Add Destination&quot; below to add one.
+                        No destination units configured. Click &quot;Add Destination&quot; to add one.
                       </td>
                     </tr>
                   ) : (
@@ -1833,7 +1831,12 @@ export const CreateProductionPlan = () => {
                           )}
                         </td>
                         <td className="py-3 px-4 text-gray-500">
-                          {dest.subLocation}
+                          {dest.subUnitName ||
+                            dest.destinationSubOutletName ||
+                            (dest.subLocation && dest.subLocation !== 'Main Kitchen'
+                              ? dest.subLocation
+                              : '') ||
+                            '-'}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <label className="relative inline-flex items-center cursor-pointer">
