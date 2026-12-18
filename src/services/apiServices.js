@@ -1096,6 +1096,11 @@ export const getVendorsByOrganization = (organizationId) => {
 
 export const getVendorsPaginated = (params = {}) => {
   const queryParams = { ...params };
+  const resolvedSize = queryParams.size ?? queryParams.pageSize;
+  if (resolvedSize != null) {
+    queryParams.size = resolvedSize;
+    queryParams.pageSize = resolvedSize;
+  }
   if (queryParams.status === '' || queryParams.status === null || queryParams.status === undefined) {
     delete queryParams.status;
   }

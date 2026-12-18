@@ -42,7 +42,6 @@ import {
 } from '@tanstack/react-table';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { ExportReportModal } from './ExportReportModal';
 import { ClosePurchaseOrderModal } from './ClosePurchaseOrderModal';
 import { formatRemarks } from '@/utils/textUtils';
@@ -226,13 +225,11 @@ const PurchaseOrderApproval = () => {
     effectiveOutletId,
     companyId,
     filterRowsByScope,
-    retry: retryScope,
   } = useOrgScope();
 
   const {
     list: allPos,
     loading: poLoading,
-    error: poError,
     totalElements: poTotalElements,
     totalPages: poTotalPages,
     fetchByOutletandStatus,
@@ -752,11 +749,6 @@ const PurchaseOrderApproval = () => {
               </button>
             </div>
           }
-        />
-
-        <PageErrorAlert
-          error={scopeError || poError}
-          onRetry={scopeError ? retryScope : loadData}
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">

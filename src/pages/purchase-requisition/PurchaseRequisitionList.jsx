@@ -34,7 +34,6 @@
   import { AccessDenied } from '@/components/common/AccessDenied';
   import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
-import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { CodeCell } from '@/components/common/CodeCell';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useServerPagination } from '@/hooks/useServerPagination';
@@ -185,12 +184,10 @@ import {
       effectiveOutletId,
       companyId,
       filterRowsByScope,
-      retry: retryScope,
     } = useOrgScope();
 
     const [list, setList] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [prError, setPrError] = useState(null);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState(''); // default: all status
@@ -222,7 +219,6 @@ import {
     const loadData = useCallback(async () => {
       if (scopeLoading || scopeError) return;
       setLoading(true);
-      setPrError(null);
       try {
         const outletId = isOutletUser
           ? Number(effectiveOutletId)
@@ -250,7 +246,7 @@ import {
         const scopedRows = filterRowsByScope(rows);
         setList(scopedRows);
       } catch (err) {
-        setPrError(err?.message || 'Failed to load purchase requisitions.');
+        console.error(err);
       } finally {
         setLoading(false);
       }
@@ -511,11 +507,6 @@ import {
                 </HeaderActionButton>
               )
             }
-          />
-
-          <PageErrorAlert
-            error={scopeError || prError}
-            onRetry={scopeError ? retryScope : loadData}
           />
 
           {/* Search + unit dropdown + status dropdown, aligned in one row */}

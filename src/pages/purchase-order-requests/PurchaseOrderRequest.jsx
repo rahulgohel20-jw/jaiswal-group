@@ -40,7 +40,6 @@ import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
-import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { CodeCell } from '@/components/common/CodeCell';
 import { useServerSort } from '@/hooks/useServerSort';
@@ -212,7 +211,6 @@ const PurchaseOrderRequest = () => {
 
   const {
     loading: scopeLoading,
-    error: scopeError,
     orgType,
     isOutletUser,
     isCompanyUser,
@@ -223,14 +221,12 @@ const PurchaseOrderRequest = () => {
     setSelectedUnitId,
     effectiveOutletId,
     filterRowsByScope,
-    retry: retryScope,
   } = useOrgScope();
 
   // Stage 1: approved PRs with no PO yet.
   const {
     list: prList,
     loading: prLoading,
-    error: prError,
     fetchApprovedRequestsByOutlet,
     rejectRequest,
     remove,
@@ -240,7 +236,6 @@ const PurchaseOrderRequest = () => {
   const {
     list: poRawList,
     loading: poLoading,
-    error: poError,
     totalElements: poTotalElements,
     totalPages: poTotalPages,
     fetchByOutletandStatus,
@@ -686,7 +681,6 @@ const PurchaseOrderRequest = () => {
   });
 
   const loading = prLoading || poLoading;
-  const error = prError || poError;
 
   if (!canView) {
     return <AccessDenied pageTitle="Generate Purchase Order" />;
@@ -704,13 +698,6 @@ const PurchaseOrderRequest = () => {
               </HeaderActionButton>
             )
           }
-        />
-
-        <PageErrorAlert
-          error={scopeError || prError || poError}
-          onRetry={scopeError ? retryScope : () => {
-            fetchApprovedRequestsByOutlet(currentUnitId);
-          }}
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">

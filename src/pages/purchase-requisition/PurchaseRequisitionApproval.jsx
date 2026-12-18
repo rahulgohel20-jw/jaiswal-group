@@ -26,7 +26,6 @@ import {
 import { usePagePermissions } from "@/utils/permissions";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { CodeCell } from "@/components/common/CodeCell";
-import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { PageHeader } from "@/components/common/PageHeader";
 import { SearchBar } from "@/components/common/SearchBar";
 import { useServerSort } from "@/hooks/useServerSort";
@@ -268,7 +267,6 @@ function ListView({ onApprove, onReject, onView }) {
     effectiveOutletId,
     companyId,
     filterRowsByScope,
-    retry: retryScope,
   } = useOrgScope();
 
   const targetOutletId = isOutletUser
@@ -277,7 +275,6 @@ function ListView({ onApprove, onReject, onView }) {
 
   const {
     loading: prLoading,
-    error: prError,
     requisitions,
     totalElements: prTotalElements,
     totalPages: prTotalPages,
@@ -481,11 +478,6 @@ function ListView({ onApprove, onReject, onView }) {
       <div className="pt-2 pb-6 space-y-3.5">
         <PageHeader
           title="Purchase Requisition Approval"
-        />
-
-        <PageErrorAlert
-          error={scopeError || prError}
-          onRetry={scopeError ? retryScope : reloadPr}
         />
 
         <div className="grid grid-cols-3 gap-4 mb-7">
