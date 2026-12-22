@@ -15,7 +15,12 @@ import {
   Package,
   Plus,
   Trash2,
+  CalendarClock,
+  Clock,
+  X,
 } from 'lucide-react';
+import { Popover as PopoverPrimitive } from 'radix-ui';
+import { Calendar } from '@/components/ui/calendar';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
@@ -58,7 +63,241 @@ const getApiMessage = (res, err, fallback) => {
   );
 };
 
-const TIME_FORMAT_REGEX = /^(0?[1-9]|1[0-2]):[0-5][0-9]\s?(AM|PM)$/i;
+const toDateTimeLocalValue = (val) => {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (!str) return '';
+
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}T${isoMatch[2]}`;
+  }
+
+  const dmyMatch = str.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})[,\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i
+  );
+  if (dmyMatch) {
+    const [, dd, mm, yyyy, hhRaw, min, meridiem] = dmyMatch;
+    let hh = Number(hhRaw);
+    if (meridiem) {
+      const upper = meridiem.toUpperCase();
+      if (upper === 'PM' && hh < 12) hh += 12;
+      if (upper === 'AM' && hh === 12) hh = 0;
+    }
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${String(hh).padStart(2, '0')}:${min}`;
+  }
+
+  return '';
+};
+
+const formatDisplayDateTime = (val) => {
+  if (!val) return '—';
+  const localVal = toDateTimeLocalValue(val);
+  if (!localVal) return String(val);
+  const [datePart, timePart] = localVal.split('T');
+  const [yyyy, mm, dd] = datePart.split('-');
+  const [hhStr, minStr] = timePart.split(':');
+  const hhNum = Number(hhStr);
+  const meridiem = hhNum >= 12 ? 'PM' : 'AM';
+  const hh12 = hhNum % 12 === 0 ? 12 : hhNum % 12;
+  return `${dd}-${mm}-${yyyy} ${String(hh12).padStart(2, '0')}:${minStr} ${meridiem}`;
+};
+
+const CompletionDateTimePicker = ({ value, onChange, disabled = false }) => {
+  const [open, setOpen] = useState(false);
+
+  const localVal = toDateTimeLocalValue(value);
+  const parsed = useMemo(() => {
+    if (!localVal) return null;
+    const [datePart, timePart] = localVal.split('T');
+    const [y, m, d] = datePart.split('-').map(Number);
+    const [hh, mm] = timePart.split(':').map(Number);
+    if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null;
+    return {
+      date: new Date(y, m - 1, d),
+      hour24: hh,
+      minute: mm,
+    };
+  }, [localVal]);
+
+  const now = new Date();
+  const activeHour24 = parsed ? parsed.hour24 : now.getHours();
+  const activeMinute = parsed ? parsed.minute : now.getMinutes();
+  const activeMeridiem = activeHour24 >= 12 ? 'PM' : 'AM';
+  const activeHour12 = activeHour24 % 12 === 0 ? 12 : activeHour24 % 12;
+
+  const emitDateTime = (dateObj, hour24, minute) => {
+    const yyyy = dateObj.getFullYear();
+    const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(dateObj.getDate()).padStart(2, '0');
+    const hh = String(hour24).padStart(2, '0');
+    const min = String(minute).padStart(2, '0');
+    onChange(`${yyyy}-${mm}-${dd}T${hh}:${min}`);
+  };
+
+  const handleDaySelect = (day) => {
+    if (!day) return;
+    emitDateTime(day, activeHour24, activeMinute);
+  };
+
+  const handleTimeChange = (nextHour12, nextMinute, nextMeridiem) => {
+    let h24 = Number(nextHour12) % 12;
+    if (nextMeridiem === 'PM') h24 += 12;
+    const targetDate = parsed?.date || new Date();
+    emitDateTime(targetDate, h24, Number(nextMinute));
+  };
+
+  const displayText = localVal ? formatDisplayDateTime(localVal) : '';
+
+  return (
+    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+      <div className="inline-flex items-center h-7 w-[158px] rounded-lg border border-[#C3C6D1] bg-white hover:border-[#084E92] focus-within:border-[#084E92] transition">
+        <PopoverPrimitive.Trigger asChild>
+          <button
+            type="button"
+            disabled={disabled}
+            className="flex-1 min-w-0 h-full px-2 flex items-center gap-1.5 text-left text-[11px] font-medium cursor-pointer outline-none"
+          >
+            <CalendarClock className="w-3.5 h-3.5 text-[#084E92] shrink-0" />
+            <span
+              className={`truncate tabular-nums ${
+                displayText ? 'text-gray-800' : 'text-slate-400'
+              }`}
+            >
+              {displayText || 'Select date & time'}
+            </span>
+          </button>
+        </PopoverPrimitive.Trigger>
+        {localVal && !disabled && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onChange('');
+            }}
+            title="Clear completion time"
+            className="pr-1.5 text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          align="end"
+          sideOffset={6}
+          className="z-[70] w-[264px] rounded-xl border border-[#E7EAF0] bg-white p-3 shadow-xl outline-none"
+        >
+          <Calendar
+            mode="single"
+            selected={parsed?.date}
+            defaultMonth={parsed?.date || now}
+            onSelect={handleDaySelect}
+            className="p-0"
+            classNames={{
+              month_caption:
+                'relative mx-8 mb-2 flex h-7 items-center justify-center z-20',
+              caption_label: 'text-xs font-bold text-gray-800',
+              button_previous:
+                'inline-flex items-center justify-center rounded-md size-7 text-slate-500 hover:bg-slate-100 hover:text-gray-800 p-0 cursor-pointer',
+              button_next:
+                'inline-flex items-center justify-center rounded-md size-7 text-slate-500 hover:bg-slate-100 hover:text-gray-800 p-0 cursor-pointer',
+              weekday: 'size-8 p-0 text-[10px] font-semibold text-slate-400',
+              day: 'group size-8 px-0 py-px text-xs',
+              day_button:
+                'cursor-pointer relative flex size-8 items-center justify-center whitespace-nowrap rounded-lg p-0 text-[11px] font-medium text-gray-700 hover:bg-blue-50 hover:text-[#084E92] group-data-selected:!bg-[#084E92] group-data-selected:!text-white group-data-outside:text-gray-300 outline-none transition-colors',
+            }}
+          />
+
+          <div className="mt-2.5 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <Clock className="w-3.5 h-3.5 text-[#084E92]" />
+              Time
+            </span>
+            <div className="flex items-center gap-1">
+              <select
+                value={activeHour12}
+                onChange={(e) =>
+                  handleTimeChange(Number(e.target.value), activeMinute, activeMeridiem)
+                }
+                className="h-7 px-1.5 rounded-md border border-[#C3C6D1] bg-white text-[11px] font-semibold text-gray-800 tabular-nums focus:border-[#084E92] focus:outline-none cursor-pointer"
+              >
+                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, '0')}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs font-bold text-slate-400">:</span>
+              <select
+                value={activeMinute}
+                onChange={(e) =>
+                  handleTimeChange(activeHour12, Number(e.target.value), activeMeridiem)
+                }
+                className="h-7 px-1.5 rounded-md border border-[#C3C6D1] bg-white text-[11px] font-semibold text-gray-800 tabular-nums focus:border-[#084E92] focus:outline-none cursor-pointer"
+              >
+                {Array.from({ length: 60 }, (_, idx) => idx).map((m) => (
+                  <option key={m} value={m}>
+                    {String(m).padStart(2, '0')}
+                  </option>
+                ))}
+              </select>
+              <div className="inline-flex rounded-md border border-[#C3C6D1] bg-slate-50 p-0.5">
+                {['AM', 'PM'].map((period) => (
+                  <button
+                    key={period}
+                    type="button"
+                    onClick={() => handleTimeChange(activeHour12, activeMinute, period)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                      activeMeridiem === period
+                        ? 'bg-[#084E92] text-white'
+                        : 'text-slate-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {period}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const current = new Date();
+                emitDateTime(current, current.getHours(), current.getMinutes());
+              }}
+              className="px-2 py-1 rounded-md text-[11px] font-semibold text-[#084E92] hover:bg-blue-50 cursor-pointer"
+            >
+              Now
+            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange('');
+                  setOpen(false);
+                }}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="px-2.5 py-1 rounded-md bg-[#084E92] hover:bg-[#063d73] text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
+  );
+};
 
 const formatDisplayDate = (dateStr) => {
   if (!dateStr) return '—';
@@ -154,28 +393,6 @@ const calcTotalConsumedQty = (
     0
   );
   return Number((sumList(rawMaterials) + sumList(additionalMaterials) + sumReused).toFixed(3));
-};
-
-const calcRecipePrepWaste = ({
-  rawMaterials = [],
-  additionalMaterials = [],
-  reusedFinishedGoods = [],
-  actualQuantity = 0,
-  cookingLoss = 0,
-}) => {
-  const totalCount =
-    (Array.isArray(rawMaterials) ? rawMaterials.length : 0) +
-    (Array.isArray(additionalMaterials) ? additionalMaterials.length : 0) +
-    (Array.isArray(reusedFinishedGoods) ? reusedFinishedGoods.length : 0);
-  if (totalCount === 0) return null;
-  const totalConsumed = calcTotalConsumedQty(
-    rawMaterials,
-    additionalMaterials,
-    reusedFinishedGoods
-  );
-  const actual = Number(actualQuantity) || 0;
-  const loss = Number(cookingLoss) || 0;
-  return Math.max(0, Number((totalConsumed - actual - loss).toFixed(3)));
 };
 
 const findMatchingPlanItem = (recipeRow, planData) => {
@@ -290,28 +507,13 @@ const mapRecipeItem = (r, planData = null) => {
 
   const actualQuantity = r.actualQuantity ?? r.plannedQuantity ?? 0;
   const cookingLoss = r.cookingLoss ?? 0;
-  const status = (r.status || 'NOT_STARTED').toUpperCase();
-  const computedPrepWaste = calcRecipePrepWaste({
-    rawMaterials,
-    additionalMaterials,
-    reusedFinishedGoods,
-    actualQuantity,
-    cookingLoss,
-  });
-  const shouldUseComputedPrepWaste =
-    computedPrepWaste !== null &&
-    (r.preparationWaste === undefined ||
-      r.preparationWaste === null ||
-      status === 'NOT_STARTED');
 
   return {
     ...r,
     itemId,
     actualQuantity,
     batchNumber: r.batchNumber ?? '',
-    preparationWaste: shouldUseComputedPrepWaste
-      ? computedPrepWaste
-      : Number(r.preparationWaste ?? 0),
+    preparationWaste: Number(r.preparationWaste ?? 0),
     cookingLoss,
     qualityCheck: (r.qualityCheck || 'PASSED').toUpperCase(),
     completionTime: r.completionTime ?? '',
@@ -737,14 +939,7 @@ export const ProductionExecution = () => {
     setRecipes((prev) =>
       prev.map((r) => {
         if (r.itemId !== itemId) return r;
-        const nextRow = { ...r, [field]: value };
-        if (field === 'actualQuantity' || field === 'cookingLoss') {
-          const computedPrepWaste = calcRecipePrepWaste(nextRow);
-          if (computedPrepWaste !== null) {
-            nextRow.preparationWaste = computedPrepWaste;
-          }
-        }
-        return nextRow;
+        return { ...r, [field]: value };
       })
     );
     markItemDirty(itemId);
@@ -758,14 +953,7 @@ export const ProductionExecution = () => {
         const nextList = currentList.map((m) =>
           m.localKey === localKey ? { ...m, [field]: value } : m
         );
-        const nextRow = { ...r, [listKey]: nextList };
-        if (field === 'consumedQty') {
-          const computedPrepWaste = calcRecipePrepWaste(nextRow);
-          if (computedPrepWaste !== null) {
-            nextRow.preparationWaste = computedPrepWaste;
-          }
-        }
-        return nextRow;
+        return { ...r, [listKey]: nextList };
       })
     );
     markItemDirty(itemId);
@@ -781,14 +969,7 @@ export const ProductionExecution = () => {
         const nextList = currentList.map((g) =>
           g.localKey === localKey ? { ...g, [field]: value } : g
         );
-        const nextRow = { ...r, reusedFinishedGoods: nextList };
-        if (field === 'reusedQty') {
-          const computedPrepWaste = calcRecipePrepWaste(nextRow);
-          if (computedPrepWaste !== null) {
-            nextRow.preparationWaste = computedPrepWaste;
-          }
-        }
-        return nextRow;
+        return { ...r, reusedFinishedGoods: nextList };
       })
     );
     markItemDirty(itemId);
@@ -835,12 +1016,7 @@ export const ProductionExecution = () => {
       prev.map((r) => {
         if (r.itemId !== itemId) return r;
         const nextList = [...(r.reusedFinishedGoods || []), newEntry];
-        const nextRow = { ...r, reusedFinishedGoods: nextList };
-        const computedPrepWaste = calcRecipePrepWaste(nextRow);
-        if (computedPrepWaste !== null) {
-          nextRow.preparationWaste = computedPrepWaste;
-        }
-        return nextRow;
+        return { ...r, reusedFinishedGoods: nextList };
       })
     );
     setSelectedFinishedFoodByItem((prev) => ({ ...prev, [itemId]: '' }));
@@ -854,12 +1030,7 @@ export const ProductionExecution = () => {
         const nextList = (r.reusedFinishedGoods || []).filter(
           (g) => g.localKey !== localKey
         );
-        const nextRow = { ...r, reusedFinishedGoods: nextList };
-        const computedPrepWaste = calcRecipePrepWaste(nextRow);
-        if (computedPrepWaste !== null) {
-          nextRow.preparationWaste = computedPrepWaste;
-        }
-        return nextRow;
+        return { ...r, reusedFinishedGoods: nextList };
       })
     );
     markItemDirty(itemId);
@@ -890,15 +1061,10 @@ export const ProductionExecution = () => {
   // Client-side validation for recipe save / mark complete
   const validateRecipeRow = (row, markComplete) => {
     const actual = Number(row.actualQuantity);
-    const prepWaste = Number(row.preparationWaste);
     const cookLoss = Number(row.cookingLoss);
 
     if (row.actualQuantity === '' || Number.isNaN(actual) || actual < 0) {
       notify.warning(`Actual quantity must be 0 or greater (${row.recipeName}).`);
-      return false;
-    }
-    if (Number.isNaN(prepWaste) || prepWaste < 0) {
-      notify.warning(`Preparation waste must be 0 or greater (${row.recipeName}).`);
       return false;
     }
     if (Number.isNaN(cookLoss) || cookLoss < 0) {
@@ -926,17 +1092,6 @@ export const ProductionExecution = () => {
     if (markComplete) {
       if (!String(row.batchNumber || '').trim()) {
         notify.warning(`Batch number is required to mark "${row.recipeName}" complete.`);
-        return false;
-      }
-      const timeStr = String(row.completionTime || '').trim();
-      if (!timeStr) {
-        notify.warning(`Completion time is required to mark "${row.recipeName}" complete.`);
-        return false;
-      }
-      if (!TIME_FORMAT_REGEX.test(timeStr)) {
-        notify.error(
-          `Completion time must be in hh:mm AM/PM format (e.g., 11:05 AM) for "${row.recipeName}".`
-        );
         return false;
       }
     }
@@ -1342,12 +1497,9 @@ export const ProductionExecution = () => {
                         Actual Qty {!isViewMode && <span className="text-rose-500">*</span>}
                       </th>
                       <th className="py-2.5 px-1.5">Variance</th>
-                      <th className="py-2.5 px-1.5">Prep Waste</th>
                       <th className="py-2.5 px-1.5">Cooking Loss</th>
                       <th className="py-2.5 px-1.5">Quality Check</th>
-                      <th className="py-2.5 px-1.5">
-                        Completion Time {!isViewMode && <span className="text-rose-500">*</span>}
-                      </th>
+                      <th className="py-2.5 px-1.5">Completion Time</th>
                       <th className="py-2.5 px-1.5">Actual Rate</th>
                       {!isViewMode && <th className="py-2.5 px-1.5 text-center">Action</th>}
                     </tr>
@@ -1356,7 +1508,7 @@ export const ProductionExecution = () => {
                     {recipes.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={10 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0)}
+                          colSpan={9 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0)}
                           className="py-12 text-center text-xs text-slate-400"
                         >
                           No meal items found for this production plan / meal type.
@@ -1371,7 +1523,7 @@ export const ProductionExecution = () => {
                         const isSavingThis = savingItemIds.has(row.itemId);
                         const isDirty = changedItemIds.has(row.itemId);
                         const tableColSpan =
-                          10 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0);
+                          9 + (isAllDayView ? 1 : 0) + (!isViewMode ? 1 : 0);
                         const variance = Number(
                           ((Number(row.actualQuantity) || 0) - row.plannedQuantity).toFixed(2)
                         );
@@ -1387,8 +1539,6 @@ export const ProductionExecution = () => {
                         const reusedList = Array.isArray(row.reusedFinishedGoods)
                           ? row.reusedFinishedGoods
                           : [];
-                        const hasMaterials =
-                          combinedMaterials.length > 0 || reusedList.length > 0;
                         const totalMaterialConsumed = calcTotalConsumedQty(
                           rawMatList,
                           addMatList,
@@ -1554,40 +1704,6 @@ export const ProductionExecution = () => {
                                 </span>
                               </td>
 
-                              {/* Prep Waste */}
-                              <td className="py-3 px-1.5 whitespace-nowrap">
-                                {rowReadOnly ? (
-                                  <span className="text-[11px] font-semibold text-amber-700 tabular-nums">
-                                    {formatQty(row.preparationWaste, 3)} {unitLabel}
-                                  </span>
-                                ) : hasMaterials ? (
-                                  <span
-                                    title={`Auto: RM Used (${formatQty(totalMaterialConsumed, 3)}) − Actual (${formatQty(row.actualQuantity, 2)}) − Loss (${formatQty(row.cookingLoss, 2)})`}
-                                    className="inline-flex items-center h-7 px-1.5 rounded-lg border border-amber-200 bg-amber-50/40 text-[11px] font-bold text-amber-800 tabular-nums"
-                                  >
-                                    {formatQty(row.preparationWaste, 3)} {unitLabel}
-                                  </span>
-                                ) : (
-                                  <div className="inline-flex items-center h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] focus-within:border-[#084E92]">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.1"
-                                      value={row.preparationWaste}
-                                      onChange={(e) =>
-                                        updateRecipeField(
-                                          row.itemId,
-                                          'preparationWaste',
-                                          e.target.value === '' ? '' : Number(e.target.value)
-                                        )
-                                      }
-                                      className="w-9 bg-transparent outline-none text-right font-medium text-gray-800"
-                                    />
-                                    <span className="ml-0.5 text-[10px] text-gray-400">{unitLabel}</span>
-                                  </div>
-                                )}
-                              </td>
-
                               {/* Cooking Loss */}
                               <td className="py-3 px-1.5 whitespace-nowrap">
                                 {rowReadOnly ? (
@@ -1652,21 +1768,18 @@ export const ProductionExecution = () => {
                               <td className="py-3 px-1.5 whitespace-nowrap">
                                 {rowReadOnly ? (
                                   <span className="text-[11px] font-semibold text-gray-800">
-                                    {row.completionTime || '—'}
+                                    {formatDisplayDateTime(row.completionTime)}
                                   </span>
                                 ) : (
-                                  <input
-                                    type="text"
-                                    placeholder="11:05 AM"
+                                  <CompletionDateTimePicker
                                     value={row.completionTime}
-                                    onChange={(e) =>
+                                    onChange={(nextVal) =>
                                       updateRecipeField(
                                         row.itemId,
                                         'completionTime',
-                                        e.target.value
+                                        nextVal
                                       )
                                     }
-                                    className="w-[66px] h-7 px-1.5 rounded-lg border border-[#C3C6D1] bg-white text-[11px] font-medium text-gray-800 focus:border-[#084E92] focus:outline-none"
                                   />
                                 )}
                               </td>

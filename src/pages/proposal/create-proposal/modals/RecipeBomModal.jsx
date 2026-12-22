@@ -690,7 +690,7 @@ export const RecipeBomModal = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#00376C] mb-1.5 flex items-center justify-between">
-                <span>Outlet Wise Recipe</span>
+                <span>Unit Wise Recipe</span>
                 {loadingOutletRecipes && (
                   <Loader2 size={12} className="animate-spin text-[#084E92]" />
                 )}

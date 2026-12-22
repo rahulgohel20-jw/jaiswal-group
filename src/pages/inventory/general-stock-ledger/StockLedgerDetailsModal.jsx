@@ -148,7 +148,13 @@ const StockLedgerDetailsModal = ({
                   <FieldCard
                     icon={Tag}
                     label="Item Type"
-                    value={ledgerRecord.itemType === 'RAW_MATERIAL' ? 'Raw Material' : ledgerRecord.itemType}
+                    value={
+                      ledgerRecord.itemType === 'RAW_MATERIAL'
+                        ? 'Raw Material'
+                        : ledgerRecord.itemType === 'FINISHED_FOOD'
+                          ? 'Finished Food'
+                          : ledgerRecord.itemType
+                    }
                   />
                   <FieldCard
                     label="Unit"

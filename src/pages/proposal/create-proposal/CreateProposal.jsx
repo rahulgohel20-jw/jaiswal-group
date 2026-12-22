@@ -981,6 +981,9 @@ export const CreateProposal = () => {
     try {
       if (currentStep === 1) {
         const generatedId = await persistBasicDetails(false);
+        if (!generatedId) {
+          throw new Error('Proposal ID was not returned.');
+        }
         notify.success('Basic details saved.');
       } else if (currentStep === 2) {
         const idToUse = proposalId || (await persistBasicDetails(false));
@@ -1045,8 +1048,25 @@ export const CreateProposal = () => {
     [proposalId, shiftService, basicDetails, terms, specialNotes, currentStep]
   );
 
+  // Handler to navigate via stepper or Next button (blocks skipping Step 1 before proposalId exists)
+  const handleSelectStep = useCallback(
+    (targetStep) => {
+      const clampedStep = Math.min(Math.max(Number(targetStep) || 1, 1), 6);
+      if (clampedStep > 1 && !proposalId) {
+        notify.warning('Please complete and save Step 1 (Proposal Details) first to create the proposal.');
+        return;
+      }
+      setCurrentStep(clampedStep);
+    },
+    [proposalId]
+  );
+
   // Handler to navigate to next step without calling any API
   const handleNextStep = () => {
+    if (!proposalId) {
+      notify.warning('Please complete and save Step 1 (Proposal Details) first to create the proposal.');
+      return;
+    }
     const nextStep = Math.min(currentStep + 1, 6);
     setCurrentStep(nextStep);
     setMaxCompletedStep((prev) => Math.max(prev, nextStep));
@@ -1178,8 +1198,9 @@ export const CreateProposal = () => {
         {/* 5-Step Progress Tracker */}
         <ProposalStepper
           currentStep={currentStep}
-          onSelectStep={setCurrentStep}
+          onSelectStep={handleSelectStep}
           maxCompletedStep={maxCompletedStep}
+          hasProposalId={Boolean(proposalId)}
         />
 
         {/* Step Content */}
@@ -1190,7 +1211,7 @@ export const CreateProposal = () => {
               onChange={(fields) => setBasicDetails((prev) => ({ ...prev, ...fields }))}
               onSaveDraft={handleSaveDraft}
               onSaveContinue={handleSaveContinue}
-              onNext={handleNextStep}
+              onNext={proposalId ? handleNextStep : undefined}
               onCancel={() => navigate('/proposal')}
               saving={savingStep}
               isSentForApproval={isSentForApproval}

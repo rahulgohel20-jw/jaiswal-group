@@ -2,6 +2,12 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
 import { useParams, useNavigate, Link } from 'react-router';
 import {
+  getCoreRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from '@tanstack/react-table';
+import {
   ArrowLeft,
   Calendar,
   Building2,
@@ -18,6 +24,11 @@ import {
 } from 'lucide-react';
 import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
+import { Card, CardTable, CardFooter } from '@/components/ui/card';
+import { DataGrid } from '@/components/ui/data-grid';
+import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
+import { DataGridTable } from '@/components/ui/data-grid-table';
+import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import {
   getAdjustmentById,
   postAdjustment,
@@ -131,6 +142,249 @@ const ViewManualAdjustment = () => {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
+  const [sorting, setSorting] = useState([]);
+
+  const itemsList = useMemo(() => {
+    if (!adjustment) return [];
+    if (Array.isArray(adjustment.items) && adjustment.items.length > 0) {
+      return adjustment.items.map((it, idx) => {
+        const itAdjType = String(it.adjustmentType || adjustment.adjustmentType || '').trim().toUpperCase();
+        const isDed =
+          itAdjType === 'DEDUCTION' || itAdjType === 'SUBTRACTION' || itAdjType === 'DECREASE';
+        const qty = Number(it.adjustmentQuantity ?? it.quantity ?? 0);
+        const curStock = Number(it.currentStock ?? it.actualStock ?? 0);
+        const afterStock = Number(
+          it.afterAdjustmentStock ?? it.physicalStock ?? (isDed ? curStock - qty : curStock + qty)
+        );
+        const rate = Number(it.unitRate || 0);
+        const total = Number(it.totalAmount || qty * rate);
+
+        return {
+          id: it.id || it.itemId || it.rawMaterialId || idx + 1,
+          itemName: it.itemName || it.rawMaterialName || `Item #${it.itemId || idx + 1}`,
+          itemType: it.itemType || 'RAW_MATERIAL',
+          sku: it.sku || it.itemCode || '',
+          unitName: it.unitName || it.unitSymbol || it.unit || 'Units',
+          brandId: readBrandId(it),
+          brandName: readBrandName(it),
+          adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
+          currentStock: curStock,
+          afterAdjustmentStock: afterStock,
+          adjustmentQuantity: qty,
+          unitRate: rate,
+          totalAmount: total,
+          remarks: it.remarks || '',
+        };
+      });
+    }
+
+    const adjTypeStr = String(adjustment.adjustmentType || '').trim().toUpperCase();
+    const isDed =
+      adjTypeStr === 'DEDUCTION' || adjTypeStr === 'SUBTRACTION' || adjTypeStr === 'DECREASE';
+    const rawQty = Number(adjustment.adjustmentQuantity ?? adjustment.quantity ?? 0);
+    const actual = Number(
+      adjustment.currentStock ?? adjustment.actualStock ?? adjustment.previousStock ?? 0
+    );
+    const physical = Number(
+      adjustment.afterAdjustmentStock ??
+        adjustment.physicalStock ??
+        (isDed ? actual - rawQty : actual + rawQty)
+    );
+    const rate = Number(adjustment.unitRate || 0);
+    const total = Number(adjustment.totalAmount || Math.abs(rawQty) * rate);
+
+    return [
+      {
+        id: adjustment.itemId || adjustment.id || 1,
+        itemName: adjustment.itemName || `Item #${adjustment.itemId || adjustment.id || 1}`,
+        itemType: adjustment.itemType || 'RAW_MATERIAL',
+        sku: adjustment.sku || adjustment.itemCode || '',
+        unitName: adjustment.unitName || adjustment.unitSymbol || adjustment.unit || 'Units',
+        brandId: readBrandId(adjustment),
+        brandName: readBrandName(adjustment),
+        adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
+        currentStock: actual,
+        afterAdjustmentStock: physical,
+        adjustmentQuantity: Math.abs(rawQty),
+        unitRate: rate,
+        totalAmount: total,
+        remarks: adjustment.remarks || '',
+      },
+    ];
+  }, [adjustment]);
+
+  const itemColumns = useMemo(
+    () => [
+      {
+        id: 'sno',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="S.NO" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs font-medium text-gray-500">
+            {String(row.index + 1 + pagination.pageIndex * pagination.pageSize).padStart(2, '0')}
+          </span>
+        ),
+        enableSorting: false,
+        size: 52,
+      },
+      {
+        id: 'itemName',
+        accessorFn: (row) => row.itemName,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ITEM NAME" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const typeLabel =
+            item.itemType === 'RAW_MATERIAL'
+              ? 'Raw Material'
+              : item.itemType === 'FINISHED_FOOD'
+                ? 'Finished Food'
+                : item.itemType;
+          return (
+            <div className="min-w-0">
+              <div className="font-medium text-xs text-gray-800 truncate" title={item.itemName}>
+                {item.itemName}
+              </div>
+              <div className="text-[11px] text-gray-400 flex items-center gap-1.5 truncate">
+                {item.sku && <span>SKU: {item.sku}</span>}
+                {item.sku && typeLabel && <span>•</span>}
+                {typeLabel && <span>{typeLabel}</span>}
+              </div>
+            </div>
+          );
+        },
+        enableSorting: true,
+        size: 190,
+      },
+      {
+        id: 'brand',
+        accessorFn: (row) => row.brandName || '',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="BRAND" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const brandLabel = item.brandName || (item.brandId ? `Brand #${item.brandId}` : 'Without Brand');
+          return (
+            <span className="text-xs text-gray-700 truncate block" title={brandLabel}>
+              {brandLabel}
+            </span>
+          );
+        },
+        enableSorting: false,
+        size: 120,
+      },
+      {
+        id: 'adjustmentType',
+        accessorFn: (row) => row.adjustmentType,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ADJUSTMENT TYPE" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const isDed = row.original.adjustmentType === 'DEDUCTION';
+          return (
+            <span className={`text-xs font-semibold uppercase whitespace-nowrap ${isDed ? 'text-rose-600' : 'text-emerald-600'}`}>
+              {row.original.adjustmentType}
+            </span>
+          );
+        },
+        enableSorting: false,
+        size: 115,
+      },
+      {
+        id: 'currentStock',
+        accessorFn: (row) => row.currentStock,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ST BEFORE ADJ" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs font-medium text-gray-700 whitespace-nowrap">
+            {row.original.currentStock.toFixed(2)} {row.original.unitName}
+          </span>
+        ),
+        enableSorting: false,
+        size: 105,
+      },
+      {
+        id: 'afterAdjustmentStock',
+        accessorFn: (row) => row.afterAdjustmentStock,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ST AFTER ADJ" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold text-[#084E92] whitespace-nowrap">
+            {row.original.afterAdjustmentStock.toFixed(2)} {row.original.unitName}
+          </span>
+        ),
+        enableSorting: false,
+        size: 105,
+      },
+      {
+        id: 'adjustmentQuantity',
+        accessorFn: (row) => row.adjustmentQuantity,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ADJUSTMENT QTY" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const isDed = row.original.adjustmentType === 'DEDUCTION';
+          return (
+            <span className={`text-xs font-semibold whitespace-nowrap ${isDed ? 'text-rose-600' : 'text-emerald-600'}`}>
+              {row.original.adjustmentQuantity.toFixed(2)} {row.original.unitName}
+            </span>
+          );
+        },
+        enableSorting: false,
+        size: 115,
+      },
+      {
+        id: 'unitRate',
+        accessorFn: (row) => row.unitRate,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="UNIT RATE" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs text-gray-700 whitespace-nowrap">
+            ₹{row.original.unitRate.toFixed(2)}
+          </span>
+        ),
+        enableSorting: false,
+        size: 90,
+      },
+      {
+        id: 'totalAmount',
+        accessorFn: (row) => row.totalAmount,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="VALUATION TOTAL" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold text-gray-900 whitespace-nowrap">
+            ₹
+            {row.original.totalAmount.toLocaleString('en-IN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </span>
+        ),
+        enableSorting: false,
+        size: 115,
+      },
+    ],
+    [pagination.pageIndex, pagination.pageSize]
+  );
+
+  const itemsTable = useReactTable({
+    data: itemsList,
+    columns: itemColumns,
+    state: { pagination, sorting },
+    onPaginationChange: setPagination,
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
 
   const fetchDetails = async () => {
     if (!id) return;
@@ -305,74 +559,6 @@ const ViewManualAdjustment = () => {
   const baseUnitQuantity = Number(adjustment.baseUnitQuantity || 0);
   const baseUnitRate = Number(adjustment.baseUnitRate || 0);
 
-  // Normalize items list (supports both bulk `items` array and single root item)
-  const itemsList =
-    Array.isArray(adjustment.items) && adjustment.items.length > 0
-      ? adjustment.items.map((it, idx) => {
-          const itAdjType = String(it.adjustmentType || adjustment.adjustmentType || '').trim().toUpperCase();
-          const isDed =
-            itAdjType === 'DEDUCTION' || itAdjType === 'SUBTRACTION' || itAdjType === 'DECREASE';
-          const qty = Number(it.adjustmentQuantity ?? it.quantity ?? 0);
-          const curStock = Number(it.currentStock ?? it.actualStock ?? 0);
-          const afterStock = Number(
-            it.afterAdjustmentStock ?? it.physicalStock ?? (isDed ? curStock - qty : curStock + qty)
-          );
-          const rate = Number(it.unitRate || 0);
-          const total = Number(it.totalAmount || qty * rate);
-
-          return {
-            id: it.id || it.itemId || it.rawMaterialId || idx + 1,
-            itemName: it.itemName || it.rawMaterialName || `Item #${it.itemId || idx + 1}`,
-            itemType: it.itemType || 'RAW_MATERIAL',
-            sku: it.sku || it.itemCode || '',
-            unitName: it.unitName || it.unitSymbol || it.unit || 'Units',
-            brandId: readBrandId(it),
-            brandName: readBrandName(it),
-            adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
-            currentStock: curStock,
-            afterAdjustmentStock: afterStock,
-            adjustmentQuantity: qty,
-            unitRate: rate,
-            totalAmount: total,
-            remarks: it.remarks || '',
-          };
-        })
-      : [
-          (() => {
-            const adjTypeStr = String(adjustment.adjustmentType || '').trim().toUpperCase();
-            const isDed =
-              adjTypeStr === 'DEDUCTION' || adjTypeStr === 'SUBTRACTION' || adjTypeStr === 'DECREASE';
-            const rawQty = Number(adjustment.adjustmentQuantity ?? adjustment.quantity ?? 0);
-            const actual = Number(
-              adjustment.currentStock ?? adjustment.actualStock ?? adjustment.previousStock ?? 0
-            );
-            const physical = Number(
-              adjustment.afterAdjustmentStock ??
-                adjustment.physicalStock ??
-                (isDed ? actual - rawQty : actual + rawQty)
-            );
-            const rate = Number(adjustment.unitRate || 0);
-            const total = Number(adjustment.totalAmount || Math.abs(rawQty) * rate);
-
-            return {
-              id: adjustment.itemId || adjustment.id || 1,
-              itemName: adjustment.itemName || `Item #${adjustment.itemId || adjustment.id || 1}`,
-              itemType: adjustment.itemType || 'RAW_MATERIAL',
-              sku: adjustment.sku || adjustment.itemCode || '',
-              unitName: adjustment.unitName || adjustment.unitSymbol || adjustment.unit || 'Units',
-              brandId: readBrandId(adjustment),
-              brandName: readBrandName(adjustment),
-              adjustmentType: isDed ? 'DEDUCTION' : 'ADDITION',
-              currentStock: actual,
-              afterAdjustmentStock: physical,
-              adjustmentQuantity: Math.abs(rawQty),
-              unitRate: rate,
-              totalAmount: total,
-              remarks: adjustment.remarks || '',
-            };
-          })(),
-        ];
-
   return (
     <Container>
       <div className="mx-auto max-w-5xl px-4 sm:px-6 min-h-screen pb-12 pt-4">
@@ -543,92 +729,38 @@ const ViewManualAdjustment = () => {
               </span>
             }
           />
-          <div className="overflow-x-auto border-t border-gray-100">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-gray-50/70 text-[10px] uppercase tracking-wide text-gray-400">
-                  <th className="text-left font-semibold px-5 py-3">Item Name</th>
-                  <th className="text-left font-semibold px-4 py-3">Brand</th>
-                  <th className="text-center font-semibold px-4 py-3">Adjustment Type</th>
-                  <th className="text-right font-semibold px-4 py-3">ST Before Adj</th>
-                  <th className="text-right font-semibold px-4 py-3">ST After Adj</th>
-                  <th className="text-right font-semibold px-4 py-3">Adjustment Qty</th>
-                  <th className="text-right font-semibold px-4 py-3">Unit Rate</th>
-                  <th className="text-right font-semibold px-5 py-3">Valuation Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {itemsList.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-5 py-14 text-center text-gray-400">
-                      <div className="flex flex-col items-center gap-2">
-                        <Package className="w-6 h-6 text-gray-300" />
-                        No adjustment items found on this voucher.
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  itemsList.map((item, idx) => {
-                    const isDed = item.adjustmentType === 'DEDUCTION';
-                    return (
-                      <tr
-                        key={item.id ?? idx}
-                        className="border-t border-gray-100 hover:bg-gray-50/50 transition-colors"
-                      >
-                        <td className="px-5 py-3.5">
-                          <div className="font-semibold text-gray-800">{item.itemName}</div>
-                          <div className="text-[11px] text-gray-400 flex items-center gap-1.5 mt-0.5">
-                            {item.sku && <span>SKU: {item.sku}</span>}
-                            {item.sku && <span>•</span>}
-                            <span>{item.itemType}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 text-left text-xs text-gray-700">
-                          {item.brandName || (item.brandId ? `Brand #${item.brandId}` : 'Without Brand')}
-                        </td>
-                        <td className="px-4 py-3.5 text-center">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${
-                              isDed
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            }`}
-                          >
-                            {item.adjustmentType}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-medium text-gray-700">
-                          {item.currentStock.toFixed(2)} {item.unitName}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-bold text-[#084E92]">
-                          {item.afterAdjustmentStock.toFixed(2)} {item.unitName}
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-bold">
-                          <span className={isDed ? 'text-rose-600' : 'text-emerald-600'}>
-                            {item.adjustmentQuantity.toFixed(2)} {item.unitName}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs text-gray-700">
-                          ₹{item.unitRate.toFixed(2)}
-                        </td>
-                        <td className="px-5 py-3.5 text-right font-mono text-xs font-bold text-gray-900">
-                          ₹
-                          {item.totalAmount.toLocaleString('en-IN', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+          <div className="border-t border-gray-200">
+            <DataGrid
+              table={itemsTable}
+              recordCount={itemsList.length}
+              emptyMessage="No adjustment items found on this voucher."
+              className="w-full"
+              tableLayout={{
+                dense: true,
+                width: 'auto',
+                cellBorder: true,
+                headerBorder: true,
+                rowBorder: true,
+              }}
+              tableClassNames={{
+                headerRow: '[&>th]:px-2.5',
+                bodyRow: '[&>td]:px-2.5',
+              }}
+            >
+              <Card className="border-0 rounded-none shadow-none w-full">
+                <CardTable className="w-full overflow-x-hidden">
+                  <DataGridTable />
+                </CardTable>
+                <CardFooter className="bg-[#F9FAFC] border-t border-gray-200 py-2.5">
+                  <DataGridPagination />
+                </CardFooter>
+              </Card>
+            </DataGrid>
           </div>
 
           {/* Base Unit Details (if available) */}
           {baseUnitName && (
-            <div className="border-t border-gray-100 p-4 bg-blue-50/40 flex items-center justify-between flex-wrap gap-3">
+            <div className="border-t border-gray-200 p-4 bg-blue-50/40 flex items-center justify-between flex-wrap gap-3">
               <div className="flex items-center gap-2.5">
                 <div>
                   <p className="text-xs font-bold text-gray-800">Base Unit Representation</p>

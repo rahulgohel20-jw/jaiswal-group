@@ -329,7 +329,7 @@ export const ProposalApproval = () => {
         id: 'margin',
         accessorFn: (row) => row.margin,
         header: ({ column }) => (
-          <DataGridColumnHeader title="MARGIN" column={column} className="my-1 text-[11px] font-bold px-0 gap-1" />
+          <DataGridColumnHeader title="PROFIT PCT" column={column} className="my-1 text-[11px] font-bold px-0 gap-1" />
         ),
         cell: ({ row }) => {
           const val = Number(row.original.margin || 0);
@@ -352,7 +352,7 @@ export const ProposalApproval = () => {
         id: 'totalValue',
         accessorFn: (row) => row.totalValue,
         header: ({ column }) => (
-          <DataGridColumnHeader title="TOTAL VALUE" column={column} className="my-1 text-[11px] font-bold px-0 gap-1" />
+          <DataGridColumnHeader title="" column={column} className="my-1 text-[11px] font-bold px-0 gap-1" />
         ),
         cell: ({ row }) => (
           <span className="text-xs font-bold text-gray-900 whitespace-nowrap">

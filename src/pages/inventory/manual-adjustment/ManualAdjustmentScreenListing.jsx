@@ -163,20 +163,20 @@ const AdjustmentDeltaCell = ({ delta }) => {
 
   if (num > 0) {
     return (
-      <span className="text-xs font-medium text-gray-800 whitespace-nowrap">
-        +{formatted}
+      <span className="text-xs font-semibold text-emerald-600 whitespace-nowrap tabular-nums">
+        {formatted}
       </span>
     );
   }
   if (num < 0) {
     return (
-      <span className="text-xs font-medium text-gray-800 whitespace-nowrap">
-        -{formatted}
+      <span className="text-xs font-semibold text-rose-600 whitespace-nowrap tabular-nums">
+        {formatted}
       </span>
     );
   }
   return (
-    <span className="text-xs font-medium text-gray-800 whitespace-nowrap">
+    <span className="text-xs font-medium text-gray-500 whitespace-nowrap tabular-nums">
       0.00
     </span>
   );
@@ -323,14 +323,6 @@ const ManualAdjustmentScreenListing = () => {
     const activeOrgId = isOutletUser
       ? (effectiveOutletId || getOrgIdFromToken() || selectedOutletId)
       : selectedOutletId;
-
-    // For Group or Company user, don't call API until an outlet is selected
-    if (!isOutletUser && !activeOrgId) {
-      setAdjustments([]);
-      setTotalRecords(0);
-      setLoading(false);
-      return;
-    }
 
     setLoading(true);
     setError(null);
@@ -481,6 +473,7 @@ const ManualAdjustmentScreenListing = () => {
         row.itemName?.toLowerCase().includes(term) ||
         row.remarks?.toLowerCase().includes(term) ||
         row.adjustmentCode?.toLowerCase().includes(term) ||
+        row.organizationName?.toLowerCase().includes(term) ||
         row.subOutletName?.toLowerCase().includes(term) ||
         row.subLocationName?.toLowerCase().includes(term)
       );
@@ -693,7 +686,7 @@ const ManualAdjustmentScreenListing = () => {
         ),
         cell: ({ row }) => (
           <span className="text-gray-500 text-xs">
-            {String(row.index + 1).padStart(2, '0')}
+            {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, '0')}
           </span>
         ),
         enableSorting: false,
@@ -706,37 +699,52 @@ const ManualAdjustmentScreenListing = () => {
           <DataGridColumnHeader title="ITEM NAME" column={column} className="text-xs" />
         ),
         cell: ({ row }) => (
-          <div className="min-w-0">
+          <div className="min-w-0 max-w-[180px]">
             <span
               className="font-medium text-gray-800 block text-xs truncate"
               title={row.original.itemName}
             >
               {row.original.itemName}
             </span>
-            {(row.original.subOutletName || row.original.subLocationName) && (
-              <div className="flex flex-col gap-0.5 mt-0.5 max-w-full">
-                {row.original.subOutletName && (
-                  <span
-                    className="text-[11px] text-gray-500 block truncate"
-                    title={row.original.subOutletName}
-                  >
-                    {row.original.subOutletName}
-                  </span>
-                )}
-                {row.original.subLocationName && (
-                  <span
-                    className="text-[11px] text-gray-600 font-medium block truncate"
-                    title={row.original.subLocationName}
-                  >
-                    ↳ {row.original.subLocationName}
-                  </span>
-                )}
-              </div>
+          </div>
+        ),
+        enableSorting: false,
+        size: 180,
+      },
+      {
+        id: 'unitOutlet',
+        accessorFn: (row) => row.organizationName,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="UNIT / OUTLET" column={column} className="text-xs whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <div className="flex flex-col gap-0.5 min-w-0 max-w-[160px]">
+            <span
+              className="font-medium text-xs text-gray-800 truncate block"
+              title={row.original.organizationName || '—'}
+            >
+              {row.original.organizationName || '—'}
+            </span>
+            {row.original.subOutletName && (
+              <span
+                className="text-[11px] text-gray-500 block truncate"
+                title={row.original.subOutletName}
+              >
+                {row.original.subOutletName}
+              </span>
+            )}
+            {row.original.subLocationName && (
+              <span
+                className="text-[11px] text-gray-600 font-medium block truncate"
+                title={row.original.subLocationName}
+              >
+                ↳ {row.original.subLocationName}
+              </span>
             )}
           </div>
         ),
         enableSorting: false,
-        size: 215,
+        size: 165,
       },
       {
         id: 'manageDate',
@@ -757,14 +765,16 @@ const ManualAdjustmentScreenListing = () => {
         size: 85,
       },
       {
-        id: 'unit',
-        accessorFn: (row) => row.unit,
+        id: 'adjustment',
+        accessorFn: (row) => row.adjustmentQuantity,
         header: ({ column }) => (
-          <DataGridColumnHeader title="UNIT" column={column} className="text-xs" />
+          <DataGridColumnHeader title="ADJUSTMENT" column={column} className="text-xs" />
         ),
-        cell: ({ row }) => <UnitBadge unit={row.original.unit} symbol={row.original.unitSymbol} />,
+        cell: ({ row }) => (
+          <AdjustmentDeltaCell delta={row.original.adjustmentQuantity} />
+        ),
         enableSorting: false,
-        size: 60,
+        size: 85,
       },
       {
         id: 'actualStock',
@@ -782,20 +792,6 @@ const ManualAdjustmentScreenListing = () => {
         ),
         enableSorting: false,
         size: 90,
-      },
-      {
-        id: 'unitRate',
-        accessorFn: (row) => row.unitRate,
-        header: ({ column }) => (
-          <DataGridColumnHeader title="RATE (₹)" column={column} className="text-xs" />
-        ),
-        cell: ({ row }) => (
-          <span className="text-gray-800 text-xs font-medium whitespace-nowrap">
-            ₹{Number(row.original.unitRate || 0).toFixed(2)}
-          </span>
-        ),
-        enableSorting: false,
-        size: 75,
       },
       {
         id: 'physicalStock',
@@ -819,16 +815,28 @@ const ManualAdjustmentScreenListing = () => {
         size: 90,
       },
       {
-        id: 'adjustment',
-        accessorFn: (row) => row.adjustmentQuantity,
+        id: 'unit',
+        accessorFn: (row) => row.unit,
         header: ({ column }) => (
-          <DataGridColumnHeader title="ADJUSTMENT" column={column} className="text-xs" />
+          <DataGridColumnHeader title="UNIT" column={column} className="text-xs" />
+        ),
+        cell: ({ row }) => <UnitBadge unit={row.original.unit} symbol={row.original.unitSymbol} />,
+        enableSorting: false,
+        size: 60,
+      },
+      {
+        id: 'unitRate',
+        accessorFn: (row) => row.unitRate,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="RATE (₹)" column={column} className="text-xs" />
         ),
         cell: ({ row }) => (
-          <AdjustmentDeltaCell delta={row.original.adjustmentQuantity} />
+          <span className="text-gray-800 text-xs font-medium whitespace-nowrap">
+            ₹{Number(row.original.unitRate || 0).toFixed(2)}
+          </span>
         ),
         enableSorting: false,
-        size: 85,
+        size: 75,
       },
       {
         id: 'status',
@@ -891,7 +899,7 @@ const ManualAdjustmentScreenListing = () => {
         size: 85,
       },
     ],
-    [navigate, postingId, canEdit, canAdd, selectedRowIds, handlePost, handleOpenCancelModal]
+    [navigate, postingId, canEdit, canAdd, selectedRowIds, handlePost, handleOpenCancelModal, pagination.pageIndex, pagination.pageSize]
   );
 
   const pageCount = useMemo(() => {
@@ -921,7 +929,6 @@ const ManualAdjustmentScreenListing = () => {
         {/* Header Title + Action Button */}
         <PageHeader
           title="Manual Adjustment List"
-          description="Review and track raw material inventory physical audit reconciliations."
           actions={
             canAdd && (
               <HeaderActionButton to="/inventory/manual-adjustment/create">
@@ -936,19 +943,26 @@ const ManualAdjustmentScreenListing = () => {
           onRetry={scopeError ? retryScope : fetchAdjustments}
         />
 
-        {/* Filter Toolbar (Aligned in single row like PurchaseRequisitionList) */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex-1 min-w-[200px]">
+        {/* Filter Toolbar */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+          <div className={isOutletUser ? 'lg:col-span-6' : 'lg:col-span-5'}>
             <SearchBar
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onClear={() => setSearch('')}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+              }}
+              onClear={() => {
+                setSearch('');
+                setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+              }}
               placeholder="Search item, remarks, code..."
+              wrapperClassName="w-full"
             />
           </div>
 
           {!isOutletUser && (
-            <div className="min-w-[200px]">
+            <div className="lg:col-span-3">
               <SearchableSelect
                 name="outlet"
                 options={outletOptions}
@@ -957,40 +971,47 @@ const ManualAdjustmentScreenListing = () => {
                   const val = extractValue(e);
                   setSelectedOutletId(val);
                   setSelectedSubOutletId('');
+                  setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
                 }}
-                placeholder={unitsLoading ? 'Loading units...' : 'Select unit...'}
+                placeholder={unitsLoading ? 'Loading units...' : 'All Units...'}
                 disabled={unitsLoading}
                 isClearable={true}
               />
             </div>
           )}
 
-          <div className="min-w-[190px]">
+          <div className={isOutletUser ? 'lg:col-span-3' : 'lg:col-span-2'}>
             <SearchableSelect
               name="subOutlet"
               options={subOutletOptions}
               value={selectedSubOutletId}
-              onChange={(e) => setSelectedSubOutletId(extractValue(e))}
+              onChange={(e) => {
+                setSelectedSubOutletId(extractValue(e));
+                setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+              }}
               placeholder={
                 !selectedOutletId && !isOutletUser
                   ? 'Select a unit first...'
                   : subUnitsLoading
                   ? 'Loading sub-units...'
-                  : 'Select sub-unit...'
+                  : 'All Sub-Units...'
               }
               disabled={(!selectedOutletId && !isOutletUser) || subUnitsLoading}
               isClearable={true}
             />
           </div>
 
-          <div className="relative min-w-[150px]">
+          <div className={`relative ${isOutletUser ? 'lg:col-span-3' : 'lg:col-span-2'}`}>
             <Filter
               size={14}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none"
             />
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+              }}
               className="h-10 w-full pl-8 pr-7 rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-[#101828] appearance-none focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
             >
               <option value="ALL">All Status</option>
@@ -1043,16 +1064,6 @@ const ManualAdjustmentScreenListing = () => {
               <Loader2 size={16} className="animate-spin" />
               Loading manual adjustments…
             </div>
-          ) : !isOutletUser && !selectedOutletId ? (
-            <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center mb-2">
-                <Filter size={18} />
-              </div>
-              <h3 className="text-xs font-bold text-gray-800">Please Select an Outlet</h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 max-w-sm">
-                Manual stock adjustments are outlet-specific. Choose an outlet from the filter above to view records.
-              </p>
-            </div>
           ) : (
             <DataGrid
               table={table}
@@ -1060,10 +1071,14 @@ const ManualAdjustmentScreenListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
+              }}
+              tableClassNames={{
+                headerRow: '[&>th]:px-2',
+                bodyRow: '[&>td]:px-2',
               }}
             >
               <Card className="rounded-2xl border-0 shadow-none">

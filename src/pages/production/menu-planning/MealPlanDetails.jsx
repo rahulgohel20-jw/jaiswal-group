@@ -30,6 +30,7 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { getMenuPlanById, getMenuPlanDayById } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
+import { getSlotKey, mergeShiftSlotsWithItemsAndCustom } from './menuPlanUtils';
 
 const DAY_STATUS_CONFIG = {
   APPROVED: {
@@ -390,19 +391,39 @@ const MenuPlanDetails = () => {
     const shiftDayItems = dayItems.filter(
       (i) => Number(i.mealTypeId) === currentShiftMealTypeId
     );
-    const slots = Array.isArray(activeShift.slots) ? activeShift.slots : [];
+    const slots = mergeShiftSlotsWithItemsAndCustom({
+      baseSlots: Array.isArray(activeShift.slots) ? activeShift.slots : EMPTY_ARRAY,
+      dayItems: shiftDayItems,
+      mealTypeId: currentShiftMealTypeId,
+    });
 
     if (slots.length > 0) {
       return slots.map((slot, sIdx) => {
-        const slotKey = slot.mealStructureDetailId || slot.daySlotId || slot.id || `slot-${sIdx}`;
-        const slotDetailNum = Number(slot.mealStructureDetailId || slot.daySlotId || slot.id || 0);
+        const slotKey = getSlotKey(slot) || `slot-${sIdx}`;
         const categoryLabel =
-          slot.kitchenMenuCategoryName || slot.categoryName || slot.mealSlotName || 'Category';
+          slot.slotName ||
+          slot.kitchenMenuCategoryName ||
+          slot.categoryName ||
+          slot.mealSlotName ||
+          'Category';
 
         const fromSlotRecipes = Array.isArray(slot.recipes) ? slot.recipes : [];
-        const fromDayItems = shiftDayItems.filter(
-          (it) => Number(it.mealStructureDetailId) === slotDetailNum
-        );
+        const fromDayItems = shiftDayItems.filter((it) => {
+          if (slot.mealStructureDetailId && Number(slot.mealStructureDetailId) > 0) {
+            return Number(it.mealStructureDetailId) === Number(slot.mealStructureDetailId);
+          }
+          if (slot.daySlotId && Number(slot.daySlotId) > 0) {
+            return Number(it.daySlotId) === Number(slot.daySlotId);
+          }
+          if (slot.kitchenMenuCategoryId) {
+            return (
+              !(Number(it.mealStructureDetailId) > 0) &&
+              Number(it.kitchenMenuCategoryId || it.recipeCategoryId) ===
+                Number(slot.kitchenMenuCategoryId)
+            );
+          }
+          return false;
+        });
         const rawList = fromSlotRecipes.length > 0 ? fromSlotRecipes : fromDayItems;
 
         const seen = new Set();

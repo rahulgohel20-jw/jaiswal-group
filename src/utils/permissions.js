@@ -49,6 +49,11 @@ export const PAGE_ALIASES = {
   'debit note report': ['debit note report', 'debit note', 'debit credit note listing'],
   'debit note': ['debit note report', 'debit note', 'debit credit note listing'],
 
+  // Manual Purchase
+  'manual purchase': ['manual purchase', 'manual purchases', 'manual purchase list', 'create manual purchase', 'manual purchase view'],
+  'manual purchases': ['manual purchase', 'manual purchases', 'manual purchase list', 'create manual purchase', 'manual purchase view'],
+  'manual purchase list': ['manual purchase', 'manual purchases', 'manual purchase list', 'create manual purchase', 'manual purchase view'],
+
   // GRN => GRN List
   'generate grn': ['generate grn', 'generate goods received note', 'create grn'],
   'grn list': ['grn list', 'grn listing', 'grn', 'goods received note', 'goods received notes'],
@@ -91,6 +96,33 @@ export const PAGE_ALIASES = {
   'proposal management': ['proposal', 'proposals', 'proposal master', 'proposal listing', 'create proposal', 'edit proposal', 'proposal management'],
   'proposal approval': ['proposal approval', 'approve proposal', 'proposal approve', 'approve proposals'],
   'approve proposal': ['proposal approval', 'approve proposal', 'proposal approve', 'approve proposals'],
+  'terms & conditions master': [
+    'terms & conditions master',
+    'terms and conditions master',
+    'terms & conditions',
+    'terms and conditions',
+    'terms condition master',
+    'user terms & conditions',
+    'term & condition master',
+  ],
+  'terms & conditions': [
+    'terms & conditions master',
+    'terms and conditions master',
+    'terms & conditions',
+    'terms and conditions',
+    'terms condition master',
+    'user terms & conditions',
+    'term & condition master',
+  ],
+  'terms and conditions': [
+    'terms & conditions master',
+    'terms and conditions master',
+    'terms & conditions',
+    'terms and conditions',
+    'terms condition master',
+    'user terms & conditions',
+    'term & condition master',
+  ],
 
   // Production Module
   'production plans': ['production plans', 'production plan', 'production plan listing', 'generate production plan', 'production planning', 'plans', 'day wise production plan'],
@@ -117,6 +149,10 @@ export const PAGE_ALIASES = {
   'vendor approval': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
   'vendor approval list': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
   'approve vendor': ['vendor approval', 'vendor approval list', 'approve vendor', 'approve vendors'],
+
+  // Asset Audit Module
+  'asset audit approval': ['asset audit approval', 'approve asset audit', 'audit approval'],
+  'approve asset audit': ['asset audit approval', 'approve asset audit', 'audit approval'],
 };
 
 /**
@@ -308,6 +344,7 @@ export const getUserPermissions = (userOrAuth) => {
     // Default permissions for Event Module (standalone app integration)
     const isEventRelated = checkList.some((item) => {
       const lk = String(item).trim().toLowerCase();
+      if (lk.includes('asset audit')) return false;
       return (
         lk.includes('event') ||
         lk === 'events' ||

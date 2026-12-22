@@ -3,7 +3,7 @@ import { Container } from "@/components/common/container";
 import { PageHeader } from '@/components/common/PageHeader';
 import { CheckCircle2, QrCode, Trash2, X, ChevronDown } from 'lucide-react';
 import {
-    getAssignedAssetsByOrgAndSubOutlet,
+    getAssignedAssetsByLocationsList,
     getAssignmentsByAssetId,
     getOrganizationByType,
     getChildrenByParentId,
@@ -23,6 +23,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import QRCode from 'react-qr-code';
 import { createPortal } from 'react-dom';
 import SearchableSelect from '../../../utils/SearchableSelect';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toAbsoluteUrl } from '@/lib/helpers';
@@ -309,12 +310,12 @@ const ExportAssetsQR = () => {
 
     // Filter values
     const [company, setCompany] = useState('');
-    const [outlet, setOutlet] = useState('');
-    const [location, setLocation] = useState('');
+    const [outletsSelected, setOutletsSelected] = useState([]);
+    const [locationsSelected, setLocationsSelected] = useState([]);
     const [custodianType, setCustodianType] = useState('');
-    const [custodianValue, setCustodianValue] = useState('');
-    const [categoryId, setCategoryId] = useState('');
-    const [brandId, setBrandId] = useState('');
+    const [custodianValues, setCustodianValues] = useState([]);
+    const [categoryIds, setCategoryIds] = useState([]);
+    const [brandIds, setBrandIds] = useState([]);
 
     // Additional filter dropdown lists & loading states
     const [categories, setCategories] = useState([]);
@@ -353,17 +354,17 @@ const ExportAssetsQR = () => {
     const [generatedPrintItems, setGeneratedPrintItems] = useState([]);
 
     // All valid Organization IDs for current filter
-    // If Outlet is selected -> only that Outlet
+    // If Unit(s) are selected -> those selected Units
     // If only Company is selected -> Company ID AND all child Outlet IDs under that Company
     const targetOrgIds = useMemo(() => {
-        if (outlet) return new Set([String(outlet)]);
+        if (outletsSelected.length > 0) return new Set(outletsSelected.map(String));
         if (company) {
             const ids = new Set([String(company)]);
             (outlets || []).forEach((o) => ids.add(String(o.id)));
             return ids;
         }
         return null;
-    }, [outlet, company, outlets]);
+    }, [outletsSelected, company, outlets]);
 
     // Initial Scope Setup
     useEffect(() => {
@@ -395,7 +396,7 @@ const ExportAssetsQR = () => {
             const mappedOutlets = (scopedOutlets || []).map(normalizeOutlet);
             setOutlets(mappedOutlets);
             if (mappedOutlets.length === 1) {
-                setOutlet(String(mappedOutlets[0].id));
+                setOutletsSelected([String(mappedOutlets[0].id)]);
             }
         } else if (isOutletUser) {
             if (selfOrg?.parentId || selfOrg?.parentOrganizationId) {
@@ -403,7 +404,7 @@ const ExportAssetsQR = () => {
             }
             const targetOutletId = effectiveOutletId || selfOrg?.id || getOrgIdFromToken();
             if (targetOutletId) {
-                setOutlet(String(targetOutletId));
+                setOutletsSelected([String(targetOutletId)]);
             }
             setOutlets((scopedOutlets || []).map(normalizeOutlet));
         }
@@ -412,9 +413,10 @@ const ExportAssetsQR = () => {
     // Handle Company change (Group User)
     const handleCompanyChange = async (newCompanyId) => {
         setCompany(newCompanyId);
-        setOutlet('');
-        setLocation('');
-        setCustodianValue('');
+        setOutletsSelected([]);
+        setLocationsSelected([]);
+        setCustodianValues([]);
+        setSelectedUsersMap({});
         setPickedAssets([]);
         setSelectedAssets([]);
 
@@ -430,7 +432,7 @@ const ExportAssetsQR = () => {
             const mapped = (Array.isArray(list) ? list : []).map(normalizeOutlet);
             setOutlets(mapped);
             if (mapped.length === 1) {
-                setOutlet(String(mapped[0].id));
+                setOutletsSelected([String(mapped[0].id)]);
             }
         } catch (err) {
             console.error('Failed to load outlets for company:', err);
@@ -440,30 +442,62 @@ const ExportAssetsQR = () => {
         }
     };
 
-    // Fetch Sub-Outlets when Outlet changes
+    // Fetch Sub-Outlets / Locations when selected Units change
     useEffect(() => {
-        if (!outlet) {
+        if (outletsSelected.length === 0) {
             setLocations([]);
-            setLocation('');
+            setLocationsSelected([]);
             return;
         }
 
+        let cancelled = false;
         const fetchLocationsData = async () => {
             setLoadingLocations(true);
             try {
-                const res = await getAssetUnitLocationsByOrganization(outlet);
-                const list = res?.data?.data || res?.data?.content || res?.data || [];
-                setLocations((Array.isArray(list) ? list : []).map(normalizeLocation));
+                const responses = await Promise.all(
+                    outletsSelected.map((unitId) =>
+                        getAssetUnitLocationsByOrganization(unitId)
+                            .then((res) => ({ unitId, res }))
+                            .catch(() => ({ unitId, res: null }))
+                    )
+                );
+
+                if (cancelled) return;
+
+                const locMap = new Map();
+                responses.forEach(({ unitId, res }) => {
+                    const list = res?.data?.data || res?.data?.content || res?.data || [];
+                    (Array.isArray(list) ? list : []).forEach((item) => {
+                        const normalized = normalizeLocation({
+                            ...item,
+                            organizationId: item.organizationId ?? Number(unitId),
+                        });
+                        if (normalized.id != null && !locMap.has(String(normalized.id))) {
+                            locMap.set(String(normalized.id), normalized);
+                        }
+                    });
+                });
+
+                const mergedLocations = Array.from(locMap.values());
+                const validLocationIds = new Set(mergedLocations.map((l) => String(l.id)));
+                setLocations(mergedLocations);
+                setLocationsSelected((prev) => prev.filter((id) => validLocationIds.has(String(id))));
             } catch (err) {
                 console.error('Failed to load locations:', err);
-                setLocations([]);
+                if (!cancelled) {
+                    setLocations([]);
+                    setLocationsSelected([]);
+                }
             } finally {
-                setLoadingLocations(false);
+                if (!cancelled) setLoadingLocations(false);
             }
         };
 
         fetchLocationsData();
-    }, [outlet]);
+        return () => {
+            cancelled = true;
+        };
+    }, [outletsSelected]);
 
     // Load Categories on mount
     useEffect(() => {
@@ -553,19 +587,25 @@ const ExportAssetsQR = () => {
         }
     }, [custodianType, departments.length, fetchDepartments]);
 
-    // Active Company & Outlet for HRMS Users
+    // Active Company & Outlet(s) for HRMS Users
     const activeCompanyId = useMemo(() => {
         return company || (isCompanyUser && (selfOrg?.id || getOrgIdFromToken()) ? String(selfOrg?.id || getOrgIdFromToken()) : '');
     }, [company, isCompanyUser, selfOrg]);
 
-    const activeOutletId = useMemo(() => {
-        return outlet || (isOutletUser && (effectiveOutletId || selfOrg?.id || getOrgIdFromToken()) ? String(effectiveOutletId || selfOrg?.id || getOrgIdFromToken()) : '');
-    }, [outlet, isOutletUser, effectiveOutletId, selfOrg]);
+    const activeOutletIds = useMemo(() => {
+        if (outletsSelected.length > 0) return outletsSelected.map(String);
+        if (isOutletUser && (effectiveOutletId || selfOrg?.id || getOrgIdFromToken())) {
+            return [String(effectiveOutletId || selfOrg?.id || getOrgIdFromToken())];
+        }
+        return [];
+    }, [outletsSelected, isOutletUser, effectiveOutletId, selfOrg]);
+
+    const activeOutletIdsKey = useMemo(() => activeOutletIds.join(','), [activeOutletIds]);
 
     const [userSearch, setUserSearch] = useState('');
     const userSearchRef = useRef('');
     const userSearchTimerRef = useRef(null);
-    const [selectedUserObj, setSelectedUserObj] = useState(null);
+    const [selectedUsersMap, setSelectedUsersMap] = useState({});
 
     // Fetch HRMS Users when Custodian Type is USER
     const fetchUsersPage = useCallback(async (pageToFetch = 0, isInitial = false, searchTerm = userSearchRef.current) => {
@@ -586,8 +626,8 @@ const ExportAssetsQR = () => {
             if (activeCompanyId) {
                 params.companyId = Number(activeCompanyId);
             }
-            if (activeOutletId) {
-                params.outletId = Number(activeOutletId);
+            if (activeOutletIds.length === 1) {
+                params.outletId = Number(activeOutletIds[0]);
             }
             if (searchTerm && searchTerm.trim()) {
                 params.search = searchTerm.trim();
@@ -623,7 +663,7 @@ const ExportAssetsQR = () => {
             loadingUsersMoreRef.current = false;
             setLoadingUsersMore(false);
         }
-    }, [activeCompanyId, activeOutletId]);
+    }, [activeCompanyId, activeOutletIds]);
 
     // Debounced search handler for HRMS Users
     const handleUserSearch = useCallback((searchTerm) => {
@@ -650,7 +690,7 @@ const ExportAssetsQR = () => {
             hasMoreUsersRef.current = true;
             fetchUsersPage(0, true, '');
         }
-    }, [custodianType, activeCompanyId, activeOutletId, fetchUsersPage]);
+    }, [custodianType, activeCompanyId, activeOutletIdsKey, fetchUsersPage]);
 
     const handleLoadMoreUsers = useCallback(() => {
         if (hasMoreUsersRef.current && !loadingUsersMoreRef.current) {
@@ -666,61 +706,102 @@ const ExportAssetsQR = () => {
         };
     }, []);
 
-    // ALWAYS Fetch Assigned Assets by Org and Location (Never getAllAssets)
-    const fetchAssignedAssets = useCallback(async (orgId, locationId = 0, filters = {}) => {
-        if (!orgId) {
+    // ALWAYS Fetch Assigned Assets by multi-select Units, Locations, Categories, Brands, and Custodians
+    const fetchAssignedAssets = useCallback(async (orgIds, locationIds = [], filters = {}) => {
+        const orgIdList = (Array.isArray(orgIds) ? orgIds : [orgIds])
+            .map(Number)
+            .filter((n) => !Number.isNaN(n) && n > 0);
+        if (orgIdList.length === 0) {
             setAssets([]);
             return [];
         }
 
+        const locIdList = (Array.isArray(locationIds) ? locationIds : [locationIds])
+            .map(Number)
+            .filter((n) => !Number.isNaN(n) && n > 0);
+
+        const fallbackOrgId = orgIdList.length === 1 ? orgIdList[0] : null;
+
+        const basePayload = {
+            organizationIds: orgIdList,
+            ...(locIdList.length > 0 ? { assetUnitLocationIds: locIdList } : {}),
+            ...(filters.categoryIds?.length > 0 ? { categoryIds: filters.categoryIds } : {}),
+            ...(filters.brandIds?.length > 0 ? { brandIds: filters.brandIds } : {}),
+        };
+
         try {
             setAssetsLoading(true);
-            const assetRes = await getAssignedAssetsByOrgAndSubOutlet(
-                Number(orgId),
-                Number(locationId || 0),
-                filters
-            );
-            const rawAssets = assetRes?.data?.data ?? assetRes?.data ?? assetRes ?? [];
-            const rawList = Array.isArray(rawAssets) ? rawAssets : Object.values(rawAssets);
+            const custodianValList = Array.isArray(filters.custodianValues)
+                ? filters.custodianValues.map(Number).filter((n) => !Number.isNaN(n) && n > 0)
+                : [];
+
+            const responses =
+                filters.custodianType && custodianValList.length > 0
+                    ? await Promise.all(
+                          custodianValList.map((val) =>
+                              getAssignedAssetsByLocationsList({
+                                  ...basePayload,
+                                  custodianType: filters.custodianType,
+                                  custodianValue: val,
+                              })
+                          )
+                      )
+                    : [await getAssignedAssetsByLocationsList(basePayload)];
 
             const uniqueMap = new Map();
 
-            rawList.forEach((item) => {
-                const asset = item.assetDetails || item;
-                const assignment = item.assignDetails || {};
-                const assetId = asset.id;
-                if (!assetId) return;
+            responses.forEach((assetRes) => {
+                const rawAssets = assetRes?.data?.data ?? assetRes?.data ?? assetRes ?? [];
+                const rawList = Array.isArray(rawAssets)
+                    ? rawAssets
+                    : Array.isArray(rawAssets?.content)
+                        ? rawAssets.content
+                        : Array.isArray(rawAssets?.assets)
+                            ? rawAssets.assets
+                            : Array.isArray(rawAssets?.items)
+                                ? rawAssets.items
+                                : rawAssets && typeof rawAssets === 'object'
+                                    ? Object.values(rawAssets).flat()
+                                    : [];
 
-                const rowQty = Number(assignment?.quantity ?? asset.quantity ?? asset.totalQuantity ?? 1);
-                const locId = assignment?.assetUnitLocationId ?? assignment?.locationId ?? asset?.assetUnitLocationId ?? asset?.locationId ?? null;
-                const locName = assignment?.assetUnitLocationName ?? assignment?.locationName ?? asset?.assetUnitLocationName ?? asset?.locationName ?? '';
-                const itemCustodianType = assignment?.custodianType ?? asset?.custodianType ?? item?.custodianType ?? null;
-                const itemCustodianValue = assignment?.custodianValue ?? asset?.custodianValue ?? item?.custodianValue ?? null;
-                const custodianName = assignment?.custodianName ?? assignment?.assignedToName ?? asset?.custodianName ?? asset?.assignedToName ?? item?.custodianName ?? item?.assignedToName ?? '';
+                rawList.forEach((item) => {
+                    if (!item || typeof item !== 'object') return;
+                    const asset = item.assetDetails || item;
+                    const assignment = item.assignDetails || {};
+                    const assetId = asset.id;
+                    if (!assetId) return;
 
-                if (!uniqueMap.has(String(assetId))) {
-                    uniqueMap.set(String(assetId), {
-                        id: asset.id,
-                        name: asset.itemName || asset.name,
-                        code: asset.assetCode || asset.code,
-                        organizationId: assignment?.companiesId ?? asset.assignOrganizationId ?? orgId,
-                        organizationname: assignment?.companiesName ?? asset.organizationname ?? '',
-                        assetUnitLocationId: locId,
-                        assetUnitLocationName: locName,
-                        custodianType: itemCustodianType,
-                        custodianValue: itemCustodianValue,
-                        custodianName,
-                        categoryId: asset.categoryId ?? asset.category?.id ?? assignment?.categoryId ?? item?.categoryId,
-                        categoryName: asset.categoryName ?? asset.category?.categoryName ?? asset.category?.name ?? asset.assetCategoryName ?? assignment?.categoryName ?? item?.categoryName ?? '',
-                        brandId: asset.brandId ?? asset.brand?.id ?? assignment?.brandId ?? item?.brandId,
-                        brandName: asset.brandName ?? asset.brand?.brandName ?? asset.brand?.name ?? assignment?.brandName ?? item?.brandName ?? '',
-                        department: asset.department,
-                        quantity: rowQty,
-                    });
-                } else {
-                    const existing = uniqueMap.get(String(assetId));
-                    existing.quantity += rowQty;
-                }
+                    const rowQty = Number(assignment?.quantity ?? asset.quantity ?? asset.totalQuantity ?? 1);
+                    const locId = assignment?.assetUnitLocationId ?? assignment?.locationId ?? asset?.assetUnitLocationId ?? asset?.locationId ?? null;
+                    const locName = assignment?.assetUnitLocationName ?? assignment?.locationName ?? asset?.assetUnitLocationName ?? asset?.locationName ?? '';
+                    const itemCustodianType = assignment?.custodianType ?? asset?.custodianType ?? item?.custodianType ?? null;
+                    const itemCustodianValue = assignment?.custodianValue ?? asset?.custodianValue ?? item?.custodianValue ?? null;
+                    const custodianName = assignment?.custodianName ?? assignment?.assignedToName ?? asset?.custodianName ?? asset?.assignedToName ?? item?.custodianName ?? item?.assignedToName ?? '';
+
+                    if (!uniqueMap.has(String(assetId))) {
+                        uniqueMap.set(String(assetId), {
+                            id: asset.id,
+                            name: asset.itemName || asset.name,
+                            code: asset.assetCode || asset.code,
+                            organizationId: assignment?.companiesId ?? assignment?.organizationId ?? asset.assignOrganizationId ?? asset.organizationId ?? fallbackOrgId,
+                            organizationname: assignment?.companiesName ?? assignment?.organizationName ?? asset.organizationname ?? '',
+                            assetUnitLocationId: locId,
+                            assetUnitLocationName: locName,
+                            custodianType: itemCustodianType,
+                            custodianValue: itemCustodianValue,
+                            custodianName,
+                            categoryId: asset.categoryId ?? asset.category?.id ?? assignment?.categoryId ?? item?.categoryId,
+                            categoryName: asset.categoryName ?? asset.category?.categoryName ?? asset.category?.name ?? asset.assetCategoryName ?? assignment?.categoryName ?? item?.categoryName ?? '',
+                            brandId: asset.brandId ?? asset.brand?.id ?? assignment?.brandId ?? item?.brandId,
+                            brandName: asset.brandName ?? asset.brand?.brandName ?? asset.brand?.name ?? assignment?.brandName ?? item?.brandName ?? '',
+                            department: asset.department,
+                            quantity: rowQty,
+                        });
+                    } else {
+                        const existing = uniqueMap.get(String(assetId));
+                        existing.quantity += rowQty;
+                    }
+                });
             });
 
             return Array.from(uniqueMap.values());
@@ -732,17 +813,32 @@ const ExportAssetsQR = () => {
         }
     }, []);
 
-    // Trigger getAssignedAssetsByOrgAndSubOutlet whenever Outlet, Company, Location, or optional filters change
+    // Trigger getAssignedAssetsByLocationsList whenever Units, Company, Locations, or optional filters change
     useEffect(() => {
-        // Only use token org if the user is an outlet user; otherwise wait for outlet selection
-        const activeOrgId = outlet || (isOutletUser ? getOrgIdFromToken() : (isCompanyUser ? company : ''));
-        if (!activeOrgId) {
+        // Only use token org if the user is an outlet user; otherwise wait for unit selection
+        const activeOrgIds =
+            outletsSelected.length > 0
+                ? outletsSelected.map(Number).filter(Boolean)
+                : isOutletUser
+                    ? [Number(effectiveOutletId || selfOrg?.id || getOrgIdFromToken())].filter(Boolean)
+                    : isCompanyUser && company
+                        ? Array.from(
+                              new Set(
+                                  [
+                                      Number(company),
+                                      ...(outlets || []).map((o) => Number(o.id)),
+                                  ].filter(Boolean)
+                              )
+                          )
+                        : [];
+
+        if (activeOrgIds.length === 0) {
             setAssets([]);
             return;
         }
 
-        // When a custodian type is selected, do not call API until custodianValue is also selected
-        if (custodianType && !custodianValue) {
+        // When a custodian type is selected, do not call API until at least one custodian is selected
+        if (custodianType && custodianValues.length === 0) {
             setAssets([]);
             return;
         }
@@ -750,14 +846,23 @@ const ExportAssetsQR = () => {
         let isCurrent = true;
 
         const filters = {};
-        if (brandId) filters.brandId = brandId;
-        if (categoryId) filters.categoryId = categoryId;
-        if (custodianType && custodianValue) {
+        if (brandIds.length > 0) {
+            filters.brandIds = brandIds.map(Number).filter(Boolean);
+        }
+        if (categoryIds.length > 0) {
+            filters.categoryIds = categoryIds.map(Number).filter(Boolean);
+        }
+        if (custodianType && custodianValues.length > 0) {
             filters.custodianType = custodianType;
-            filters.custodianValue = custodianValue;
+            filters.custodianValues = custodianValues.map(Number).filter(Boolean);
         }
 
-        fetchAssignedAssets(Number(activeOrgId), location ? Number(location) : 0, filters).then((data) => {
+        const locationParam =
+            locationsSelected.length > 0
+                ? locationsSelected.map(Number).filter(Boolean)
+                : [];
+
+        fetchAssignedAssets(activeOrgIds, locationParam, filters).then((data) => {
             if (isCurrent) {
                 setAssets(data);
             }
@@ -766,7 +871,21 @@ const ExportAssetsQR = () => {
         return () => {
             isCurrent = false; // Discards previous slow responses
         };
-    }, [outlet, company, location, isOutletUser, isCompanyUser, brandId, categoryId, custodianType, custodianValue, fetchAssignedAssets]);
+    }, [
+        outletsSelected,
+        outlets,
+        company,
+        locationsSelected,
+        isOutletUser,
+        isCompanyUser,
+        effectiveOutletId,
+        selfOrg,
+        brandIds,
+        categoryIds,
+        custodianType,
+        custodianValues,
+        fetchAssignedAssets,
+    ]);
 
     const normalizeLocationValue = (value) => String(value ?? '').trim().toLowerCase();
 
@@ -817,11 +936,12 @@ const ExportAssetsQR = () => {
                     let assetAssignments = assignmentsByAsset.get(String(asset.id)) || [];
 
                     if (targetOrgIds && targetOrgIds.size > 0) {
+                        const selectedLocSet = locationsSelected.length > 0 ? new Set(locationsSelected.map(String)) : null;
                         assetAssignments = assetAssignments.filter((assign) => {
                             const assignOrgId = String(assign.companiesId ?? assign.organizationId);
                             if (!targetOrgIds.has(assignOrgId)) return false;
-                            if (location) {
-                                return String(assign.assetUnitLocationId ?? assign.locationId ?? '') === String(location);
+                            if (selectedLocSet) {
+                                return selectedLocSet.has(String(assign.assetUnitLocationId ?? assign.locationId ?? ''));
                             }
                             return true;
                         });
@@ -834,10 +954,11 @@ const ExportAssetsQR = () => {
                         });
                     }
 
-                    if (custodianValue) {
+                    if (custodianValues.length > 0) {
+                        const custodianValSet = new Set(custodianValues.map(String));
                         assetAssignments = assetAssignments.filter((assign) => {
                             const cVal = assign.custodianValue ?? asset.custodianValue;
-                            return String(cVal || '') === String(custodianValue);
+                            return custodianValSet.has(String(cVal || ''));
                         });
                     }
 
@@ -845,7 +966,7 @@ const ExportAssetsQR = () => {
                         updatedSelected.push({
                             ...asset,
                             isAssigned: false,
-                            organizationId: asset.organizationId || outlet || company || null,
+                            organizationId: asset.organizationId || (outletsSelected.length === 1 ? outletsSelected[0] : null) || company || null,
                             organizationname: asset.organizationname || '',
                             assignmentId: null,
                             custodianType: asset.custodianType ?? null,
@@ -909,7 +1030,7 @@ const ExportAssetsQR = () => {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [pickedAssets, targetOrgIds, location, outlet, company, assets.length, custodianType, custodianValue]);
+    }, [pickedAssets, targetOrgIds, locationsSelected, outletsSelected, company, assets.length, custodianType, custodianValues]);
 
     // Flat list of units to be printed based on selected quantities
     const printableAssets = useMemo(() => {
@@ -920,22 +1041,26 @@ const ExportAssetsQR = () => {
                 const orgId = String(asset.organizationId);
                 return !asset.organizationId || targetOrgIds.has(orgId);
             });
-            if (location) {
-                list = list.filter((asset) => String(asset.assetUnitLocationId) === String(location));
+            if (locationsSelected.length > 0) {
+                const selectedLocSet = new Set(locationsSelected.map(String));
+                list = list.filter((asset) => selectedLocSet.has(String(asset.assetUnitLocationId)));
             }
         }
 
         if (custodianType) {
             list = list.filter((asset) => String(asset.custodianType ?? '').toUpperCase() === String(custodianType).toUpperCase());
         }
-        if (custodianValue) {
-            list = list.filter((asset) => String(asset.custodianValue ?? '') === String(custodianValue));
+        if (custodianValues.length > 0) {
+            const custodianValSet = new Set(custodianValues.map(String));
+            list = list.filter((asset) => custodianValSet.has(String(asset.custodianValue ?? '')));
         }
-        if (categoryId) {
-            list = list.filter((asset) => String(asset.categoryId ?? '') === String(categoryId));
+        if (categoryIds.length > 0) {
+            const categoryIdSet = new Set(categoryIds.map(String));
+            list = list.filter((asset) => categoryIdSet.has(String(asset.categoryId ?? '')));
         }
-        if (brandId) {
-            list = list.filter((asset) => String(asset.brandId ?? '') === String(brandId));
+        if (brandIds.length > 0) {
+            const brandIdSet = new Set(brandIds.map(String));
+            list = list.filter((asset) => brandIdSet.has(String(asset.brandId ?? '')));
         }
 
         if (!list.length) return [];
@@ -947,7 +1072,7 @@ const ExportAssetsQR = () => {
                 printIndex: index,
             }));
         });
-    }, [selectedAssets, targetOrgIds, location, custodianType, custodianValue, categoryId, brandId]);
+    }, [selectedAssets, targetOrgIds, locationsSelected, custodianType, custodianValues, categoryIds, brandIds]);
 
     const handlePrintLabels = async () => {
         if (printableAssets.length === 0) return;
@@ -968,8 +1093,8 @@ const ExportAssetsQR = () => {
 
             const payload = {
                 createdBy: Number(getUserIdFromToken?.() || 0),
-                organizationId: Number(outlet || company || getOrgIdFromToken() || 0),
-                assetSubLocationId: location ? Number(location) : null,
+                organizationId: Number(outletsSelected[0] || company || getOrgIdFromToken() || 0),
+                assetSubLocationId: locationsSelected.length === 1 ? Number(locationsSelected[0]) : null,
                 items: requestItems,
             };
 
@@ -1069,16 +1194,19 @@ const ExportAssetsQR = () => {
         [outlets]
     );
 
-    const locationOptions = useMemo(
-        () =>
-            locations
-                .filter((l) => l.status === 'active')
-                .map((l) => ({
+    const locationOptions = useMemo(() => {
+        const unitNameById = new Map(outlets.map((o) => [String(o.id), o.name]));
+        const multiUnits = outletsSelected.length > 1;
+        return locations
+            .filter((l) => l.status === 'active')
+            .map((l) => {
+                const unitName = unitNameById.get(String(l.organizationId));
+                return {
                     value: String(l.id),
-                    label: l.name,
-                })),
-        [locations]
-    );
+                    label: multiUnits && unitName ? `${l.name} (${unitName})` : l.name,
+                };
+            });
+    }, [locations, outlets, outletsSelected.length]);
 
     const categoryOptions = useMemo(
         () =>
@@ -1131,12 +1259,13 @@ const ExportAssetsQR = () => {
             };
         });
 
-        if (custodianValue && selectedUserObj && !mapped.some((o) => String(o.value) === String(custodianValue))) {
-            return [selectedUserObj, ...mapped];
-        }
+        const mappedIds = new Set(mapped.map((o) => String(o.value)));
+        const extraSelected = custodianValues
+            .map((val) => selectedUsersMap[String(val)])
+            .filter((obj) => obj && !mappedIds.has(String(obj.value)));
 
-        return mapped;
-    }, [hrmsUsers, custodianValue, selectedUserObj]);
+        return extraSelected.length > 0 ? [...extraSelected, ...mapped] : mapped;
+    }, [hrmsUsers, custodianValues, selectedUsersMap]);
 
     if (!canView) {
         return <AccessDenied pageTitle="Export Assets QR" />;
@@ -1254,59 +1383,65 @@ const ExportAssetsQR = () => {
                                         </div>
                                     )}
 
-                                    {/* 2. Outlet Filter */}
+                                    {/* 2. Outlet Filter (Multi-Select) */}
                                     {!isOutletUser && (
                                         <div>
                                             <label className="text-xs font-medium text-[#475569] mb-1.5 block">
                                                 Unit
                                             </label>
-                                            <SearchableSelect
-                                                name="outlet"
-                                                value={outlet}
+                                            <MultiSelectFilter
+                                                options={outletOptions}
+                                                selected={outletsSelected}
                                                 disabled={(isGroupUser && !company) || loadingOutlets || generatingQrs}
-                                                onChange={(e) => {
-                                                    setOutlet(e.target.value);
-                                                    setLocation('');
-                                                    setCustodianValue('');
+                                                loading={loadingOutlets}
+                                                onChange={(vals) => {
+                                                    setOutletsSelected(vals);
+                                                    setCustodianValues([]);
+                                                    setSelectedUsersMap({});
                                                     setPickedAssets([]);
                                                     setSelectedAssets([]);
                                                 }}
-                                                options={outletOptions}
                                                 placeholder={
-                                                    loadingOutlets
-                                                        ? "Loading outlets..."
-                                                        : isGroupUser && !company
-                                                            ? "Select Company first"
-                                                            : "Select Unit"
+                                                    isGroupUser && !company
+                                                        ? "Select Company first"
+                                                        : "Select Unit"
                                                 }
-                                                isClearable={true}
+                                                loadingPlaceholder="Loading units..."
+                                                allLabel="All Units"
+                                                allSelectedLabel={`All Units (${outletOptions.length})`}
+                                                emptyText="No units found."
+                                                fallbackLabelPrefix="Unit"
+                                                className="min-h-11 rounded-lg"
                                             />
                                         </div>
                                     )}
 
-                                    {/* 3. Sub-Outlet Location Filter */}
+                                    {/* 3. Sub-Outlet Location Filter (Multi-Select) */}
                                     <div>
                                         <label className="text-xs font-medium text-[#475569] mb-1.5 block">
                                             Location
                                         </label>
-                                        <SearchableSelect
-                                            name="location"
-                                            value={location}
-                                            disabled={!outlet || loadingLocations || generatingQrs}
-                                            onChange={(e) => {
-                                                setLocation(e.target.value);
+                                        <MultiSelectFilter
+                                            options={locationOptions}
+                                            selected={locationsSelected}
+                                            disabled={outletsSelected.length === 0 || loadingLocations || generatingQrs}
+                                            loading={loadingLocations}
+                                            onChange={(vals) => {
+                                                setLocationsSelected(vals);
                                                 setPickedAssets([]);
                                                 setSelectedAssets([]);
                                             }}
-                                            options={locationOptions}
                                             placeholder={
-                                                !outlet
+                                                outletsSelected.length === 0
                                                     ? "Select Unit first"
-                                                    : loadingLocations
-                                                        ? "Loading locations..."
-                                                        : "Select Location"
+                                                    : "Select Location"
                                             }
-                                            isClearable={true}
+                                            loadingPlaceholder="Loading locations..."
+                                            allLabel="All Locations"
+                                            allSelectedLabel={`All Locations (${locationOptions.length})`}
+                                            emptyText="No locations found."
+                                            fallbackLabelPrefix="Location"
+                                            className="min-h-11 rounded-lg"
                                         />
                                     </div>
 
@@ -1321,8 +1456,8 @@ const ExportAssetsQR = () => {
                                             disabled={generatingQrs}
                                             onChange={(e) => {
                                                 setCustodianType(e.target.value);
-                                                setCustodianValue('');
-                                                setSelectedUserObj(null);
+                                                setCustodianValues([]);
+                                                setSelectedUsersMap({});
                                                 setUserSearch('');
                                                 userSearchRef.current = '';
                                                 setPickedAssets([]);
@@ -1334,101 +1469,123 @@ const ExportAssetsQR = () => {
                                         />
                                     </div>
 
-                                    {/* 5. Custodian Value Filter */}
+                                    {/* 5. Custodian Value Filter (Multi-Select) */}
                                     <div>
                                         <label className="text-xs font-medium text-[#475569] mb-1.5 block">
                                             {custodianType === 'DEPT' ? 'Department' : custodianType === 'USER' ? 'User' : 'Custodian'}
                                         </label>
                                         {custodianType === 'DEPT' ? (
-                                            <SearchableSelect
-                                                name="custodianValue"
-                                                value={custodianValue}
+                                            <MultiSelectFilter
+                                                options={departmentOptions}
+                                                selected={custodianValues}
                                                 disabled={loadingDepartments || generatingQrs}
-                                                onChange={(e) => {
-                                                    setCustodianValue(e.target.value);
+                                                loading={loadingDepartments}
+                                                onChange={(vals) => {
+                                                    setCustodianValues(vals);
                                                     setPickedAssets([]);
                                                     setSelectedAssets([]);
                                                 }}
-                                                options={departmentOptions}
-                                                placeholder={loadingDepartments ? "Loading departments..." : "Select Department"}
-                                                isClearable={true}
+                                                placeholder="Select Department"
+                                                loadingPlaceholder="Loading departments..."
+                                                allLabel="All Departments"
+                                                allSelectedLabel={`All Departments (${departmentOptions.length})`}
+                                                emptyText="No departments found."
+                                                fallbackLabelPrefix="Department"
+                                                className="min-h-11 rounded-lg"
                                             />
                                         ) : custodianType === 'USER' ? (
-                                            <SearchableSelect
-                                                name="custodianValue"
-                                                value={custodianValue}
-                                                disabled={(loadingUsers && userOptions.length === 0 && !userSearch) || generatingQrs}
-                                                onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    setCustodianValue(val);
-                                                    const found = userOptions.find((u) => String(u.value) === String(val));
-                                                    if (found) setSelectedUserObj(found);
-                                                    setPickedAssets([]);
-                                                    setSelectedAssets([]);
-                                                }}
+                                            <MultiSelectFilter
                                                 options={userOptions}
-                                                placeholder={
-                                                    loadingUsers && userOptions.length === 0 && !userSearch
-                                                        ? "Loading users..."
-                                                        : "Select User"
-                                                }
+                                                selected={custodianValues}
+                                                disabled={(loadingUsers && userOptions.length === 0 && !userSearch) || generatingQrs}
                                                 loading={loadingUsers}
                                                 hasMore={hasMoreUsers}
                                                 loadingMore={loadingUsersMore}
                                                 onLoadMore={handleLoadMoreUsers}
                                                 onSearch={handleUserSearch}
-                                                isClearable={true}
+                                                onChange={(vals) => {
+                                                    setCustodianValues(vals);
+                                                    setSelectedUsersMap((prev) => {
+                                                        const next = {};
+                                                        const optMap = new Map(userOptions.map((u) => [String(u.value), u]));
+                                                        vals.forEach((v) => {
+                                                            const key = String(v);
+                                                            if (optMap.has(key)) next[key] = optMap.get(key);
+                                                            else if (prev[key]) next[key] = prev[key];
+                                                        });
+                                                        return next;
+                                                    });
+                                                    setPickedAssets([]);
+                                                    setSelectedAssets([]);
+                                                }}
+                                                resolveFallbackName={(id) => selectedUsersMap[String(id)]?.label || ''}
+                                                placeholder="Select User"
+                                                loadingPlaceholder="Loading users..."
+                                                allLabel="All Users"
+                                                allSelectedLabel={`All Users (${userOptions.length})`}
+                                                emptyText="No users found."
+                                                fallbackLabelPrefix="User"
+                                                className="min-h-11 rounded-lg"
                                             />
                                         ) : (
-                                            <SearchableSelect
-                                                name="custodianValue"
-                                                value=""
+                                            <MultiSelectFilter
+                                                options={[]}
+                                                selected={[]}
                                                 disabled={true}
                                                 onChange={() => {}}
-                                                options={[]}
                                                 placeholder="Select Custodian Type first"
-                                                isClearable={false}
+                                                className="min-h-11 rounded-lg"
                                             />
                                         )}
                                     </div>
 
-                                    {/* 6. Assets Category Filter */}
+                                    {/* 6. Assets Category Filter (Multi-Select) */}
                                     <div>
                                         <label className="text-xs font-medium text-[#475569] mb-1.5 block">
                                             Asset Category
                                         </label>
-                                        <SearchableSelect
-                                            name="category"
-                                            value={categoryId}
+                                        <MultiSelectFilter
+                                            options={categoryOptions}
+                                            selected={categoryIds}
                                             disabled={loadingCategories || generatingQrs}
-                                            onChange={(e) => {
-                                                setCategoryId(e.target.value);
+                                            loading={loadingCategories}
+                                            onChange={(vals) => {
+                                                setCategoryIds(vals);
                                                 setPickedAssets([]);
                                                 setSelectedAssets([]);
                                             }}
-                                            options={categoryOptions}
-                                            placeholder={loadingCategories ? "Loading categories..." : "Select Category"}
-                                            isClearable={true}
+                                            placeholder="Select Category"
+                                            loadingPlaceholder="Loading categories..."
+                                            allLabel="All Categories"
+                                            allSelectedLabel={`All Categories (${categoryOptions.length})`}
+                                            emptyText="No categories found."
+                                            fallbackLabelPrefix="Category"
+                                            className="min-h-11 rounded-lg"
                                         />
                                     </div>
 
-                                    {/* 7. Assets Brand Filter */}
+                                    {/* 7. Assets Brand Filter (Multi-Select) */}
                                     <div>
                                         <label className="text-xs font-medium text-[#475569] mb-1.5 block">
                                             Asset Brand
                                         </label>
-                                        <SearchableSelect
-                                            name="brand"
-                                            value={brandId}
+                                        <MultiSelectFilter
+                                            options={brandOptions}
+                                            selected={brandIds}
                                             disabled={loadingBrands || generatingQrs}
-                                            onChange={(e) => {
-                                                setBrandId(e.target.value);
+                                            loading={loadingBrands}
+                                            onChange={(vals) => {
+                                                setBrandIds(vals);
                                                 setPickedAssets([]);
                                                 setSelectedAssets([]);
                                             }}
-                                            options={brandOptions}
-                                            placeholder={loadingBrands ? "Loading brands..." : "Select Brand"}
-                                            isClearable={true}
+                                            placeholder="Select Brand"
+                                            loadingPlaceholder="Loading brands..."
+                                            allLabel="All Brands"
+                                            allSelectedLabel={`All Brands (${brandOptions.length})`}
+                                            emptyText="No brands found."
+                                            fallbackLabelPrefix="Brand"
+                                            className="min-h-11 rounded-lg"
                                         />
                                     </div>
 

@@ -15,6 +15,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { AddTermModal } from '../modals/AddTermModal';
+import { ExecutiveCostingPdfModal } from '../modals/ExecutiveCostingPdfModal';
+import { Switch } from '@/components/ui/switch';
 import {
   uploadProposalAttachment,
   getProposalAttachments,
@@ -24,10 +26,15 @@ import {
   copyDefaultTerms,
   saveTermsBatch,
   deleteTerm,
+  getAllTermsConditions,
   downloadProposalQuotationPdf,
   downloadExecutiveCostingPdf,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
+import {
+  extractDisplayPoints,
+  extractTermsList,
+} from '@/pages/terms-conditions-master/termsConditionUtils';
 
 export const StepTermsConditions = ({
   proposalId,
@@ -52,6 +59,12 @@ export const StepTermsConditions = ({
   approving = false,
 }) => {
   const [isAddTermOpen, setIsAddTermOpen] = useState(false);
+  const [useProposalMasterTerms, setUseProposalMasterTerms] = useState(() =>
+    Array.isArray(terms) && terms.some((t) => Number(t.termMasterId) > 0)
+  );
+  const [loadingMasterTerms, setLoadingMasterTerms] = useState(false);
+  const masterToggledOffRef = useRef(false);
+  const [isCostingPdfModalOpen, setIsCostingPdfModalOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [loadingAttachments, setLoadingAttachments] = useState(false);
   const [loadingTerms, setLoadingTerms] = useState(false);
@@ -245,6 +258,142 @@ export const StepTermsConditions = ({
     onUpdateTerms(updated);
   };
 
+  // Sync master toggle ON if proposal already loaded with master-linked terms
+  useEffect(() => {
+    if (
+      !masterToggledOffRef.current &&
+      Array.isArray(terms) &&
+      terms.some((t) => Number(t.termMasterId) > 0)
+    ) {
+      setUseProposalMasterTerms(true);
+    }
+  }, [terms]);
+
+  // Toggle handler: directly fetch "Proposal" terms from Master and paste with edit support
+  const handleToggleProposalMasterTerms = async (checked) => {
+    if (checked) {
+      masterToggledOffRef.current = false;
+      setUseProposalMasterTerms(true);
+      setLoadingMasterTerms(true);
+      try {
+        const res = await getAllTermsConditions();
+        const activeRecords = extractTermsList(res).filter(
+          (item) => item?.isActive !== false
+        );
+
+        const exactProposalRecords = activeRecords.filter((item) => {
+          const modName = String(
+            item.nameEnglish || item.name || item.moduleName || ''
+          )
+            .trim()
+            .toLowerCase();
+          return modName === 'proposal';
+        });
+
+        const matchedRecords =
+          exactProposalRecords.length > 0
+            ? exactProposalRecords
+            : activeRecords.filter((item) =>
+                String(item.nameEnglish || item.name || item.moduleName || '')
+                  .toLowerCase()
+                  .includes('proposal')
+              );
+
+        if (matchedRecords.length === 0) {
+          setUseProposalMasterTerms(false);
+          notify.warning(
+            'No active Proposal Terms & Conditions found in Master.'
+          );
+          return;
+        }
+
+        const baseTime = Date.now();
+        let pointCounter = 0;
+        const masterPoints = [];
+
+        matchedRecords.forEach((record) => {
+          const modLabel =
+            record.nameEnglish || record.name || record.moduleName || 'Proposal';
+          const pts = extractDisplayPoints(record);
+          pts.forEach((pt) => {
+            masterPoints.push({
+              id: baseTime + pointCounter++,
+              termTitle: modLabel,
+              termDescription: pt.text,
+              term: modLabel,
+              details: pt.text,
+              isMandatory: true,
+              termMasterId: Number(record.id || 0),
+              isFromProposalMaster: true,
+              proposalId: Number(proposalId || 0),
+            });
+          });
+        });
+
+        if (masterPoints.length === 0) {
+          setUseProposalMasterTerms(false);
+          notify.warning('Proposal Master entry has no term points.');
+          return;
+        }
+
+        const existingDescSet = new Set(
+          terms.map((t) =>
+            String(t.termDescription ?? t.details ?? '')
+              .trim()
+              .toLowerCase()
+          )
+        );
+        const newPoints = masterPoints.filter(
+          (item) =>
+            !existingDescSet.has(item.termDescription.trim().toLowerCase())
+        );
+
+        const merged = [...terms, ...newPoints].map((t, idx) => ({
+          ...t,
+          sequence: idx + 1,
+        }));
+        onUpdateTerms(merged);
+
+        if (newPoints.length > 0) {
+          notify.success(
+            `Loaded ${newPoints.length} Proposal term(s) from Master.`
+          );
+        } else {
+          notify.info('Proposal Master terms are already present.');
+        }
+      } catch (err) {
+        console.error('Failed to fetch Proposal master terms:', err);
+        setUseProposalMasterTerms(false);
+        notify.error(err, 'Failed to fetch Proposal Terms & Conditions.');
+      } finally {
+        setLoadingMasterTerms(false);
+      }
+      return;
+    }
+
+    masterToggledOffRef.current = true;
+    setUseProposalMasterTerms(false);
+
+    const removedMasterTerms = terms.filter(
+      (t) => t.isFromProposalMaster || Number(t.termMasterId) > 0
+    );
+    if (proposalId && removedMasterTerms.length > 0) {
+      await Promise.all(
+        removedMasterTerms
+          .filter(
+            (t) =>
+              typeof t.id === 'number' && t.id > 0 && t.id < 1000000000000
+          )
+          .map((t) => deleteTerm(t.id).catch(() => null))
+      );
+    }
+
+    const remaining = terms
+      .filter((t) => !t.isFromProposalMaster && !(Number(t.termMasterId) > 0))
+      .map((t, idx) => ({ ...t, sequence: idx + 1 }));
+    onUpdateTerms(remaining);
+  };
+
   // Add term from modal into local state only
   const handleAddTerm = (newTerm) => {
     const nextSeq = terms.length + 1;
@@ -418,11 +567,27 @@ export const StepTermsConditions = ({
     }
   };
 
-  const handleDownloadExecutiveCosting = async () => {
+  const handleOpenCostingModal = () => {
+    if (!proposalId) {
+      notify.info('Please save the proposal before downloading generated documents.');
+      return;
+    }
+    setIsCostingPdfModalOpen(true);
+  };
+
+  const handleDownloadExecutiveCosting = async ({
+    showManpowerCost = true,
+    showAssetCost = true,
+    showOtherCosts = true,
+  } = {}) => {
     setDownloadingDoc('costing');
     try {
       if (proposalId) {
-        const res = await downloadExecutiveCostingPdf(proposalId);
+        const res = await downloadExecutiveCostingPdf(proposalId, {
+          showManpowerCost: Boolean(showManpowerCost),
+          showAssetCost: Boolean(showAssetCost),
+          showOtherCosts: Boolean(showOtherCosts),
+        });
         const url = window.URL.createObjectURL(new Blob([res.data]));
         const link = document.createElement('a');
         link.href = url;
@@ -431,6 +596,7 @@ export const StepTermsConditions = ({
         link.click();
         link.remove();
         notify.success('Internal Costing Sheet generated successfully.');
+        setIsCostingPdfModalOpen(false);
       } else {
         notify.info('Please save the proposal before downloading generated documents.');
       }
@@ -450,7 +616,31 @@ export const StepTermsConditions = ({
           <h2 className="text-base font-bold text-gray-900">Terms &amp; Conditions</h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-4 flex-wrap">
+          <div
+            onClick={() => {
+              if (!loadingMasterTerms) {
+                handleToggleProposalMasterTerms(!useProposalMasterTerms);
+              }
+            }}
+            className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-100/80 hover:bg-slate-100 transition cursor-pointer select-none"
+          >
+            <Switch
+              size="sm"
+              checked={useProposalMasterTerms}
+              disabled={loadingMasterTerms}
+              onCheckedChange={handleToggleProposalMasterTerms}
+              onClick={(e) => e.stopPropagation()}
+              className="data-[state=checked]:bg-[#084E92]"
+            />
+            <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+              {loadingMasterTerms && (
+                <Loader2 size={12} className="animate-spin text-[#084E92]" />
+              )}
+              Use Master Terms
+            </span>
+          </div>
+
           <button
             type="button"
             onClick={() => setIsAddTermOpen(true)}
@@ -488,7 +678,8 @@ export const StepTermsConditions = ({
               ) : terms.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="py-8 text-center text-gray-400 text-xs">
-                    No custom terms configured. Click &ldquo;Add Term&rdquo; to add contractual clauses.
+                    No custom terms configured. Turn on &ldquo;Use Master Terms&rdquo; or
+                    click &ldquo;Add Term&rdquo; to add contractual clauses.
                   </td>
                 </tr>
               ) : (
@@ -694,7 +885,7 @@ export const StepTermsConditions = ({
                 </div>
                 <button
                   type="button"
-                  onClick={handleDownloadExecutiveCosting}
+                  onClick={handleOpenCostingModal}
                   disabled={downloadingDoc === 'costing'}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#084E92] hover:bg-[#073e77] text-white text-xs font-semibold rounded-lg transition shadow-xs cursor-pointer disabled:opacity-50"
                 >
@@ -825,6 +1016,14 @@ export const StepTermsConditions = ({
         isOpen={isAddTermOpen}
         onClose={() => setIsAddTermOpen(false)}
         onAddTerm={handleAddTerm}
+      />
+
+      {/* Executive Costing Sheet Options Modal */}
+      <ExecutiveCostingPdfModal
+        isOpen={isCostingPdfModalOpen}
+        onClose={() => setIsCostingPdfModalOpen(false)}
+        onGenerate={handleDownloadExecutiveCosting}
+        downloading={downloadingDoc === 'costing'}
       />
     </div>
   );

@@ -7,7 +7,12 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useNavigate } from 'react-router';
-import { getAllRawMaterialCategory, getAllRawMaterialItems, saveOpb } from '@/services/apiServices';
+import {
+    getAllRawMaterialCategory,
+    getAllRawMaterialItems,
+    getAllRawMaterialUnits,
+    saveOpb,
+} from '@/services/apiServices';
 import AddRawMaterialCategoryModal from '../../raw-material/row-material-categories/AddRowMaterialCategoryModel';
 import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import {
@@ -16,18 +21,16 @@ import {
     RAW_MATERIAL_PAGE_SIZE,
     RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
 } from '@/utils/rawMaterialPagination';
+import {
+    ITEM_TYPE_FINISHED_FOOD,
+    ITEM_TYPE_RAW_MATERIAL,
+    extractUnitList,
+    fetchFinishedFoodItemsPage,
+    fetchMenuCategoryList,
+    mapCatalogCategory as mapCategory,
+} from '@/utils/finishedFoodCatalog';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { getUserIdFromToken } from '../../../utils/auth';
-
-const mapCategory = (item) => {
-    const label = item.nameEnglish || item.categoryName || item.name || item.label || '';
-    return {
-        id: String(item.id),
-        value: String(item.id),
-        nameEnglish: label,
-        label,
-    };
-};
 const userId = getUserIdFromToken();
 const normalizeSubUnit = (item) => ({
     id: item.id,
@@ -78,11 +81,17 @@ const OpbStockCreateRequest = () => {
     const [subLocations, setSubLocations] = useState([]);
     const [subUnitsLoading, setSubUnitsLoading] = useState(false);
     const [subLocationsLoading, setSubLocationsLoading] = useState(false);
-    const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
-    const [categories, setCategories] = useState([]);
+    const [activeItemType, setActiveItemType] = useState(ITEM_TYPE_RAW_MATERIAL);
+    const [selectedRawCategoryIds, setSelectedRawCategoryIds] = useState([]);
+    const [selectedMenuCategoryIds, setSelectedMenuCategoryIds] = useState([]);
+    const [rawCategories, setRawCategories] = useState([]);
+    const [menuCategories, setMenuCategories] = useState([]);
+    const [allUnits, setAllUnits] = useState([]);
     const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
     const [categoriesLoading, setCategoriesLoading] = useState(false);
+    const [menuCategoriesLoading, setMenuCategoriesLoading] = useState(false);
     const [categoriesError, setCategoriesError] = useState(null);
+    const [menuCategoriesError, setMenuCategoriesError] = useState(null);
     const [items, setItems] = useState([]);
     const [itemsLoading, setItemsLoading] = useState(false);
     const [itemsPage, setItemsPage] = useState(1);
@@ -96,6 +105,18 @@ const OpbStockCreateRequest = () => {
     const itemsCacheRef = useRef(new Map());
     const [selectedItems, setSelectedItems] = useState([]);
     const [saving, setSaving] = useState(false);
+
+    const isFinishedFoodMode = activeItemType === ITEM_TYPE_FINISHED_FOOD;
+    const activeCategories = isFinishedFoodMode ? menuCategories : rawCategories;
+    const activeSelectedCategoryIds = isFinishedFoodMode
+        ? selectedMenuCategoryIds
+        : selectedRawCategoryIds;
+    const activeCategoriesLoading = isFinishedFoodMode
+        ? menuCategoriesLoading
+        : categoriesLoading;
+    const activeCategoriesError = isFinishedFoodMode
+        ? menuCategoriesError
+        : categoriesError;
 
     const outletOptions = useMemo(
         () =>
@@ -185,27 +206,92 @@ const OpbStockCreateRequest = () => {
                 ? raw.filter((c) => c?.id != null && c.isActive !== false).map(mapCategory)
                 : [];
 
-            setCategories(mapped);
+            setRawCategories(mapped);
         } catch (err) {
             console.error('Failed to load categories:', err);
             setCategoriesError('Failed to load categories');
             notify.error(err, 'Failed to load categories');
-            setCategories([]);
+            setRawCategories([]);
         } finally {
             setCategoriesLoading(false);
         }
     }, []);
 
+    const fetchMenuCategories = useCallback(async () => {
+        setMenuCategoriesLoading(true);
+        setMenuCategoriesError(null);
+
+        try {
+            const mapped = await fetchMenuCategoryList();
+            setMenuCategories(mapped);
+        } catch (err) {
+            console.error('Failed to load menu categories:', err);
+            setMenuCategoriesError('Failed to load menu categories');
+            notify.error(err, 'Failed to load menu categories');
+            setMenuCategories([]);
+        } finally {
+            setMenuCategoriesLoading(false);
+        }
+    }, []);
+
+    const fetchAllUnits = useCallback(async () => {
+        try {
+            const res = await getAllRawMaterialUnits();
+            setAllUnits(extractUnitList(res));
+        } catch (err) {
+            console.error('Failed to load units:', err);
+            setAllUnits([]);
+        }
+    }, []);
+
     useEffect(() => {
         fetchCategories();
-    }, [fetchCategories]);
+        fetchMenuCategories();
+        fetchAllUnits();
+    }, [fetchCategories, fetchMenuCategories, fetchAllUnits]);
+
+    useEffect(() => {
+        if (!allUnits.length) return;
+        const defaultUnit =
+            allUnits.find((u) => /^(kg|kilogram)/i.test(u.name)) || allUnits[0];
+        if (!defaultUnit) return;
+
+        setSelectedItems((prev) =>
+            prev.map((row) => {
+                if (row.itemType !== ITEM_TYPE_FINISHED_FOOD) return row;
+                const nextAllowed =
+                    row.allowedUnits?.length > 0 ? row.allowedUnits : allUnits;
+                if (row.unitId && row.unit) {
+                    return row.allowedUnits?.length
+                        ? row
+                        : { ...row, allowedUnits: nextAllowed.map((u) => ({ ...u })) };
+                }
+                return {
+                    ...row,
+                    allowedUnits: nextAllowed.map((u) => ({ ...u })),
+                    unit: row.unit || defaultUnit.name,
+                    unitId: row.unitId || defaultUnit.id,
+                };
+            })
+        );
+    }, [allUnits]);
+
+    const menuCategoryNameMap = useMemo(() => {
+        const map = new Map();
+        menuCategories.forEach((cat) => {
+            if (cat?.id != null) {
+                map.set(String(cat.id), cat.label || cat.nameEnglish || '');
+            }
+        });
+        return map;
+    }, [menuCategories]);
 
     const handleCategorySaved = async (newCategory) => {
         await fetchCategories();
 
         if (newCategory?.id != null) {
             const newId = String(newCategory.id);
-            setSelectedCategoryIds((prev) =>
+            setSelectedRawCategoryIds((prev) =>
                 prev.includes(newId) ? prev : [...prev, newId]
             );
         }
@@ -213,7 +299,7 @@ const OpbStockCreateRequest = () => {
 
     const mapRawMaterialItem = (item) => ({
         id: item.id,
-        itemType: 'Raw Material',
+        itemType: ITEM_TYPE_RAW_MATERIAL,
         itemName: item.nameEnglish || item.name || '',
         nameEnglish: item.nameEnglish || item.name || '',
         itemCode: item.itemCode || item.code || item.sku || '',
@@ -234,10 +320,80 @@ const OpbStockCreateRequest = () => {
         originalData: item,
     });
 
+    const mapFinishedFoodItem = useCallback(
+        (item) => {
+            const catId = item?.categoryId != null ? String(item.categoryId) : '';
+            const categoryLabel =
+                item?.categoryName ||
+                item?.menuCategoryName ||
+                item?.menuCategory?.nameEnglish ||
+                item?.menuCategory?.name ||
+                (catId ? menuCategoryNameMap.get(catId) : '') ||
+                '';
+
+            return {
+                id: item.id,
+                itemType: ITEM_TYPE_FINISHED_FOOD,
+                itemName: item.nameEnglish || item.name || '',
+                nameEnglish: item.nameEnglish || item.name || '',
+                itemCode: item.itemCode || item.code || '',
+                code: item.itemCode || item.code || '',
+                category: categoryLabel,
+                unit: item.unitName || item.unit?.nameEnglish || '',
+                unitId: item.unitId ?? item.uomId ?? item.unit?.id ?? null,
+                allowedUnits: allUnits,
+                opbStock: null,
+                currentStock: 0,
+                minStock: 1,
+                price: item.costPrice ?? item.unitRate ?? item.rate ?? item.price ?? 0,
+                expiryDate: null,
+                originalData: item,
+            };
+        },
+        [allUnits, menuCategoryNameMap]
+    );
+
+    const fetchItemPageForMode = useCallback(
+        async ({ mode, catIds, searchTerm, page }) => {
+            if (mode === ITEM_TYPE_RAW_MATERIAL) {
+                const res = await getAllRawMaterialItems(
+                    catIds,
+                    0,
+                    '',
+                    searchTerm,
+                    page,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
+                const { items: rawItems, hasMore } = extractRawMaterialPage(
+                    res,
+                    page,
+                    RAW_MATERIAL_PAGE_SIZE
+                );
+                return {
+                    items: rawItems.map(mapRawMaterialItem),
+                    hasMore,
+                };
+            }
+
+            const extracted = await fetchFinishedFoodItemsPage({
+                categoryIds: catIds,
+                totalMenuCategories: menuCategories.length,
+                searchTerm,
+                page,
+                pageSize: RAW_MATERIAL_PAGE_SIZE,
+            });
+            return {
+                items: extracted.items.map(mapFinishedFoodItem),
+                hasMore: extracted.hasMore,
+            };
+        },
+        [mapFinishedFoodItem, menuCategories.length]
+    );
+
     useEffect(() => {
         let cancelled = false;
 
-        if (selectedCategoryIds.length === 0) {
+        if (activeSelectedCategoryIds.length === 0) {
             itemsCategoryKeyRef.current = '';
             loadingMoreItemsRef.current = false;
             setItems([]);
@@ -248,9 +404,9 @@ const OpbStockCreateRequest = () => {
             return;
         }
 
-        const categoryKey = selectedCategoryIds.map(String).join(',');
+        const categoryKey = activeSelectedCategoryIds.map(String).join(',');
         const searchTerm = itemsSearch.trim();
-        const requestKey = `${categoryKey}::${searchTerm}`;
+        const requestKey = `${activeItemType}::${categoryKey}::${searchTerm}`;
         itemsCategoryKeyRef.current = requestKey;
         loadingMoreItemsRef.current = false;
         setItemsPage(1);
@@ -260,25 +416,17 @@ const OpbStockCreateRequest = () => {
         const fetchItems = async () => {
             setItemsLoading(true);
             try {
-                const res = await getAllRawMaterialItems(
-                    selectedCategoryIds,
-                    0,
-                    '',
+                const { items: mapped, hasMore } = await fetchItemPageForMode({
+                    mode: activeItemType,
+                    catIds: activeSelectedCategoryIds,
                     searchTerm,
-                    1,
-                    RAW_MATERIAL_PAGE_SIZE
-                );
-                const { items: rawItems, hasMore } = extractRawMaterialPage(
-                    res,
-                    1,
-                    RAW_MATERIAL_PAGE_SIZE
-                );
+                    page: 1,
+                });
 
                 if (cancelled || itemsCategoryKeyRef.current !== requestKey) return;
-                const mapped = rawItems.map(mapRawMaterialItem);
                 mapped.forEach((m) => {
                     if (m?.id != null) {
-                        itemsCacheRef.current.set(String(m.id), m);
+                        itemsCacheRef.current.set(`${activeItemType}:${m.id}`, m);
                     }
                 });
                 setItems(mergePaginatedItems([], mapped, 1));
@@ -300,7 +448,7 @@ const OpbStockCreateRequest = () => {
         return () => {
             cancelled = true;
         };
-    }, [selectedCategoryIds, itemsSearch]);
+    }, [activeItemType, activeSelectedCategoryIds, itemsSearch, fetchItemPageForMode]);
 
     useEffect(() => {
         return () => {
@@ -324,7 +472,7 @@ const OpbStockCreateRequest = () => {
 
     const handleLoadMoreItems = useCallback(async () => {
         if (
-            selectedCategoryIds.length === 0 ||
+            activeSelectedCategoryIds.length === 0 ||
             !hasMoreItems ||
             loadingMoreItemsRef.current ||
             itemsLoading
@@ -339,25 +487,17 @@ const OpbStockCreateRequest = () => {
         setLoadingMoreItems(true);
 
         try {
-            const res = await getAllRawMaterialItems(
-                selectedCategoryIds,
-                0,
-                '',
-                activeSearch,
-                nextPage,
-                RAW_MATERIAL_PAGE_SIZE
-            );
+            const { items: mapped, hasMore } = await fetchItemPageForMode({
+                mode: activeItemType,
+                catIds: activeSelectedCategoryIds,
+                searchTerm: activeSearch,
+                page: nextPage,
+            });
             if (itemsCategoryKeyRef.current !== requestKey) return;
 
-            const { items: rawItems, hasMore } = extractRawMaterialPage(
-                res,
-                nextPage,
-                RAW_MATERIAL_PAGE_SIZE
-            );
-            const mapped = rawItems.map(mapRawMaterialItem);
             mapped.forEach((m) => {
                 if (m?.id != null) {
-                    itemsCacheRef.current.set(String(m.id), m);
+                    itemsCacheRef.current.set(`${activeItemType}:${m.id}`, m);
                 }
             });
             setItems((prev) => mergePaginatedItems(prev, mapped, nextPage));
@@ -369,9 +509,31 @@ const OpbStockCreateRequest = () => {
             loadingMoreItemsRef.current = false;
             setLoadingMoreItems(false);
         }
-    }, [selectedCategoryIds, hasMoreItems, itemsLoading, itemsPage]);
+    }, [
+        activeItemType,
+        activeSelectedCategoryIds,
+        hasMoreItems,
+        itemsLoading,
+        itemsPage,
+        fetchItemPageForMode,
+    ]);
+
+    const handleItemTypeChange = (nextType) => {
+        if (nextType === activeItemType) return;
+        if (itemsSearchTimerRef.current) {
+            clearTimeout(itemsSearchTimerRef.current);
+        }
+        itemsSearchRef.current = '';
+        setItemsSearch('');
+        setItems([]);
+        setItemsPage(1);
+        setHasMoreItems(false);
+        setActiveItemType(nextType);
+    };
 
     const buildOpbItemRow = (item) => {
+        const isFinishedFood = item.itemType === ITEM_TYPE_FINISHED_FOOD;
+        const fallbackUnits = isFinishedFood ? allUnits : [];
         const allowedUnits = item.allowedUnits?.length
             ? item.allowedUnits.map((unit) => ({
                 id: unit.id,
@@ -379,50 +541,71 @@ const OpbStockCreateRequest = () => {
             }))
             : item.unit
                 ? [{ id: item.unitId ?? null, name: item.unit }]
-                : [];
+                : fallbackUnits.map((unit) => ({ ...unit }));
+
+        const preferredDefaultUnit = isFinishedFood
+            ? allowedUnits.find((u) => /^(kg|kilogram)/i.test(u.name)) || allowedUnits[0]
+            : allowedUnits[0];
 
         return {
             rowId: rowIdCounter++,
             itemId: item.id,
-            itemType: 'Raw Material',
+            itemType: item.itemType || ITEM_TYPE_RAW_MATERIAL,
             category: item.category || '',
             itemName: item.itemName || '',
             allowedUnits: allowedUnits.map((unit) => ({ ...unit })),
-            unit: item.unit || allowedUnits[0]?.name || '',
-            unitId: item.unitId ?? allowedUnits[0]?.id ?? null,
+            unit: item.unit || preferredDefaultUnit?.name || '',
+            unitId: item.unitId ?? preferredDefaultUnit?.id ?? null,
             opb: item.opbStock != null ? String(item.opbStock) : '',
             minQty: item.minStock != null ? String(item.minStock) : '1',
             price: item.price ?? 0,
             expiryDate: item.expiryDate || '',
             batchNumber: '',
-            brandId: undefined,
+            brandId: isFinishedFood ? null : undefined,
             brandName: '',
         };
     };
 
-    const handleRawMaterialSelectionChange = (newIds) => {
+    const activeSelectedItemIds = useMemo(
+        () =>
+            selectedItems
+                .filter((r) => r.itemType === activeItemType)
+                .map((r) => String(r.itemId)),
+        [selectedItems, activeItemType]
+    );
+
+    const handleItemSelectionChange = (newIds) => {
         if (!hasSelectedUnit) {
-            notify.warning('Please select unit first for adding raw material');
+            notify.warning(
+                isFinishedFoodMode
+                    ? 'Please select unit first for adding finished food'
+                    : 'Please select unit first for adding raw material'
+            );
             return;
         }
 
         const nextIdSet = new Set((newIds || []).map(String));
         setSelectedItems((prev) => {
-            const retained = prev.filter((row) => nextIdSet.has(String(row.itemId)));
-            const retainedIds = new Set(retained.map((row) => String(row.itemId)));
+            const otherTypeRows = prev.filter((row) => row.itemType !== activeItemType);
+            const sameTypeRetained = prev.filter(
+                (row) => row.itemType === activeItemType && nextIdSet.has(String(row.itemId))
+            );
+            const retainedIds = new Set(sameTypeRetained.map((row) => String(row.itemId)));
             const addedRows = [];
 
             (newIds || []).forEach((id) => {
                 const strId = String(id);
                 if (retainedIds.has(strId)) return;
-                const itemObj = items.find((it) => String(it.id) === strId) || itemsCacheRef.current.get(strId);
+                const itemObj =
+                    items.find((it) => String(it.id) === strId) ||
+                    itemsCacheRef.current.get(`${activeItemType}:${strId}`);
                 if (itemObj) {
                     addedRows.push(buildOpbItemRow(itemObj));
                     retainedIds.add(strId);
                 }
             });
 
-            return [...retained, ...addedRows];
+            return [...otherTypeRows, ...sameTypeRetained, ...addedRows];
         });
     };
 
@@ -464,6 +647,12 @@ const OpbStockCreateRequest = () => {
             return;
         }
 
+        const missingUnitRow = selectedItems.find((row) => !Number(row.unitId));
+        if (missingUnitRow) {
+            notify.warning(`Please select unit for ${missingUnitRow.itemName || 'item'}`);
+            return;
+        }
+
         setSaving(true);
 
         try {
@@ -472,8 +661,11 @@ const OpbStockCreateRequest = () => {
                     batchNumber: row.batchNumber || '',
                     expiryDate: row.expiryDate || '',
                     itemId: Number(row.itemId),
-                    itemType: 'RAW_MATERIAL',
-                    brandId: toBrandIdPayload(row.brandId),
+                    itemType: row.itemType || ITEM_TYPE_RAW_MATERIAL,
+                    brandId:
+                        row.itemType === ITEM_TYPE_FINISHED_FOOD
+                            ? null
+                            : toBrandIdPayload(row.brandId),
                     // minStockAlert: Number(row.minQty) || 0,
                     quantity: Number(row.opb) || 1,
                     remarks: '',
@@ -520,20 +712,14 @@ const OpbStockCreateRequest = () => {
                 />
 
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 relative">
-                    <div className="px-6 py-4 border-b border-[#E2E8F0]">
-                        <span className="font-semibold text-[#0F172A]">
-                            Details
-                        </span>
-                    </div>
-
                     <div className="px-6 py-5 space-y-5">
                         <div className={`grid grid-cols-1 sm:grid-cols-2 ${isOutletUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
                             <div>
-                                <label className="text-xs font-medium text-gray-600">
+                                <label className="text-xs font-medium text-gray-600 block">
                                     Created Date
                                 </label>
 
-                                <div className="relative">
+                                <div className="relative mt-1.5">
                                     <Calendar
                                         size={16}
                                         className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
@@ -549,12 +735,12 @@ const OpbStockCreateRequest = () => {
                             </div>
                             {
                                 !isOutletUser && <div>
-                                    <label className="text-xs font-medium text-gray-600">
+                                    <label className="text-xs font-medium text-gray-600 block">
                                         Unit <span className="text-red-500">*</span>
                                     </label>
 
                                     <SearchableSelect
-                                        className="mt-1.5"
+                                        className="mt-1.5 h-10"
                                         options={outletOptions}
                                         value={isOutletValid ? outlet : ''}
                                         onChange={(e) => {
@@ -585,12 +771,12 @@ const OpbStockCreateRequest = () => {
 
 
                             <div>
-                                <label className="text-xs font-medium text-gray-600">
+                                <label className="text-xs font-medium text-gray-600 block">
                                     Sub-Unit <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
                                 </label>
 
                                 <SearchableSelect
-                                    className="mt-1.5"
+                                    className="mt-1.5 h-10"
                                     options={subOutletOptions}
                                     value={subOutlet}
                                     onChange={(e) => {
@@ -609,12 +795,12 @@ const OpbStockCreateRequest = () => {
                             </div>
 
                             <div>
-                                <label className="text-xs font-medium text-gray-600">
+                                <label className="text-xs font-medium text-gray-600 block">
                                     Sub-Location <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
                                 </label>
 
                                 <SearchableSelect
-                                    className="mt-1.5"
+                                    className="mt-1.5 h-10"
                                     options={subLocationOptions}
                                     value={subLocation}
                                     onChange={(e) => setSubLocation(e.target.value)}
@@ -630,43 +816,73 @@ const OpbStockCreateRequest = () => {
                             </div>
                         </div>
 
-                        <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>
-                                <label className="text-xs font-medium text-gray-600">
-                                    Select Raw Material Category
+                                <label className="text-xs font-medium text-gray-600 block">
+                                    Item Type
+                                </label>
+                                <Select
+                                    value={activeItemType}
+                                    onValueChange={handleItemTypeChange}
+                                >
+                                    <SelectTrigger className="mt-1.5 h-10! w-full border-[#C3C6D1] rounded-xl bg-white px-3 text-sm text-gray-800 shadow-none">
+                                        <SelectValue placeholder="Select Item Type" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value={ITEM_TYPE_RAW_MATERIAL}>
+                                            Raw Material
+                                        </SelectItem>
+                                        <SelectItem value={ITEM_TYPE_FINISHED_FOOD}>
+                                            Finished Food
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <div>
+                                <label className="text-xs font-medium text-gray-600 block">
+                                    {isFinishedFoodMode ? 'Select Menu Category' : 'Select Raw Material Category'}
                                 </label>
 
                                 <MultiSelectFilter
+                                    key={`cat-${activeItemType}`}
                                     className="mt-1.5"
-                                    options={categories}
-                                    selected={selectedCategoryIds}
-                                    onChange={setSelectedCategoryIds}
-                                    loading={categoriesLoading}
+                                    options={activeCategories}
+                                    selected={activeSelectedCategoryIds}
+                                    onChange={(nextIds) => {
+                                        if (isFinishedFoodMode) {
+                                            setSelectedMenuCategoryIds(nextIds);
+                                        } else {
+                                            setSelectedRawCategoryIds(nextIds);
+                                        }
+                                    }}
+                                    loading={activeCategoriesLoading}
                                     placeholder="All Categories"
                                     loadingPlaceholder="Loading categories..."
                                     allLabel="All"
-                                    allSelectedLabel={`All Categories (${categories.length})`}
+                                    allSelectedLabel={`All Categories (${activeCategories.length})`}
                                     emptyText="No categories found."
                                     fallbackLabelPrefix="Category"
                                 />
 
-                                {categoriesError && (
+                                {activeCategoriesError && (
                                     <p className="text-xs text-red-500 mt-1">
-                                        {categoriesError}
+                                        {activeCategoriesError}
                                     </p>
                                 )}
                             </div>
 
-                            <div className="self-end w-full">
-                                <label className="text-xs font-medium text-gray-600">
-                                    Select Raw Material
+                            <div className="w-full">
+                                <label className="text-xs font-medium text-gray-600 block">
+                                    {isFinishedFoodMode ? 'Select Menu Items' : 'Select Raw Material'}
                                 </label>
                                 <div className="relative mt-1.5">
                                     <MultiSelectFilter
+                                        key={`item-${activeItemType}`}
                                         options={hasSelectedUnit ? items : []}
-                                        selected={selectedItems.map((r) => String(r.itemId))}
-                                        onChange={handleRawMaterialSelectionChange}
-                                        disabled={!hasSelectedUnit || selectedCategoryIds.length === 0}
+                                        selected={activeSelectedItemIds}
+                                        onChange={handleItemSelectionChange}
+                                        disabled={!hasSelectedUnit || activeSelectedCategoryIds.length === 0}
                                         loading={itemsLoading}
                                         hasMore={hasMoreItems}
                                         loadingMore={loadingMoreItems}
@@ -674,18 +890,32 @@ const OpbStockCreateRequest = () => {
                                         onSearch={handleItemsSearch}
                                         placeholder={
                                             !hasSelectedUnit
-                                                ? 'Please select unit first for adding raw material'
-                                                : selectedCategoryIds.length === 0
+                                                ? 'Select Unit first'
+                                                : activeSelectedCategoryIds.length === 0
                                                     ? 'Select Category first'
-                                                    : 'Select Raw Materials...'
+                                                    : isFinishedFoodMode
+                                                        ? 'Select Menu Items...'
+                                                        : 'Select Raw Materials...'
                                         }
                                         loadingPlaceholder="Loading items..."
                                         allLabel="All"
-                                        allSelectedLabel={`All Materials (${items.length})`}
-                                        emptyText="No raw materials found."
+                                        allSelectedLabel={
+                                            isFinishedFoodMode
+                                                ? `All Menu Items (${items.length})`
+                                                : `All Materials (${items.length})`
+                                        }
+                                        emptyText={
+                                            isFinishedFoodMode
+                                                ? 'No menu items found.'
+                                                : 'No raw materials found.'
+                                        }
                                         fallbackLabelPrefix="Item"
                                         resolveFallbackName={(id) =>
-                                            selectedItems.find((r) => String(r.itemId) === String(id))?.itemName || ''
+                                            selectedItems.find(
+                                                (r) =>
+                                                    r.itemType === activeItemType &&
+                                                    String(r.itemId) === String(id)
+                                            )?.itemName || ''
                                         }
                                     />
                                     {!hasSelectedUnit && (
@@ -694,7 +924,11 @@ const OpbStockCreateRequest = () => {
                                             onClick={(e) => {
                                                 e.preventDefault();
                                                 e.stopPropagation();
-                                                notify.warning('Please select unit first for adding raw material');
+                                                notify.warning(
+                                                    isFinishedFoodMode
+                                                        ? 'Please select unit first for adding finished food'
+                                                        : 'Please select unit first for adding raw material'
+                                                );
                                             }}
                                         />
                                     )}
@@ -705,49 +939,36 @@ const OpbStockCreateRequest = () => {
                 </div>
 
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 overflow-hidden">
-                    <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0]">
-                        <span className="font-semibold text-[#0F172A]">
-                            OPB Stock Details
-                        </span>
-
-                        <span className="px-3 py-1 rounded-full border border-blue-200 bg-blue-50 text-[#084E92] text-xs font-medium">
-                            {selectedItems.length}{' '}
-                            {selectedItems.length === 1 ? 'Item' : 'Items'} Selected
-                        </span>
-                    </div>
-
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
+                
+                    <div className="w-full overflow-x-hidden">
+                        <table className="w-full text-xs">
                             <thead>
-                                <tr className="text-gray-500 text-xs">
-                                    <th className="px-6 py-3 text-left font-medium">
+                                <tr className="text-gray-500 text-[11px] border-b border-[#E2E8F0] bg-[#F8FAFC]">
+                                    <th className="pl-4 pr-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Category
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Item Name
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Brand
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
-                                        Unit
-                                    </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         OPB
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
-                                        Min Qty
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                                        Unit
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Price (₹)
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Expiry Date
                                     </th>
-                                    <th className="px-3 py-3 text-left font-medium">
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Batch Number
                                     </th>
-                                    <th className="px-3 py-3 text-center font-medium">
+                                    <th className="pl-2 pr-4 py-2.5 text-center font-semibold whitespace-nowrap">
                                         Action
                                     </th>
                                 </tr>
@@ -757,99 +978,70 @@ const OpbStockCreateRequest = () => {
                                 {selectedItems.length === 0 ? (
                                     <tr>
                                         <td
-                                            colSpan={10}
-                                            className="px-6 py-8 text-center text-gray-400"
+                                            colSpan={9}
+                                            className="px-6 py-8 text-center text-gray-400 text-sm"
                                         >
                                             No items selected yet — search and add items above.
                                         </td>
                                     </tr>
                                 ) : (
-                                    selectedItems.map((row) => (
+                                    selectedItems.map((row) => {
+                                        const isFinishedRow = row.itemType === ITEM_TYPE_FINISHED_FOOD;
+                                        const rowUnitOptions =
+                                            row.allowedUnits?.length
+                                                ? row.allowedUnits
+                                                : isFinishedRow && allUnits.length
+                                                    ? allUnits
+                                                    : row.unit
+                                                        ? [{ id: row.unitId, name: row.unit }]
+                                                        : [];
+
+                                        return (
                                         <tr
                                             key={row.rowId}
                                             className="border-t border-[#F1F5F9]"
                                         >
-                                            <td className="px-6 py-3 text-gray-700">
-                                                {row.category}
+                                            <td className="pl-4 pr-2 py-2.5 text-gray-700 leading-tight max-w-[95px]">
+                                                {row.category || '-'}
                                             </td>
 
-                                            <td className="px-3 py-3 text-[#084E92] font-medium">
-                                                {row.itemName}
-                                            </td>
-
-                                            <td className="px-3 py-3 min-w-[160px]">
-                                                <BrandDropdown
-                                                    rawMaterialId={row.itemId}
-                                                    outletId={Number(outlet || effectiveOutletId) || undefined}
-                                                    subOutletId={Number(subOutlet) || undefined}
-                                                    value={row.brandId}
-                                                    savedBrandName={row.brandName}
-                                                    onChange={(brandId, brand) =>
-                                                        setSelectedItems((prev) =>
-                                                            prev.map((r) =>
-                                                                r.rowId === row.rowId
-                                                                    ? { ...r, brandId, brandName: brand?.name || '' }
-                                                                    : r
-                                                            )
-                                                        )
-                                                    }
-                                                />
-                                            </td>
-
-                                            <td className="px-3 py-3">
-                                                <Select
-                                                    value={row.unit}
-                                                    onValueChange={(value) => {
-                                                        setSelectedItems((prev) =>
-                                                            prev.map((r) => {
-                                                                if (r.rowId !== row.rowId) {
-                                                                    return r;
-                                                                }
-
-                                                                const selectedUnit =
-                                                                    (r.allowedUnits || []).find(
-                                                                        (u) =>
-                                                                            u.name === value
-                                                                    );
-
-                                                                return {
-                                                                    ...r,
-                                                                    unit: value,
-                                                                    unitId:
-                                                                        selectedUnit?.id ??
-                                                                        r.unitId,
-                                                                };
-                                                            })
-                                                        );
-                                                    }}
+                                            <td className="px-2 py-2.5 text-[#084E92] font-medium whitespace-nowrap">
+                                                <div className="whitespace-nowrap">{row.itemName}</div>
+                                                <span
+                                                    className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
+                                                        isFinishedRow
+                                                            ? 'bg-emerald-50 text-emerald-700'
+                                                            : 'bg-blue-50 text-[#084E92]'
+                                                    }`}
                                                 >
-                                                    <SelectTrigger className="h-9 w-28 border-[#C3C6D1] rounded-lg">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-
-                                                    <SelectContent>
-                                                        {(
-                                                            row.allowedUnits?.length
-                                                                ? row.allowedUnits
-                                                                : [
-                                                                    {
-                                                                        id: row.unitId,
-                                                                        name: row.unit,
-                                                                    },
-                                                                ]
-                                                        ).map((u) => (
-                                                            <SelectItem
-                                                                key={u.id ?? u.name}
-                                                                value={u.name}
-                                                            >
-                                                                {u.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
+                                                    {isFinishedRow ? 'Finished Food' : 'Raw Material'}
+                                                </span>
                                             </td>
 
-                                            <td className="px-3 py-3">
+                                            <td className="px-2 py-2.5 w-[130px]">
+                                                {isFinishedRow ? (
+                                                    <span className="text-xs text-gray-400">N/A</span>
+                                                ) : (
+                                                    <BrandDropdown
+                                                        rawMaterialId={row.itemId}
+                                                        outletId={Number(outlet || effectiveOutletId) || undefined}
+                                                        subOutletId={Number(subOutlet) || undefined}
+                                                        value={row.brandId}
+                                                        savedBrandName={row.brandName}
+                                                        onChange={(brandId, brand) =>
+                                                            setSelectedItems((prev) =>
+                                                                prev.map((r) =>
+                                                                    r.rowId === row.rowId
+                                                                        ? { ...r, brandId, brandName: brand?.name || '' }
+                                                                        : r
+                                                                )
+                                                            )
+                                                        }
+                                                    />
+                                                )}
+                                            </td>
+
+                                            <td className="px-2 py-2.5">
                                                 <input
                                                     type="number"
                                                     min="0"
@@ -863,29 +1055,53 @@ const OpbStockCreateRequest = () => {
                                                             e.target.value
                                                         )
                                                     }
-                                                    className="w-20 h-9 border border-[#C3C6D1] rounded-lg px-2.5 outline-none"
+                                                    className="w-14 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
                                                 />
                                             </td>
 
-                                            <td className="px-3 py-3">
-                                                <input
-                                                    type="number"
-                                                    min="1"
-                                                    value={row.minQty}
-                                                    onKeyDown={blockNegativeKeys}
-                                                    onWheel={e => e.currentTarget.blur()}
-                                                    onChange={(e) =>
-                                                        updateItemField(
-                                                            row.rowId,
-                                                            'minQty',
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    className="w-20 h-9 border border-[#C3C6D1] rounded-lg px-2.5 outline-none"
-                                                />
+                                            <td className="px-2 py-2.5">
+                                                <Select
+                                                    value={row.unit || undefined}
+                                                    onValueChange={(value) => {
+                                                        setSelectedItems((prev) =>
+                                                            prev.map((r) => {
+                                                                if (r.rowId !== row.rowId) {
+                                                                    return r;
+                                                                }
+
+                                                                const selectedUnit = rowUnitOptions.find(
+                                                                    (u) => u.name === value
+                                                                );
+
+                                                                return {
+                                                                    ...r,
+                                                                    unit: value,
+                                                                    unitId:
+                                                                        selectedUnit?.id ??
+                                                                        r.unitId,
+                                                                };
+                                                            })
+                                                        );
+                                                    }}
+                                                >
+                                                    <SelectTrigger className="h-8 w-20 border-[#C3C6D1] rounded-lg px-2 text-xs">
+                                                        <SelectValue placeholder="Unit" />
+                                                    </SelectTrigger>
+
+                                                    <SelectContent>
+                                                        {rowUnitOptions.map((u) => (
+                                                            <SelectItem
+                                                                key={u.id ?? u.name}
+                                                                value={u.name}
+                                                            >
+                                                                {u.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
                                             </td>
 
-                                            <td className="px-3 py-3">
+                                            <td className="px-2 py-2.5">
                                                 <input
                                                     type="number"
                                                     min="0"
@@ -899,11 +1115,11 @@ const OpbStockCreateRequest = () => {
                                                             e.target.value
                                                         )
                                                     }
-                                                    className="w-20 h-9 border border-[#C3C6D1] rounded-lg px-2.5 outline-none"
+                                                    className="w-16 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
                                                 />
                                             </td>
 
-                                            <td className="px-3 py-3">
+                                            <td className="px-2 py-2.5">
                                                 <input
                                                     type="date"
                                                     value={row.expiryDate}
@@ -914,11 +1130,11 @@ const OpbStockCreateRequest = () => {
                                                             e.target.value
                                                         )
                                                     }
-                                                    className="w-36 h-9 border border-[#C3C6D1] rounded-lg px-2.5 outline-none text-gray-600"
+                                                    className="w-[116px] h-8 border border-[#C3C6D1] rounded-lg px-1.5 text-xs outline-none text-gray-600"
                                                 />
                                             </td>
 
-                                            <td className="px-3 py-3">
+                                            <td className="px-2 py-2.5">
                                                 <input
                                                     type="text"
                                                     value={row.batchNumber}
@@ -930,11 +1146,11 @@ const OpbStockCreateRequest = () => {
                                                         )
                                                     }
                                                     placeholder="BAT-XXX"
-                                                    className="w-28 h-9 border border-[#C3C6D1] rounded-lg px-2.5 outline-none"
+                                                    className="w-20 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
                                                 />
                                             </td>
 
-                                            <td className="px-3 py-3 text-center">
+                                            <td className="pl-2 pr-4 py-2.5 text-center">
                                                 <button
                                                     type="button"
                                                     onClick={() =>
@@ -943,11 +1159,12 @@ const OpbStockCreateRequest = () => {
                                                     className="inline-flex items-center justify-center text-red-400 hover:text-red-600 cursor-pointer"
                                                     title="Delete item"
                                                 >
-                                                    <Trash2 size={18} />
+                                                    <Trash2 size={16} />
                                                 </button>
                                             </td>
                                         </tr>
-                                    ))
+                                        );
+                                    })
                                 )}
                             </tbody>
                         </table>

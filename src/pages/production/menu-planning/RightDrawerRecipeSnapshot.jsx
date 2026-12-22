@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
   X,
   FileText,
@@ -31,11 +31,18 @@ import {
   getAllRawMaterialItems,
   getAllRawMaterialCategory,
   getRawMaterialByCategory,
+  getRawMaterialById,
   getAllRawMaterialUnits,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { QuickAddIcon } from '@/components/common/QuickAddIcon';
 import QuickAddRawMaterialModal from '../../menu-item/item-recipe/QuickAddRawMaterialModal';
+import {
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 
 const resolveItemImage = (item) => {
   if (Array.isArray(item?.files) && item.files.length > 0) {
@@ -132,10 +139,22 @@ const RightDrawerRecipeSnapshot = ({
   const [editRate, setEditRate] = useState('');
   const [editRemarks, setEditRemarks] = useState('');
 
-  // Category-based backend raw material extraction
+  // Category-based backend raw material extraction & All-Category search pagination
   const [backendCategoryItems, setBackendCategoryItems] = useState([]);
+  const [allCategoriesItems, setAllCategoriesItems] = useState([]);
   const [loadingCategoryRM, setLoadingCategoryRM] = useState(false);
   const [snapshotCategoriesList, setSnapshotCategoriesList] = useState([]);
+  const [rmSearch, setRmSearch] = useState('');
+  const [rmPage, setRmPage] = useState(1);
+  const [rmHasMore, setRmHasMore] = useState(false);
+  const [rmLoadingMore, setRmLoadingMore] = useState(false);
+  const rmSearchRef = useRef('');
+  const rmSearchTimerRef = useRef(null);
+  const rmLoadingMoreRef = useRef(false);
+  const rmHasMoreRef = useRef(false);
+  const rmFetchKeyRef = useRef('');
+  const rmCacheRef = useRef(new Map());
+  const rmSelectReqRef = useRef('');
 
   // Local Master Data states for category types and raw materials if not passed via props
   const [localCategoryTypes, setLocalCategoryTypes] = useState(categoryTypes || []);
@@ -532,11 +551,14 @@ const RightDrawerRecipeSnapshot = ({
       });
     }
     notify.success(`${newRMName} added to recipe as Additional Raw Material.`);
+    setNewRMCatId('');
     setNewRMId('');
     setNewRMName('');
     setNewRMQty('');
     setNewRMRate(0);
     setNewRMRemarks('');
+    rmSearchRef.current = '';
+    setRmSearch('');
     setShowAddRM(false);
 
     recalculateWithAddons(allAdditionals);
@@ -596,27 +618,112 @@ const RightDrawerRecipeSnapshot = ({
     notify.info(`${ing?.rawMaterialName || 'Raw material'} removed from recipe for this menu plan.`);
   };
 
-  const snapshotCategories = useMemo(() => {
-    const map = new Map();
-    (localRawMaterials || []).forEach((m) => {
-      const cName = m.categoryName || m.category;
-      const cId = m.catId || m.rawMaterialCatId || cName;
-      if (cName && !map.has(String(cName).toLowerCase())) {
-        map.set(String(cName).toLowerCase(), { id: cId, name: cName });
+  const formatSnapshotRawMaterial = useCallback((m, fallbackCatName = '', fallbackCatId = 0) => {
+    const id = m.id || m.rawMaterialId;
+    const name = m.nameEnglish || m.rawMaterialName || m.name || m.materialName || 'Item';
+    const catId =
+      Number(
+        m.rawMaterialCat?.id ??
+          m.rawMaterialCategory?.id ??
+          m.rawMaterialCatId ??
+          m.rawMaterialCategoryId ??
+          m.category?.id ??
+          m.categoryId ??
+          m.catId ??
+          fallbackCatId ??
+          0
+      ) || 0;
+    const catName =
+      m.rawMaterialCat?.nameEnglish ||
+      m.rawMaterialCat?.name ||
+      m.rawMaterialCategory?.nameEnglish ||
+      m.rawMaterialCategory?.name ||
+      m.rawMaterialCategoryName ||
+      m.rawMaterialCatName ||
+      m.categoryName ||
+      m.catName ||
+      m.category?.nameEnglish ||
+      m.category?.name ||
+      fallbackCatName ||
+      '';
+    const typeId =
+      Number(
+        m.rawMaterialCatType?.id ??
+          m.rawMaterialCatTypeId ??
+          m.typeId ??
+          0
+      ) || 0;
+    const typeName =
+      m.rawMaterialCatType?.nameEnglish ||
+      m.rawMaterialCatType?.name ||
+      m.typeName ||
+      '';
+    const uomId = m.unit?.id || m.unitId || m.uomId || 0;
+    const uomName =
+      m.unit?.nameEnglish ||
+      m.unit?.name ||
+      m.unit?.symbolEnglish ||
+      m.uomName ||
+      m.unitName ||
+      'kg';
+    const rate = m.supplierRate ?? m.rate ?? m.lastPurchaseRate ?? 0;
+
+    return {
+      id,
+      rawMaterialId: id,
+      name,
+      rawMaterialName: name,
+      categoryName: catName,
+      catId,
+      rawMaterialCatId: catId,
+      typeName,
+      typeId,
+      uomId,
+      unitId: uomId,
+      uomName,
+      unitName: uomName,
+      rate,
+    };
+  }, []);
+
+  const cacheSnapshotRawMaterials = useCallback((list) => {
+    (list || []).forEach((item) => {
+      const id = item?.id ?? item?.rawMaterialId;
+      if (id != null && id !== '') {
+        rmCacheRef.current.set(String(id), item);
       }
     });
-    (snapshotCategoriesList || []).forEach((c) => {
-      if (c.name && !map.has(String(c.name).toLowerCase())) {
-        map.set(String(c.name).toLowerCase(), { id: c.id, name: c.name });
+  }, []);
+
+  const snapshotCategories = useMemo(() => {
+    const map = new Map();
+    const registerCat = (cId, cName) => {
+      if (!cName) return;
+      const key = String(cName).trim().toLowerCase();
+      const numericId = Number(cId) || 0;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { id: numericId > 0 ? numericId : cName, name: cName });
+      } else if (numericId > 0 && !(Number(existing.id) > 0)) {
+        map.set(key, { id: numericId, name: existing.name });
       }
+    };
+    (snapshotCategoriesList || []).forEach((c) => {
+      registerCat(c.id, c.name);
+    });
+    (localRawMaterials || []).forEach((m) => {
+      registerCat(m.catId || m.rawMaterialCatId, m.categoryName || m.category);
+    });
+    (allCategoriesItems || []).forEach((m) => {
+      registerCat(m.catId || m.rawMaterialCatId, m.categoryName || m.category);
     });
     if (map.size === 0 && Array.isArray(localCategoryTypes) && localCategoryTypes.length > 0) {
       localCategoryTypes.forEach((t) => {
-        if (t.name) map.set(String(t.name).toLowerCase(), { id: t.id, name: t.name });
+        registerCat(t.id, t.name);
       });
     }
     return Array.from(map.values());
-  }, [localRawMaterials, snapshotCategoriesList, localCategoryTypes]);
+  }, [localRawMaterials, allCategoriesItems, snapshotCategoriesList, localCategoryTypes]);
 
   // Load category masters for snapshot dropdown when open
   useEffect(() => {
@@ -643,6 +750,149 @@ const RightDrawerRecipeSnapshot = ({
     };
   }, [isOpen]);
 
+  // Direct paginated search across All Categories when no specific category is selected
+  useEffect(() => {
+    if (!isOpen || !showAddRM || newRMCatId) return;
+
+    let isMounted = true;
+    const searchTerm = rmSearch.trim();
+    const reqKey = `ALL::${searchTerm}::${unitId || 0}::${subUnitId || 0}`;
+    rmFetchKeyRef.current = reqKey;
+    rmLoadingMoreRef.current = false;
+    rmHasMoreRef.current = false;
+    setRmPage(1);
+    setRmHasMore(false);
+    setRmLoadingMore(false);
+
+    const fetchAllCategoriesItems = async () => {
+      setLoadingCategoryRM(true);
+      try {
+        const res = await getAllRawMaterialItems(
+          0,
+          0,
+          true,
+          searchTerm,
+          1,
+          RAW_MATERIAL_PAGE_SIZE,
+          unitId,
+          subUnitId
+        );
+        if (!isMounted || rmFetchKeyRef.current !== reqKey) return;
+
+        const { items: rawPage, hasMore } = extractRawMaterialPage(
+          res,
+          1,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        const formatted = rawPage.map((m) => formatSnapshotRawMaterial(m));
+        cacheSnapshotRawMaterials(formatted);
+        setAllCategoriesItems(mergePaginatedItems([], formatted, 1));
+        setRmPage(1);
+        rmHasMoreRef.current = hasMore;
+        setRmHasMore(hasMore);
+      } catch (err) {
+        console.warn('getAllRawMaterialItems search error in snapshot:', err);
+        if (isMounted && rmFetchKeyRef.current === reqKey) {
+          setAllCategoriesItems([]);
+          rmHasMoreRef.current = false;
+          setRmHasMore(false);
+        }
+      } finally {
+        if (isMounted) setLoadingCategoryRM(false);
+      }
+    };
+
+    fetchAllCategoriesItems();
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    isOpen,
+    showAddRM,
+    newRMCatId,
+    rmSearch,
+    unitId,
+    subUnitId,
+    formatSnapshotRawMaterial,
+    cacheSnapshotRawMaterials,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (rmSearchTimerRef.current) {
+        clearTimeout(rmSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSnapshotRmSearch = useCallback((term) => {
+    const trimmed = (term ?? '').trim();
+    if (rmSearchTimerRef.current) {
+      clearTimeout(rmSearchTimerRef.current);
+    }
+    if (trimmed === rmSearchRef.current) return;
+    rmSearchTimerRef.current = setTimeout(() => {
+      rmSearchRef.current = trimmed;
+      setRmSearch(trimmed);
+    }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  const handleSnapshotRmLoadMore = useCallback(async () => {
+    if (
+      newRMCatId ||
+      !rmHasMoreRef.current ||
+      rmLoadingMoreRef.current ||
+      loadingCategoryRM
+    ) {
+      return;
+    }
+
+    const reqKey = rmFetchKeyRef.current;
+    const activeSearch = rmSearchRef.current;
+    const nextPage = rmPage + 1;
+    rmLoadingMoreRef.current = true;
+    setRmLoadingMore(true);
+
+    try {
+      const res = await getAllRawMaterialItems(
+        0,
+        0,
+        true,
+        activeSearch,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE,
+        unitId,
+        subUnitId
+      );
+      if (rmFetchKeyRef.current !== reqKey) return;
+
+      const { items: rawPage, hasMore } = extractRawMaterialPage(
+        res,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      const formatted = rawPage.map((m) => formatSnapshotRawMaterial(m));
+      cacheSnapshotRawMaterials(formatted);
+      setAllCategoriesItems((prev) => mergePaginatedItems(prev, formatted, nextPage));
+      setRmPage(nextPage);
+      rmHasMoreRef.current = hasMore;
+      setRmHasMore(hasMore);
+    } catch (err) {
+      console.warn('Failed to load more raw materials in snapshot:', err);
+    } finally {
+      rmLoadingMoreRef.current = false;
+      setRmLoadingMore(false);
+    }
+  }, [
+    newRMCatId,
+    rmPage,
+    loadingCategoryRM,
+    unitId,
+    subUnitId,
+    formatSnapshotRawMaterial,
+    cacheSnapshotRawMaterials,
+  ]);
+
   // Fetch backend raw materials dynamically when category is selected in snapshot via getRawMaterialByCategory API
   useEffect(() => {
     if (!newRMCatId) {
@@ -667,34 +917,10 @@ const RightDrawerRecipeSnapshot = ({
           ? data
           : data?.["Raw Material Details"] || data?.rawMaterials || data?.items || data?.content || [];
         if (isMounted && Array.isArray(list)) {
-          const formatted = list.map((item) => {
-            const id = item.id || item.rawMaterialId;
-            const name = item.nameEnglish || item.rawMaterialName || item.name || item.materialName || 'Item';
-            const uomId = item.unit?.id || item.unitId || item.uomId || 0;
-            const uomName =
-              item.unit?.nameEnglish ||
-              item.unit?.name ||
-              item.unit?.symbolEnglish ||
-              item.uomName ||
-              item.unitName ||
-              item.baseUom ||
-              'kg';
-            const rate = item.supplierRate ?? item.rate ?? item.lastPurchaseRate ?? 0;
-            return {
-              id,
-              rawMaterialId: id,
-              name,
-              rawMaterialName: name,
-              categoryName: item.rawMaterialCat?.nameEnglish || item.categoryName || matchedCat?.name || '',
-              catId: item.rawMaterialCat?.id || item.rawMaterialCatId || catId,
-              rawMaterialCatId: item.rawMaterialCat?.id || item.rawMaterialCatId || catId,
-              uomId,
-              unitId: uomId,
-              uomName,
-              unitName: uomName,
-              rate,
-            };
-          });
+          const formatted = list.map((item) =>
+            formatSnapshotRawMaterial(item, matchedCat?.name || '', catId)
+          );
+          cacheSnapshotRawMaterials(formatted);
           setBackendCategoryItems(formatted);
         }
       } catch (err) {
@@ -707,27 +933,56 @@ const RightDrawerRecipeSnapshot = ({
     return () => {
       isMounted = false;
     };
-  }, [newRMCatId, snapshotCategories]);
+  }, [newRMCatId, snapshotCategories, formatSnapshotRawMaterial, cacheSnapshotRawMaterials]);
 
   const filteredSnapshotRawMaterials = useMemo(() => {
-    if (!newRMCatId) return localRawMaterials;
-    if (backendCategoryItems.length > 0) return backendCategoryItems;
-    const filterLower = String(newRMCatId).toLowerCase();
-    return localRawMaterials.filter((m) => {
-      const mCatName = String(m.categoryName || m.category || '').toLowerCase();
-      const mTypeName = String(m.typeName || '').toLowerCase();
-      const mCatId = String(m.catId || m.rawMaterialCatId || '');
-      const mTypeId = String(m.typeId || m.rawMaterialCatTypeId || '');
-      return (
-        mCatId === String(newRMCatId) ||
-        mTypeId === String(newRMCatId) ||
-        mCatName === filterLower ||
-        mCatName.includes(filterLower) ||
-        mTypeName === filterLower ||
-        mTypeName.includes(filterLower)
+    let baseList = [];
+    if (!newRMCatId) {
+      baseList =
+        allCategoriesItems.length > 0 || rmSearch.trim()
+          ? allCategoriesItems
+          : localRawMaterials;
+    } else if (backendCategoryItems.length > 0) {
+      baseList = backendCategoryItems;
+    } else {
+      const filterLower = String(newRMCatId).toLowerCase();
+      baseList = localRawMaterials.filter((m) => {
+        const mCatName = String(m.categoryName || m.category || '').toLowerCase();
+        const mTypeName = String(m.typeName || '').toLowerCase();
+        const mCatId = String(m.catId || m.rawMaterialCatId || '');
+        const mTypeId = String(m.typeId || m.rawMaterialCatTypeId || '');
+        return (
+          mCatId === String(newRMCatId) ||
+          mTypeId === String(newRMCatId) ||
+          mCatName === filterLower ||
+          mCatName.includes(filterLower) ||
+          mTypeName === filterLower ||
+          mTypeName.includes(filterLower)
+        );
+      });
+    }
+
+    if (newRMId) {
+      const existsInBase = baseList.some(
+        (m) => String(m.id || m.rawMaterialId) === String(newRMId)
       );
-    });
-  }, [localRawMaterials, newRMCatId, backendCategoryItems]);
+      if (!existsInBase) {
+        const cached = rmCacheRef.current.get(String(newRMId));
+        if (cached) {
+          return [cached, ...baseList];
+        }
+      }
+    }
+
+    return baseList;
+  }, [
+    localRawMaterials,
+    allCategoriesItems,
+    rmSearch,
+    newRMCatId,
+    backendCategoryItems,
+    newRMId,
+  ]);
 
   useEffect(() => {
     if (categoryTypes && categoryTypes.length > 0) setLocalCategoryTypes(categoryTypes);
@@ -1381,17 +1636,23 @@ const RightDrawerRecipeSnapshot = ({
                   </div>
 
                   {/* Row 1: Category Filter & Raw Material */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                     <div className="sm:col-span-5">
-                      <label className="text-[10px] font-semibold text-gray-600 block mb-1">
-                        Category Filter
-                      </label>
+                      <div className="h-5 flex items-center mb-1">
+                        <label className="text-[10px] font-semibold text-gray-600 leading-none">
+                          Category Filter
+                        </label>
+                      </div>
                       <SearchableSelect
-                        value={newRMCatId}
+                        value={String(newRMCatId ?? '')}
                         onChange={(e) => {
+                          rmSelectReqRef.current = '';
                           setNewRMCatId(e.target.value);
                           setNewRMId('');
                           setNewRMName('');
+                          if (rmSearchTimerRef.current) clearTimeout(rmSearchTimerRef.current);
+                          rmSearchRef.current = '';
+                          setRmSearch('');
                         }}
                         options={[
                           { value: '', label: 'All Categories' },
@@ -1401,13 +1662,13 @@ const RightDrawerRecipeSnapshot = ({
                           })),
                         ]}
                         placeholder="All Categories"
-                        className="w-full text-xs"
+                        className="w-full h-9 text-xs"
                       />
                     </div>
 
                     <div className="sm:col-span-7">
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="text-[10px] font-semibold text-gray-600 block">
+                      <div className="h-5 flex items-center justify-between gap-2 mb-1">
+                        <label className="text-[10px] font-semibold text-gray-600 leading-none">
                           Raw Material <span className="text-rose-500">*</span>
                         </label>
                         <QuickAddIcon
@@ -1418,18 +1679,81 @@ const RightDrawerRecipeSnapshot = ({
                       <SearchableSelect
                         value={newRMId}
                         loading={loadingCategoryRM}
-                        onChange={(e) => {
+                        onSearch={!newRMCatId ? handleSnapshotRmSearch : undefined}
+                        onLoadMore={!newRMCatId ? handleSnapshotRmLoadMore : undefined}
+                        hasMore={!newRMCatId && rmHasMore}
+                        loadingMore={!newRMCatId && rmLoadingMore}
+                        onChange={async (e) => {
                           const val = e.target.value;
+                          rmSelectReqRef.current = String(val || '');
                           setNewRMId(val);
-                          const matched = filteredSnapshotRawMaterials.find(
-                            (m) => String(m.id || m.rawMaterialId) === String(val)
-                          );
+                          if (!val) {
+                            setNewRMName('');
+                            setNewRMUom('kg');
+                            setNewRMUnitId(0);
+                            setNewRMRate(0);
+                            return;
+                          }
+
+                          const resolveCatValue = (catIdVal, catNameVal) => {
+                            const numericId = Number(catIdVal) || 0;
+                            const cleanName = String(catNameVal || '').trim().toLowerCase();
+                            const foundCat = snapshotCategories.find(
+                              (c) =>
+                                (numericId > 0 && Number(c.id) === numericId) ||
+                                (cleanName && String(c.name || '').trim().toLowerCase() === cleanName)
+                            );
+                            if (foundCat) return String(foundCat.id || foundCat.name);
+                            if (numericId > 0) return String(numericId);
+                            return catNameVal ? String(catNameVal) : '';
+                          };
+
+                          const matched =
+                            filteredSnapshotRawMaterials.find(
+                              (m) => String(m.id || m.rawMaterialId) === String(val)
+                            ) || rmCacheRef.current.get(String(val));
+
                           if (matched) {
+                            cacheSnapshotRawMaterials([matched]);
                             setNewRMName(matched.rawMaterialName || matched.name);
-                            setNewRMCatId(matched.catId || matched.rawMaterialCatId || newRMCatId || 0);
                             setNewRMUom(matched.uomName || matched.unitName || matched.uomSymbol || 'kg');
                             setNewRMUnitId(matched.uomId || matched.unitId || 0);
                             setNewRMRate(matched.rate || 0);
+
+                            const immediateCatVal = resolveCatValue(
+                              matched.catId || matched.rawMaterialCatId,
+                              matched.categoryName
+                            );
+                            if (immediateCatVal) {
+                              setNewRMCatId(immediateCatVal);
+                            }
+
+                            // If list response omitted category ID/name, auto-fetch via getRawMaterialById without disturbing newRMId
+                            if (!(Number(matched.catId || matched.rawMaterialCatId) > 0)) {
+                              try {
+                                const detailRes = await getRawMaterialById(val);
+                                if (rmSelectReqRef.current !== String(val)) return;
+                                const rawDetail =
+                                  detailRes?.data?.data?.['Raw Material Details']?.[0] ||
+                                  detailRes?.data?.data ||
+                                  detailRes?.data;
+                                if (rawDetail && typeof rawDetail === 'object') {
+                                  const enriched = formatSnapshotRawMaterial(rawDetail);
+                                  cacheSnapshotRawMaterials([
+                                    { ...matched, ...enriched },
+                                  ]);
+                                  const fetchedCatVal = resolveCatValue(
+                                    enriched.catId || enriched.rawMaterialCatId,
+                                    enriched.categoryName
+                                  );
+                                  if (fetchedCatVal) {
+                                    setNewRMCatId(fetchedCatVal);
+                                  }
+                                }
+                              } catch (err) {
+                                console.warn('getRawMaterialById category lookup failed:', err);
+                              }
+                            }
                           } else {
                             setNewRMName('');
                             setNewRMUom('kg');
@@ -1442,7 +1766,7 @@ const RightDrawerRecipeSnapshot = ({
                           label: `${m.rawMaterialName || m.name}${m.uomName || m.unitName || m.uomSymbol ? ` (${m.uomName || m.unitName || m.uomSymbol})` : ''}`,
                         }))}
                         placeholder={loadingCategoryRM ? "Loading items..." : "Select Raw Material..."}
-                        className="w-full text-xs"
+                        className="w-full h-9 text-xs"
                       />
                     </div>
                   </div>
@@ -2106,19 +2430,22 @@ const RightDrawerRecipeSnapshot = ({
             unitName: uomName,
             rate: 0,
           };
+          cacheSnapshotRawMaterials([newItem]);
           setLocalRawMaterials((prev) =>
             prev.some((m) => String(m.id || m.rawMaterialId) === String(created.id))
               ? prev
               : [newItem, ...prev]
           );
-          if (newRMCatId && String(newRMCatId) === String(created.rawMaterialCatId)) {
+          const createdCatStr = created.rawMaterialCatId ? String(created.rawMaterialCatId) : '';
+          if (createdCatStr) {
+            setNewRMCatId(createdCatStr);
+          }
+          if (newRMCatId && String(newRMCatId) === createdCatStr) {
             setBackendCategoryItems((prev) =>
               prev.some((m) => String(m.id || m.rawMaterialId) === String(created.id))
                 ? prev
                 : [newItem, ...prev]
             );
-          } else if (newRMCatId && String(newRMCatId) !== String(created.rawMaterialCatId)) {
-            setNewRMCatId('');
           }
           setNewRMId(String(created.id));
           setNewRMName(newItem.name);

@@ -2,7 +2,12 @@ import React from 'react';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PROPOSAL_STEPS } from './types';
 
-export const ProposalStepper = ({ currentStep, onSelectStep, maxCompletedStep = 1 }) => {
+export const ProposalStepper = ({
+  currentStep,
+  onSelectStep,
+  maxCompletedStep = 1,
+  hasProposalId = true,
+}) => {
   const percentage = Math.round((currentStep / PROPOSAL_STEPS.length) * 100);
 
   return (
@@ -30,9 +35,9 @@ export const ProposalStepper = ({ currentStep, onSelectStep, maxCompletedStep = 
           <button
             type="button"
             onClick={() => onSelectStep(currentStep + 1)}
-            disabled={currentStep >= PROPOSAL_STEPS.length}
+            disabled={currentStep >= PROPOSAL_STEPS.length || !hasProposalId}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-[#084E92] bg-white border border-[#084E92] hover:bg-blue-50 transition cursor-pointer shadow-2xs disabled:opacity-30 disabled:cursor-not-allowed"
-            title="Next Step"
+            title={!hasProposalId ? 'Complete and save Step 1 first' : 'Next Step'}
           >
             <ChevronRight size={16} />
           </button>
@@ -49,14 +54,23 @@ export const ProposalStepper = ({ currentStep, onSelectStep, maxCompletedStep = 
           {PROPOSAL_STEPS.map((step, index) => {
             const isCurrent = step.id === currentStep;
             const isCompleted = step.id < currentStep;
+            const isLocked = step.id > 1 && !hasProposalId;
 
             return (
               <React.Fragment key={step.id}>
                 {/* Step node */}
                 <div
                   onClick={() => onSelectStep(step.id)}
-                  className="flex items-center gap-1.5 sm:gap-2 shrink-0 group transition cursor-pointer hover:opacity-85"
-                  title={`Go to Step ${step.id}: ${step.title} (navigate without API call)`}
+                  className={`flex items-center gap-1.5 sm:gap-2 shrink-0 group transition ${
+                    isLocked
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'cursor-pointer hover:opacity-85'
+                  }`}
+                  title={
+                    isLocked
+                      ? 'Complete and save Step 1 (Proposal Details) first'
+                      : `Go to Step ${step.id}: ${step.title} (navigate without API call)`
+                  }
                 >
                   {/* Number / Check icon circle with background color */}
                   <div

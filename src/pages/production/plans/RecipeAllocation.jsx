@@ -7,6 +7,7 @@ import {
   Eye,
   Trash2,
   Plus,
+  Pencil,
   X,
   ChevronDown,
   ChevronUp,
@@ -19,7 +20,10 @@ import {
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PlanStepper } from './components/PlanStepper';
+import AddKitchenItemModal from '@/pages/production/menu-planning/AddKitchenItemModal';
+import AddStructureCategoryModal from '@/pages/production/menu-planning/AddStructureCategoryModal';
 import RightDrawerRecipeSnapshot from '@/pages/production/menu-planning/RightDrawerRecipeSnapshot';
+import { fetchMenuCategoryList } from '@/utils/finishedFoodCatalog';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import {
@@ -99,10 +103,10 @@ const getShortUnit = (unit) => {
 const destMatchesAlloc = (dest, alloc, fallbackOrgId = 0) => {
   const destOrgId = Number(
     dest?.destinationOrganizationId ||
-      dest?.destinationOutletId ||
-      dest?.organizationId ||
-      fallbackOrgId ||
-      0
+    dest?.destinationOutletId ||
+    dest?.organizationId ||
+    fallbackOrgId ||
+    0
   );
   const destSubId = Number(dest?.destinationSubOutletId || dest?.subOutletId || 0);
   const destLocId = Number(dest?.destinationLocationId || dest?.subLocationId || 0);
@@ -508,6 +512,8 @@ const findMatchingSlotRecipe = (item, slotRecipes = []) => {
   return null;
 };
 
+const EMPTY_ARRAY = [];
+
 export const RecipeAllocation = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -724,6 +730,14 @@ export const RecipeAllocation = () => {
           kitchenMenuItemId: item.kitchenMenuItemId || idx + 1,
           mealSlotId: Number(item.mealSlotId || 0),
           mealStructureDetailId: Number(item.mealStructureDetailId || 0),
+          recipeCategoryId:
+            Number(
+              item.recipeCategoryId ||
+                item.kitchenMenuCategoryId ||
+                item.menuCategoryId ||
+                matchedSlotRecipe?.kitchenMenuCategoryId ||
+                0
+            ) || null,
           recipeName: item.recipeName || `Recipe ${idx + 1}`,
           recipeCategoryName: item.recipeCategoryName || 'Main Course',
           mealTypeId: item.mealTypeId || 1,
@@ -970,8 +984,246 @@ export const RecipeAllocation = () => {
   }, [recipes, selectedMealStructure]);
 
   // Recipe Snapshot Drawer State
+  // Recipe Snapshot Drawer & Add Recipe Modals State
   const [selectedSnapshotRecipe, setSelectedSnapshotRecipe] = useState(null);
   const [isSnapshotOpen, setIsSnapshotOpen] = useState(false);
+  const [isAddCategoryModalOpen, setIsAddCategoryModalOpen] = useState(false);
+  const [customCategorySlots, setCustomCategorySlots] = useState([]);
+  const [categoryAddModal, setCategoryAddModal] = useState(null);
+  const [menuCategories, setMenuCategories] = useState([]);
+
+  const handleAddCategoryForProduction = ({
+    kitchenMenuCategoryId,
+    categoryName,
+    slotName,
+    sequence,
+    shiftValue,
+    mealTypeId,
+    mealStructureId,
+  }) => {
+    const label = slotName || categoryName || 'Category';
+    const resolvedShift =
+      mealStructureOptions.find((o) => String(o.value) === String(shiftValue)) ||
+      (selectedMealStructure !== 'ALL'
+        ? mealStructureOptions.find((o) => String(o.value) === String(selectedMealStructure))
+        : null) ||
+      mealStructureOptions[0] ||
+      null;
+    const targetMealTypeId = Number(
+      mealTypeId || resolvedShift?.mealTypeId || prefillData?.mealTypeId || 1
+    );
+    const targetMealStructureId = mealStructureId
+      ? Number(mealStructureId)
+      : resolvedShift?.mealStructureId
+        ? Number(resolvedShift.mealStructureId)
+        : null;
+    const targetShiftValue = String(
+      resolvedShift?.value || targetMealStructureId || targetMealTypeId || ''
+    );
+
+    const newSlot = {
+      id: `prod-cat-${kitchenMenuCategoryId}-${targetShiftValue}-${Date.now()}`,
+      kitchenMenuCategoryId: Number(kitchenMenuCategoryId),
+      categoryName,
+      slotName: label,
+      sequence: Number(sequence) || customCategorySlots.length + 1,
+      shiftValue: targetShiftValue,
+      mealTypeId: targetMealTypeId,
+      mealTypeName: resolvedShift?.label || mealTypesMap[targetMealTypeId]?.name || 'Shift',
+      mealStructureId: targetMealStructureId,
+    };
+    setCustomCategorySlots((prev) => [...prev, newSlot]);
+    notify.success(`Category "${label}" added for this production plan.`);
+  };
+
+  const handleRemoveCustomCategorySlot = (slotId) => {
+    setCustomCategorySlots((prev) => prev.filter((s) => s.id !== slotId));
+  };
+
+  const visibleCustomCategorySlots = useMemo(() => {
+    return customCategorySlots.filter((cs) => {
+      if (selectedMealStructure !== 'ALL' && cs.shiftValue && String(cs.shiftValue) !== String(selectedMealStructure)) {
+        return false;
+      }
+      const catLabel = String(cs.slotName || cs.categoryName || '').trim().toLowerCase();
+      const hasRecipeAlready = recipes.some((r) => {
+        const sameShift = cs.shiftValue
+          ? isRecipeInMealStructure(r, cs.shiftValue)
+          : Number(r.mealTypeId) === Number(cs.mealTypeId);
+        if (!sameShift) return false;
+        const rCatId = Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0);
+        const rCatName = String(r.recipeCategoryName || '').trim().toLowerCase();
+        return (
+          (cs.kitchenMenuCategoryId > 0 && rCatId === Number(cs.kitchenMenuCategoryId)) ||
+          (catLabel && rCatName === catLabel)
+        );
+      });
+      return !hasRecipeAlready;
+    });
+  }, [customCategorySlots, selectedMealStructure, recipes]);
+
+  const existingStructureSlotsForProduction = useMemo(() => {
+    const fromRecipes = (recipes || []).map((r, idx) => ({
+      kitchenMenuCategoryId: Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0),
+      mealStructureId: r.mealStructureId ? Number(r.mealStructureId) : null,
+      mealTypeId: r.mealTypeId ? Number(r.mealTypeId) : null,
+      shiftValue: String(r.mealStructureId || r.mealTypeId || r.mealTypeName || ''),
+      sequence: idx + 1,
+    }));
+    return [...fromRecipes, ...customCategorySlots];
+  }, [recipes, customCategorySlots]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchMenuCategoryList()
+      .then((list) => {
+        if (mounted && Array.isArray(list)) setMenuCategories(list);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleOpenCategoryRecipeModal = async (recipe, mode = 'add') => {
+    const categoryName = recipe?.recipeCategoryName || 'General';
+    let resolvedCategoryId =
+      Number(
+        recipe?.recipeCategoryId ||
+          recipe?.kitchenMenuCategoryId ||
+          recipe?.menuCategoryId ||
+          0
+      ) || 0;
+
+    if (!resolvedCategoryId) {
+      let cats = menuCategories;
+      if (!Array.isArray(cats) || cats.length === 0) {
+        try {
+          cats = await fetchMenuCategoryList();
+          setMenuCategories(cats || []);
+        } catch {
+          cats = [];
+        }
+      }
+      const normName = String(categoryName).trim().toLowerCase();
+      const matchedCat = (cats || []).find(
+        (c) => String(c.nameEnglish || c.label || '').trim().toLowerCase() === normName
+      );
+      if (matchedCat) {
+        resolvedCategoryId = Number(matchedCat.id || 0);
+      }
+    }
+
+    const matchedShift =
+      mealStructureOptions.find((opt) => isRecipeInMealStructure(recipe, opt.value)) ||
+      mealStructureOptions[0] ||
+      null;
+    const mealTypeId = Number(recipe?.mealTypeId || matchedShift?.mealTypeId || prefillData?.mealTypeId || 1);
+    const mealTypeName =
+      recipe?.mealTypeName ||
+      matchedShift?.label ||
+      mealTypesMap[mealTypeId]?.name ||
+      prefillData?.mealTypeName ||
+      'Shift';
+    const paxVal = Number(recipe?.actualPax || recipe?.plannedPax || prefillData?.totalPlannedPax || 100);
+    const detailId = Number(recipe?.mealStructureDetailId || 0);
+    const daySlotId = Number(recipe?.mealSlotId || 0);
+
+    const normCatName = String(categoryName).trim().toLowerCase();
+    const isEditMode = mode === 'edit';
+    const matchingCategoryRecipes = isEditMode
+      ? recipes.filter((r) => {
+          const sameShift = matchedShift
+            ? isRecipeInMealStructure(r, matchedShift.value)
+            : Number(r.mealTypeId) === mealTypeId;
+          if (!sameShift) return false;
+          const rCatId = Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0);
+          const rCatName = String(r.recipeCategoryName || 'General').trim().toLowerCase();
+          return (
+            (resolvedCategoryId > 0 && rCatId === resolvedCategoryId) ||
+            (normCatName && rCatName === normCatName)
+          );
+        })
+      : [];
+
+    const initialSelectedMenuItemIds = matchingCategoryRecipes
+      .map((r) => r.kitchenMenuItemId)
+      .filter(Boolean);
+    const initialSelectedItems = matchingCategoryRecipes
+      .filter((r) => r.kitchenMenuItemId)
+      .map((r) => ({
+        id: r.kitchenMenuItemId,
+        kitchenMenuItemId: r.kitchenMenuItemId,
+        nameEnglish: r.recipeName,
+        categoryName: r.recipeCategoryName,
+        categoryId: r.recipeCategoryId,
+        price: r.costPerPortion,
+        recipeCostingData: r.recipeCostingData,
+      }));
+
+    const slotObj = {
+      id: 'slot-1',
+      mealStructureDetailId: detailId,
+      daySlotId,
+      kitchenMenuCategoryId: resolvedCategoryId,
+      kitchenMenuCategoryName: categoryName,
+      mealSlotName: categoryName,
+    };
+
+    const preselectedSlotKey =
+      detailId > 0
+        ? String(detailId)
+        : daySlotId > 0
+          ? String(daySlotId)
+          : resolvedCategoryId > 0
+            ? `cat-${resolvedCategoryId}`
+            : 'slot-1';
+
+    setCategoryAddModal({
+      mode: isEditMode ? 'edit' : 'add',
+      slotObj,
+      preselectedSlotKey,
+      categoryId: resolvedCategoryId || null,
+      categoryName,
+      mealTypeId,
+      mealTypeName,
+      shiftOpt: matchedShift,
+      pax: paxVal,
+      rateSource: recipe?.rateSource || 'LAST_PURCHASE',
+      initialSelectedMenuItemIds,
+      initialSelectedItems,
+    });
+  };
+
+  const categoryModalSlots = useMemo(
+    () => (categoryAddModal?.slotObj ? [categoryAddModal.slotObj] : EMPTY_ARRAY),
+    [categoryAddModal]
+  );
+
+  const categoryModalActiveShift = useMemo(
+    () =>
+      categoryAddModal
+        ? {
+            mealTypeId: categoryAddModal.mealTypeId,
+            mealTypeName: categoryAddModal.mealTypeName,
+            plannedPax: categoryAddModal.pax,
+            expectedPax: categoryAddModal.pax,
+          }
+        : null,
+    [categoryAddModal]
+  );
+
+  const categoryModalExcludedIds = useMemo(() => {
+    if (!categoryAddModal) return EMPTY_ARRAY;
+    return recipes
+      .filter((r) =>
+        categoryAddModal.shiftOpt
+          ? isRecipeInMealStructure(r, categoryAddModal.shiftOpt.value)
+          : Number(r.mealTypeId) === Number(categoryAddModal.mealTypeId)
+      )
+      .map((r) => r.kitchenMenuItemId)
+      .filter(Boolean);
+  }, [categoryAddModal, recipes]);
 
   // Callback to update raw materials for a specific recipe
   const handleUpdateRecipeRawMaterials = (recipeId, updatedRawMaterials) => {
@@ -1236,15 +1488,15 @@ export const RecipeAllocation = () => {
                   const unit = m.unitName || m.uomSymbol || m.uomName || saved?.unitName || saved?.uomSymbol || saved?.uomName || '';
                   const normalizedSaved = saved
                     ? normalizeAdditionalMaterial(
-                        saved,
-                        idx,
-                        fetchedDests,
-                        organizationId,
-                        organizationName,
-                        subOutletId,
-                        subOutletName,
-                        step1Dests
-                      )
+                      saved,
+                      idx,
+                      fetchedDests,
+                      organizationId,
+                      organizationName,
+                      subOutletId,
+                      subOutletName,
+                      step1Dests
+                    )
                     : null;
                   const resolvedAllocs =
                     Array.isArray(m.allocations) && m.allocations.length > 0
@@ -1313,10 +1565,10 @@ export const RecipeAllocation = () => {
       step1Dests && step1Dests.length > 0
         ? step1Dests
         : extractUniqueDestinationsFromItems(
-            state.items || prefillData.items || [],
-            organizationId,
-            organizationName
-          );
+          state.items || prefillData.items || [],
+          organizationId,
+          organizationName
+        );
     return rawMats.map((m, idx) =>
       normalizeAdditionalMaterial(
         m,
@@ -2244,14 +2496,14 @@ export const RecipeAllocation = () => {
           ...(source === 'pax'
             ? { targetPax: num }
             : {
-                targetWeight: num,
-                ...(weightUnitId ? { targetWeightUnitId: Number(weightUnitId) } : {}),
-              }),
+              targetWeight: num,
+              ...(weightUnitId ? { targetWeightUnitId: Number(weightUnitId) } : {}),
+            }),
           ...(subOutletId && Number(subOutletId) > 0
             ? {
-                subOutletId: Number(subOutletId),
-                materialCenterSubOutletId: Number(subOutletId),
-              }
+              subOutletId: Number(subOutletId),
+              materialCenterSubOutletId: Number(subOutletId),
+            }
             : {}),
         };
 
@@ -2268,10 +2520,10 @@ export const RecipeAllocation = () => {
           extractWeightUnitId(cData) || extractWeightUnitId(currentRecipe);
         const updatedWeightSymbol = getShortUnit(
           cData.scaledWeightUnitSymbol ||
-            cData.displayScaledWeightUnitSymbol ||
-            cData.uomSymbol ||
-            currentRecipe.uomSymbol ||
-            currentRecipe.unitName
+          cData.displayScaledWeightUnitSymbol ||
+          cData.uomSymbol ||
+          currentRecipe.uomSymbol ||
+          currentRecipe.unitName
         );
         const resolvedPax =
           source === 'weight' && cData.scaledPax != null
@@ -2385,20 +2637,20 @@ export const RecipeAllocation = () => {
           : {}),
         ...(portionQty > 0
           ? {
-              portionQuantity: portionQty,
-              ...(portionUnitId ? { portionUnitId } : {}),
-              portionUnitSymbol,
-            }
+            portionQuantity: portionQty,
+            ...(portionUnitId ? { portionUnitId } : {}),
+            portionUnitSymbol,
+          }
           : {}),
         ...(source === 'plannedQty'
           ? {
-              totalWeight: num,
-              ...(weightUnitId
-                ? { totalWeightUnitId: weightUnitId, targetWeightUnitId: weightUnitId }
-                : {}),
-              totalWeightUnitSymbol: weightUnitSymbol,
-              targetWeightUnitSymbol: weightUnitSymbol,
-            }
+            totalWeight: num,
+            ...(weightUnitId
+              ? { totalWeightUnitId: weightUnitId, targetWeightUnitId: weightUnitId }
+              : {}),
+            totalWeightUnitSymbol: weightUnitSymbol,
+            targetWeightUnitSymbol: weightUnitSymbol,
+          }
           : { pax: num }),
       };
 
@@ -2492,10 +2744,10 @@ export const RecipeAllocation = () => {
       prev.map((r) =>
         r.id === recipeId
           ? {
-              ...r,
-              actualPax: val,
-              plannedPax: val !== '' ? Number(val) : 0,
-            }
+            ...r,
+            actualPax: val,
+            plannedPax: val !== '' ? Number(val) : 0,
+          }
           : r
       )
     );
@@ -2520,11 +2772,11 @@ export const RecipeAllocation = () => {
       prev.map((r) =>
         r.id === recipeId
           ? {
-              ...r,
-              totalPlannedQty: val,
-              plannedQty: val !== '' ? Number(val) : 0,
-              expectedQty: val !== '' ? Number(val) : 0,
-            }
+            ...r,
+            totalPlannedQty: val,
+            plannedQty: val !== '' ? Number(val) : 0,
+            expectedQty: val !== '' ? Number(val) : 0,
+          }
           : r
       )
     );
@@ -2565,6 +2817,314 @@ export const RecipeAllocation = () => {
   const handleDeleteRecipe = (recipeId) => {
     setRecipes((prev) => prev.filter((r) => r.id !== recipeId));
     notify.info('Recipe removed from production plan');
+  };
+
+  const buildNewRecipesForAllocation = ({
+    chosenItems = [],
+    existingList = [],
+    shiftOpt = null,
+    pax = 0,
+    rateSource = 'LAST_PURCHASE',
+    mealStructureDetailId = 0,
+    mealSlotId = 0,
+  }) => {
+    const targetMealTypeId = Number(shiftOpt?.mealTypeId || prefillData?.mealTypeId || existingList[0]?.mealTypeId || 1);
+    const targetMealTypeName =
+      shiftOpt?.label ||
+      mealTypesMap[targetMealTypeId]?.name ||
+      prefillData?.mealTypeName ||
+      existingList[0]?.mealTypeName ||
+      'Shift';
+    const targetMealStructureId = shiftOpt?.mealStructureId ? Number(shiftOpt.mealStructureId) : null;
+    const targetMealStructureName = shiftOpt?.label || targetMealTypeName;
+
+    const baseDests =
+      Array.isArray(state.destinations) && state.destinations.length > 0
+        ? state.destinations
+        : extractUniqueDestinationsFromItems(existingList, organizationId, organizationName);
+
+    const destList =
+      baseDests.length > 0
+        ? baseDests
+        : [
+          {
+            destinationOrganizationId: organizationId,
+            destinationOrganizationName: organizationName || 'Outlet',
+            destinationSubOutletId: subOutletId > 0 ? subOutletId : null,
+            destinationSubOutletName: subOutletId > 0 ? subOutletName || null : null,
+            destinationLocationId: null,
+            destinationLocationName: subOutletName || '-',
+            transferRequired: false,
+            notes: '',
+          },
+        ];
+
+    const newRecipes = [];
+    let skippedDupCount = 0;
+
+    chosenItems.forEach((item, idx) => {
+      const kId = Number(item.id);
+      const isDuplicate = existingList.some(
+        (r) =>
+          Number(r.kitchenMenuItemId) === kId &&
+          (shiftOpt ? isRecipeInMealStructure(r, shiftOpt.value) : Number(r.mealTypeId) === targetMealTypeId)
+      );
+      if (isDuplicate) {
+        skippedDupCount += 1;
+        return;
+      }
+
+      const cData = item.costingData || {};
+      const portionSize = Number(cData.perPersonConsumptionQuantity ?? 0.1) || 0.1;
+      const portionUnitName = getShortUnit(
+        cData.perPersonConsumptionUnitSymbol || cData.uomSymbol || 'kg'
+      );
+      const portionUnitId =
+        Number(extractPortionUnitId(cData) || getUnitIdByNameOrSymbol(portionUnitName) || 0);
+
+      const scaledWeight =
+        cData.scaledWeight != null
+          ? Number(cData.scaledWeight) || 0
+          : Number((pax * portionSize).toFixed(3));
+      const unitName = getShortUnit(
+        cData.scaledWeightUnitSymbol ||
+        cData.displayScaledWeightUnitSymbol ||
+        cData.uomSymbol ||
+        portionUnitName ||
+        'kg'
+      );
+      const unitId =
+        Number(extractWeightUnitId(cData) || getUnitIdByNameOrSymbol(unitName) || portionUnitId || 0);
+
+      const costPerPortion = Number(cData.costPerPerson ?? item.price ?? 0) || 0;
+      const newLocalId = `added-${kId}-${Date.now()}-${idx}`;
+
+      const baseRecipeObj = {
+        id: newLocalId,
+        rawId: 0,
+        productionPlanItemId: 0,
+        menuPlanDayItemId: 0,
+        kitchenMenuItemId: kId,
+        mealSlotId: Number(mealSlotId || 0),
+        mealStructureDetailId: Number(mealStructureDetailId || 0),
+        recipeCategoryId: Number(item.recipeCategoryId || item.categoryId || 0) || null,
+        recipeName: item.nameEnglish || item.name || `Recipe #${kId}`,
+        recipeCategoryName: item.categoryName || 'General',
+        mealTypeId: targetMealTypeId,
+        mealTypeName: targetMealTypeName,
+        mealStructureId: targetMealStructureId,
+        mealStructureName: targetMealStructureName,
+        shiftId: null,
+        shiftName: targetMealStructureName,
+        actualPax: String(pax),
+        plannedPax: pax,
+        totalPlannedQty: scaledWeight,
+        plannedQty: scaledWeight,
+        expectedQty: scaledWeight,
+        unitName,
+        uomSymbol: unitName,
+        portionSize,
+        portionUnitId,
+        unitId,
+        scaledWeightUnitId: unitId,
+        portionUnitName,
+        costPerPortion,
+        rateSource,
+        status: 'PLANNED',
+        remarks: '',
+        recipeCostingData: cData,
+      };
+
+      baseRecipeObj.rawMaterials = mapRawMaterialsFromCosting(
+        cData?.ingredients || cData?.rawMaterials || [],
+        rateSource,
+        pax,
+        [],
+        baseRecipeObj
+      );
+      baseRecipeObj.captainRecipes = mapCaptainRecipesFromCosting(
+        cData?.captainRecipes || [],
+        rateSource,
+        pax,
+        [],
+        baseRecipeObj
+      );
+
+      let defaultAssigned = false;
+      const builtAllocs = destList.map((d, dIdx) => {
+        const alloc = buildRecipeAllocFromDest(
+          d,
+          baseRecipeObj,
+          existingList.length + idx,
+          dIdx,
+          organizationId,
+          organizationName
+        );
+        const matchesDefault = isCreationUnitDest(d, organizationId, subOutletId);
+        if (matchesDefault && !defaultAssigned) {
+          defaultAssigned = true;
+          alloc.allocatedPax = pax;
+          alloc.allocatedQty = scaledWeight;
+        }
+        return alloc;
+      });
+
+      if (!defaultAssigned && builtAllocs.length > 0) {
+        builtAllocs[0].allocatedPax = pax;
+        builtAllocs[0].allocatedQty = scaledWeight;
+      }
+
+      baseRecipeObj.allocations = builtAllocs;
+      newRecipes.push(baseRecipeObj);
+    });
+
+    return { newRecipes, skippedDupCount, targetMealTypeId, targetMealTypeName };
+  };
+
+  const insertRecipesIntoCategoryOrder = (list, newRecipes, shiftOpt, targetMealTypeId) => {
+    const next = [...list];
+    newRecipes.forEach((nr) => {
+      const nrCat = String(nr.recipeCategoryName || 'General').trim().toLowerCase();
+      let lastMatchIdx = -1;
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        const sameShift = shiftOpt
+          ? isRecipeInMealStructure(next[i], shiftOpt.value)
+          : Number(next[i].mealTypeId) === targetMealTypeId;
+        const sameCat =
+          String(next[i].recipeCategoryName || 'General').trim().toLowerCase() === nrCat;
+        if (sameShift && sameCat) {
+          lastMatchIdx = i;
+          break;
+        }
+      }
+      if (lastMatchIdx >= 0) {
+        next.splice(lastMatchIdx + 1, 0, nr);
+      } else {
+        next.push(nr);
+      }
+    });
+    return next;
+  };
+
+  const handleAddRecipes = ({
+    chosenItems = [],
+    shiftOpt = null,
+    pax = 0,
+    rateSource = 'LAST_PURCHASE',
+    mealStructureDetailId = 0,
+    mealSlotId = 0,
+  }) => {
+    if (!Array.isArray(chosenItems) || chosenItems.length === 0) return;
+
+    const existingList = recipesRef.current || [];
+    const { newRecipes, skippedDupCount, targetMealTypeId, targetMealTypeName } =
+      buildNewRecipesForAllocation({
+        chosenItems,
+        existingList,
+        shiftOpt,
+        pax,
+        rateSource,
+        mealStructureDetailId,
+        mealSlotId,
+      });
+
+    if (newRecipes.length > 0) {
+      setRecipes((prev) =>
+        insertRecipesIntoCategoryOrder(prev, newRecipes, shiftOpt, targetMealTypeId)
+      );
+      setExpandedRecipeId(newRecipes[0].id);
+      if (
+        selectedMealStructure !== 'ALL' &&
+        shiftOpt &&
+        String(shiftOpt.value) !== String(selectedMealStructure)
+      ) {
+        setSelectedMealStructure(String(shiftOpt.value));
+      }
+      notify.success(`Added ${newRecipes.length} recipe${newRecipes.length === 1 ? '' : 's'} to ${targetMealTypeName}.`);
+    }
+    if (skippedDupCount > 0) {
+      notify.info(`${skippedDupCount} recipe${skippedDupCount === 1 ? ' is' : 's are'} already present in ${targetMealTypeName}.`);
+    }
+  };
+
+  const handleSaveCategoryRecipes = ({
+    chosenItems = [],
+    modalState,
+    mode = 'add',
+  }) => {
+    if (!modalState || !Array.isArray(chosenItems) || chosenItems.length === 0) return;
+
+    const normalizedChosen = chosenItems.map((item) => ({
+      ...item,
+      categoryName: modalState.categoryName || item.categoryName || 'General',
+      recipeCategoryId: modalState.categoryId || item.categoryId || null,
+      costingData: item.recipeCostingData || item.costingData || {},
+    }));
+
+    if (mode !== 'edit') {
+      handleAddRecipes({
+        chosenItems: normalizedChosen,
+        shiftOpt: modalState.shiftOpt,
+        pax: modalState.pax,
+        rateSource: modalState.rateSource,
+        mealStructureDetailId: modalState.slotObj?.mealStructureDetailId || 0,
+        mealSlotId: modalState.slotObj?.daySlotId || 0,
+      });
+      return;
+    }
+
+    const existingList = recipesRef.current || [];
+    const shiftOpt = modalState.shiftOpt;
+    const targetMealTypeId = Number(
+      modalState.mealTypeId || shiftOpt?.mealTypeId || prefillData?.mealTypeId || 1
+    );
+    const targetCatId = Number(modalState.categoryId || 0);
+    const normCatName = String(modalState.categoryName || 'General').trim().toLowerCase();
+    const chosenIdSet = new Set(normalizedChosen.map((it) => Number(it.id)));
+
+    const isInTargetCategory = (r) => {
+      const sameShift = shiftOpt
+        ? isRecipeInMealStructure(r, shiftOpt.value)
+        : Number(r.mealTypeId) === targetMealTypeId;
+      if (!sameShift) return false;
+      const rCatId = Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0);
+      const rCatName = String(r.recipeCategoryName || 'General').trim().toLowerCase();
+      return (
+        (targetCatId > 0 && rCatId === targetCatId) ||
+        (normCatName && rCatName === normCatName)
+      );
+    };
+
+    const retainedList = existingList.filter(
+      (r) => !isInTargetCategory(r) || chosenIdSet.has(Number(r.kitchenMenuItemId))
+    );
+    const removedCount = existingList.length - retainedList.length;
+
+    const { newRecipes } = buildNewRecipesForAllocation({
+      chosenItems: normalizedChosen,
+      existingList: retainedList,
+      shiftOpt,
+      pax: modalState.pax,
+      rateSource: modalState.rateSource,
+      mealStructureDetailId: modalState.slotObj?.mealStructureDetailId || 0,
+      mealSlotId: modalState.slotObj?.daySlotId || 0,
+    });
+
+    if (removedCount === 0 && newRecipes.length === 0) {
+      return;
+    }
+
+    const nextRecipes = insertRecipesIntoCategoryOrder(
+      retainedList,
+      newRecipes,
+      shiftOpt,
+      targetMealTypeId
+    );
+    setRecipes(nextRecipes);
+    if (newRecipes.length > 0) {
+      setExpandedRecipeId(newRecipes[0].id);
+    }
+    notify.success(`Updated recipes in ${modalState.categoryName || 'category'}.`);
   };
 
   // Allocation updates for a specific recipe
@@ -2751,18 +3311,18 @@ export const RecipeAllocation = () => {
               : r.rawMaterials,
             allocations: Array.isArray(savedItem.allocations) && savedItem.allocations.length > 0
               ? r.allocations.map((a, aIdx) => {
-                  const savedAlloc =
-                    savedItem.allocations.find((sa) => destMatchesAlloc(a, sa, organizationId)) ||
-                    savedItem.allocations[aIdx];
-                  const allocId = Number(savedAlloc?.id || savedAlloc?.productionPlanItemAllocationId || a.rawId || 0);
-                  return savedAlloc
-                    ? {
-                        ...a,
-                        id: allocId > 0 ? allocId : a.id,
-                        rawId: allocId,
-                      }
-                    : a;
-                })
+                const savedAlloc =
+                  savedItem.allocations.find((sa) => destMatchesAlloc(a, sa, organizationId)) ||
+                  savedItem.allocations[aIdx];
+                const allocId = Number(savedAlloc?.id || savedAlloc?.productionPlanItemAllocationId || a.rawId || 0);
+                return savedAlloc
+                  ? {
+                    ...a,
+                    id: allocId > 0 ? allocId : a.id,
+                    rawId: allocId,
+                  }
+                  : a;
+              })
               : r.allocations,
           };
         })
@@ -2791,19 +3351,19 @@ export const RecipeAllocation = () => {
             allocations:
               Array.isArray(savedMat.allocations) && savedMat.allocations.length > 0
                 ? (m.allocations || []).map((a, aIdx) => {
-                    const savedAlloc =
-                      savedMat.allocations.find((sa) => destMatchesAlloc(a, sa, organizationId)) ||
-                      savedMat.allocations[aIdx];
-                    const allocId = Number(
-                      savedAlloc?.id ||
-                        savedAlloc?.productionPlanAdditionalMaterialAllocationId ||
-                        a.rawId ||
-                        0
-                    );
-                    return savedAlloc
-                      ? { ...a, id: allocId > 0 ? allocId : a.id, rawId: allocId }
-                      : a;
-                  })
+                  const savedAlloc =
+                    savedMat.allocations.find((sa) => destMatchesAlloc(a, sa, organizationId)) ||
+                    savedMat.allocations[aIdx];
+                  const allocId = Number(
+                    savedAlloc?.id ||
+                    savedAlloc?.productionPlanAdditionalMaterialAllocationId ||
+                    a.rawId ||
+                    0
+                  );
+                  return savedAlloc
+                    ? { ...a, id: allocId > 0 ? allocId : a.id, rawId: allocId }
+                    : a;
+                })
                 : m.allocations,
           };
         })
@@ -3206,10 +3766,10 @@ export const RecipeAllocation = () => {
         const extractedIndents = Array.isArray(indentResult)
           ? indentResult
           : indentResult?.storeIndents ||
-            indentResult?.items ||
-            indentResult?.indents ||
-            indentResult?.data ||
-            null;
+          indentResult?.items ||
+          indentResult?.indents ||
+          indentResult?.data ||
+          null;
         if (Array.isArray(extractedIndents)) {
           storeIndentsData = extractedIndents;
         }
@@ -3269,8 +3829,8 @@ export const RecipeAllocation = () => {
                 : payload.items,
             additionalMaterials:
               Array.isArray(savedData?.additionalMaterials) &&
-              savedData.additionalMaterials.length > 0 &&
-              savedData.additionalMaterials.some((m) => m.rawMaterialName || m.materialName)
+                savedData.additionalMaterials.length > 0 &&
+                savedData.additionalMaterials.some((m) => m.rawMaterialName || m.materialName)
                 ? savedData.additionalMaterials
                 : enrichedAdditionalMaterials,
             storeIndents:
@@ -3434,6 +3994,16 @@ export const RecipeAllocation = () => {
                 </SelectContent>
               </Select>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsAddCategoryModalOpen(true)}
+              title="Add a category to this shift structure (won't affect master structure)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-[#084E92] bg-blue-50 border border-blue-200 hover:bg-blue-100 transition cursor-pointer"
+            >
+              <Plus size={14} />
+              Add Category
+            </button>
           </div>
         </div>
 
@@ -3455,15 +4025,16 @@ export const RecipeAllocation = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredRecipes.length === 0 ? (
+                {filteredRecipes.length === 0 && visibleCustomCategorySlots.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-gray-400 text-xs">
                       No recipes configured for {activeMealType}.
                     </td>
                   </tr>
                 ) : (
-                  filteredRecipes.map((recipe) => {
-                    const isExpanded = expandedRecipeId === recipe.id;
+                  <>
+                    {filteredRecipes.map((recipe) => {
+                      const isExpanded = expandedRecipeId === recipe.id;
                     const allocatedQtySum = (recipe.allocations || []).reduce(
                       (sum, a) => sum + (Number(a.allocatedQty) || 0),
                       0
@@ -3516,8 +4087,8 @@ export const RecipeAllocation = () => {
                               onChange={(e) => handlePaxChange(recipe.id, e.target.value)}
                               placeholder="0"
                               className={`w-16 h-7 px-2 text-xs font-semibold text-center bg-white rounded-lg border focus:outline-none ${isPaxExceeded
-                                  ? 'border-rose-400 text-rose-600 focus:border-rose-500 ring-1 ring-rose-300'
-                                  : 'border-slate-200 text-slate-800 focus:border-[#084E92]'
+                                ? 'border-rose-400 text-rose-600 focus:border-rose-500 ring-1 ring-rose-300'
+                                : 'border-slate-200 text-slate-800 focus:border-[#084E92]'
                                 }`}
                               title={
                                 isPaxExceeded
@@ -3593,6 +4164,14 @@ export const RecipeAllocation = () => {
                           {/* Actions */}
                           <td className="py-3.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCategoryRecipeModal(recipe, 'edit')}
+                                className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                title={`Edit recipes in ${recipe.recipeCategoryName || 'General'}`}
+                              >
+                                <Pencil size={14} />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3675,7 +4254,7 @@ export const RecipeAllocation = () => {
                                             <td className="py-2.5 px-3 text-gray-500">
                                               {alloc.destinationSubOutletName ||
                                                 (alloc.destinationLocationName &&
-                                                alloc.destinationLocationName !== 'Main Kitchen'
+                                                  alloc.destinationLocationName !== 'Main Kitchen'
                                                   ? alloc.destinationLocationName
                                                   : '') ||
                                                 '-'}
@@ -3690,8 +4269,8 @@ export const RecipeAllocation = () => {
                                                 }
                                                 placeholder="0"
                                                 className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none ${isPaxExceeded
-                                                    ? 'border-rose-300 text-rose-600 focus:border-rose-500'
-                                                    : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
+                                                  ? 'border-rose-300 text-rose-600 focus:border-rose-500'
+                                                  : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
                                                   }`}
                                               />
                                             </td>
@@ -3746,7 +4325,56 @@ export const RecipeAllocation = () => {
                         )}
                       </React.Fragment>
                     );
-                  })
+                  })}
+                {visibleCustomCategorySlots.map((cs) => (
+                  <tr key={cs.id} className="hover:bg-slate-50/50 bg-slate-50/20">
+                    <td className="py-3.5 px-3">
+                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
+                        {cs.slotName || cs.categoryName}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 text-slate-400 italic whitespace-nowrap">
+                      Not Added
+                    </td>
+                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-slate-400">-</td>
+                    <td className="py-3.5 px-3 text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenCategoryRecipeModal({
+                              recipeCategoryId: cs.kitchenMenuCategoryId,
+                              kitchenMenuCategoryId: cs.kitchenMenuCategoryId,
+                              recipeCategoryName: cs.slotName || cs.categoryName,
+                              mealTypeId: cs.mealTypeId,
+                              mealTypeName: cs.mealTypeName,
+                              mealStructureDetailId: 0,
+                              mealSlotId: 0,
+                            }, 'add')
+                          }
+                          className="p-1 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                          title={`Add recipe in ${cs.slotName || cs.categoryName}`}
+                        >
+                          <Plus size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomCategorySlot(cs.id)}
+                          className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                          title={`Remove category ${cs.slotName || cs.categoryName}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                  </>
                 )}
               </tbody>
             </table>
@@ -3917,7 +4545,7 @@ export const RecipeAllocation = () => {
                     }))}
                     placeholder={
                       selectedCategoryIds.length === 0 &&
-                      String(newMatType || '').toLowerCase().includes('raw')
+                        String(newMatType || '').toLowerCase().includes('raw')
                         ? 'Select category or All Categories first...'
                         : loadingCategoryRM
                           ? 'Loading items...'
@@ -4022,8 +4650,8 @@ export const RecipeAllocation = () => {
                     const matchedRm =
                       Number(mat.rawMaterialId || 0) > 0
                         ? allRawMaterials.find(
-                            (rm) => Number(rm.rawMaterialId || rm.id) === Number(mat.rawMaterialId)
-                          )
+                          (rm) => Number(rm.rawMaterialId || rm.id) === Number(mat.rawMaterialId)
+                        )
                         : null;
                     const resolvedName =
                       mat.materialName ||
@@ -4037,8 +4665,8 @@ export const RecipeAllocation = () => {
                     const matchedUnit =
                       resolvedUomId > 0
                         ? allUnits.find(
-                            (u) => Number(u.id || u.unitId || u.uomId) === resolvedUomId
-                          )
+                          (u) => Number(u.id || u.unitId || u.uomId) === resolvedUomId
+                        )
                         : null;
                     const resolvedUnit =
                       mat.unitName ||
@@ -4245,7 +4873,7 @@ export const RecipeAllocation = () => {
                                               <td className="py-2.5 px-3 text-gray-500">
                                                 {alloc.destinationSubOutletName ||
                                                   (alloc.destinationLocationName &&
-                                                  alloc.destinationLocationName !== 'Main Kitchen'
+                                                    alloc.destinationLocationName !== 'Main Kitchen'
                                                     ? alloc.destinationLocationName
                                                     : '') ||
                                                   '-'}
@@ -4386,6 +5014,42 @@ export const RecipeAllocation = () => {
           materialsByType={materialsByType}
         />
       )}
+      {/* Category-Wise Add / Edit Recipe Modal */}
+      <AddKitchenItemModal
+        isOpen={Boolean(categoryAddModal)}
+        onClose={() => setCategoryAddModal(null)}
+        onSaveSlotRecipes={({ chosenItems, mode }) =>
+          handleSaveCategoryRecipes({
+            chosenItems,
+            modalState: categoryAddModal,
+            mode,
+          })
+        }
+        slots={categoryModalSlots}
+        unitId={organizationId}
+        subUnitId={subOutletId}
+        activeShift={categoryModalActiveShift}
+        preselectedSlotDetailId={categoryAddModal?.preselectedSlotKey || null}
+        initialSelectedMenuItemIds={categoryAddModal?.initialSelectedMenuItemIds || EMPTY_ARRAY}
+        initialSelectedItems={categoryAddModal?.initialSelectedItems || EMPTY_ARRAY}
+        mode={categoryAddModal?.mode || 'add'}
+        excludeMenuItemIds={categoryModalExcludedIds}
+      />
+
+      <AddStructureCategoryModal
+        isOpen={isAddCategoryModalOpen}
+        onClose={() => setIsAddCategoryModalOpen(false)}
+        onConfirm={handleAddCategoryForProduction}
+        shiftLabel={activeMealType}
+        existingSlots={existingStructureSlotsForProduction}
+        shiftOptions={mealStructureOptions}
+        defaultShiftValue={
+          selectedMealStructure !== 'ALL'
+            ? selectedMealStructure
+            : mealStructureOptions[0]?.value || ''
+        }
+      />
+
       {/* Confirmation Modal for Global Shift Change on Additional Raw Materials */}
       {pendingGlobalShift && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">

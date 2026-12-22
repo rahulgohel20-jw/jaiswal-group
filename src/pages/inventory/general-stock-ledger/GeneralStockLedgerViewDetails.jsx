@@ -313,9 +313,11 @@ const GeneralStockLedgerViewDetails = () => {
               value={
                 ledgerRecord.itemType === 'RAW_MATERIAL'
                   ? 'Raw Material'
-                  : ledgerRecord.itemType === 'ASSET'
-                  ? 'Asset'
-                  : ledgerRecord.itemType
+                  : ledgerRecord.itemType === 'FINISHED_FOOD'
+                    ? 'Finished Food'
+                    : ledgerRecord.itemType === 'ASSET'
+                      ? 'Asset'
+                      : ledgerRecord.itemType
               }
             />
             <InfoCard

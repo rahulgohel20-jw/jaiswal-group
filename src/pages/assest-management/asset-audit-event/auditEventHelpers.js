@@ -1,4 +1,10 @@
-import { getUnscannedAssetAuditItems } from '@/services/apiServices';
+import {
+  getAllEmployees,
+  getEmployeeById,
+  getPages,
+  getUnscannedAssetAuditItems,
+  getUserRightsByRole,
+} from '@/services/apiServices';
 
 export const AUDIT_STATUS_CONFIG = {
   NOT_STARTED: {
@@ -13,6 +19,10 @@ export const AUDIT_STATUS_CONFIG = {
     label: 'Paused',
     className: 'text-orange-700 border-orange-200 bg-orange-50',
   },
+  PENDING_APPROVAL: {
+    label: 'Pending Approval',
+    className: 'text-purple-700 border-purple-200 bg-purple-50',
+  },
   COMPLETED: {
     label: 'Completed',
     className: 'text-emerald-700 border-emerald-200 bg-emerald-50',
@@ -21,6 +31,30 @@ export const AUDIT_STATUS_CONFIG = {
     label: 'Cancelled',
     className: 'text-red-700 border-red-200 bg-red-50',
   },
+};
+
+export const DISCREPANCY_STATUS_OPTIONS = [
+  { value: 'MISSING', label: 'Missing', className: 'bg-red-50 text-red-700 border-red-200' },
+  { value: 'SENT_FOR_REPAIR', label: 'Sent for Repair', className: 'bg-amber-50 text-amber-800 border-amber-200' },
+  { value: 'TRANSFERRED', label: 'Transferred', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+  { value: 'DAMAGED', label: 'Damaged', className: 'bg-orange-50 text-orange-700 border-orange-200' },
+  { value: 'OTHER', label: 'Other', className: 'bg-gray-100 text-gray-700 border-gray-200' },
+];
+
+export const DISCREPANCY_STATUS_MAP = DISCREPANCY_STATUS_OPTIONS.reduce((acc, item) => {
+  acc[item.value] = item;
+  return acc;
+}, {});
+
+export const getDiscrepancyStatusMeta = (status) => {
+  const key = String(status || '').toUpperCase();
+  return (
+    DISCREPANCY_STATUS_MAP[key] || {
+      value: key,
+      label: status || 'Unknown',
+      className: 'bg-gray-100 text-gray-700 border-gray-200',
+    }
+  );
 };
 
 export const isAuditWindowExpired = (endDateTimeStr) => {
@@ -104,6 +138,8 @@ export const filterAuditAssets = (
       asset?.serialNumber,
       asset?.locationName,
       asset?.uuid,
+      asset?.discrepancyStatus,
+      asset?.remarks,
       ...(asset?.unitLocationNames || []),
       ...(asset?.unscannedQrUuids || []),
       ...(asset?.subDetails || []).map((s) => s?.uuid || s?.serialNumber),
@@ -230,6 +266,41 @@ const normalizeUnscannedItem = (item, idx) => {
     ? item.unitLocationNames.filter(Boolean).join(', ')
     : '';
 
+  const assignedQty = Number(item?.assignedQty ?? 0) || 0;
+  const scannedQty = Number(item?.scannedQty ?? 0) || 0;
+  const reconciledQty = Number(item?.reconciledQty ?? item?.discrepancyQty ?? 0) || 0;
+  const unaccountedQtyRaw =
+    item?.unaccountedQty ??
+    item?.remainingUnaccountedQty ??
+    Math.max(0, Number(remainingQty || 0) - reconciledQty);
+  const unaccountedQty = Math.max(0, Number(unaccountedQtyRaw) || 0);
+
+  const existingDiscrepancies = Array.isArray(item?.existingDiscrepancies || item?.discrepancies)
+    ? (item.existingDiscrepancies || item.discrepancies).map((d, dIdx) => ({
+        id: d?.id ?? d?.discrepancyId ?? `disc-${idx}-${dIdx}`,
+        assetId: d?.assetId ?? item?.assetId ?? item?.id ?? null,
+        uuid: d?.uuid || '',
+        qty: Number(d?.qty ?? d?.quantity ?? 1) || 1,
+        discrepancyStatus: d?.discrepancyStatus || d?.status || 'OTHER',
+        remarks: d?.remarks || '',
+        recordedBy: d?.recordedBy ?? null,
+        recordedByName: d?.recordedByName || '',
+        recordedAt: d?.recordedAt || '',
+      }))
+    : [];
+
+  const custodians = Array.isArray(item?.custodians || item?.expectedCustodians)
+    ? (item.custodians || item.expectedCustodians)
+        .map((c) => {
+          if (typeof c === 'string') return { type: '', id: null, name: c };
+          const type = String(c?.type || c?.custodianType || '').toUpperCase();
+          const id = c?.id ?? c?.value ?? c?.custodianValue ?? null;
+          const name = c?.name || c?.custodianName || c?.label || '';
+          return name || id ? { type, id, name: name || `${type} #${id}` } : null;
+        })
+        .filter(Boolean)
+    : [];
+
   return {
     id: item?.id ?? item?.assetId ?? item?.assetQrId ?? `unscanned-${idx}`,
     assetId: item?.assetId ?? item?.id ?? null,
@@ -241,19 +312,19 @@ const normalizeUnscannedItem = (item, idx) => {
     serialNumber: item?.serialNumber || '',
     unitLocationNames,
     locationName,
+    custodians,
     uuid: item?.uuid || item?.qrUuid || item?.qrCode || '',
     unscannedQrUuids: Array.isArray(item?.unscannedQrUuids)
       ? item.unscannedQrUuids.filter(Boolean)
       : [],
-    assignedQty: Number(item?.assignedQty ?? 0),
-    scannedQty: Number(item?.scannedQty ?? 0),
-    assignedQty: Number(item?.assignedQty ?? 0) || 0,
-    scannedQty: Number(item?.scannedQty ?? 0) || 0,
+    assignedQty,
+    scannedQty,
+    reconciledQty,
+    unaccountedQty,
     remainingQty: Number(remainingQty) || 0,
     scanStatus: item?.scanStatus || '',
-    generatedQrCount: Number(item?.generatedQrCount ?? 0),
     generatedQrCount: Number(item?.generatedQrCount ?? 0) || 0,
-    scanStatus: item?.scanStatus || '',
+    existingDiscrepancies,
     subDetails,
   };
 };
@@ -267,6 +338,9 @@ export const normalizeUnscannedResponse = (res) => {
   const items = list.map(normalizeUnscannedItem);
 
   const computedTotalItems = items.reduce((sum, item) => sum + (Number(item.remainingQty) || 0), 0);
+  const computedReconciledQty = items.reduce((sum, item) => sum + (Number(item.reconciledQty) || 0), 0);
+  const computedUnaccountedQty = items.reduce((sum, item) => sum + (Number(item.unaccountedQty) || 0), 0);
+
   const totalAssets =
     raw && typeof raw === 'object' && !Array.isArray(raw)
       ? Number(
@@ -287,10 +361,28 @@ export const normalizeUnscannedResponse = (res) => {
       )
       : computedTotalItems;
 
+  const totalReconciledQty =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && raw.totalReconciledQty != null
+      ? Number(raw.totalReconciledQty)
+      : computedReconciledQty;
+
+  const totalUnaccountedQty =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && raw.totalUnaccountedQty != null
+      ? Number(raw.totalUnaccountedQty)
+      : computedUnaccountedQty;
+
+  const readyForSubmission =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.readyForSubmission === 'boolean'
+      ? raw.readyForSubmission
+      : totalUnaccountedQty === 0;
+
   return {
     items,
     totalAssets: Number.isFinite(totalAssets) ? totalAssets : items.length,
     totalItems: Number.isFinite(totalItems) ? totalItems : computedTotalItems,
+    totalReconciledQty: Number.isFinite(totalReconciledQty) ? totalReconciledQty : computedReconciledQty,
+    totalUnaccountedQty: Number.isFinite(totalUnaccountedQty) ? totalUnaccountedQty : computedUnaccountedQty,
+    readyForSubmission,
   };
 };
 
@@ -300,8 +392,232 @@ export const normalizeUnscannedResponse = (res) => {
 export const fetchUnscannedAssetsForEvent = async (auditEventId) => {
   const eventId = Number(auditEventId);
   if (!eventId) {
-    return { items: [], totalAssets: 0, totalItems: 0 };
+    return {
+      items: [],
+      totalAssets: 0,
+      totalItems: 0,
+      totalReconciledQty: 0,
+      totalUnaccountedQty: 0,
+      readyForSubmission: false,
+    };
   }
   const res = await getUnscannedAssetAuditItems(eventId, '');
   return normalizeUnscannedResponse(res);
+};
+
+/**
+ * Resolves employees eligible to approve asset audits based on User Rights / Role Rights
+ * (checks Asset Audit Approval / Approve Asset Audit page rights or Asset Audit Event approve right, plus Admin).
+ */
+export const fetchRightsBasedAuditApprovers = async (organizationId = null) => {
+  try {
+    const [empRes, pagesRes] = await Promise.all([
+      getAllEmployees(0).catch(() => null),
+      getPages(false, true).catch(() => null),
+    ]);
+
+    const empBody = empRes?.data?.data ?? empRes?.data ?? empRes;
+    const rawEmployees = Array.isArray(empBody)
+      ? empBody
+      : Array.isArray(empBody?.content)
+        ? empBody.content
+        : Array.isArray(empBody?.employees)
+          ? empBody.employees
+          : [];
+
+    const modules = pagesRes?.data?.data?.ModuleWiseUserRights ?? [];
+    const approvalPageIds = new Set();
+    const auditEventPageIds = new Set();
+    modules.forEach((m) => {
+      (m.userRightsPages ?? []).forEach((p) => {
+        const name = String(p.pagename || p.pageName || '').trim().toLowerCase();
+        const pid = Number(p.pageId ?? p.pageid ?? p.id ?? 0);
+        if (!pid) return;
+        if (
+          name === 'asset audit approval' ||
+          name === 'approve asset audit' ||
+          name === 'audit approval'
+        ) {
+          approvalPageIds.add(pid);
+        }
+        if (name === 'asset audit event') {
+          auditEventPageIds.add(pid);
+        }
+      });
+    });
+
+    const uniqueRoleIds = Array.from(
+      new Set(
+        rawEmployees
+          .map((e) => Number(e?.roleId ?? e?.role?.id ?? 0))
+          .filter((id) => id > 0)
+      )
+    );
+
+    const eligibleRoleIds = new Set();
+    await Promise.all(
+      uniqueRoleIds.map(async (roleId) => {
+        try {
+          const rRes = await getUserRightsByRole(roleId);
+          const userRights = rRes?.data?.data?.UserRights ?? [];
+          let hasRight = false;
+          userRights.forEach((mod) => {
+            (mod.userRights ?? []).forEach((right) => {
+              const pid = Number(right.pageid ?? right.pageId ?? 0);
+              if (approvalPageIds.has(pid)) {
+                if (
+                  right.view ||
+                  right.add ||
+                  right.edit ||
+                  right.approve ||
+                  right.canApprove
+                ) {
+                  hasRight = true;
+                }
+              }
+              if (auditEventPageIds.has(pid)) {
+                if (right.approve || right.canApprove || right.isApprove) {
+                  hasRight = true;
+                }
+              }
+            });
+          });
+          if (hasRight) {
+            eligibleRoleIds.add(String(roleId));
+          }
+        } catch {
+          // Skip role rights lookup errors individually
+        }
+      })
+    );
+
+    const orgIdNum = Number(organizationId || 0);
+    const eligible = rawEmployees.filter((emp) => {
+      if (!emp || emp.active === false || emp.isActive === false || emp.deleted === true) {
+        return false;
+      }
+      const userType = String(emp.userType || emp.roleName || emp.role?.name || '').toUpperCase();
+      const isRoleAdmin =
+        userType.includes('ADMIN') ||
+        emp.isAdmin === true ||
+        emp.is_admin === true;
+      const empRoleId = String(emp.roleId ?? emp.role?.id ?? '');
+      const hasRoleRight = eligibleRoleIds.has(empRoleId);
+
+      if (!isRoleAdmin && !hasRoleRight) return false;
+
+      if (orgIdNum > 0 && Array.isArray(emp.accessAssignments) && emp.accessAssignments.length > 0) {
+        const hasOrgAccess = emp.accessAssignments.some(
+          (a) =>
+            Number(a?.outletId || 0) === orgIdNum ||
+            Number(a?.organizationId || 0) === orgIdNum ||
+            String(a?.userLevel || '').toUpperCase() === 'GROUP' ||
+            String(a?.userLevel || '').toUpperCase() === 'SUB_COMPANY'
+        );
+        if (!hasOrgAccess && !isRoleAdmin) return false;
+      }
+      return true;
+    });
+
+    return eligible.map((emp) => {
+      const fullName =
+        [emp.firstName, emp.middlename, emp.lastName].filter(Boolean).join(' ').trim() ||
+        emp.fullName ||
+        emp.name ||
+        emp.username ||
+        `User #${emp.id}`;
+      const roleLabel = emp.roleName || emp.role?.name || emp.userType || '';
+      return {
+        value: String(emp.id),
+        label: roleLabel ? `${fullName} (${roleLabel})` : fullName,
+        name: fullName,
+        roleLabel,
+      };
+    });
+  } catch (err) {
+    console.error('Failed to fetch rights-based audit approvers:', err);
+    return [];
+  }
+};
+
+let cachedAuditUserMap = null;
+let pendingAuditUserMapPromise = null;
+
+const formatEmployeeDisplayName = (emp) => {
+  if (!emp || typeof emp !== 'object') return '';
+  const full = [emp.firstName, emp.middlename, emp.lastName]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  return full || emp.fullName || emp.empname || emp.name || emp.username || '';
+};
+
+/**
+ * Loads and caches an ID -> Display Name map of employees for audit event/approval trails.
+ */
+export const fetchAuditUserMap = async (extraUserIds = []) => {
+  if (!cachedAuditUserMap) {
+    if (!pendingAuditUserMapPromise) {
+      pendingAuditUserMapPromise = getAllEmployees(0)
+        .then((res) => {
+          const body = res?.data?.data ?? res?.data ?? res;
+          const list = Array.isArray(body)
+            ? body
+            : Array.isArray(body?.content)
+              ? body.content
+              : Array.isArray(body?.employees)
+                ? body.employees
+                : [];
+          const map = {};
+          list.forEach((emp) => {
+            if (emp?.id != null) {
+              const name = formatEmployeeDisplayName(emp);
+              if (name) map[String(emp.id)] = name;
+            }
+          });
+          cachedAuditUserMap = map;
+          return map;
+        })
+        .catch(() => ({}))
+        .finally(() => {
+          pendingAuditUserMapPromise = null;
+        });
+    }
+    await pendingAuditUserMapPromise;
+  }
+
+  const map = cachedAuditUserMap || {};
+  const missingIds = (extraUserIds || [])
+    .map((id) => Number(id || 0))
+    .filter((id) => id > 0 && !map[String(id)]);
+
+  if (missingIds.length > 0) {
+    await Promise.all(
+      Array.from(new Set(missingIds)).map(async (uid) => {
+        try {
+          const res = await getEmployeeById(uid);
+          const emp = res?.data?.data ?? res?.data ?? res;
+          const name = formatEmployeeDisplayName(emp);
+          if (name) {
+            map[String(uid)] = name;
+          }
+        } catch {
+          // Ignore individual lookup failure
+        }
+      })
+    );
+  }
+
+  return { ...map };
+};
+
+export const resolveAuditUserName = (userId, explicitName = '', userMap = {}, fallback = '-') => {
+  const trimmedExplicit = String(explicitName || '').trim();
+  if (trimmedExplicit) return trimmedExplicit;
+  if (userId != null && userId !== '' && Number(userId) > 0) {
+    const mapped = userMap?.[String(userId)];
+    if (mapped) return mapped;
+    return `User #${userId}`;
+  }
+  return fallback;
 };

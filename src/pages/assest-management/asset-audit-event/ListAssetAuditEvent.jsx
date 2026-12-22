@@ -8,10 +8,11 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import {
   Calendar,
   CheckCircle2,
+  Clock3,
   Eye,
+  Filter,
   PauseCircle,
   PlayCircle,
-  Plus,
   CalendarClock,
   XCircle,
   Loader2,
@@ -44,8 +45,10 @@ import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
-import { PageErrorAlert } from '@/components/common/PageErrorAlert';
+import { CodeCell } from '@/components/common/CodeCell';
+import { SearchBar } from '@/components/common/SearchBar';
 import SearchableSelect from '@/utils/SearchableSelect';
+import { notify } from '@/utils/toast';
 
 // Helper to normalize backend response arrays
 const extractArray = (res) => {
@@ -59,14 +62,27 @@ const extractArray = (res) => {
 const AuditStatusBadge = ({ status }) => {
   const config = AUDIT_STATUS_CONFIG[status] || {
     label: status || 'Unknown',
-    className: 'text-gray-700 border-gray-200',
+    className: 'text-gray-600',
   };
   return (
-    <span className={`text-xs font-medium whitespace-nowrap ${config.className.replace(/\bbg-\S+/g, '')}`}>
+    <span
+      title={config.label}
+      className={`font-semibold text-xs block truncate max-w-full ${config.className.replace(/\bbg-\S+|\bborder-\S+/g, '').trim()}`}
+    >
       {config.label}
     </span>
   );
 };
+
+const TruncatedCell = ({
+  value,
+  widthClass = 'max-w-full',
+  className = 'text-gray-800 font-medium',
+}) => (
+  <span title={value || '—'} className={`block truncate text-xs ${className} ${widthClass}`}>
+    {value || '—'}
+  </span>
+);
 
 const ListAssetAuditEvent = () => {
   const { canAdd, canView } = usePagePermissions('Asset Audit Event');
@@ -74,7 +90,6 @@ const ListAssetAuditEvent = () => {
 
   const [auditEvents, setAuditEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
 
   // Pagination & Sorting States
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
@@ -83,6 +98,7 @@ const ListAssetAuditEvent = () => {
   const [totalRecords, setTotalRecords] = useState(0);
 
   // Filters State
+  const [searchQuery, setSearchQuery] = useState('');
   const [outletInput, setOutletInput] = useState('All');
   const [statusInput, setStatusInput] = useState('All');
   const [locationInput, setLocationInput] = useState('All');
@@ -147,7 +163,6 @@ const ListAssetAuditEvent = () => {
     if (!scopeReady) return;
     try {
       setLoading(true);
-      setLoadError('');
 
       const params = {
         page: pagination.pageIndex,
@@ -174,7 +189,9 @@ const ListAssetAuditEvent = () => {
       setTotalPages(responseData?.totalPages ?? 0);
       setTotalRecords(responseData?.totalElements ?? 0);
     } catch (err) {
-      setLoadError('Failed to load audit events.');
+      if (!err?.isHandled) {
+        notify.error(err, 'Failed to load audit events.');
+      }
     } finally {
       setLoading(false);
     }
@@ -207,10 +224,31 @@ const ListAssetAuditEvent = () => {
     }));
   }, [unitLocations]);
 
+  // Client-side search filtering over loaded events
+  const filteredAuditEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return auditEvents;
+    return auditEvents.filter((event) => {
+      const eventCode = String(
+        event.eventCode || `EVT-${String(event.id).padStart(4, '0')}`
+      ).toLowerCase();
+      const unitName = String(
+        event.organizationName || event.subOutletName || ''
+      ).toLowerCase();
+      const locationName = String(event.assetUnitLocationName || '').toLowerCase();
+      return (
+        eventCode.includes(q) ||
+        unitName.includes(q) ||
+        locationName.includes(q)
+      );
+    });
+  }, [auditEvents, searchQuery]);
+
   // Top Statistics Counters
   const stats = useMemo(() => {
     const startedCount = auditEvents.filter((e) => String(e.status || '').toUpperCase() === 'STARTED').length;
     const pausedCount = auditEvents.filter((e) => String(e.status || '').toUpperCase() === 'PAUSED').length;
+    const pendingApprovalCount = auditEvents.filter((e) => String(e.status || '').toUpperCase() === 'PENDING_APPROVAL').length;
     const completedCount = auditEvents.filter((e) => String(e.status || '').toUpperCase() === 'COMPLETED').length;
     const cancelledCount = auditEvents.filter((e) => String(e.status || '').toUpperCase() === 'CANCELLED').length;
 
@@ -235,6 +273,13 @@ const ListAssetAuditEvent = () => {
         icon: <PauseCircle size={18} />,
         iconBg: 'bg-[#FFEDD5]',
         iconColor: 'text-[#C2410C]',
+      },
+      {
+        title: 'Pending Approval',
+        value: String(pendingApprovalCount),
+        icon: <Clock3 size={18} />,
+        iconBg: 'bg-[#F3E8FF]',
+        iconColor: 'text-[#7E22CE]',
       },
       {
         title: 'Completed',
@@ -262,7 +307,7 @@ const ListAssetAuditEvent = () => {
           {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, '0')}
         </span>
       ),
-      size: 40,
+      size: 45,
       enableSorting: false,
     },
     {
@@ -270,13 +315,12 @@ const ListAssetAuditEvent = () => {
       accessorFn: (row) => row.id,
       header: ({ column }) => <DataGridColumnHeader title="EVENT ID" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => (
-        <button
-          type="button"
+        <CodeCell
+          code={row.original.eventCode || `EVT-${String(row.original.id).padStart(4, '0')}`}
+          maxWidth="max-w-full"
+          className="text-xs"
           onClick={() => navigate(`/assets/asset-audit-event/view/${row.original.id}`)}
-          className="font-semibold text-xs text-[#084E92] hover:underline cursor-pointer whitespace-nowrap inline-block"
-        >
-          {row.original.eventCode || `EVT-${String(row.original.id).padStart(4, '0')}`}
-        </button>
+        />
       ),
       size: 130,
       enableSorting: true,
@@ -287,11 +331,11 @@ const ListAssetAuditEvent = () => {
       accessorFn: (row) => row.organizationName || row.subOutletName || row.subOutletId,
       header: ({ column }) => <DataGridColumnHeader title="UNIT" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => (
-        <span className="text-xs text-gray-800 font-medium truncate block max-w-35">
-          {row.original.organizationName || row.original.subOutletName || `Unit #${row.original.organizationId}`}
-        </span>
+        <TruncatedCell
+          value={row.original.organizationName || row.original.subOutletName || `Unit #${row.original.organizationId}`}
+        />
       ),
-      size: 130,
+      size: 115,
       enableSorting: false,
     },
     {
@@ -299,23 +343,21 @@ const ListAssetAuditEvent = () => {
       accessorFn: (row) => row.assetUnitLocationName || row.assetUnitLocationId,
       header: ({ column }) => <DataGridColumnHeader title="LOCATION" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => (
-        <span className="text-xs text-gray-800 font-medium truncate block max-w-35" title={`${row.original.assetUnitLocationName}`}>
-          {row.original.assetUnitLocationName || '-'}
-        </span>
+        <TruncatedCell value={row.original.assetUnitLocationName} />
       ),
-      size: 130,
+      size: 180,
       enableSorting: false,
     },
     {
       id: 'auditStartDateTime',
       accessorFn: (row) => row.auditStartDateTime,
-      header: ({ column }) => <DataGridColumnHeader title="START DATE" column={column} className="my-2 text-xs whitespace-nowrap" />,
+      header: ({ column }) => <DataGridColumnHeader title="START DATE" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => (
-        <span className="text-gray-600 font-medium text-xs py-1 whitespace-nowrap">
+        <span className="text-gray-800 font-medium whitespace-nowrap text-xs">
           {formatDateOnly(row.original.auditStartDateTime)}
         </span>
       ),
-      size: 110,
+      size: 105,
       enableSorting: true,
       // Date comparator for chronological sorting
       sortingFn: (rowA, rowB, columnId) => {
@@ -327,12 +369,12 @@ const ListAssetAuditEvent = () => {
     {
       id: 'auditEndDateTime',
       accessorFn: (row) => row.auditEndDateTime,
-      header: ({ column }) => <DataGridColumnHeader title="END DATE" column={column} className="my-2 text-xs whitespace-nowrap" />,
+      header: ({ column }) => <DataGridColumnHeader title="END DATE" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => {
         const isExpired = isAuditWindowExpired(row.original.auditEndDateTime);
         return (
-          <div className="flex flex-col py-1 leading-tight">
-            <span className="text-xs font-medium text-gray-600 whitespace-nowrap">
+          <div className="flex flex-col leading-tight">
+            <span className="text-xs font-medium text-gray-800 whitespace-nowrap">
               {formatDateOnly(row.original.auditEndDateTime)}
             </span>
             {isExpired && (
@@ -357,75 +399,80 @@ const ListAssetAuditEvent = () => {
       accessorFn: (row) => row.status,
       header: ({ column }) => <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => <AuditStatusBadge status={row.original.status || 'NOT_STARTED'} />,
-      size: 110,
-      enableSorting: false,
-    },
-    {
-      id: 'remarks',
-      accessorFn: (row) => row.remarks,
-      header: ({ column }) => <DataGridColumnHeader title="REMARKS" column={column} className="my-2 text-xs" />,
-      cell: ({ row }) => (
-        <span className="text-xs text-gray-600 py-1 truncate block max-w-30" title={row.original.remarks}>
-          {row.original.remarks || '-'}
-        </span>
-      ),
-      size: 110,
+      size: 135,
       enableSorting: false,
     },
     {
       id: 'actions',
-      header: ({ column }) => <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs whitespace-nowrap" />,
+      header: ({ column }) => <DataGridColumnHeader title="ACTIONS" column={column} className="my-2 text-xs" />,
       cell: ({ row }) => {
         const event = row.original;
+        const statusUpper = String(event.status || '').toUpperCase();
         const isExpired = isAuditWindowExpired(event.auditEndDateTime);
-        const isCancelledOrDone = event.status === 'CANCELLED' || event.status === 'COMPLETED';
+        const isCancelledOrDone =
+          statusUpper === 'CANCELLED' ||
+          statusUpper === 'COMPLETED' ||
+          statusUpper === 'PENDING_APPROVAL';
 
         return (
-          <div className="flex items-center gap-2 py-1 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
             <button
               type="button"
               onClick={() => navigate(`/assets/asset-audit-event/view/${event.id}`)}
               title="View Report & Scans"
-              className="text-gray-500 hover:text-blue-600 transition cursor-pointer"
+              className="text-gray-500 hover:text-green-600 cursor-pointer p-0.5 rounded hover:bg-green-50 transition"
             >
-              <Eye size={17} />
+              <Eye size={16} />
             </button>
 
             {!isCancelledOrDone &&
               !isExpired &&
-              (event.status === 'PAUSED' ||
-                event.status === 'NOT_STARTED' ||
-                event.status === 'STARTED') && (
+              (statusUpper === 'PAUSED' ||
+                statusUpper === 'NOT_STARTED' ||
+                statusUpper === 'STARTED') && (
                 <button
                   type="button"
                   onClick={() => navigate(`/assets/asset-audit-event/create/${event.id}`)}
-                  title={event.status === 'PAUSED' ? 'Resume Scanning' : 'Start Scanning'}
-                  className="text-gray-500 hover:text-green-600 transition cursor-pointer"
+                  title={
+                    statusUpper === 'PAUSED'
+                      ? 'Resume Audit'
+                      : statusUpper === 'STARTED'
+                        ? 'Continue Audit'
+                        : 'Start Audit'
+                  }
+                  className="text-gray-500 hover:text-blue-600 cursor-pointer p-0.5 rounded hover:bg-blue-50 transition"
                 >
-                  <PlayCircle size={17} />
+                  <PlayCircle size={16} />
                 </button>
               )}
 
-            {event.status === 'NOT_STARTED' && isExpired && (
-              <button
-                type="button"
-                onClick={() => navigate(`/assets/asset-audit-event/create/${event.id}?mode=edit-date`)}
-                title="Expired: Extend End Date to Start"
-                className="text-amber-500 hover:text-amber-600 transition cursor-pointer"
-              >
-                <CalendarClock size={17} />
-              </button>
-            )}
+            {isExpired &&
+              (statusUpper === 'NOT_STARTED' ||
+                statusUpper === 'STARTED' ||
+                statusUpper === 'PAUSED') && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/assets/asset-audit-event/create/${event.id}?mode=edit-date`)}
+                  title={
+                    statusUpper === 'NOT_STARTED'
+                      ? 'Expired: Extend End Date to Start'
+                      : 'Expired: Extend End Date to Continue'
+                  }
+                  className="text-amber-500 hover:text-amber-600 cursor-pointer p-0.5 rounded hover:bg-amber-50 transition"
+                >
+                  <CalendarClock size={16} />
+                </button>
+              )}
           </div>
         );
       },
-      size: 80,
+      size: 75,
       enableSorting: false,
     },
   ], [pagination.pageIndex, pagination.pageSize, navigate]);
 
   const table = useReactTable({
-    data: auditEvents,
+    data: filteredAuditEvents,
     columns,
     pageCount: totalPages,
     state: {
@@ -443,27 +490,27 @@ const ListAssetAuditEvent = () => {
   if (!canView) return <AccessDenied pageTitle="Asset Audit Event" />;
 
   return (
-    <Container width="fluid">
-      <div className="pt-2 pb-6 mx-auto space-y-4 w-full max-w-full">
+    <Container>
+      <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title="Asset Audit Events"
           actions={
-            canAdd && (
-              <HeaderActionButton to="/assets/asset-audit-event/create" icon={<Plus className="w-3.5 h-3.5" />}>
-                Create New Audit Event
-              </HeaderActionButton>
-            )
+            <div className="flex items-center gap-2 flex-wrap">
+              {canAdd && (
+                <HeaderActionButton to="/assets/asset-audit-event/create">
+                  Create New Audit Event
+                </HeaderActionButton>
+              )}
+            </div>
           }
         />
 
-        <PageErrorAlert error={loadError} onRetry={fetchAuditEvents} className="my-3" />
-
         {/* 1. Statistics Cards Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-[#43474F]">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-[#43474F]">
           {stats.map((item) => (
             <div
               key={item.title}
-              className="bg-white border border-[#E5E7EB] rounded-2xl p-3 flex items-center justify-between shadow-2xs"
+              className="bg-white border border-[#E7EAF0] rounded-2xl p-3 flex items-center justify-between shadow-2xs"
             >
               <div className={`w-8 h-8 rounded-xl ${item.iconBg} ${item.iconColor} flex items-center justify-center shrink-0`}>
                 {item.icon}
@@ -476,10 +523,19 @@ const ListAssetAuditEvent = () => {
           ))}
         </div>
 
-        {/* 2. Filters (Unit, Location, Status) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-center">
+        {/* 2. Search + Unit + Location + Status aligned in one row */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex-1 min-w-[280px]">
+            <SearchBar
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onClear={() => setSearchQuery('')}
+              placeholder="Search Event ID, Unit, Location..."
+            />
+          </div>
+
           {!isOutletUser && (
-            <div>
+            <div className="w-[160px] shrink-0">
               <SearchableSelect
                 name="outletFilter"
                 value={outletInput === 'All' ? '' : outletInput}
@@ -491,7 +547,7 @@ const ListAssetAuditEvent = () => {
             </div>
           )}
 
-          <div className={isOutletUser ? 'sm:col-span-2' : ''}>
+          <div className="w-[175px] shrink-0">
             <SearchableSelect
               name="locationFilter"
               value={locationInput === 'All' ? '' : locationInput}
@@ -509,9 +565,10 @@ const ListAssetAuditEvent = () => {
             />
           </div>
 
-          <div>
+          <div className="relative w-[165px] shrink-0">
+            <Filter size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
             <Select value={statusInput} onValueChange={(val) => setStatusInput(val)}>
-              <SelectTrigger className="w-full h-10 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#084E92] focus:border-[#084E92]">
+              <SelectTrigger className="h-10 w-full pl-10 pr-8 rounded-xl border border-[#C3C6D1] bg-white text-sm text-[#101828] font-medium focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]">
                 <SelectValue placeholder="All Status" />
               </SelectTrigger>
               <SelectContent className="rounded-xl border border-gray-200 bg-white shadow-lg text-xs">
@@ -519,6 +576,7 @@ const ListAssetAuditEvent = () => {
                 <SelectItem value="NOT_STARTED" className="text-xs cursor-pointer">Not Started</SelectItem>
                 <SelectItem value="STARTED" className="text-xs cursor-pointer">Started</SelectItem>
                 <SelectItem value="PAUSED" className="text-xs cursor-pointer">Paused</SelectItem>
+                <SelectItem value="PENDING_APPROVAL" className="text-xs cursor-pointer">Pending Approval</SelectItem>
                 <SelectItem value="COMPLETED" className="text-xs cursor-pointer">Completed</SelectItem>
                 <SelectItem value="CANCELLED" className="text-xs cursor-pointer">Cancelled</SelectItem>
               </SelectContent>
@@ -527,26 +585,35 @@ const ListAssetAuditEvent = () => {
         </div>
 
         {/* 3. DataGrid Table */}
-        <div className="w-full my-6 border border-[#C3C6D1] rounded-2xl overflow-hidden bg-white">
-          <DataGrid table={table} recordCount={totalRecords} isLoading={loading}>
-            <Card className="rounded-t-none border-t-0 rounded-2xl">
-              <CardTable className="w-full overflow-x-auto">
-                {loading ? (
-                  <div className="flex flex-col items-center justify-center py-16 gap-3">
-                    <Loader2 className="w-8 h-8 text-[#084E92] animate-spin" />
-                    <p className="text-sm font-medium text-gray-500">Loading audit events...</p>
-                  </div>
-                ) : (
+        <div className="bg-white rounded-2xl border border-[#E7EAF0] overflow-hidden">
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-[#98A2B3] text-sm">
+              <Loader2 size={16} className="animate-spin" />
+              Loading audit events…
+            </div>
+          ) : (
+            <DataGrid
+              table={table}
+              recordCount={searchQuery.trim() ? filteredAuditEvents.length : totalRecords}
+              className="rounded-2xl"
+              tableLayout={{
+                dense: true,
+                width: 'fixed',
+                cellBorder: true,
+                headerBorder: true,
+                rowBorder: true,
+              }}
+            >
+              <Card className="rounded-t-none border-t-0 rounded-2xl">
+                <CardTable className="w-full overflow-x-hidden">
                   <DataGridTable />
-                )}
-              </CardTable>
-              {!loading && (
-                <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">
+                </CardTable>
+                <CardFooter className="bg-[#F9FAFC] rounded-b-2xl">
                   <DataGridPagination />
                 </CardFooter>
-              )}
-            </Card>
-          </DataGrid>
+              </Card>
+            </DataGrid>
+          )}
         </div>
 
       </div>

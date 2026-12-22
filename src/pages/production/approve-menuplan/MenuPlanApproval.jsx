@@ -22,6 +22,7 @@ import { getOrgIdFromToken } from '@/utils/auth';
 import {
   getCoreRowModel,
   getPaginationRowModel,
+  getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table';
 import { usePagePermissions } from '@/utils/permissions';
@@ -104,6 +105,12 @@ const STATUS_META = {
     label: 'Closed',
     textClass: 'text-slate-600',
   },
+};
+
+const toTimestamp = (d) => {
+  if (!d) return 0;
+  const ts = new Date(d).getTime();
+  return Number.isFinite(ts) ? ts : 0;
 };
 
 const formatDateDot = (d) => {
@@ -239,6 +246,7 @@ function MenuPlanApprovalList() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(ALL_STATUS);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
+  const [sorting, setSorting] = useState([]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -394,52 +402,61 @@ function MenuPlanApprovalList() {
         header: ({ column }) => (
           <DataGridColumnHeader title="S.NO" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <span className="text-gray-500 py-2 text-xs">
-            {String(pagination.pageIndex * pagination.pageSize + row.index + 1).padStart(2, '0')}
-          </span>
-        ),
+        cell: ({ row, table }) => {
+          const visibleRows = table.getRowModel().rows;
+          const displayIndex = visibleRows.findIndex((r) => r.id === row.id);
+          const serial =
+            pagination.pageIndex * pagination.pageSize +
+            (displayIndex >= 0 ? displayIndex : row.index) +
+            1;
+          return (
+            <span className="text-gray-500 py-2 text-xs">
+              {String(serial).padStart(2, '0')}
+            </span>
+          );
+        },
         enableSorting: false,
         size: 50,
       },
       {
         id: 'planCode',
-        accessorFn: (row) => row.planCode,
+        accessorFn: (row) => row.planCode ?? '',
         header: ({ column }) => (
           <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <CodeCell code={row.original.planCode} maxWidth="max-w-[135px]" className="text-xs" />
         ),
-        enableSorting: false,
+        sortingFn: 'alphanumeric',
         size: 135,
       },
       {
         id: 'organizationName',
-        accessorFn: (row) => row.organizationName,
+        accessorFn: (row) => row.organizationName ?? '',
         header: ({ column }) => (
           <DataGridColumnHeader title="UNIT NAME" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <TruncatedCell value={row.original.organizationName} widthClass="max-w-[140px]" />
         ),
-        enableSorting: false,
+        sortingFn: 'alphanumeric',
         size: 140,
       },
       {
         id: 'subOutletName',
-        accessorFn: (row) => row.subOutletName,
+        accessorFn: (row) => row.subOutletName || '',
         header: ({ column }) => (
           <DataGridColumnHeader title="SUB UNIT" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <TruncatedCell value={row.original.subOutletName || '-'} widthClass="max-w-[120px]" />
         ),
-        enableSorting: false,
+        sortingFn: 'alphanumeric',
         size: 120,
       },
       {
         id: 'dateRange',
+        accessorFn: (row) => toTimestamp(row.fromDate),
         header: ({ column }) => (
           <DataGridColumnHeader title="DATE RANGE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
@@ -450,12 +467,17 @@ function MenuPlanApprovalList() {
               : '—'}
           </span>
         ),
-        enableSorting: false,
+        sortingFn: (rowA, rowB) => {
+          const fromDiff =
+            toTimestamp(rowA.original.fromDate) - toTimestamp(rowB.original.fromDate);
+          if (fromDiff !== 0) return fromDiff;
+          return toTimestamp(rowA.original.toDate) - toTimestamp(rowB.original.toDate);
+        },
         size: 155,
       },
       {
         id: 'totalDays',
-        accessorFn: (row) => row.totalDays,
+        accessorFn: (row) => Number(row.totalDays || 0),
         header: ({ column }) => (
           <DataGridColumnHeader title="DAYS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
@@ -464,12 +486,12 @@ function MenuPlanApprovalList() {
             {row.original.totalDays} Days
           </span>
         ),
-        enableSorting: false,
+        sortingFn: 'basic',
         size: 70,
       },
       {
         id: 'avgFoodCostPerMeal',
-        accessorFn: (row) => row.avgFoodCostPerMeal,
+        accessorFn: (row) => Number(row.avgFoodCostPerMeal || 0),
         header: ({ column }) => (
           <DataGridColumnHeader title="AVG COST/MEAL" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
@@ -478,17 +500,18 @@ function MenuPlanApprovalList() {
             ₹{Number(row.original.avgFoodCostPerMeal || 0).toFixed(2)}
           </span>
         ),
-        enableSorting: false,
+        sortingFn: 'basic',
         size: 110,
       },
       {
         id: 'status',
-        accessorFn: (row) => row.status,
+        accessorFn: (row) =>
+          STATUS_META[(row.status || '').toUpperCase()]?.label ?? (row.status || ''),
         header: ({ column }) => (
           <DataGridColumnHeader title="STATUS" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => <StatusPill status={row.original.status} />,
-        enableSorting: false,
+        sortingFn: 'alphanumeric',
         size: 155,
       },
       {
@@ -555,12 +578,14 @@ function MenuPlanApprovalList() {
   const table = useReactTable({
     data: menuPlans,
     columns,
-    state: { pagination },
+    state: { pagination, sorting },
     manualPagination: true,
     pageCount,
     onPaginationChange: handlePaginationChange,
+    onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    getSortedRowModel: getSortedRowModel(),
   });
 
   return (

@@ -3,8 +3,6 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
-  LayoutList,
-  SlidersHorizontal,
   Trash2,
   Loader2,
   AlertTriangle,
@@ -15,24 +13,48 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
 import BrandDropdown, { toBrandIdPayload, readBrandId } from '@/components/common/BrandDropdown';
-import RawMaterialSearchPicker from '@/components/common/RawMaterialSearchPicker';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import { useNavigate } from 'react-router';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import {
   getAllRawMaterialCategory,
   getAllRawMaterialItems,
+  getAllRawMaterialUnits,
   saveAdjustment,
   getCurrentStockListGet,
   getCurrentStockBrandWise,
 } from '@/services/apiServices';
-import { getOrgIdFromToken, getUserIdFromToken } from '@/utils/auth';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  ITEM_TYPE_FINISHED_FOOD,
+  ITEM_TYPE_RAW_MATERIAL,
+  extractUnitList,
+  fetchFinishedFoodItemsPage,
+  fetchMenuCategoryList,
+} from '@/utils/finishedFoodCatalog';
+import {
+  extractCurrentStockResponse,
+  normalizeCurrentStockRow,
+} from '@/utils/currentStockUtils';
+import { getUserIdFromToken } from '@/utils/auth';
+import {
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import { formatRemarks } from '@/utils/textUtils';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
 import { usePagePermissions } from '@/utils/permissions';
@@ -163,38 +185,6 @@ const normalizeSubUnit = (item) => ({
   originalData: item,
 });
 
-const UNIT_BADGE_STYLES = {
-  MT: 'bg-gray-100 text-gray-700 border-gray-200',
-  PCS: 'bg-blue-50 text-[#084E92] border-blue-200',
-  PIECES: 'bg-blue-50 text-[#084E92] border-blue-200',
-  BOX: 'bg-amber-50 text-amber-700 border-amber-200',
-  KG: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  KILOGRAM: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  KILOGRAMS: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  LTR: 'bg-purple-50 text-purple-700 border-purple-200',
-  LITRE: 'bg-purple-50 text-purple-700 border-purple-200',
-  LITRES: 'bg-purple-50 text-purple-700 border-purple-200',
-  MTR: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-  METER: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-  METERS: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-  GRAM: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  GRAMS: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  G: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-};
-
-const UnitBadge = ({ unit }) => {
-  const label = unit || 'Units';
-  const key = String(label).toUpperCase().trim();
-  return (
-    <span
-      className={`inline-block px-2.5 py-0.5 rounded-md text-xs font-mono font-medium uppercase border whitespace-nowrap ${UNIT_BADGE_STYLES[key] || 'bg-gray-100 text-gray-600 border-gray-200'
-        }`}
-    >
-      {label}
-    </span>
-  );
-};
-
 const formatQty = (value) =>
   Number(value || 0).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
@@ -221,7 +211,9 @@ const CreateManualAdjustment = () => {
   const [outlet, setOutlet] = useState('');
   const [subOutlet, setSubOutlet] = useState('');
   const [subLocation, setSubLocation] = useState('');
-  const [category, setCategory] = useState('');
+  const [activeItemType, setActiveItemType] = useState(ITEM_TYPE_RAW_MATERIAL);
+  const [selectedRawCategoryIds, setSelectedRawCategoryIds] = useState([]);
+  const [selectedMenuCategoryIds, setSelectedMenuCategoryIds] = useState([]);
 
   /* Auxiliary data */
   const [allOutlets, setAllOutlets] = useState([]);
@@ -231,13 +223,30 @@ const CreateManualAdjustment = () => {
   const [subUnitsLoading, setSubUnitsLoading] = useState(false);
   const [subLocationsLoading, setSubLocationsLoading] = useState(false);
 
-  const [categories, setCategories] = useState([]);
+  const [rawCategories, setRawCategories] = useState([]);
+  const [menuCategories, setMenuCategories] = useState([]);
+  const [allUnits, setAllUnits] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [categoriesError, setCategoriesError] = useState(null);
 
-  /* Raw Material Items for category */
+  const isFinishedFoodMode = activeItemType === ITEM_TYPE_FINISHED_FOOD;
+  const categories = isFinishedFoodMode ? menuCategories : rawCategories;
+  const activeSelectedCategoryIds = isFinishedFoodMode
+    ? selectedMenuCategoryIds
+    : selectedRawCategoryIds;
+
+  /* Raw Material Items for category (paginated) */
   const [items, setItems] = useState([]);
   const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemsPage, setItemsPage] = useState(1);
+  const [hasMoreItems, setHasMoreItems] = useState(false);
+  const [loadingMoreItems, setLoadingMoreItems] = useState(false);
+  const [itemsSearch, setItemsSearch] = useState('');
+  const loadingMoreItemsRef = useRef(false);
+  const itemsRequestKeyRef = useRef('');
+  const itemsSearchRef = useRef('');
+  const itemsSearchTimerRef = useRef(null);
+  const itemsCacheRef = useRef(new Map());
 
   /* Adjustment rows in manifest */
   const [rows, setRows] = useState([]);
@@ -333,25 +342,35 @@ const CreateManualAdjustment = () => {
     }));
   }, [subLocations]);
 
-  /* 3. Fetch Raw Material Categories only when Outlet is selected/resolved */
+  /* 3. Fetch Categories & Units only when Outlet is selected/resolved */
   const fetchCategories = useCallback(async () => {
     const activeOutlet = outlet || (isOutletUser ? effectiveOutletId : '');
     if (!isOutletUser && !activeOutlet) {
-      setCategories([]);
+      setRawCategories([]);
+      setMenuCategories([]);
       return;
     }
 
     setCategoriesLoading(true);
     setCategoriesError(null);
     try {
-      const res = await getAllRawMaterialCategory(0);
-      const raw = res?.data?.data?.['Raw Material Category Details'] || res?.data?.data || res?.data || [];
+      const [rmRes, ffCats, unitsRes] = await Promise.all([
+        getAllRawMaterialCategory(0),
+        fetchMenuCategoryList(),
+        getAllRawMaterialUnits().catch(() => null),
+      ]);
+      const raw = rmRes?.data?.data?.['Raw Material Category Details'] || rmRes?.data?.data || rmRes?.data || [];
       const list = Array.isArray(raw) ? raw : [];
-      setCategories(list.map(mapCategory));
+      setRawCategories(list.map(mapCategory));
+      setMenuCategories(ffCats);
+      if (unitsRes) {
+        setAllUnits(extractUnitList(unitsRes));
+      }
     } catch (err) {
-      console.error('Failed to load raw material categories:', err);
+      console.error('Failed to load categories:', err);
       setCategoriesError('Failed to load categories');
-      setCategories([]);
+      setRawCategories([]);
+      setMenuCategories([]);
     } finally {
       setCategoriesLoading(false);
     }
@@ -362,66 +381,186 @@ const CreateManualAdjustment = () => {
     if (activeOutlet) {
       fetchCategories();
     } else {
-      setCategories([]);
-      setCategory('');
+      setRawCategories([]);
+      setMenuCategories([]);
+      setSelectedRawCategoryIds([]);
+      setSelectedMenuCategoryIds([]);
       setItems([]);
     }
   }, [outlet, isOutletUser, effectiveOutletId, fetchCategories]);
 
-  const categoryOptions = useMemo(() => [
-    { value: '', label: 'All Categories' },
-    ...categories,
-  ], [categories]);
+  useEffect(() => {
+    if (!allUnits.length) return;
+    const defaultUnit =
+      allUnits.find((u) => /^(kg|kilogram)/i.test(u.name)) || allUnits[0];
+    if (!defaultUnit) return;
 
-  /* 4. Fetch Raw Material Items when Category, Outlet, Sub-Outlet, or Sub-Location changes */
-  const fetchItems = useCallback(async () => {
-    const targetOrg = outlet || (isOutletUser ? effectiveOutletId : '') || getOrgIdFromToken() || '';
-    if (!targetOrg) {
-      setItems([]);
-      return;
-    }
+    setRows((prev) =>
+      prev.map((row) => {
+        if (row.itemType !== ITEM_TYPE_FINISHED_FOOD || (row.unitId && row.unit)) {
+          return row;
+        }
+        return {
+          ...row,
+          unit: row.unit || defaultUnit.name,
+          unitId: row.unitId || defaultUnit.id,
+        };
+      })
+    );
+  }, [allUnits]);
 
-    setItemsLoading(true);
-    try {
-      const targetSub = subOutlet || '';
-      const targetSubLocation = subLocation || '';
-      const catId = category && category !== 'ALL' && category !== '0' ? Number(category) : null;
-      const res = await getAllRawMaterialItems(catId, 0, true, '', '', '', targetOrg, targetSub);
-      const raw = res?.data?.data?.['Raw Material Details'] || res?.data?.data || res?.data || [];
-      let rawList = Array.isArray(raw) ? raw : [];
+  const menuCategoryNameMap = useMemo(() => {
+    const map = new Map();
+    menuCategories.forEach((cat) => {
+      if (cat?.value != null) {
+        map.set(String(cat.value), cat.label || '');
+      }
+    });
+    return map;
+  }, [menuCategories]);
+
+  const loadCatalogItems = useCallback(
+    async ({ mode, catIds = [], targetOrg, targetSub, targetSubLoc, searchTerm = '', page = 1 }) => {
+      const normalizedIds = (Array.isArray(catIds) ? catIds : []).map(String).filter(Boolean);
+      const isAllRawCats =
+        mode === ITEM_TYPE_RAW_MATERIAL &&
+        rawCategories.length > 0 &&
+        normalizedIds.length >= rawCategories.length;
+
+      if (mode === ITEM_TYPE_FINISHED_FOOD) {
+        const { items: ffRaw, hasMore } = await fetchFinishedFoodItemsPage({
+          categoryIds: normalizedIds,
+          totalMenuCategories: menuCategories.length,
+          searchTerm,
+          page,
+          pageSize: RAW_MATERIAL_PAGE_SIZE,
+        });
+
+        const stockMap = new Map();
+        if (targetOrg && ffRaw.length > 0) {
+          try {
+            const params = {
+              itemIds: ffRaw.map((r) => Number(r.id)),
+              itemType: ITEM_TYPE_FINISHED_FOOD,
+              organizationId: Number(targetOrg),
+              pageNo: 1,
+              pageSize: RAW_MATERIAL_PAGE_SIZE,
+            };
+            if (targetSub) params.subOutletId = Number(targetSub);
+            if (targetSubLoc) params.subLocationId = Number(targetSubLoc);
+
+            const stockRes = await getCurrentStockListGet(params);
+            const { list: stockList } = extractCurrentStockResponse(stockRes);
+            stockList.forEach((raw, idx) => {
+              const norm = normalizeCurrentStockRow(raw, idx, ITEM_TYPE_FINISHED_FOOD);
+              if (norm.itemId <= 0) return;
+              const existing = stockMap.get(norm.itemId);
+              if (existing) {
+                existing.currentStock += Number(norm.currentStock || 0);
+              } else {
+                stockMap.set(norm.itemId, {
+                  currentStock: Number(norm.currentStock || 0),
+                  unitId: norm.unitId || 0,
+                  unitName: norm.uomSymbol || '',
+                  unitRate: norm.unitRate || 0,
+                });
+              }
+            });
+          } catch (stockErr) {
+            console.error('Failed to fetch finished food stock:', stockErr);
+          }
+        }
+
+        const defaultUnit =
+          allUnits.find((u) => /^(kg|kilogram)/i.test(u.name)) || allUnits[0];
+
+        return {
+          items: ffRaw.map((item) => {
+            const id = Number(item.id);
+            const stockInfo = stockMap.get(id);
+            const catLabel =
+              item?.categoryName ||
+              item?.menuCategoryName ||
+              item?.menuCategory?.nameEnglish ||
+              item?.menuCategory?.name ||
+              (item?.categoryId != null ? menuCategoryNameMap.get(String(item.categoryId)) : '') ||
+              '';
+            const resolvedUnitId =
+              stockInfo?.unitId ||
+              item?.unitId ||
+              item?.uomId ||
+              item?.unit?.id ||
+              defaultUnit?.id ||
+              0;
+            const resolvedUnit =
+              stockInfo?.unitName ||
+              item?.unitName ||
+              item?.unit?.nameEnglish ||
+              defaultUnit?.name ||
+              'KG';
+            const resolvedRate =
+              stockInfo?.unitRate ||
+              item?.costPrice ||
+              item?.unitRate ||
+              item?.rate ||
+              item?.price ||
+              '';
+
+            return {
+              id,
+              itemType: ITEM_TYPE_FINISHED_FOOD,
+              sku: item.itemCode || item.code || `FF-${String(id).padStart(4, '0')}`,
+              itemName: item.nameEnglish || item.name || `Item #${id}`,
+              nameEnglish: item.nameEnglish || item.name || `Item #${id}`,
+              itemCode: item.itemCode || item.code || '',
+              code: item.itemCode || item.code || '',
+              category: catLabel,
+              unit: resolvedUnit,
+              unitId: resolvedUnitId,
+              unitRate: resolvedRate !== '' && resolvedRate != null ? Number(resolvedRate) : '',
+              price: resolvedRate !== '' && resolvedRate != null ? Number(resolvedRate) : '',
+              actualStock: Number(stockInfo?.currentStock || 0),
+              currentStock: Number(stockInfo?.currentStock || 0),
+              originalData: item,
+            };
+          }),
+          hasMore,
+        };
+      }
+
+      const res = await getAllRawMaterialItems(
+        isAllRawCats ? 0 : normalizedIds,
+        0,
+        true,
+        searchTerm,
+        page,
+        RAW_MATERIAL_PAGE_SIZE,
+        targetOrg || '',
+        targetSub || ''
+      );
+      const { items: rawItems, hasMore } = extractRawMaterialPage(
+        res,
+        page,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      let rawList = Array.isArray(rawItems) ? rawItems : [];
 
       if (targetOrg && rawList.length > 0) {
         try {
           const params = {
             itemIds: rawList.map((r) => r.id),
-            itemType: 'RAW_MATERIAL',
+            itemType: ITEM_TYPE_RAW_MATERIAL,
             organizationId: Number(targetOrg),
           };
-          if (targetSub) {
-            params.subOutletId = Number(targetSub);
-          }
-          if (targetSubLocation) {
-            params.subLocationId = Number(targetSubLocation);
-          }
+          if (targetSub) params.subOutletId = Number(targetSub);
+          if (targetSubLoc) params.subLocationId = Number(targetSubLoc);
+
           const stockRes = await getCurrentStockListGet(params);
-          const stockData = stockRes?.data?.data ?? stockRes?.data ?? [];
-          const stockList = Array.isArray(stockData)
-            ? stockData
-            : Array.isArray(stockData?.content)
-              ? stockData.content
-              : Array.isArray(stockData?.list)
-                ? stockData.list
-                : [];
+          const { list: stockList } = extractCurrentStockResponse(stockRes);
           if (stockList.length > 0) {
             rawList = rawList.map((item) => {
               const matched = stockList.find((s) => Number(s.itemId || s.id) === Number(item.id));
-              if (matched) {
-                return {
-                  ...item,
-                  currentStock: matched,
-                };
-              }
-              return item;
+              return matched ? { ...item, currentStock: matched } : item;
             });
           }
         } catch (stockErr) {
@@ -429,72 +568,212 @@ const CreateManualAdjustment = () => {
         }
       }
 
-      const mapped = rawList.map((item) => {
-        const { currentStock, unitName, unitId } = extractStockInfo(item);
-        const rate = extractRateInfo(item);
-        return {
-          id: item.id,
-          sku: item.sku || item.itemCode || item.code || `RM-${String(item.id).padStart(4, '0')}`,
-          itemName: item.nameEnglish || item.name || `Item #${item.id}`,
-          nameEnglish: item.nameEnglish || item.name || `Item #${item.id}`,
-          itemCode: item.sku || item.itemCode || item.code || '',
-          code: item.sku || item.itemCode || item.code || '',
-          category: item.rawMaterialCat?.nameEnglish || item.rawMaterialCategoryName || '',
-          unit: unitName,
-          unitId: unitId,
-          unitRate: rate,
-          price: rate,
-          supplierRate: rate,
-          actualStock: currentStock,
-          currentStock: currentStock,
-          originalData: item,
-        };
-      });
+      return {
+        items: rawList.map((item) => {
+          const { currentStock, unitName, unitId } = extractStockInfo(item);
+          const rate = extractRateInfo(item);
+          return {
+            id: item.id,
+            itemType: ITEM_TYPE_RAW_MATERIAL,
+            sku: item.sku || item.itemCode || item.code || `RM-${String(item.id).padStart(4, '0')}`,
+            itemName: item.nameEnglish || item.name || `Item #${item.id}`,
+            nameEnglish: item.nameEnglish || item.name || `Item #${item.id}`,
+            itemCode: item.sku || item.itemCode || item.code || '',
+            code: item.sku || item.itemCode || item.code || '',
+            category: item.rawMaterialCat?.nameEnglish || item.rawMaterialCategoryName || '',
+            unit: unitName,
+            unitId,
+            unitRate: rate,
+            price: rate,
+            supplierRate: rate,
+            actualStock: currentStock,
+            currentStock,
+            originalData: item,
+          };
+        }),
+        hasMore,
+      };
+    },
+    [allUnits, menuCategories.length, menuCategoryNameMap, rawCategories.length]
+  );
 
-      setItems(mapped);
-
-      // If rows are already added in manifest, update their actualStock & unitRate for the new organization
-      setRows((prevRows) => {
-        if (prevRows.length === 0) return prevRows;
-        return prevRows.map((r) => {
-          const matching = mapped.find((m) => Number(m.id) === Number(r.id));
-          if (matching) {
-            return {
-              ...r,
-              // Rows with a brand get their stock from the brand-aware per-row fetch.
-              actualStock: r.brandId !== undefined ? r.actualStock : matching.actualStock,
-              unit: matching.unit || r.unit,
-              unitId: matching.unitId || r.unitId,
-              unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matching.unitRate,
-            };
-          }
-          return r;
-        });
-      });
-    } catch (err) {
-      console.error('Failed to load raw material items:', err);
-      setItems([]);
-    } finally {
-      setItemsLoading(false);
-    }
-  }, [category, outlet, subOutlet, subLocation, isOutletUser, effectiveOutletId]);
+  /* 4. Fetch Items only when Unit AND at least one Category (or All) are selected */
+  const hasSelectedUnit = Boolean(outlet || (isOutletUser && effectiveOutletId));
 
   useEffect(() => {
-    fetchItems();
-  }, [fetchItems]);
+    let cancelled = false;
+    const targetOrg = outlet || (isOutletUser ? effectiveOutletId : '');
 
-  /* Brand-aware actual stock per row: whenever a row's brand (or the outlet / sub-outlet / sub-location)
-     changes, fetch that item's stock for the row's brand. Rows whose brand is still loading (undefined)
-     keep the item-level stock from the bulk fetches. */
-  const rowStockRequestRef = useRef({}); // item id -> stock key requested last
-  const stockOrgId = outlet || (isOutletUser ? effectiveOutletId : '') || getOrgIdFromToken() || '';
+    if (!targetOrg || activeSelectedCategoryIds.length === 0) {
+      itemsRequestKeyRef.current = '';
+      loadingMoreItemsRef.current = false;
+      setItems([]);
+      setItemsPage(1);
+      setHasMoreItems(false);
+      setItemsLoading(false);
+      setLoadingMoreItems(false);
+      return;
+    }
+
+    const categoryKey = activeSelectedCategoryIds.map(String).join(',');
+    const searchTerm = itemsSearch.trim();
+    const requestKey = `${activeItemType}::${categoryKey}::${targetOrg}::${subOutlet || ''}::${subLocation || ''}::${searchTerm}`;
+    itemsRequestKeyRef.current = requestKey;
+    loadingMoreItemsRef.current = false;
+    setItemsPage(1);
+    setHasMoreItems(false);
+    setLoadingMoreItems(false);
+
+    const fetchItems = async () => {
+      setItemsLoading(true);
+      try {
+        const { items: mapped, hasMore } = await loadCatalogItems({
+          mode: activeItemType,
+          catIds: activeSelectedCategoryIds,
+          targetOrg,
+          targetSub: subOutlet || '',
+          targetSubLoc: subLocation || '',
+          searchTerm,
+          page: 1,
+        });
+
+        if (cancelled || itemsRequestKeyRef.current !== requestKey) return;
+
+        mapped.forEach((m) => {
+          if (m?.id != null) {
+            itemsCacheRef.current.set(`${activeItemType}:${m.id}`, m);
+          }
+        });
+        setItems(mergePaginatedItems([], mapped, 1));
+        setItemsPage(1);
+        setHasMoreItems(hasMore);
+
+        setRows((prevRows) => {
+          if (prevRows.length === 0) return prevRows;
+          return prevRows.map((r) => {
+            if (r.itemType !== activeItemType) return r;
+            const matching = mapped.find((m) => Number(m.id) === Number(r.id));
+            if (matching) {
+              return {
+                ...r,
+                actualStock:
+                  r.itemType === ITEM_TYPE_RAW_MATERIAL && r.brandId !== undefined
+                    ? r.actualStock
+                    : matching.actualStock,
+                unit: matching.unit || r.unit,
+                unitId: matching.unitId || r.unitId,
+                unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matching.unitRate,
+              };
+            }
+            return r;
+          });
+        });
+      } catch (err) {
+        console.error('Failed to load items:', err);
+        if (!cancelled) {
+          setItems([]);
+          setHasMoreItems(false);
+        }
+      } finally {
+        if (!cancelled) setItemsLoading(false);
+      }
+    };
+
+    fetchItems();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItemType, activeSelectedCategoryIds, outlet, subOutlet, subLocation, isOutletUser, effectiveOutletId, itemsSearch, loadCatalogItems]);
+
+  useEffect(() => {
+    return () => {
+      if (itemsSearchTimerRef.current) {
+        clearTimeout(itemsSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleItemsSearch = useCallback((term) => {
+    const trimmed = (term ?? '').trim();
+    if (itemsSearchTimerRef.current) {
+      clearTimeout(itemsSearchTimerRef.current);
+    }
+    if (trimmed === itemsSearchRef.current) return;
+    itemsSearchTimerRef.current = setTimeout(() => {
+      itemsSearchRef.current = trimmed;
+      setItemsSearch(trimmed);
+    }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  const handleLoadMoreItems = useCallback(async () => {
+    const targetOrg = outlet || (isOutletUser ? effectiveOutletId : '');
+    if (
+      !targetOrg ||
+      activeSelectedCategoryIds.length === 0 ||
+      !hasMoreItems ||
+      loadingMoreItemsRef.current ||
+      itemsLoading
+    ) {
+      return;
+    }
+
+    const requestKey = itemsRequestKeyRef.current;
+    const activeSearch = itemsSearchRef.current;
+    const nextPage = itemsPage + 1;
+    loadingMoreItemsRef.current = true;
+    setLoadingMoreItems(true);
+
+    try {
+      const { items: mapped, hasMore } = await loadCatalogItems({
+        mode: activeItemType,
+        catIds: activeSelectedCategoryIds,
+        targetOrg,
+        targetSub: subOutlet || '',
+        targetSubLoc: subLocation || '',
+        searchTerm: activeSearch,
+        page: nextPage,
+      });
+      if (itemsRequestKeyRef.current !== requestKey) return;
+
+      mapped.forEach((m) => {
+        if (m?.id != null) {
+          itemsCacheRef.current.set(`${activeItemType}:${m.id}`, m);
+        }
+      });
+      setItems((prev) => mergePaginatedItems(prev, mapped, nextPage));
+      setItemsPage(nextPage);
+      setHasMoreItems(hasMore);
+    } catch (err) {
+      console.error('Failed to load more items:', err);
+    } finally {
+      loadingMoreItemsRef.current = false;
+      setLoadingMoreItems(false);
+    }
+  }, [
+    outlet,
+    isOutletUser,
+    effectiveOutletId,
+    activeSelectedCategoryIds,
+    hasMoreItems,
+    itemsLoading,
+    itemsPage,
+    activeItemType,
+    subOutlet,
+    subLocation,
+    loadCatalogItems,
+  ]);
+
+  /* Brand-aware actual stock per raw-material row */
+  const rowStockRequestRef = useRef({}); // rowKey -> stock key requested last
+  const stockOrgId = outlet || (isOutletUser ? effectiveOutletId : '') || '';
   useEffect(() => {
     if (!stockOrgId) return;
     rows.forEach((line) => {
-      if (line.brandId === undefined || !line.id) return;
+      if (line.itemType === ITEM_TYPE_FINISHED_FOOD || line.brandId === undefined || !line.id) return;
       const key = lineStockKey(stockOrgId, subOutlet, subLocation, line.id, line.brandId);
-      if (line.brandStockKey === key || rowStockRequestRef.current[line.id] === key) return;
-      rowStockRequestRef.current[line.id] = key;
+      const lineKey = line.rowKey || `${line.itemType}:${line.id}`;
+      if (line.brandStockKey === key || rowStockRequestRef.current[lineKey] === key) return;
+      rowStockRequestRef.current[lineKey] = key;
       fetchItemBrandStock({
         itemId: line.id,
         brandId: line.brandId,
@@ -503,10 +782,10 @@ const CreateManualAdjustment = () => {
         subLocationId: subLocation,
       })
         .then(({ stock, row: stockRow }) => {
-          if (rowStockRequestRef.current[line.id] !== key) return; // superseded by a newer brand / scope
+          if (rowStockRequestRef.current[lineKey] !== key) return;
           setRows((prev) =>
             prev.map((r) =>
-              r.id === line.id && r.brandId === line.brandId
+              (r.rowKey || `${r.itemType}:${r.id}`) === lineKey && r.brandId === line.brandId
                 ? {
                     ...r,
                     actualStock: stock,
@@ -526,130 +805,93 @@ const CreateManualAdjustment = () => {
 
   /* Dynamic stock recalculation when source organization, sub-outlet, or sub-location changes */
   const handleSourceOrgChange = async (targetOrgId, targetSubOutletId, targetSubLocationId) => {
-    setItemsLoading(true);
+    if (!targetOrgId) {
+      setItems([]);
+      return;
+    }
     try {
-      const catId = category && category !== 'ALL' && category !== '0' ? Number(category) : null;
-      const res = await getAllRawMaterialItems(
-        catId,
-        0,
-        true,
-        '',
-        '',
-        '',
-        targetOrgId || '',
-        targetSubOutletId || ''
-      );
-      const raw = res?.data?.data?.['Raw Material Details'] || res?.data?.data || res?.data || [];
-      let rawList = Array.isArray(raw) ? raw : [];
-
-      if (targetOrgId && rawList.length > 0) {
-        try {
-          const params = {
-            itemIds: rawList.map((r) => r.id),
-            itemType: 'RAW_MATERIAL',
-            organizationId: Number(targetOrgId),
-          };
-          if (targetSubOutletId) {
-            params.subOutletId = Number(targetSubOutletId);
+      let mapped = [];
+      if (activeSelectedCategoryIds.length > 0) {
+        setItemsLoading(true);
+        const res = await loadCatalogItems({
+          mode: activeItemType,
+          catIds: activeSelectedCategoryIds,
+          targetOrg: targetOrgId || '',
+          targetSub: targetSubOutletId || '',
+          targetSubLoc: targetSubLocationId || '',
+          searchTerm: itemsSearchRef.current,
+          page: 1,
+        });
+        mapped = res.items || [];
+        mapped.forEach((m) => {
+          if (m?.id != null) {
+            itemsCacheRef.current.set(`${activeItemType}:${m.id}`, m);
           }
-          if (targetSubLocationId) {
-            params.subLocationId = Number(targetSubLocationId);
-          }
-          const stockRes = await getCurrentStockListGet(params);
-          const stockData = stockRes?.data?.data ?? stockRes?.data ?? [];
-          const stockList = Array.isArray(stockData)
-            ? stockData
-            : Array.isArray(stockData?.content)
-              ? stockData.content
-              : Array.isArray(stockData?.list)
-                ? stockData.list
-                : [];
-          if (stockList.length > 0) {
-            rawList = rawList.map((item) => {
-              const matched = stockList.find((s) => Number(s.itemId || s.id) === Number(item.id));
-              if (matched) {
-                return {
-                  ...item,
-                  currentStock: matched,
-                };
-              }
-              return item;
-            });
-          }
-        } catch (stockErr) {
-          console.error('Failed to fetch stock list in handleSourceOrgChange:', stockErr);
-        }
+        });
+        setItems(mapped);
+        setItemsPage(1);
+        setHasMoreItems(Boolean(res.hasMore));
+      } else {
+        setItems([]);
       }
 
-      const mapped = rawList.map((item) => {
-        const { currentStock, unitName, unitId } = extractStockInfo(item);
-        const rate = extractRateInfo(item);
-        return {
-          id: item.id,
-          sku: item.sku || item.itemCode || item.code || `RM-${String(item.id).padStart(4, '0')}`,
-          itemName: item.nameEnglish || item.name || `Item #${item.id}`,
-          nameEnglish: item.nameEnglish || item.name || `Item #${item.id}`,
-          itemCode: item.sku || item.itemCode || item.code || '',
-          code: item.sku || item.itemCode || item.code || '',
-          category: item.rawMaterialCat?.nameEnglish || item.rawMaterialCategoryName || '',
-          unit: unitName,
-          unitId: unitId,
-          unitRate: rate,
-          price: rate,
-          supplierRate: rate,
-          actualStock: currentStock,
-          currentStock: currentStock,
-          originalData: item,
-        };
-      });
-
-      setItems(mapped);
-
       if (rows.length > 0 && targetOrgId) {
-        const itemIds = rows.map((r) => r.id).filter(Boolean);
-        try {
+        const fetchTypeStock = async (type) => {
+          const typeIds = rows.filter((r) => r.itemType === type).map((r) => r.id).filter(Boolean);
+          if (typeIds.length === 0) return [];
           const params = {
-            itemIds,
-            itemType: 'RAW_MATERIAL',
+            itemIds: typeIds,
+            itemType: type,
             organizationId: Number(targetOrgId),
           };
-          if (targetSubOutletId) {
-            params.subOutletId = Number(targetSubOutletId);
-          }
-          if (targetSubLocationId) {
-            params.subLocationId = Number(targetSubLocationId);
-          }
+          if (targetSubOutletId) params.subOutletId = Number(targetSubOutletId);
+          if (targetSubLocationId) params.subLocationId = Number(targetSubLocationId);
           const stockRes = await getCurrentStockListGet(params);
-          const stockData = stockRes?.data?.data ?? stockRes?.data ?? [];
-          const stockList = Array.isArray(stockData)
-            ? stockData
-            : Array.isArray(stockData?.content)
-              ? stockData.content
-              : Array.isArray(stockData?.list)
-                ? stockData.list
-                : [];
+          return extractCurrentStockResponse(stockRes).list;
+        };
+
+        try {
+          const [rmStockList, ffStockList] = await Promise.all([
+            fetchTypeStock(ITEM_TYPE_RAW_MATERIAL),
+            fetchTypeStock(ITEM_TYPE_FINISHED_FOOD),
+          ]);
 
           setRows((prevRows) =>
             prevRows.map((r) => {
+              const isFinished = r.itemType === ITEM_TYPE_FINISHED_FOOD;
+              const stockList = isFinished ? ffStockList : rmStockList;
               const matchedStock = stockList.find(
-                (s) => Number(s.itemId || s.id) === Number(r.id)
+                (s) =>
+                  Number(
+                    isFinished
+                      ? s.kitchenMenuItemId ?? s.itemId ?? s.menuItemId ?? s.id
+                      : s.itemId ?? s.rawMaterialId ?? s.id
+                  ) === Number(r.id)
               );
               if (matchedStock) {
                 return {
                   ...r,
-                  actualStock: r.brandId !== undefined ? r.actualStock : Number(matchedStock.currentStock ?? 0),
+                  actualStock:
+                    !isFinished && r.brandId !== undefined
+                      ? r.actualStock
+                      : Number(matchedStock.currentStock ?? 0),
                   unit: matchedStock.unitName || matchedStock.unitSymbol || r.unit,
                   unitId: matchedStock.unitId || r.unitId,
                 };
               }
-              const matchedRaw = mapped.find((m) => Number(m.id) === Number(r.id));
-              if (matchedRaw) {
+              const matchedCatalog = mapped.find(
+                (m) => m.itemType === r.itemType && Number(m.id) === Number(r.id)
+              );
+              if (matchedCatalog) {
                 return {
                   ...r,
-                  actualStock: r.brandId !== undefined ? r.actualStock : matchedRaw.actualStock,
-                  unit: matchedRaw.unit || r.unit,
-                  unitId: matchedRaw.unitId || r.unitId,
-                  unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matchedRaw.unitRate,
+                  actualStock:
+                    !isFinished && r.brandId !== undefined
+                      ? r.actualStock
+                      : matchedCatalog.actualStock,
+                  unit: matchedCatalog.unit || r.unit,
+                  unitId: matchedCatalog.unitId || r.unitId,
+                  unitRate: r.unitRate !== '' && r.unitRate !== undefined ? r.unitRate : matchedCatalog.unitRate,
                 };
               }
               return r;
@@ -659,8 +901,12 @@ const CreateManualAdjustment = () => {
           console.error('Failed to fetch current stock list:', stockErr);
           setRows((prevRows) =>
             prevRows.map((r) => {
-              const matchedRaw = mapped.find((m) => Number(m.id) === Number(r.id));
-              return matchedRaw && r.brandId === undefined ? { ...r, actualStock: matchedRaw.actualStock } : r;
+              const matchedCatalog = mapped.find(
+                (m) => m.itemType === r.itemType && Number(m.id) === Number(r.id)
+              );
+              return matchedCatalog && (r.itemType === ITEM_TYPE_FINISHED_FOOD || r.brandId === undefined)
+                ? { ...r, actualStock: matchedCatalog.actualStock }
+                : r;
             })
           );
         }
@@ -757,11 +1003,26 @@ const CreateManualAdjustment = () => {
     setPendingOrgChange(null);
   };
 
-  /* Add an item to adjustment manifest */
-  const handleAddItem = (item) => {
-    if (!item) return;
-    const newRow = {
+  const handleItemTypeChange = (nextType) => {
+    if (nextType === activeItemType) return;
+    if (itemsSearchTimerRef.current) {
+      clearTimeout(itemsSearchTimerRef.current);
+    }
+    itemsSearchRef.current = '';
+    setItemsSearch('');
+    setActiveItemType(nextType);
+    setItems([]);
+    setItemsPage(1);
+    setHasMoreItems(false);
+  };
+
+  const buildManifestRow = (item) => {
+    const itemType = item.itemType || activeItemType;
+    const isFinished = itemType === ITEM_TYPE_FINISHED_FOOD;
+    return {
+      rowKey: `${itemType}:${item.id}`,
       id: item.id,
+      itemType,
       sku: item.sku,
       itemName: item.itemName,
       category: item.category,
@@ -771,27 +1032,60 @@ const CreateManualAdjustment = () => {
       unitRate: item.unitRate !== undefined && item.unitRate !== null ? item.unitRate : '',
       physicalStock: '',
       remarks: '',
-      brandId: undefined,
+      brandId: isFinished ? null : undefined,
       brandName: '',
     };
+  };
 
+  const activeSelectedItemIds = useMemo(
+    () => rows.filter((r) => r.itemType === activeItemType).map((r) => String(r.id)),
+    [rows, activeItemType]
+  );
+
+  const handleItemSelectionChange = (newIds) => {
+    if (!hasSelectedUnit) {
+      notify.warning('Please select a Unit first');
+      return;
+    }
+
+    const nextIdSet = new Set((newIds || []).map(String));
     setRows((prev) => {
-      if (prev.some((row) => Number(row.id) === Number(item.id))) return prev;
-      return [...prev, newRow];
+      const otherTypeRows = prev.filter((row) => row.itemType !== activeItemType);
+      const sameTypeRetained = prev.filter(
+        (row) => row.itemType === activeItemType && nextIdSet.has(String(row.id))
+      );
+      const retainedIds = new Set(sameTypeRetained.map((row) => String(row.id)));
+      const addedRows = [];
+
+      (newIds || []).forEach((id) => {
+        const strId = String(id);
+        if (retainedIds.has(strId)) return;
+        const itemObj =
+          items.find((it) => String(it.id) === strId) ||
+          itemsCacheRef.current.get(`${activeItemType}:${strId}`);
+        if (itemObj) {
+          addedRows.push(buildManifestRow(itemObj));
+          retainedIds.add(strId);
+        }
+      });
+
+      return [...otherTypeRows, ...sameTypeRetained, ...addedRows];
     });
   };
 
   /* Remove an item from adjustment manifest */
-  const handleRemoveItem = (id) => {
-    delete rowStockRequestRef.current[id]; // re-adding the item must fetch its brand stock again
-    setRows((prev) => prev.filter((row) => row.id !== id));
+  const handleRemoveItem = (rowKey) => {
+    delete rowStockRequestRef.current[rowKey];
+    setRows((prev) =>
+      prev.filter((row) => (row.rowKey || `${row.itemType}:${row.id}`) !== rowKey)
+    );
   };
 
-  /* Update physicalStock, unitRate, or remarks in a row */
-  const updateRow = (id, field, value) => {
+  /* Update physicalStock, unitRate, remarks, or unit in a row */
+  const updateRow = (rowKey, field, value) => {
     setRows((prev) =>
       prev.map((row) => {
-        if (row.id !== id) return row;
+        if ((row.rowKey || `${row.itemType}:${row.id}`) !== rowKey) return row;
         if (field === 'physicalStock' && value !== '') {
           const numVal = Number(value);
           if (isNaN(numVal) || numVal < 0) {
@@ -864,6 +1158,10 @@ const CreateManualAdjustment = () => {
         notify.warning(`Unit rate cannot be negative for ${r.itemName}`);
         return;
       }
+      if (r.itemType === ITEM_TYPE_FINISHED_FOOD && !Number(r.unitId)) {
+        notify.warning(`Please select unit for ${r.itemName}`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -880,16 +1178,17 @@ const CreateManualAdjustment = () => {
         userId: currentUserId || undefined,
         createdBy: currentUserId || undefined,
         items: adjustedRows.map((row) => {
+          const isFinished = row.itemType === ITEM_TYPE_FINISHED_FOOD;
           const actualStockVal = Number(row.actualStock ?? row.currentStock ?? 0);
           const physicalStockVal = Number(row.physicalStock ?? 0);
           const delta = physicalStockVal - actualStockVal;
           const absDelta = Math.abs(delta);
           return {
             adjustmentType: delta >= 0 ? 'ADDITION' : 'DEDUCTION',
-            rawMaterialId: Number(row.id),
+            ...(isFinished ? {} : { rawMaterialId: Number(row.id) }),
             itemId: Number(row.id),
-            itemType: 'RAW_MATERIAL',
-            brandId: toBrandIdPayload(row.brandId),
+            itemType: isFinished ? ITEM_TYPE_FINISHED_FOOD : ITEM_TYPE_RAW_MATERIAL,
+            brandId: isFinished ? null : toBrandIdPayload(row.brandId),
             unitId: Number(row.unitId || 0),
             unitRate: Number(row.unitRate || 0),
             currentStock: actualStockVal,
@@ -926,10 +1225,9 @@ const CreateManualAdjustment = () => {
 
   return (
     <Container>
-      <div className="mx-auto pt-2 pb-6 space-y-6">
+      <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
           title="Manual Adjustment Creation"
-          description="Reconcile physical inventory discrepancies with audit ledger entries"
           actions={
             <button
               type="button"
@@ -940,40 +1238,32 @@ const CreateManualAdjustment = () => {
               Back to Listing
             </button>
           }
+          className="mb-2"
         />
 
         {/* Adjustment Details Card */}
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm">
-          <div className="flex items-center gap-3 px-6 py-4 border-b border-[#E2E8F0]">
-            <div className="w-9 h-9 rounded-lg bg-[#EFF4FF] flex items-center justify-center shrink-0">
-              <SlidersHorizontal size={16} className="text-[#084E92]" />
-            </div>
-            <div>
-              <p className="font-semibold text-[#0F172A] text-sm">Adjustment Details</p>
-              <p className="text-xs text-gray-400">Warehouse location and category routing parameters</p>
-            </div>
-          </div>
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 relative">
 
-          <div className="p-6 space-y-5">
+          <div className="px-6 py-5 space-y-5">
             {/* Row 1: Date, Outlet, Sub-Outlet, Sub-Location */}
             <div
               className={`grid grid-cols-1 sm:grid-cols-2 ${isOutletUser ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
                 } gap-4`}
             >
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  MANAGE DATE <span className="text-red-500">*</span>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Manage Date <span className="text-red-500">*</span>
                 </label>
-                <div className="relative">
+                <div className="relative mt-1.5">
                   <Calendar
                     size={16}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
                   />
                   <input
                     type="date"
                     value={manageDate}
                     onChange={(e) => setManageDate(e.target.value)}
-                    className="w-full h-10 border border-[#E2E8F0] rounded-xl pl-10 pr-3.5 outline-none text-xs font-medium text-[#0F172A] focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
+                    className="w-full h-10 border border-[#C3C6D1] rounded-lg pl-9 pr-3 outline-none text-sm text-gray-700"
                   />
                 </div>
               </div>
@@ -981,23 +1271,25 @@ const CreateManualAdjustment = () => {
               {/* Unit: Only rendered for non-unit users */}
               {!isOutletUser && (
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                    UNIT <span className="text-red-500">*</span>
+                  <label className="text-xs font-medium text-gray-600 block">
+                    Unit <span className="text-red-500">*</span>
                   </label>
                   <SearchableSelect
+                    className="mt-1.5 h-10"
                     options={outletOptions}
                     value={outlet}
                     onChange={(e) => handleOutletChange(e.target.value)}
-                    placeholder={unitsLoading ? 'Loading units...' : 'Select Unit'}
+                    placeholder={unitsLoading ? 'Loading units...' : 'Select Unit *'}
                   />
                 </div>
               )}
 
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  SUB-UNIT <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Sub-Unit <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
                 </label>
                 <SearchableSelect
+                  className="mt-1.5 h-10"
                   options={subOutletOptions}
                   value={subOutlet}
                   onChange={(e) => handleSubOutletChange(e.target.value)}
@@ -1006,17 +1298,18 @@ const CreateManualAdjustment = () => {
                     !isOutletUser && !outlet
                       ? 'Select Unit first'
                       : subUnitsLoading
-                        ? 'Loading sub units...'
+                        ? 'Loading sub-units...'
                         : 'Select Sub-Unit'
                   }
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  SUB-LOCATION <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Sub-Location <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
                 </label>
                 <SearchableSelect
+                  className="mt-1.5 h-10"
                   options={subLocationOptions}
                   value={subLocation}
                   onChange={(e) => handleSubLocationChange(e.target.value)}
@@ -1032,192 +1325,315 @@ const CreateManualAdjustment = () => {
               </div>
             </div>
 
-            {/* Row 2: Category & Search/Add Item */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
+            {/* Row 2: Item Type + Category + Item Selection */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1.5">
-                  CATEGORY <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Item Type
                 </label>
-                <SearchableSelect
-                  options={categoryOptions}
-                  value={category || ''}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
+                <Select
+                  value={activeItemType}
+                  onValueChange={handleItemTypeChange}
+                >
+                  <SelectTrigger className="mt-1.5 h-10! w-full border-[#C3C6D1] rounded-xl bg-white px-3 text-sm text-gray-800 shadow-none">
+                    <SelectValue placeholder="Select Item Type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ITEM_TYPE_RAW_MATERIAL}>
+                      Raw Material
+                    </SelectItem>
+                    <SelectItem value={ITEM_TYPE_FINISHED_FOOD}>
+                      Finished Food
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-gray-600 block">
+                  {isFinishedFoodMode ? 'Select Menu Category' : 'Select Raw Material Category'}
+                </label>
+                <MultiSelectFilter
+                  key={`cat-${activeItemType}`}
+                  className="mt-1.5"
+                  options={categories}
+                  selected={activeSelectedCategoryIds}
+                  onChange={(nextIds) => {
+                    if (itemsSearchTimerRef.current) {
+                      clearTimeout(itemsSearchTimerRef.current);
+                    }
+                    itemsSearchRef.current = '';
+                    setItemsSearch('');
+                    if (isFinishedFoodMode) {
+                      setSelectedMenuCategoryIds(nextIds);
+                    } else {
+                      setSelectedRawCategoryIds(nextIds);
+                    }
                   }}
-                  disabled={(!isOutletUser && !outlet) || categoriesLoading}
-                  placeholder={
-                    !isOutletUser && !outlet
-                      ? 'Select Outlet first'
-                      : categoriesLoading
-                        ? 'Loading categories...'
-                        : 'All Categories'
-                  }
+                  disabled={!hasSelectedUnit}
+                  loading={categoriesLoading}
+                  placeholder={hasSelectedUnit ? 'All Categories' : 'Select Unit first'}
+                  loadingPlaceholder="Loading categories..."
+                  allLabel="All"
+                  allSelectedLabel={`All Categories (${categories.length})`}
+                  emptyText="No categories found."
+                  fallbackLabelPrefix="Category"
                 />
                 {categoriesError && <p className="text-xs text-red-500 mt-1">{categoriesError}</p>}
               </div>
 
-              <div>
-                <RawMaterialSearchPicker
-                  items={items}
-                  alreadyAddedIds={rows.map((r) => r.id)}
-                  onSelect={handleAddItem}
-                  disabled={(!isOutletUser && !outlet) || itemsLoading}
-                  loading={itemsLoading}
-                  placeholder={
-                    !isOutletUser && !outlet
-                      ? 'Select Outlet first'
-                      : itemsLoading
-                        ? 'Loading items...'
-                        : 'Search raw material by SKU, name, or code...'
-                  }
-                  label="SEARCH & ADD ITEM"
-                  isSticky={false}
-                />
+              <div className="w-full">
+                <label className="text-xs font-medium text-gray-600 block">
+                  {isFinishedFoodMode ? 'Select Menu Items' : 'Select Raw Material'}
+                </label>
+                <div className="relative mt-1.5">
+                  <MultiSelectFilter
+                    key={`item-${activeItemType}`}
+                    options={hasSelectedUnit ? items : []}
+                    selected={activeSelectedItemIds}
+                    onChange={handleItemSelectionChange}
+                    disabled={!hasSelectedUnit || activeSelectedCategoryIds.length === 0}
+                    loading={itemsLoading}
+                    hasMore={hasMoreItems}
+                    loadingMore={loadingMoreItems}
+                    onLoadMore={handleLoadMoreItems}
+                    onSearch={handleItemsSearch}
+                    placeholder={
+                      !hasSelectedUnit
+                        ? 'Select Unit first'
+                        : activeSelectedCategoryIds.length === 0
+                          ? 'Select Category first'
+                          : isFinishedFoodMode
+                            ? 'Select Menu Items...'
+                            : 'Select Raw Materials...'
+                    }
+                    loadingPlaceholder="Loading items..."
+                    allLabel="All"
+                    allSelectedLabel={
+                      isFinishedFoodMode
+                        ? `All Menu Items (${items.length})`
+                        : `All Materials (${items.length})`
+                    }
+                    emptyText={
+                      isFinishedFoodMode
+                        ? 'No menu items found.'
+                        : 'No raw materials found.'
+                    }
+                    fallbackLabelPrefix="Item"
+                    resolveFallbackName={(id) =>
+                      rows.find(
+                        (r) =>
+                          r.itemType === activeItemType &&
+                          String(r.id) === String(id)
+                      )?.itemName || ''
+                    }
+                  />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         {/* Manual Adjustment Details Table Card */}
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] flex-wrap gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-[#EFF4FF] flex items-center justify-center shrink-0">
-                <LayoutList size={16} className="text-[#084E92]" />
-              </div>
-              <div>
-                <p className="font-semibold text-[#0F172A] text-sm">Manual Adjustment Details</p>
-                <p className="text-xs text-gray-400">
-                  Reconcile physical stock against actual recorded inventory
-                </p>
-              </div>
-            </div>
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 overflow-hidden">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0]">
+            <span className="font-semibold text-[#0F172A]">
+              Manual Adjustment Details
+            </span>
 
-            <div className="flex items-center gap-2 text-xs text-gray-500">
-              <span className="px-3 py-1 rounded-full bg-gray-100 font-medium text-gray-700">
-                Items loaded: <span className="font-bold text-[#084E92]">{rows.length} item{rows.length !== 1 ? 's' : ''}</span>
-              </span>
-            </div>
+            <span className="px-3 py-1 rounded-full border border-blue-200 bg-blue-50 text-[#084E92] text-xs font-medium">
+              {rows.length} {rows.length === 1 ? 'Item' : 'Items'} Selected
+            </span>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <div className="w-full overflow-x-hidden">
+            <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  <th className="px-6 py-3.5">ITEM NAME</th>
-                  <th className="px-4 py-3.5">CATEGORY</th>
-                  <th className="px-4 py-3.5 min-w-[160px]">BRAND</th>
-                  <th className="px-4 py-3.5">UNIT</th>
-                  <th className="px-4 py-3.5">ACTUAL STOCK</th>
-                  <th className="px-4 py-3.5 min-w-[120px]">UNIT RATE (₹)</th>
-                  <th className="px-4 py-3.5 min-w-[140px]">PHYSICAL STOCK</th>
-                  <th className="px-4 py-3.5 min-w-[120px] text-center">ADJUSTMENT</th>
-                  <th className="px-4 py-3.5 min-w-[180px]">REMARKS</th>
-                  <th className="px-4 py-3.5 w-12 text-center"></th>
+                <tr className="text-gray-500 text-[11px] border-b border-[#E2E8F0] bg-[#F8FAFC]">
+                  <th className="pl-4 pr-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Category
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Item Name
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Brand
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Unit
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Actual
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Unit Rate (₹)
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Physical
+                  </th>
+                  <th className="px-2 py-2.5 text-center font-semibold whitespace-nowrap">
+                    Adjustment
+                  </th>
+                  <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                    Remarks
+                  </th>
+                  <th className="pl-2 pr-4 py-2.5 text-center font-semibold whitespace-nowrap">
+                    Action
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F5F9]">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-6 py-12 text-center text-gray-400">
-                      {!category
-                        ? 'Select a category above and search items to start adjusting stock.'
-                        : 'No items added to adjustment manifest yet. Use "SEARCH ITEM" above to add items.'}
+                    <td colSpan={10} className="px-6 py-8 text-center text-gray-400 text-sm">
+                      No items selected yet — search and add items above.
                     </td>
                   </tr>
                 ) : (
                   rows.map((row) => {
+                    const rowKey = row.rowKey || `${row.itemType}:${row.id}`;
+                    const isFinishedRow = row.itemType === ITEM_TYPE_FINISHED_FOOD;
                     const delta = getAdjustmentDelta(row);
                     return (
-                      <tr key={row.id} className="hover:bg-slate-50/70 transition">
-                        <td className="px-6 py-3.5">
-                          <p className="font-bold text-[#0F172A] text-xs">{row.itemName}</p>
+                      <tr key={rowKey} className="hover:bg-slate-50/70 transition">
+                        <td className="pl-4 pr-2 py-2.5 text-gray-700 leading-tight max-w-[85px]">
+                          {row.category || '—'}
                         </td>
-                        <td className="px-4 py-3.5 text-gray-600 font-medium">{row.category || '—'}</td>
-                        <td className="px-4 py-3.5">
-                          <BrandDropdown
-                            rawMaterialId={row.id}
-                            outletId={Number(outlet || (isOutletUser ? effectiveOutletId : '')) || undefined}
-                            subOutletId={Number(subOutlet) || undefined}
-                            value={row.brandId}
-                            savedBrandName={row.brandName}
-                            onChange={(brandId, brand) =>
-                              setRows((prev) =>
-                                prev.map((r) =>
-                                  r.id === row.id ? { ...r, brandId, brandName: brand?.name || '' } : r
+                        <td className="px-2 py-2.5 text-[#084E92] font-medium whitespace-nowrap">
+                          <div className="whitespace-nowrap">{row.itemName}</div>
+                          <span
+                            className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
+                              isFinishedRow
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-blue-50 text-[#084E92]'
+                            }`}
+                          >
+                            {isFinishedRow ? 'Finished Food' : 'Raw Material'}
+                          </span>
+                        </td>
+                        <td className="px-2 py-2.5 w-[125px]">
+                          {isFinishedRow ? (
+                            <span className="text-xs text-gray-400">N/A</span>
+                          ) : (
+                            <BrandDropdown
+                              rawMaterialId={row.id}
+                              outletId={Number(outlet || (isOutletUser ? effectiveOutletId : '')) || undefined}
+                              subOutletId={Number(subOutlet) || undefined}
+                              value={row.brandId}
+                              savedBrandName={row.brandName}
+                              onChange={(brandId, brand) =>
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    (r.rowKey || `${r.itemType}:${r.id}`) === rowKey
+                                      ? { ...r, brandId, brandName: brand?.name || '' }
+                                      : r
+                                  )
                                 )
-                              )
-                            }
-                          />
+                              }
+                            />
+                          )}
                         </td>
-                        <td className="px-4 py-3.5">
-                          <UnitBadge unit={row.unit} />
+                        <td className="px-2 py-2.5 whitespace-nowrap">
+                          {isFinishedRow && allUnits.length > 0 ? (
+                            <Select
+                              value={row.unit || undefined}
+                              onValueChange={(value) => {
+                                const selectedUnit = allUnits.find((u) => u.name === value);
+                                setRows((prev) =>
+                                  prev.map((r) =>
+                                    (r.rowKey || `${r.itemType}:${r.id}`) === rowKey
+                                      ? {
+                                          ...r,
+                                          unit: value,
+                                          unitId: selectedUnit?.id ?? r.unitId,
+                                        }
+                                      : r
+                                  )
+                                );
+                              }}
+                            >
+                              <SelectTrigger className="h-8 w-20 border-[#C3C6D1] rounded-lg px-2 text-xs">
+                                <SelectValue placeholder="Unit" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {allUnits.map((u) => (
+                                  <SelectItem key={u.id ?? u.name} value={u.name}>
+                                    {u.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <span className="text-xs font-semibold text-gray-700 whitespace-nowrap">
+                              {row.unit || 'Units'}
+                            </span>
+                          )}
                         </td>
-                        <td className="px-4 py-3.5 font-bold text-gray-800 font-mono text-xs">
+                        <td className="px-2 py-2.5 font-semibold text-gray-800 tabular-nums whitespace-nowrap">
                           {formatQty(row.actualStock)}
                         </td>
-                        <td className="px-4 py-3.5">
-                          <div className="relative w-28">
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold pointer-events-none">₹</span>
+                        <td className="px-2 py-2.5">
+                          <div className="relative w-20">
+                            <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold pointer-events-none">₹</span>
                             <input
                               type="number"
                               min="0"
                               step="any"
                               placeholder="0.00"
                               value={row.unitRate ?? ''}
-                              onChange={(e) => updateRow(row.id, 'unitRate', e.target.value)}
-                              className="w-full h-9 border border-[#C3C6D1] rounded-lg pl-6 pr-2 outline-none text-xs font-mono font-medium focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
+                              onChange={(e) => updateRow(rowKey, 'unitRate', e.target.value)}
+                              className="w-full h-8 border border-[#C3C6D1] rounded-lg pl-5 pr-1.5 outline-none text-xs font-medium focus:border-[#084E92]"
                             />
                           </div>
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2 py-2.5">
                           <input
                             type="number"
                             min="0"
                             step="any"
-                            placeholder="Enter phy"
+                            placeholder="0"
                             value={row.physicalStock}
-                            onChange={(e) => updateRow(row.id, 'physicalStock', e.target.value)}
-                            className="w-32 h-9 border border-[#C3C6D1] rounded-lg px-3 outline-none text-xs font-mono font-medium focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
+                            onChange={(e) => updateRow(rowKey, 'physicalStock', e.target.value)}
+                            className="w-20 h-8 border border-[#C3C6D1] rounded-lg px-2 outline-none text-xs font-medium focus:border-[#084E92]"
                           />
                         </td>
-                        <td className="px-4 py-3.5 text-center">
+                        <td className="px-2 py-2.5 text-center whitespace-nowrap">
                           {delta === null ? (
-                            <span className="inline-block px-3 py-1 rounded-lg text-xs font-mono font-semibold bg-gray-50 text-gray-300 border border-gray-100">
+                            <span className="text-xs font-semibold text-gray-300">
                               —
                             </span>
                           ) : delta > 0 ? (
-                            <span className="inline-block px-3 py-1 rounded-lg text-xs font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              + {formatQty(delta)}
+                            <span className="text-xs font-semibold text-emerald-600 tabular-nums">
+                              {formatQty(delta)}
                             </span>
                           ) : delta < 0 ? (
-                            <span className="inline-block px-3 py-1 rounded-lg text-xs font-mono font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              - {formatQty(Math.abs(delta))}
+                            <span className="text-xs font-semibold text-rose-600 tabular-nums">
+                              {formatQty(Math.abs(delta))}
                             </span>
                           ) : (
-                            <span className="inline-block px-3 py-1 rounded-lg text-xs font-mono font-semibold bg-gray-50 text-gray-500 border border-gray-200">
+                            <span className="text-xs font-medium text-gray-500 tabular-nums">
                               0.00
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2 py-2.5">
                           <input
                             type="text"
-                            placeholder="Enter remarks..."
+                            placeholder="Remarks..."
                             value={row.remarks}
-                            onChange={(e) => updateRow(row.id, 'remarks', e.target.value)}
-                            onBlur={() => updateRow(row.id, 'remarks', formatRemarks(row.remarks || ''))}
-                            className="w-full h-9 border border-[#C3C6D1] rounded-lg px-3 outline-none text-xs text-gray-700 focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20"
+                            onChange={(e) => updateRow(rowKey, 'remarks', e.target.value)}
+                            onBlur={() => updateRow(rowKey, 'remarks', formatRemarks(row.remarks || ''))}
+                            className="w-28 h-8 border border-[#C3C6D1] rounded-lg px-2 outline-none text-xs text-gray-700 focus:border-[#084E92]"
                           />
                         </td>
-                        <td className="px-4 py-3.5 text-center">
+                        <td className="pl-2 pr-4 py-2.5 text-center">
                           <button
                             type="button"
-                            onClick={() => handleRemoveItem(row.id)}
-                            className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                            title="Remove item"
+                            onClick={() => handleRemoveItem(rowKey)}
+                            className="inline-flex items-center justify-center text-red-400 hover:text-red-600 cursor-pointer"
+                            title="Delete item"
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={16} />
                           </button>
                         </td>
                       </tr>
@@ -1269,9 +1685,6 @@ const CreateManualAdjustment = () => {
                 </div>
                 <div>
                   <DialogTitle className="text-base font-bold text-gray-900">Change Warehouse Location?</DialogTitle>
-                  <DialogDescription className="text-xs text-gray-500 mt-0.5">
-                    Updating stock levels for manifest items
-                  </DialogDescription>
                 </div>
               </div>
             </DialogHeader>

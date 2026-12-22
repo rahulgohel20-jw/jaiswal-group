@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   X,
   Plus,
@@ -12,10 +12,21 @@ import {
 import { notify } from '@/utils/toast';
 import {
   getEligibleSlotRecipes,
+  getAllKitchenMenuItem,
+  getAllRecipesByFilter,
+  getKitchenMenuItemRecipe,
   saveMenuItemsBatch,
   deleteProposalMenuItem,
   getSlotMenuItems,
 } from '@/services/apiServices';
+import SearchableSelect from '@/utils/SearchableSelect';
+import { useOrgScope } from '@/hooks/useOrgScope';
+import { extractFinishedFoodPage } from '@/utils/finishedFoodCatalog';
+import {
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from '@/utils/rawMaterialPagination';
 import { extractArray } from '../types';
 import { RecipeBomModal } from './RecipeBomModal';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
@@ -38,11 +49,37 @@ export const MealStructureItemSidePopup = ({
   defaultSupplyDays = 30,
   onSaveApply,
 }) => {
+  const { units: scopeUnits = [] } = useOrgScope();
+  const orgNameById = useMemo(() => {
+    const map = {};
+    (scopeUnits || []).forEach((u) => {
+      if (u?.id != null) {
+        const nm = u.companyNameEnglish || u.companyName || u.name || '';
+        if (nm) map[Number(u.id)] = nm;
+      }
+    });
+    return map;
+  }, [scopeUnits]);
+
   const [recipes, setRecipes] = useState([]);
+  const [recipeUnitsByMenuId, setRecipeUnitsByMenuId] = useState({});
   const [materialCenters] = useState(DEFAULT_MATERIAL_CENTERS);
   const [loadingEligible, setLoadingEligible] = useState(false);
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // "Show all menu items" toggle + paginated server search state
+  const [showAllMenuItems, setShowAllMenuItems] = useState(false);
+  const [kitchenPage, setKitchenPage] = useState(1);
+  const [hasMoreKitchenItems, setHasMoreKitchenItems] = useState(false);
+  const [loadingMoreKitchenItems, setLoadingMoreKitchenItems] = useState(false);
+  const [kitchenSearch, setKitchenSearch] = useState('');
+
+  const recipeCacheRef = useRef(new Map());
+  const kitchenSearchRef = useRef('');
+  const kitchenSearchTimerRef = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const kitchenReqKeyRef = useRef('');
 
   // Delete confirm modal state
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -71,9 +108,141 @@ export const MealStructureItemSidePopup = ({
     return cat ? `${name} (${cat})` : name;
   }, [slot?.slotName, slot?.kitchenMenuCategoryName]);
 
-  // Load eligible recipes mapped to this slot's kitchenMenuCategory based on kitchenMenuCategoryId and mealTypeId
+  // Helper: fetch and cache created-for unit names per menuItemId
+  const hydrateRecipeUnits = useCallback(
+    async (itemsList = [], searchQuery = '', cancelledCheck = () => false) => {
+      if (!Array.isArray(itemsList) || itemsList.length === 0) return;
+
+      const discovered = {};
+      const addUnit = (mId, name) => {
+        if (!mId || !name) return;
+        const key = String(mId);
+        const clean = String(name).trim();
+        if (!clean) return;
+        if (!discovered[key]) discovered[key] = [];
+        if (!discovered[key].includes(clean)) discovered[key].push(clean);
+      };
+
+      const missingIds = [];
+      itemsList.forEach((r) => {
+        const mId = r.kitchenMenuItemId ?? r.menuItemId ?? r.id;
+        if (!mId) return;
+        const directOrg =
+          r.orgName ||
+          r.organizationName ||
+          r.outletName ||
+          r.createdForOrganizationName ||
+          r.recipeOrgName ||
+          (r.orgId ? orgNameById[Number(r.orgId)] : '') ||
+          (r.organizationId ? orgNameById[Number(r.organizationId)] : '');
+        if (directOrg) {
+          addUnit(mId, directOrg);
+        } else {
+          missingIds.push(Number(mId));
+        }
+      });
+
+      if (missingIds.length > 0) {
+        try {
+          const filterRes = await getAllRecipesByFilter({
+            page: 1,
+            size: 100,
+            ...(searchQuery ? { itemName: searchQuery } : {}),
+          });
+          if (cancelledCheck()) return;
+          const payload = filterRes?.data?.data ?? filterRes?.data ?? {};
+          const headers = Array.isArray(payload.headers)
+            ? payload.headers
+            : Array.isArray(payload.items)
+              ? payload.items
+              : Array.isArray(payload.content)
+                ? payload.content
+                : Array.isArray(payload)
+                  ? payload
+                  : [];
+
+          headers.forEach((h) => {
+            const mId = h.menuItemId ?? h.kitchenMenuItemId;
+            const unitLabel =
+              h.orgName ||
+              h.organizationName ||
+              h.outletName ||
+              (h.orgId ? orgNameById[Number(h.orgId)] : '');
+            if (mId && unitLabel) {
+              addUnit(mId, unitLabel);
+            }
+          });
+        } catch (err) {
+          console.warn('Could not load recipe headers for unit labels:', err);
+        }
+
+        // For any remaining items (e.g. beyond top 100 headers), check per-item recipe headers
+        const stillMissing = [...new Set(missingIds)].filter(
+          (id) => !discovered[String(id)] || discovered[String(id)].length === 0
+        );
+        if (stillMissing.length > 0 && stillMissing.length <= 20) {
+          await Promise.all(
+            stillMissing.map(async (mId) => {
+              try {
+                const res = await getKitchenMenuItemRecipe({ menuItemId: mId });
+                if (cancelledCheck()) return;
+                const payload = res?.data?.data ?? res?.data ?? {};
+                const headers = Array.isArray(payload.headers)
+                  ? payload.headers
+                  : Array.isArray(payload)
+                    ? payload
+                    : [];
+                headers.forEach((h) => {
+                  const unitLabel =
+                    h.orgName ||
+                    h.organizationName ||
+                    h.outletName ||
+                    (h.orgId ? orgNameById[Number(h.orgId)] : '');
+                  if (unitLabel) addUnit(mId, unitLabel);
+                });
+              } catch {
+                // Ignore individual item lookup failure
+              }
+            })
+          );
+        }
+      }
+
+      if (cancelledCheck() || Object.keys(discovered).length === 0) return;
+
+      setRecipeUnitsByMenuId((prev) => {
+        const next = { ...prev };
+        Object.entries(discovered).forEach(([k, arr]) => {
+          const existing = Array.isArray(next[k]) ? next[k] : [];
+          const merged = [...existing];
+          arr.forEach((nm) => {
+            if (!merged.includes(nm)) merged.push(nm);
+          });
+          next[k] = merged;
+        });
+        return next;
+      });
+    },
+    [orgNameById]
+  );
+
+  // Reset "Show all menu items" state when popup closes
   useEffect(() => {
-    if (!isOpen || !slot) return;
+    if (!isOpen) {
+      setShowAllMenuItems(false);
+      setKitchenSearch('');
+      kitchenSearchRef.current = '';
+      setSelectedRecipeId('');
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+    }
+    return () => {
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+    };
+  }, [isOpen]);
+
+  // Load eligible recipes mapped to this slot's kitchenMenuCategory (default mode)
+  useEffect(() => {
+    if (!isOpen || !slot || showAllMenuItems) return;
 
     let isMounted = true;
     const fetchEligible = async () => {
@@ -85,10 +254,13 @@ export const MealStructureItemSidePopup = ({
           kitchenMenuCategoryId: catId,
           mealTypeId: mTypeId,
         });
+        setRecipes([]);
+        setHasMoreKitchenItems(false);
         return;
       }
 
       setLoadingEligible(true);
+      setHasMoreKitchenItems(false);
       try {
         const params = {
           kitchenMenuCategoryId: catId,
@@ -105,7 +277,12 @@ export const MealStructureItemSidePopup = ({
         if (!isMounted) return;
 
         const list = extractArray(res);
+        list.forEach((r) => {
+          const idKey = String(r.kitchenMenuItemId ?? r.menuItemId ?? r.id ?? '');
+          if (idKey) recipeCacheRef.current.set(idKey, r);
+        });
         setRecipes(list);
+        hydrateRecipeUnits(list, '', () => !isMounted);
       } catch (err) {
         console.warn('Failed to load eligible recipes for category:', err);
         if (isMounted) setRecipes([]);
@@ -119,7 +296,129 @@ export const MealStructureItemSidePopup = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, slot?.id, slot?.kitchenMenuCategoryId, shift?.mealTypeId, organizationId, subOutletId]);
+  }, [isOpen, showAllMenuItems, slot?.id, slot?.kitchenMenuCategoryId, shift?.mealTypeId, organizationId, subOutletId, hydrateRecipeUnits]);
+
+  // Load all kitchen menu items with pagination and search (when "Show all menu items" is checked)
+  useEffect(() => {
+    if (!isOpen || !slot || !showAllMenuItems) return;
+
+    let isMounted = true;
+    const trimmedSearch = kitchenSearch.trim();
+    const reqKey = `ALL::${trimmedSearch}`;
+    kitchenReqKeyRef.current = reqKey;
+    loadingMoreRef.current = false;
+    setKitchenPage(1);
+    setHasMoreKitchenItems(false);
+    setLoadingMoreKitchenItems(false);
+
+    const fetchAllItems = async () => {
+      setLoadingEligible(true);
+      try {
+        const params = {
+          page: 1,
+          size: RAW_MATERIAL_PAGE_SIZE,
+          isAsc: true,
+          ...(trimmedSearch ? { search: trimmedSearch } : {}),
+        };
+        const res = await getAllKitchenMenuItem(params);
+        if (!isMounted || kitchenReqKeyRef.current !== reqKey) return;
+
+        const { items, hasMore } = extractFinishedFoodPage(res, 1, RAW_MATERIAL_PAGE_SIZE);
+        const normalized = items.map((it) => ({
+          ...it,
+          kitchenMenuItemId: it.id,
+          kitchenMenuItemName: it.nameEnglish || it.name,
+          kitchenMenuCategoryName: it.menuCategory?.nameEnglish || it.categoryName || '',
+        }));
+
+        normalized.forEach((it) => {
+          recipeCacheRef.current.set(String(it.id), it);
+        });
+
+        setRecipes(mergePaginatedItems([], normalized, 1));
+        setKitchenPage(1);
+        setHasMoreKitchenItems(hasMore);
+        hydrateRecipeUnits(normalized, trimmedSearch, () => !isMounted);
+      } catch (err) {
+        console.warn('Failed to load all kitchen menu items:', err);
+        if (isMounted) {
+          setRecipes([]);
+          setHasMoreKitchenItems(false);
+        }
+      } finally {
+        if (isMounted) setLoadingEligible(false);
+      }
+    };
+
+    fetchAllItems();
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, slot, showAllMenuItems, kitchenSearch, hydrateRecipeUnits]);
+
+  const handleKitchenSearch = useCallback(
+    (term) => {
+      if (!showAllMenuItems) return;
+      const trimmed = (term ?? '').trim();
+      if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
+      if (trimmed === kitchenSearchRef.current) return;
+      kitchenSearchTimerRef.current = setTimeout(() => {
+        kitchenSearchRef.current = trimmed;
+        setKitchenSearch(trimmed);
+      }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+    },
+    [showAllMenuItems]
+  );
+
+  const handleLoadMoreKitchenItems = useCallback(async () => {
+    if (
+      !showAllMenuItems ||
+      !hasMoreKitchenItems ||
+      loadingMoreRef.current ||
+      loadingEligible
+    ) {
+      return;
+    }
+
+    const reqKey = kitchenReqKeyRef.current;
+    const activeSearch = kitchenSearchRef.current;
+    const nextPage = kitchenPage + 1;
+    loadingMoreRef.current = true;
+    setLoadingMoreKitchenItems(true);
+
+    try {
+      const params = {
+        page: nextPage,
+        size: RAW_MATERIAL_PAGE_SIZE,
+        isAsc: true,
+        ...(activeSearch ? { search: activeSearch } : {}),
+      };
+      const res = await getAllKitchenMenuItem(params);
+      if (kitchenReqKeyRef.current !== reqKey) return;
+
+      const { items, hasMore } = extractFinishedFoodPage(res, nextPage, RAW_MATERIAL_PAGE_SIZE);
+      const normalized = items.map((it) => ({
+        ...it,
+        kitchenMenuItemId: it.id,
+        kitchenMenuItemName: it.nameEnglish || it.name,
+        kitchenMenuCategoryName: it.menuCategory?.nameEnglish || it.categoryName || '',
+      }));
+
+      normalized.forEach((it) => {
+        recipeCacheRef.current.set(String(it.id), it);
+      });
+
+      setRecipes((prev) => mergePaginatedItems(prev, normalized, nextPage));
+      setKitchenPage(nextPage);
+      setHasMoreKitchenItems(hasMore);
+      hydrateRecipeUnits(normalized, activeSearch);
+    } catch (err) {
+      console.warn('Failed to load more kitchen menu items:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreKitchenItems(false);
+    }
+  }, [showAllMenuItems, hasMoreKitchenItems, loadingEligible, kitchenPage, hydrateRecipeUnits]);
 
   // Load existing items for this slot
   useEffect(() => {
@@ -155,10 +454,7 @@ export const MealStructureItemSidePopup = ({
           const lpg = Number(it.monthlyLpgCost ?? it.lpgCost ?? 0);
           const perKg = Number(it.costPerKg ?? 0);
           const rawItemName = it.foodName || it.kitchenMenuItemName || it.itemName || 'Recipe Item';
-          const itCat = it.kitchenMenuCategoryName || it.categoryName;
-          const displayItemName = itCat && !rawItemName.toLowerCase().endsWith(`(${itCat.toLowerCase()})`)
-            ? `${rawItemName} (${itCat})`
-            : rawItemName;
+          const displayItemName = rawItemName;
           const portionQty = Number(
             it.perPersonConsumptionQuantity ??
             it.perPersonPortionWeight ??
@@ -171,11 +467,19 @@ export const MealStructureItemSidePopup = ({
             it.perPersonPortionUnitSymbol ||
             it.uomSymbol ||
             'kg';
+          const unitLabel =
+            it.selectedOutletRecipe?.orgName ||
+            it.orgName ||
+            it.organizationName ||
+            it.outletName ||
+            (it.orgId ? orgNameById[Number(it.orgId)] : '') ||
+            '';
           return {
             id: it.id || `item_${idx + 1}`,
             isNew: false,
             kitchenMenuItemId: it.kitchenMenuItemId || it.recipeId,
             itemName: displayItemName,
+            recipeOrgName: unitLabel,
             supplyDays: days,
             quantityPerPerson: portionQty,
             perPersonPortionWeight: portionQty,
@@ -225,13 +529,14 @@ export const MealStructureItemSidePopup = ({
 
         setTableItems(normalized);
         setInitialItems(normalized);
+        hydrateRecipeUnits(normalized);
       } finally {
         setLoadingItems(false);
       }
     };
 
     loadExistingItems();
-  }, [isOpen, slot, defaultSupplyDays, defaultMaterialCenterId]);
+  }, [isOpen, slot, defaultSupplyDays, defaultMaterialCenterId, shift?.id, shift?.shiftId, orgNameById, hydrateRecipeUnits]);
 
   // Open BOM modal when user selects a recipe from the dropdown
   const handleOpenBomForRecipe = (recipeItem, isEdit = false, editIndex = null) => {
@@ -318,7 +623,14 @@ export const MealStructureItemSidePopup = ({
           target.toDate = toDate;
         }
         if (recipeHeaderId) target.recipeHeaderId = recipeHeaderId;
-        if (selectedOutletRecipe) target.selectedOutletRecipe = selectedOutletRecipe;
+        if (selectedOutletRecipe) {
+          target.selectedOutletRecipe = selectedOutletRecipe;
+          const headerOrg =
+            selectedOutletRecipe.orgName ||
+            selectedOutletRecipe.organizationName ||
+            (selectedOutletRecipe.orgId ? orgNameById[Number(selectedOutletRecipe.orgId)] : '');
+          if (headerOrg) target.recipeOrgName = headerOrg;
+        }
         if (selectedOutletRecipe?.unit || recipe.unit) target.unit = selectedOutletRecipe?.unit || recipe.unit;
         target.uomId = resolvedUomId;
         target.uomSymbol = resolvedUomSymbol;
@@ -345,11 +657,16 @@ export const MealStructureItemSidePopup = ({
         recipe.itemName ||
         recipe.foodName ||
         'New Recipe';
-      const catName = recipe.kitchenMenuCategoryName || recipe.categoryName;
-      const itemName =
-        catName && !rawItemName.toLowerCase().endsWith(`(${catName.toLowerCase()})`)
-          ? `${rawItemName} (${catName})`
-          : rawItemName;
+      const itemName = rawItemName;
+      const recipeOrgName =
+        selectedOutletRecipe?.orgName ||
+        selectedOutletRecipe?.organizationName ||
+        (selectedOutletRecipe?.orgId ? orgNameById[Number(selectedOutletRecipe.orgId)] : '') ||
+        (recipeUnitsByMenuId[String(recipeId)] || []).join(', ') ||
+        recipe.orgName ||
+        recipe.organizationName ||
+        recipe.outletName ||
+        '';
 
       const newItem = {
         id: `temp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -357,6 +674,7 @@ export const MealStructureItemSidePopup = ({
         kitchenMenuItemId: recipeId,
         recipeHeaderId: recipeHeaderId || null,
         selectedOutletRecipe: selectedOutletRecipe || null,
+        recipeOrgName,
         unit: selectedOutletRecipe?.unit || recipe.unit || null,
         itemName,
         supplyDays: days,
@@ -728,6 +1046,52 @@ export const MealStructureItemSidePopup = ({
     }
   };
 
+  const recipeOptions = useMemo(() => {
+    return recipes.map((r, idx) => {
+      const itemVal = r.kitchenMenuItemId ?? r.menuItemId ?? r.id ?? idx;
+      const rawName =
+        r.kitchenMenuItemName ||
+        r.itemName ||
+        r.foodName ||
+        r.nameEnglish ||
+        r.name ||
+        (r.kitchenMenuItemId ? `Item #${r.kitchenMenuItemId}` : `Recipe #${idx + 1}`);
+
+      const directUnit =
+        r.orgName ||
+        r.organizationName ||
+        r.outletName ||
+        r.createdForOrganizationName ||
+        r.recipeOrgName ||
+        (r.orgId ? orgNameById[Number(r.orgId)] : '') ||
+        (r.organizationId ? orgNameById[Number(r.organizationId)] : '');
+
+      const mappedUnits = recipeUnitsByMenuId[String(itemVal)] || [];
+      const unitLabel = directUnit || mappedUnits.join(', ');
+
+      const label = unitLabel
+        ? `${rawName} (Unit: ${unitLabel})`
+        : rawName;
+
+      return {
+        value: String(itemVal),
+        label,
+        raw: r,
+      };
+    });
+  }, [recipes, recipeUnitsByMenuId, orgNameById]);
+
+  const handleSelectRecipeOption = (val) => {
+    setSelectedRecipeId(val);
+    if (!val) return;
+    const found =
+      recipes.find((r) => String(r.kitchenMenuItemId ?? r.menuItemId ?? r.id) === String(val)) ||
+      recipeCacheRef.current.get(String(val));
+    if (found) {
+      handleOpenBomForRecipe(found, false, null);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -739,9 +1103,6 @@ export const MealStructureItemSidePopup = ({
             <h2 className="text-sm font-bold text-gray-900 truncate" title={`Configure Meal Structure Item: ${displaySlotName}`}>
               Configure Meal Structure Item: {displaySlotName}
             </h2>
-            {/* <p className="text-xs text-gray-400">
-              Add and configure recipes mapped with this category
-            </p> */}
           </div>
           <button
             type="button"
@@ -756,59 +1117,50 @@ export const MealStructureItemSidePopup = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* Top Recipe Selection Bar */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-gray-700">
-              Item Name <span className="text-red-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-3">
+              <label className="block text-xs font-semibold text-gray-700">
+                Item Name <span className="text-red-500">*</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAllMenuItems}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setShowAllMenuItems(checked);
+                    setSelectedRecipeId('');
+                    if (!checked) {
+                      setKitchenSearch('');
+                      kitchenSearchRef.current = '';
+                    }
+                  }}
+                  className="w-3.5 h-3.5 rounded border-gray-300 accent-[#084E92] cursor-pointer"
+                />
+                <span>Show all menu items</span>
+              </label>
+            </div>
             <div className="flex items-center gap-2">
               <div className="flex-1 min-w-0">
-                {loadingEligible ? (
-                  <div className="h-10 px-3 flex items-center gap-2 border border-gray-200 rounded-xl text-xs text-gray-400 bg-gray-50">
-                    <Loader2 size={14} className="animate-spin text-[#084E92]" />
-                    Loading recipes...
-                  </div>
-                ) : (
-                  <select
-                    value={selectedRecipeId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedRecipeId(val);
-                      if (val) {
-                        const found = recipes.find(
-                          (r) => String(r.kitchenMenuItemId ?? r.id) === String(val)
-                        );
-                        if (found) {
-                          handleOpenBomForRecipe(found, false, null);
-                        }
-                      }
-                    }}
-                    className="w-full h-10 px-3.5 text-xs font-semibold rounded-xl border border-gray-200 bg-white text-gray-800 focus:outline-none focus:border-[#084E92] shadow-2xs cursor-pointer truncate"
-                  >
-                    <option value="">
-                      {recipes.length === 0
-                        ? 'Select Item Name'
-                        : 'Select Item Name'}
-                    </option>
-                    {recipes.map((r, idx) => {
-                      const itemVal = r.kitchenMenuItemId ?? r.id ?? idx;
-                      const rawName =
-                        r.kitchenMenuItemName ||
-                        r.itemName ||
-                        r.foodName ||
-                        (r.kitchenMenuItemId ? `Item #${r.kitchenMenuItemId}` : `Recipe #${idx + 1}`);
-                      const catName = r.kitchenMenuCategoryName || r.categoryName;
-                      const label =
-                        catName && !rawName.toLowerCase().endsWith(`(${catName.toLowerCase()})`)
-                          ? `${rawName} (${catName})`
-                          : rawName;
-
-                      return (
-                        <option key={itemVal} value={itemVal}>
-                          {label}
-                        </option>
-                      );
-                    })}
-                  </select>
-                )}
+                <SearchableSelect
+                  key={showAllMenuItems ? 'all-menu-items' : 'eligible-menu-items'}
+                  name="proposalSlotRecipe"
+                  options={recipeOptions}
+                  value={selectedRecipeId}
+                  onChange={(e) => handleSelectRecipeOption(e.target.value)}
+                  placeholder={
+                    loadingEligible && recipeOptions.length === 0
+                      ? 'Loading recipes...'
+                      : showAllMenuItems
+                        ? 'Search and select from all menu items...'
+                        : 'Select Item Name'
+                  }
+                  loading={loadingEligible}
+                  hasMore={showAllMenuItems && hasMoreKitchenItems}
+                  loadingMore={loadingMoreKitchenItems}
+                  onLoadMore={showAllMenuItems ? handleLoadMoreKitchenItems : undefined}
+                  onSearch={showAllMenuItems ? handleKitchenSearch : undefined}
+                  className="h-10! rounded-xl! text-xs! font-semibold!"
+                />
               </div>
 
               <button
@@ -818,12 +1170,7 @@ export const MealStructureItemSidePopup = ({
                     notify.warning('Please select an item first.');
                     return;
                   }
-                  const found = recipes.find(
-                    (r) => String(r.kitchenMenuItemId ?? r.id) === String(selectedRecipeId)
-                  );
-                  if (found) {
-                    handleOpenBomForRecipe(found, false, null);
-                  }
+                  handleSelectRecipeOption(selectedRecipeId);
                 }}
                 disabled={!selectedRecipeId || loadingEligible}
                 className="w-10 h-10 rounded-xl bg-[#084E92] hover:bg-[#073e77] text-white flex items-center justify-center transition shadow-2xs cursor-pointer disabled:opacity-50 shrink-0"
@@ -872,8 +1219,15 @@ export const MealStructureItemSidePopup = ({
                   <tbody className="divide-y divide-gray-100 font-medium">
                     {tableItems.map((item, idx) => (
                       <tr key={item.id} className="hover:bg-gray-50/50 transition">
-                        <td className="py-3 px-3 font-bold text-gray-900 truncate max-w-[140px]" title={item.itemName}>
-                          {item.itemName}
+                        <td className="py-3 px-3 font-bold text-gray-900 max-w-[180px]">
+                          <div className="truncate" title={item.itemName}>
+                            {item.itemName}
+                          </div>
+                          {(item.recipeOrgName || (recipeUnitsByMenuId[String(item.kitchenMenuItemId)] || []).length > 0) && (
+                            <div className="text-[10px] font-medium text-[#084E92] truncate mt-0.5">
+                              Unit: {item.recipeOrgName || recipeUnitsByMenuId[String(item.kitchenMenuItemId)].join(', ')}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           <input

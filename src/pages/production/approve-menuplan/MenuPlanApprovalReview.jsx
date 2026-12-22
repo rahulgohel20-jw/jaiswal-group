@@ -59,10 +59,12 @@ import AddDestinationModal from '../menu-planning/AddDestinationModal';
 import MealStructurePreviewModal from '../menu-planning/MealStructurePreviewModal';
 import MenuPlanConfirmModal from '../menu-planning/MenuPlanConfirmModal';
 import AddKitchenItemModal from '../menu-planning/AddKitchenItemModal';
+import AddStructureCategoryModal from '../menu-planning/AddStructureCategoryModal';
 import RightDrawerRecipeSnapshot from '../menu-planning/RightDrawerRecipeSnapshot';
 import {
   PRICING_BASIS_OPTIONS,
   REQUIRES_DATE_BASIS,
+  buildShiftSlotSaveEntry,
   buildShiftSnapshot,
   extractPortionUnitId,
   extractWeightUnitId,
@@ -71,15 +73,18 @@ import {
   formatForBackend,
   getItemTotalRecipeCost,
   getShortUnit,
+  getSlotKey,
   getStatusBadgeClasses,
   getSubUnitDisplayName,
   getTodayDateString,
   getUnitDisplayName,
   mapCaptainRecipes,
   mapRawMaterials,
+  mergeShiftSlotsWithItemsAndCustom,
   normalizeToIsoDate,
   parsePortion,
   resolveItemImage,
+  validateMenuPlanApprovalRecipes,
 } from '../menu-planning/menuPlanUtils';
 
 const EMPTY_ARRAY = [];
@@ -186,11 +191,16 @@ const MenuPlanApprovalReviewContent = () => {
     rejectionReason: '',
     submitting: false,
   });
+  const [checkingApprovalRecipes, setCheckingApprovalRecipes] = useState(false);
 
-  // Add Recipe / Snapshot Drawer / Rate Date Modal / Unsaved Switch Modal
+  // Add Recipe / Add Category / Snapshot Drawer / Rate Date Modal / Unsaved Switch Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isAddCategoryModalOpen, setIsAddCategoryModalOpen] = useState(false);
+  const [customSlotsByShift, setCustomSlotsByShift] = useState({});
   const [modalPreselectedSlotId, setModalPreselectedSlotId] = useState(null);
   const [modalInitialItemIds, setModalInitialItemIds] = useState([]);
+  const [modalMode, setModalMode] = useState('add');
+  const [modalExcludeItemIds, setModalExcludeItemIds] = useState([]);
   const [selectedSnapshotItem, setSelectedSnapshotItem] = useState(null);
 
   const [rateDateModal, setRateDateModal] = useState({
@@ -1065,8 +1075,17 @@ const MenuPlanApprovalReviewContent = () => {
   }, [activeDayShifts, selectedMealTypeId]);
 
   const activeShiftSlots = useMemo(() => {
-    return Array.isArray(activeShift?.slots) ? activeShift.slots : EMPTY_ARRAY;
-  }, [activeShift?.slots]);
+    const shiftKey =
+      activeDay?.id && activeShift?.mealTypeId
+        ? `${activeDay.id}-${activeShift.mealTypeId}`
+        : '';
+    return mergeShiftSlotsWithItemsAndCustom({
+      baseSlots: Array.isArray(activeShift?.slots) ? activeShift.slots : EMPTY_ARRAY,
+      dayItems: Array.isArray(activeDay?.items) ? activeDay.items : EMPTY_ARRAY,
+      mealTypeId: activeShift?.mealTypeId,
+      customSlots: shiftKey ? customSlotsByShift[shiftKey] || EMPTY_ARRAY : EMPTY_ARRAY,
+    });
+  }, [activeShift?.slots, activeShift?.mealTypeId, activeDay?.id, activeDay?.items, customSlotsByShift]);
 
   // Sync shift recipes into table map
   useEffect(() => {
@@ -1092,12 +1111,23 @@ const MenuPlanApprovalReviewContent = () => {
     const initialMap = {};
 
     activeShiftSlots.forEach((slot) => {
-      const detailId = slot.mealStructureDetailId || slot.daySlotId;
-      const slotDetailNum = Number(detailId);
-
-      const matchingFromDayItems = currentShiftDayItems.filter(
-        (it) => Number(it.mealStructureDetailId) === slotDetailNum
-      );
+      const detailId = getSlotKey(slot);
+      const matchingFromDayItems = currentShiftDayItems.filter((it) => {
+        if (slot.mealStructureDetailId && Number(slot.mealStructureDetailId) > 0) {
+          return Number(it.mealStructureDetailId) === Number(slot.mealStructureDetailId);
+        }
+        if (slot.daySlotId && Number(slot.daySlotId) > 0) {
+          return Number(it.daySlotId) === Number(slot.daySlotId);
+        }
+        if (slot.kitchenMenuCategoryId) {
+          return (
+            !(Number(it.mealStructureDetailId) > 0) &&
+            Number(it.kitchenMenuCategoryId || it.recipeCategoryId) ===
+              Number(slot.kitchenMenuCategoryId)
+          );
+        }
+        return false;
+      });
       const matchingFromSlotRecipes = Array.isArray(slot.recipes)
         ? slot.recipes
         : [];
@@ -2027,15 +2057,61 @@ const MenuPlanApprovalReviewContent = () => {
     });
   };
 
+  const handleAddCategorySlot = ({ kitchenMenuCategoryId, categoryName, slotName, sequence }) => {
+    if (!activeDay?.id || !activeShift?.mealTypeId) return;
+    const shiftKey = `${activeDay.id}-${activeShift.mealTypeId}`;
+    const label = slotName || categoryName || 'Category';
+    const newSlot = {
+      daySlotId: 0,
+      mealStructureDetailId: 0,
+      kitchenMenuCategoryId: Number(kitchenMenuCategoryId),
+      kitchenMenuCategoryName: label,
+      mealSlotName: label,
+      slotName: label,
+      sequence: Number(sequence) || activeShiftSlots.length + 1,
+      isCustomSlot: true,
+      recipes: [],
+    };
+    setCustomSlotsByShift((prev) => ({
+      ...prev,
+      [shiftKey]: [...(prev[shiftKey] || []), newSlot],
+    }));
+    notify.success(`Category "${label}" added to ${activeShift?.mealTypeName || 'shift'} structure.`);
+  };
+
+  const handleRemoveCustomSlot = (slot) => {
+    if (!activeDay?.id || !activeShift?.mealTypeId || !slot) return;
+    const shiftKey = `${activeDay.id}-${activeShift.mealTypeId}`;
+    const targetKey = getSlotKey(slot);
+    setCustomSlotsByShift((prev) => ({
+      ...prev,
+      [shiftKey]: (prev[shiftKey] || []).filter((cs) => getSlotKey(cs) !== targetKey),
+    }));
+    setSlotRecipes((prev) => {
+      if (!prev[targetKey]) return prev;
+      const next = { ...prev };
+      delete next[targetKey];
+      return next;
+    });
+  };
+
+  // Open BOM modal when user clicks Edit Recipes on a slot row
   const handleOpenAddForSlot = (slotDetailId) => {
+    const existingInSlot = slotRecipes[slotDetailId] || [];
+    setModalMode('add');
     setModalPreselectedSlotId(slotDetailId);
     setModalInitialItemIds([]);
+    setModalExcludeItemIds(
+      existingInSlot.map((r) => r.kitchenMenuItemId).filter(Boolean)
+    );
     setIsAddModalOpen(true);
   };
 
   const handleOpenEditForSlot = (slotDetailId, item) => {
     const existingInSlot = slotRecipes[slotDetailId] || [];
     const allIds = existingInSlot.map((r) => r.kitchenMenuItemId).filter(Boolean);
+    setModalMode('edit');
+    setModalExcludeItemIds([]);
     setModalPreselectedSlotId(slotDetailId);
     setModalInitialItemIds(
       allIds.length > 0 ? allIds : item?.kitchenMenuItemId ? [item.kitchenMenuItemId] : []
@@ -2043,8 +2119,98 @@ const MenuPlanApprovalReviewContent = () => {
     setIsAddModalOpen(true);
   };
 
-  const handleSaveSlotRecipes = ({ slotDetailId, chosenItems }) => {
+  const handleSaveSlotRecipes = ({ slotDetailId, chosenItems, mode = 'edit' }) => {
     if (!activeDay || !activeShift) return;
+
+    const buildNewRecipeEntry = (item, sequenceOrder, suffixIdx) => {
+      const menuItemId = Number(item.kitchenMenuItemId || item.id);
+      const displayName =
+        item.recipeName || item.itemName || item.nameEnglish || item.name;
+      const unitSym = getShortUnit(
+        item.perPersonConsumptionUnitSymbol ||
+          item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
+          item.recipeCostingData?.uomSymbol ||
+          item.recipeCostingData?.baseRecipeUnitSymbol ||
+          item.portionUnitSymbol ||
+          item.portionUnitName ||
+          item.uomSymbol ||
+          'g'
+      );
+      const unitIdVal = extractPortionUnitId(item);
+      const portionQty =
+        item.portionQuantity ||
+        (item.recipeCostingData?.perPersonConsumptionQuantity
+          ? String(item.recipeCostingData.perPersonConsumptionQuantity)
+          : '150');
+      const resolvedImg = resolveItemImage(item);
+      const normalizedFromDate = normalizeToIsoDate(
+        item.fromDate || item.rateFromDate || ''
+      );
+      const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
+      const defaultActualPaxStr = String(activeShift.plannedPax ?? '');
+      const defaultPlannedQtyStr = item.plannedQty
+        ? String(item.plannedQty)
+        : item.recipeCostingData?.scaledWeight != null
+          ? String(item.recipeCostingData.scaledWeight)
+          : '';
+      const builtDestinations = buildDestinationsForItem(item.destinations, {
+        defaultPax: defaultActualPaxStr,
+        defaultQty: defaultPlannedQtyStr,
+      });
+
+      const matchedSlot = activeShiftSlots.find((s) => getSlotKey(s) === String(slotDetailId));
+      const resolvedStructureDetailId = matchedSlot
+        ? Number(matchedSlot.mealStructureDetailId || 0)
+        : !isNaN(Number(slotDetailId)) && Number(slotDetailId) > 0
+          ? Number(slotDetailId)
+          : 0;
+
+      return {
+        costPerPortion: Number(item.costPerPortion ?? item.price ?? 0),
+        dayItemId: item.dayItemId || 0,
+        id: item.dayItemId || 0,
+        rowKey: `${menuItemId}-${slotDetailId}-${Date.now()}-${suffixIdx}`,
+        kitchenMenuItemId: menuItemId,
+        mealStructureDetailId: resolvedStructureDetailId,
+        ...(matchedSlot?.kitchenMenuCategoryId
+          ? { kitchenMenuCategoryId: Number(matchedSlot.kitchenMenuCategoryId) }
+          : {}),
+        mealStructureId: Number(activeShift.mealStructureId),
+        mealTypeId: Number(activeShift.mealTypeId),
+        plannedPax: Number(activeShift.plannedPax) || 0,
+        actualPax: defaultActualPaxStr,
+        totalPlannedQty: defaultPlannedQtyStr,
+        plannedQty:
+          Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
+        portionSize: Number(portionQty) || 150,
+        portionUnitId: unitIdVal,
+        perPersonConsumptionUnitId: unitIdVal,
+        perPersonPortionUnitId: unitIdVal,
+        perPersonConsumptionUnitSymbol: unitSym,
+        portionUnitSymbol: unitSym,
+        portionUnitName: unitSym,
+        rateSource: item.pricingBasis || item.rateSource || 'LAST_PURCHASE',
+        rateFromDate: normalizedFromDate,
+        rateToDate: normalizedToDate,
+        fromDate: normalizedFromDate,
+        toDate: normalizedToDate,
+        remarks: item.remarks || '',
+        sequenceOrder,
+        categoryName: item.categoryName,
+        itemName: displayName,
+        imageUrl: resolvedImg,
+        files: item.files || [],
+        portionQuantity: portionQty,
+        portion: portionQty ? `${portionQty} ${unitSym}` : '',
+        recipeCostingData: item.recipeCostingData,
+        destinations: builtDestinations,
+        captainRecipes:
+          item.recipeCostingData?.captainRecipes ||
+          item.recipeCostingData?.captainReceipes ||
+          item.captainRecipes ||
+          [],
+      };
+    };
 
     setSlotRecipes((prev) => {
       const existingList = prev[slotDetailId] || [];
@@ -2052,95 +2218,36 @@ const MenuPlanApprovalReviewContent = () => {
         existingList.map((r) => [Number(r.kitchenMenuItemId), r])
       );
 
+      if (mode === 'add') {
+        const newEntries = chosenItems
+          .filter(
+            (item) =>
+              !existingByMenuItemId.has(Number(item.kitchenMenuItemId || item.id))
+          )
+          .map((item, idx) =>
+            buildNewRecipeEntry(item, existingList.length + idx + 1, idx)
+          );
+
+        return { ...prev, [slotDetailId]: [...existingList, ...newEntries] };
+      }
+
       const mergedRecipes = chosenItems.map((item, idx) => {
         const menuItemId = Number(item.kitchenMenuItemId || item.id);
         const existing = existingByMenuItemId.get(menuItemId);
         if (existing) {
           return { ...existing, sequenceOrder: idx + 1 };
         }
-
-        const displayName =
-          item.recipeName || item.itemName || item.nameEnglish || item.name;
-        const unitSym = getShortUnit(
-          item.perPersonConsumptionUnitSymbol ||
-            item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
-            item.recipeCostingData?.uomSymbol ||
-            item.recipeCostingData?.baseRecipeUnitSymbol ||
-            item.portionUnitSymbol ||
-            item.portionUnitName ||
-            item.uomSymbol ||
-            'g'
-        );
-        const unitIdVal = extractPortionUnitId(item);
-        const portionQty =
-          item.portionQuantity ||
-          (item.recipeCostingData?.perPersonConsumptionQuantity
-            ? String(item.recipeCostingData.perPersonConsumptionQuantity)
-            : '150');
-        const resolvedImg = resolveItemImage(item);
-        const normalizedFromDate = normalizeToIsoDate(
-          item.fromDate || item.rateFromDate || ''
-        );
-        const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
-        const defaultActualPaxStr = String(activeShift.plannedPax ?? '');
-        const defaultPlannedQtyStr = item.plannedQty
-          ? String(item.plannedQty)
-          : item.recipeCostingData?.scaledWeight != null
-            ? String(item.recipeCostingData.scaledWeight)
-            : '';
-        const builtDestinations = buildDestinationsForItem(item.destinations, {
-          defaultPax: defaultActualPaxStr,
-          defaultQty: defaultPlannedQtyStr,
-        });
-
-        return {
-          costPerPortion: Number(item.costPerPortion ?? item.price ?? 0),
-          dayItemId: item.dayItemId || 0,
-          id: item.dayItemId || 0,
-          rowKey: `${menuItemId}-${slotDetailId}-${Date.now()}-${idx}`,
-          kitchenMenuItemId: menuItemId,
-          mealStructureDetailId: Number(slotDetailId),
-          mealStructureId: Number(activeShift.mealStructureId),
-          mealTypeId: Number(activeShift.mealTypeId),
-          plannedPax: Number(activeShift.plannedPax) || 0,
-          actualPax: defaultActualPaxStr,
-          totalPlannedQty: defaultPlannedQtyStr,
-          plannedQty:
-            Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
-          portionSize: Number(portionQty) || 150,
-          portionUnitId: unitIdVal,
-          perPersonConsumptionUnitId: unitIdVal,
-          perPersonPortionUnitId: unitIdVal,
-          perPersonConsumptionUnitSymbol: unitSym,
-          portionUnitSymbol: unitSym,
-          portionUnitName: unitSym,
-          rateSource: item.pricingBasis || item.rateSource || 'LAST_PURCHASE',
-          rateFromDate: normalizedFromDate,
-          rateToDate: normalizedToDate,
-          fromDate: normalizedFromDate,
-          toDate: normalizedToDate,
-          remarks: item.remarks || '',
-          sequenceOrder: idx + 1,
-          categoryName: item.categoryName,
-          itemName: displayName,
-          imageUrl: resolvedImg,
-          files: item.files || [],
-          portionQuantity: portionQty,
-          portion: portionQty ? `${portionQty} ${unitSym}` : '',
-          recipeCostingData: item.recipeCostingData,
-          destinations: builtDestinations,
-          captainRecipes:
-            item.recipeCostingData?.captainRecipes ||
-            item.recipeCostingData?.captainReceipes ||
-            item.captainRecipes ||
-            [],
-        };
+        return buildNewRecipeEntry(item, idx + 1, idx);
       });
 
       return { ...prev, [slotDetailId]: mergedRecipes };
     });
 
-    notify.success('Recipe updated in slot. Click "Save Shift" to persist.');
+    notify.success(
+      mode === 'add'
+        ? 'Recipe added to slot. Click "Save Shift" to persist.'
+        : 'Recipe updated in slot. Click "Save Shift" to persist.'
+    );
   };
 
   const handleRemoveItem = (slotKey, targetRowKey) => {
@@ -2251,7 +2358,7 @@ const MenuPlanApprovalReviewContent = () => {
 
   const validateShiftDestinationAllocations = () => {
     for (const slot of activeShiftSlots) {
-      const slotKey = slot.mealStructureDetailId || slot.daySlotId;
+      const slotKey = getSlotKey(slot);
       const slotRecipesList = slotRecipes[slotKey] || [];
       for (const r of slotRecipesList) {
         const itemTotalPax =
@@ -2318,8 +2425,9 @@ const MenuPlanApprovalReviewContent = () => {
   const saveShiftRecipesInternal = async () => {
     const slotGroups = [];
 
-    for (const slot of activeShiftSlots) {
-      const slotKey = slot.mealStructureDetailId || slot.daySlotId;
+    for (let slotIdx = 0; slotIdx < activeShiftSlots.length; slotIdx++) {
+      const slot = activeShiftSlots[slotIdx];
+      const slotKey = getSlotKey(slot);
       const slotRecipesList = slotRecipes[slotKey] || [];
       const mappedSlotRecipes = [];
 
@@ -2450,11 +2558,7 @@ const MenuPlanApprovalReviewContent = () => {
       }
 
       if (mappedSlotRecipes.length > 0) {
-        slotGroups.push({
-          daySlotId: Number(slot.daySlotId) || 0,
-          mealStructureDetailId: Number(slot.mealStructureDetailId || slotKey),
-          recipes: mappedSlotRecipes,
-        });
+        slotGroups.push(buildShiftSlotSaveEntry(slot, mappedSlotRecipes, slotIdx));
       }
     }
 
@@ -2534,7 +2638,32 @@ const MenuPlanApprovalReviewContent = () => {
   };
 
   // Approval / Rejection Decision Handlers
-  const openDecisionModal = (scope, action) => {
+  const openDecisionModal = async (scope, action) => {
+    if (checkingApprovalRecipes) return;
+
+    if (action === 'APPROVED') {
+      setCheckingApprovalRecipes(true);
+      try {
+        const validation = await validateMenuPlanApprovalRecipes({
+          scope,
+          activeDay,
+          activeShift,
+          activeShiftSlots,
+          slotRecipes,
+          selectedDayIds: selectedDayIdsForApproval,
+          allDaysList,
+          fetchDayById: (dayId) => getMenuPlanDayById(dayId),
+          getSlotKeyFn: getSlotKey,
+        });
+        if (!validation.valid) {
+          notify.warning(validation.message);
+          return;
+        }
+      } finally {
+        setCheckingApprovalRecipes(false);
+      }
+    }
+
     const isReject = action === 'REJECTED';
     let title = '';
     let subtitle = '';
@@ -2588,6 +2717,25 @@ const MenuPlanApprovalReviewContent = () => {
     setDecisionModal((prev) => ({ ...prev, submitting: true }));
 
     try {
+      if (action === 'APPROVED') {
+        const validation = await validateMenuPlanApprovalRecipes({
+          scope,
+          activeDay,
+          activeShift,
+          activeShiftSlots,
+          slotRecipes,
+          selectedDayIds: selectedDayIdsForApproval,
+          allDaysList,
+          fetchDayById: (dayId) => getMenuPlanDayById(dayId),
+          getSlotKeyFn: getSlotKey,
+        });
+        if (!validation.valid) {
+          notify.warning(validation.message);
+          setDecisionModal((prev) => ({ ...prev, isOpen: false, submitting: false }));
+          return;
+        }
+      }
+
       // If production dates, shifts, or destinations were edited, persist them first
       if (hasPlanConfigChanged) {
         const savedOk = await handleSavePlanConfig(false);
@@ -3478,6 +3626,17 @@ const MenuPlanApprovalReviewContent = () => {
 
                   <button
                     type="button"
+                    onClick={() => setIsAddCategoryModalOpen(true)}
+                    disabled={!activeShift || loadingDaySchedule}
+                    title="Add category to this shift structure (won't affect master structure)"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#084E92] hover:bg-blue-100 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus size={14} />
+                    Add Category
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setIsDestinationInfoOpen(true)}
                     title="How Destination Allocation Works"
                     className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50/70 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 hover:border-blue-200 flex items-center justify-center transition cursor-pointer shrink-0"
@@ -3534,10 +3693,15 @@ const MenuPlanApprovalReviewContent = () => {
                         </tr>
                       ) : (
                         activeShiftSlots.map((slot) => {
-                          const slotKey = slot.mealStructureDetailId || slot.daySlotId;
+                          const slotKey = getSlotKey(slot);
                           const recipes = slotRecipes[slotKey] || EMPTY_ARRAY;
                           const categoryLabel =
-                            slot.kitchenMenuCategoryName || slot.mealSlotName || 'Category';
+                            slot.slotName ||
+                            slot.kitchenMenuCategoryName ||
+                            slot.mealSlotName ||
+                            'Category';
+                          const canRemoveCustomSlot =
+                            Boolean(slot.isCustomSlot) && !(Number(slot.daySlotId) > 0);
 
                           if (recipes.length === 0) {
                             return (
@@ -3560,14 +3724,26 @@ const MenuPlanApprovalReviewContent = () => {
                                 <td className="py-3 px-1.5 text-slate-400">-</td>
                                 <td className="py-3 px-1.5 text-slate-400">-</td>
                                 <td className="py-3 px-2 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenAddForSlot(slotKey)}
-                                    className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
-                                    title={`Add recipe for ${categoryLabel}`}
-                                  >
-                                    <Plus size={15} />
-                                  </button>
+                                  <div className="inline-flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenAddForSlot(slotKey)}
+                                      className="p-1.5 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                      title={`Add recipe for ${categoryLabel}`}
+                                    >
+                                      <Plus size={15} />
+                                    </button>
+                                    {canRemoveCustomSlot && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveCustomSlot(slot)}
+                                        className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                        title={`Remove added category ${categoryLabel}`}
+                                      >
+                                        <Trash2 size={14} />
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -4059,7 +4235,7 @@ const MenuPlanApprovalReviewContent = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={!activeShift || loadingDaySchedule}
+                      disabled={!activeShift || loadingDaySchedule || checkingApprovalRecipes}
                       onClick={() => openDecisionModal('SHIFT', 'APPROVED')}
                       className="px-4 py-2 text-xs font-semibold cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-60 flex items-center gap-1.5"
                     >
@@ -4137,8 +4313,9 @@ const MenuPlanApprovalReviewContent = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={checkingApprovalRecipes}
                       onClick={() => openDecisionModal('DAYS', 'APPROVED')}
-                      className="px-4 py-2.5 text-xs font-semibold cursor-pointer rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition flex items-center gap-1.5"
+                      className="px-4 py-2.5 text-xs font-semibold cursor-pointer rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-60 flex items-center gap-1.5"
                     >
                       <CheckCircle2 size={14} />
                       Approve Selected Days ({selectedDayIdsForApproval.length})
@@ -4160,8 +4337,9 @@ const MenuPlanApprovalReviewContent = () => {
                 {planStatusLabel !== 'APPROVED' && (
                   <button
                     type="button"
+                    disabled={checkingApprovalRecipes}
                     onClick={() => openDecisionModal('PLAN', 'APPROVED')}
-                    className="px-6 py-2.5 text-xs font-semibold cursor-pointer rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-xs"
+                    className="px-6 py-2.5 text-xs font-semibold cursor-pointer rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition disabled:opacity-60 flex items-center gap-1.5 shadow-xs"
                   >
                     <CheckCircle2 size={14} />
                     Approve Menu Plan
@@ -4224,6 +4402,17 @@ const MenuPlanApprovalReviewContent = () => {
           activeDay={activeDay}
           preselectedSlotDetailId={modalPreselectedSlotId}
           initialSelectedMenuItemIds={modalInitialItemIds}
+          mode={modalMode}
+          excludeMenuItemIds={modalExcludeItemIds}
+        />
+
+        <AddStructureCategoryModal
+          isOpen={isAddCategoryModalOpen}
+          onClose={() => setIsAddCategoryModalOpen(false)}
+          onConfirm={handleAddCategorySlot}
+          shiftLabel={activeShift?.mealTypeName || ''}
+          structureName={activeShift?.mealStructureName || ''}
+          existingSlots={activeShiftSlots}
         />
 
         <RightDrawerRecipeSnapshot

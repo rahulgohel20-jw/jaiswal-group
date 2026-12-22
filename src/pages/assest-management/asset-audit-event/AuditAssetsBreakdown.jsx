@@ -7,13 +7,16 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
+  AlertTriangle,
   Barcode,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardEdit,
+  FilePlus2,
   Loader2,
-  RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -32,6 +35,7 @@ import {
   extractCategoryOptions,
   extractLocationOptions,
   filterAuditAssets,
+  getDiscrepancyStatusMeta,
 } from './auditEventHelpers';
 
 const PAGE_SIZE = 10;
@@ -39,13 +43,18 @@ const PAGE_SIZE = 10;
 const AuditAssetsBreakdown = ({
   scannedAssets = [],
   unscannedAssets = [],
+  discrepancies: propDiscrepancies,
   totalUnscannedAssets,
   loadingUnscanned = false,
   unscannedError = '',
   activeTab: controlledActiveTab,
   onTabChange,
   defaultTab = 'scanned',
-  onRefreshRemaining,
+  canReconcile = false,
+  onClassifyAsset,
+  onManualScanAsset,
+  onDeleteDiscrepancy,
+  deletingDiscrepancyId = null,
 }) => {
   const [internalActiveTab, setInternalActiveTab] = useState(defaultTab);
   const activeTab = controlledActiveTab ?? internalActiveTab;
@@ -57,7 +66,42 @@ const AuditAssetsBreakdown = ({
   const [sorting, setSorting] = useState([]);
   const [expanded, setExpanded] = useState({});
 
-  const activeList = activeTab === 'scanned' ? scannedAssets : unscannedAssets;
+  const derivedDiscrepancies = useMemo(() => {
+    if (Array.isArray(propDiscrepancies)) {
+      return propDiscrepancies.map((d, idx) => ({
+        id: d?.id ?? d?.discrepancyId ?? `disc-${idx}`,
+        assetId: d?.assetId ?? null,
+        itemName: d?.itemName || d?.assetName || '-',
+        assetCode: d?.assetCode || '',
+        categoryName: d?.categoryName || '-',
+        uuid: d?.uuid || '',
+        qty: Number(d?.qty ?? d?.quantity ?? 1) || 1,
+        discrepancyStatus: d?.discrepancyStatus || d?.status || 'OTHER',
+        remarks: d?.remarks || '',
+        recordedByName: d?.recordedByName || (d?.recordedBy ? `User #${d.recordedBy}` : '-'),
+        recordedAt: d?.recordedAt || '-',
+      }));
+    }
+    const list = [];
+    (unscannedAssets || []).forEach((item) => {
+      (item?.existingDiscrepancies || []).forEach((d) => {
+        list.push({
+          ...d,
+          itemName: item.itemName || '-',
+          assetCode: item.assetCode || '',
+          categoryName: item.categoryName || '-',
+        });
+      });
+    });
+    return list;
+  }, [propDiscrepancies, unscannedAssets]);
+
+  const activeList =
+    activeTab === 'scanned'
+      ? scannedAssets
+      : activeTab === 'remaining'
+        ? unscannedAssets
+        : derivedDiscrepancies;
   const remainingCount = totalUnscannedAssets ?? unscannedAssets.length;
 
   const categoryOptions = useMemo(() => extractCategoryOptions(activeList), [activeList]);
@@ -170,27 +214,109 @@ const AuditAssetsBreakdown = ({
                   {subDetails.length === 0 ? (
                     <p className="text-[11px] text-gray-400 py-1 italic">No instance details recorded.</p>
                   ) : (
-                    <div className="divide-y divide-gray-100 max-h-48 overflow-y-auto">
-                      {subDetails.map((sub, sIdx) => (
-                        <div
-                          key={sub.id || sub.uuid || sIdx}
-                          className="py-1.5 flex items-center justify-between text-xs hover:bg-gray-50 px-1 rounded transition"
-                        >
-                          <div className="flex items-center gap-2 font-mono text-gray-700">
-                            <span className="text-gray-400 text-[10px]">{sIdx + 1}.</span>
-                            <span className="truncate max-w-80" title={sub.uuid}>
-                              {sub.uuid}
-                            </span>
+                    <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto">
+                      {subDetails.map((sub, sIdx) => {
+                        const mode = String(sub?.scanMode || 'QR_SCAN').toUpperCase();
+                        const obsLoc =
+                          sub?.observedLocationName ||
+                          sub?.assetUnitLocationName ||
+                          sub?.locationName ||
+                          '';
+                        const custType = String(
+                          sub?.observedCustodianType || sub?.custodianType || ''
+                        ).toUpperCase();
+                        const custVal = sub?.observedCustodianValue ?? sub?.custodianValue ?? '';
+                        const custName =
+                          sub?.observedCustodianName ||
+                          sub?.custodianName ||
+                          (custType && custVal ? `${custType} #${custVal}` : '');
+                        const locMismatch = Boolean(sub?.locationMismatch);
+                        const custMismatch = Boolean(sub?.custodianMismatch);
+
+                        return (
+                          <div
+                            key={sub.id || sub.uuid || sIdx}
+                            className={`py-2 px-2 rounded transition space-y-1 ${
+                              locMismatch || custMismatch
+                                ? 'bg-amber-50/60 hover:bg-amber-50'
+                                : 'hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                              <div className="flex items-center gap-2 font-mono text-gray-700 min-w-0">
+                                <span className="text-gray-400 text-[10px]">{sIdx + 1}.</span>
+                                <span
+                                  className={`text-[11px] font-sans font-semibold ${
+                                    mode === 'MANUAL' ? 'text-purple-700' : 'text-[#084E92]'
+                                  }`}
+                                >
+                                  {mode === 'MANUAL' ? 'Manual' : 'QR Scan'}
+                                </span>
+                                {(() => {
+                                  const displayUuid = String(sub.uuid || '').replace(/^MANUAL-/i, '');
+                                  return (
+                                    <span className="truncate max-w-64" title={displayUuid}>
+                                      {displayUuid}
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+                              <div className="flex items-center gap-2.5 flex-wrap">
+                                {locMismatch && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300"
+                                    title={
+                                      Array.isArray(sub?.expectedLocationNames) &&
+                                      sub.expectedLocationNames.length > 0
+                                        ? `Expected: ${sub.expectedLocationNames.join(', ')}`
+                                        : 'Location mismatch'
+                                    }
+                                  >
+                                    <AlertTriangle size={10} />
+                                    Loc. Mismatch
+                                  </span>
+                                )}
+                                {custMismatch && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-300"
+                                    title="Custodian mismatch"
+                                  >
+                                    <AlertTriangle size={10} />
+                                    Cust. Mismatch
+                                  </span>
+                                )}
+                                <span className="text-gray-500 text-[11px]">{sub.scanDateTime || '-'}</span>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                                  <CheckCircle2 size={10} />
+                                  Qty: {sub.qty || 1}
+                                </span>
+                              </div>
+                            </div>
+
+                            {(obsLoc || custName || sub?.remarks) && (
+                              <div className="pl-5 flex items-center gap-3 flex-wrap text-[11px] text-gray-600">
+                                {obsLoc && (
+                                  <span>
+                                    <strong className="text-gray-700">Location:</strong> {obsLoc}
+                                  </span>
+                                )}
+                                {custName && (
+                                  <span>
+                                    <strong className="text-gray-700">Custodian:</strong>{' '}
+                                    {custType ? `${custType}: ` : ''}
+                                    {custName}
+                                  </span>
+                                )}
+                                {sub?.remarks && (
+                                  <span className="italic text-gray-500">
+                                    Note: {sub.remarks}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-gray-500 text-[11px]">{sub.scanDateTime || '-'}</span>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
-                              <CheckCircle2 size={10} />
-                              Qty: {sub.qty || 1}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -227,7 +353,51 @@ const AuditAssetsBreakdown = ({
           </span>
         ),
         enableSorting: true,
-        size: 120,
+        size: 110,
+      },
+      {
+        id: 'scanFlags',
+        accessorFn: (row) => {
+          const subs = row.subDetails || [];
+          return subs.some((s) => s.locationMismatch || s.custodianMismatch) ? 1 : 0;
+        },
+        header: ({ column }) => (
+          <DataGridColumnHeader title="MODE / FLAGS" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const subs = row.original?.subDetails || [];
+          const hasManual = subs.some((s) => String(s?.scanMode || '').toUpperCase() === 'MANUAL');
+          const hasQr = subs.some((s) => String(s?.scanMode || 'QR_SCAN').toUpperCase() === 'QR_SCAN');
+          const locMismatchCount = subs.filter((s) => s?.locationMismatch).length;
+          const custMismatchCount = subs.filter((s) => s?.custodianMismatch).length;
+
+          return (
+            <div className="flex items-center gap-2 flex-wrap">
+              {hasQr && (
+                <span className="text-xs font-semibold text-[#084E92] whitespace-nowrap">
+                  QR
+                </span>
+              )}
+              {hasManual && (
+                <span className="text-xs font-semibold text-purple-700 whitespace-nowrap">
+                  Manual
+                </span>
+              )}
+              {locMismatchCount > 0 && (
+                <span className="text-xs font-semibold text-amber-700 whitespace-nowrap">
+                  Loc ({locMismatchCount})
+                </span>
+              )}
+              {custMismatchCount > 0 && (
+                <span className="text-xs font-semibold text-rose-700 whitespace-nowrap">
+                  Cust ({custMismatchCount})
+                </span>
+              )}
+            </div>
+          );
+        },
+        enableSorting: false,
+        size: 165,
       },
       {
         id: 'lastScanDateTime',
@@ -307,38 +477,33 @@ const AuditAssetsBreakdown = ({
         id: 'locationName',
         accessorFn: (row) => row.locationName || row.uuid || '',
         header: ({ column }) => (
-          <DataGridColumnHeader title="LOCATION" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+          <DataGridColumnHeader title="LOCATION & CUSTODIAN" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <span
-            className="text-xs text-gray-600 font-medium truncate block max-w-[120px]"
-            title={row.original.locationName || row.original.uuid || '-'}
-          >
-            {row.original.locationName || row.original.uuid || '-'}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const locText = row.original.locationName || '-';
+          const custodians = row.original.custodians || [];
+          const custText = custodians.map((c) => (c.type ? `${c.type}: ${c.name}` : c.name)).join(', ');
+          return (
+            <div className="text-xs leading-tight py-0.5 max-w-[200px]">
+              <span className="text-gray-700 font-medium block truncate" title={locText}>
+                {locText}
+              </span>
+              {custText && (
+                <span className="text-[11px] text-gray-500 block truncate mt-0.5" title={custText}>
+                  {custText}
+                </span>
+              )}
+            </div>
+          );
+        },
         enableSorting: false,
-        size: 165,
-      },
-      {
-        id: 'brandName',
-        accessorFn: (row) => row.brandName || '',
-        header: ({ column }) => (
-          <DataGridColumnHeader title="BRAND" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
-        ),
-        cell: ({ row }) => (
-          <span className="text-xs font-medium text-gray-700 truncate block max-w-[95px]" title={row.original.brandName || '-'}>
-            {row.original.brandName || '-'}
-          </span>
-        ),
-        enableSorting: true,
-        size: 140,
+        size: 195,
       },
       {
         id: 'assignedQty',
         accessorFn: (row) => Number(row.assignedQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="ASSIGNED QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
+          <DataGridColumnHeader title="ASSIGNED" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-semibold text-xs text-gray-800 tabular-nums">
@@ -346,13 +511,13 @@ const AuditAssetsBreakdown = ({
           </span>
         ),
         enableSorting: true,
-        size: 115,
+        size: 75,
       },
       {
         id: 'scannedQty',
         accessorFn: (row) => Number(row.scannedQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="SCANNED QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
+          <DataGridColumnHeader title="SCANNED" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
         cell: ({ row }) => (
           <span className="font-semibold text-xs text-emerald-700 tabular-nums">
@@ -360,27 +525,242 @@ const AuditAssetsBreakdown = ({
           </span>
         ),
         enableSorting: true,
-        size: 115,
+        size: 75,
       },
       {
-        id: 'remainingQty',
-        accessorFn: (row) => Number(row.remainingQty ?? 0),
+        id: 'reconciledQty',
+        accessorFn: (row) => Number(row.reconciledQty ?? 0),
         header: ({ column }) => (
-          <DataGridColumnHeader title="REMAINING QTY" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
+          <DataGridColumnHeader title="RECONCILED" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
         ),
-        cell: ({ row }) => (
-          <span className="font-bold text-xs text-amber-700 tabular-nums">
-            {row.original.remainingQty ?? 0}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const reconciled = Number(row.original.reconciledQty ?? 0);
+          return (
+            <span
+              className={`font-semibold text-xs tabular-nums ${
+                reconciled > 0 ? 'text-purple-700 font-bold' : 'text-gray-400'
+              }`}
+            >
+              {reconciled}
+            </span>
+          );
+        },
         enableSorting: true,
-        size: 120,
+        size: 95,
       },
+      {
+        id: 'unaccountedQty',
+        accessorFn: (row) => Number(row.unaccountedQty ?? 0),
+        header: ({ column }) => (
+          <DataGridColumnHeader title="UNACCOUNTED" column={column} className="my-1.5 text-[11px]! -ms-1 px-1 gap-1 whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const val = Number(row.original.unaccountedQty ?? 0);
+          return (
+            <span
+              className={`font-bold text-xs tabular-nums ${
+                val > 0 ? 'text-amber-700' : 'text-emerald-700'
+              }`}
+            >
+              {val}
+            </span>
+          );
+        },
+        enableSorting: true,
+        size: 95,
+      },
+      ...(canReconcile && (onClassifyAsset || onManualScanAsset)
+        ? [
+            {
+              id: 'reconcileAction',
+              header: ({ column }) => (
+                <DataGridColumnHeader title="ACTION" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+              ),
+              cell: ({ row }) => {
+                const unaccounted = Number(row.original.unaccountedQty ?? 0);
+                return (
+                  <div className="flex items-center gap-1 whitespace-nowrap">
+                    {onManualScanAsset && (
+                      <button
+                        type="button"
+                        disabled={unaccounted <= 0}
+                        onClick={() => onManualScanAsset(row.original)}
+                        title={
+                          unaccounted <= 0
+                            ? 'No unaccounted units left'
+                            : 'Manual Entry (Mark Found)'
+                        }
+                        className="p-1.5 rounded-lg text-gray-600 hover:text-emerald-700 hover:bg-emerald-50 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        <FilePlus2 size={16} />
+                      </button>
+                    )}
+                    {onClassifyAsset && (
+                      <button
+                        type="button"
+                        disabled={unaccounted <= 0}
+                        onClick={() => onClassifyAsset(row.original)}
+                        title={
+                          unaccounted <= 0
+                            ? 'No unaccounted units left'
+                            : 'Classify Discrepancy'
+                        }
+                        className="p-1.5 rounded-lg text-gray-600 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        <ClipboardEdit size={16} />
+                      </button>
+                    )}
+                  </div>
+                );
+              },
+              enableSorting: false,
+              size: 75,
+            },
+          ]
+        : []),
     ],
-    [pagination.pageIndex, pagination.pageSize]
+    [
+      pagination.pageIndex,
+      pagination.pageSize,
+      canReconcile,
+      onClassifyAsset,
+      onManualScanAsset,
+    ]
   );
 
-  const columns = activeTab === 'scanned' ? scannedColumns : remainingColumns;
+  const discrepancyColumns = useMemo(
+    () => [
+      {
+        id: 'sno',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="S.NO" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row, table }) => {
+          const rowPosition = table.getRowModel().rows.findIndex((r) => r.id === row.id);
+          const serialNo =
+            pagination.pageIndex * pagination.pageSize + (rowPosition >= 0 ? rowPosition : row.index) + 1;
+          return (
+            <span className="text-gray-500 text-xs tabular-nums">
+              {String(serialNo).padStart(2, '0')}
+            </span>
+          );
+        },
+        enableSorting: false,
+        size: 55,
+      },
+      {
+        id: 'itemName',
+        accessorFn: (row) => row.itemName,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="ASSET / ITEM NAME" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2 py-0.5 min-w-0">
+            <span className="font-semibold text-xs text-gray-800">{row.original.itemName || '-'}</span>
+            {row.original.assetCode && (
+              <span className="text-[10px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded font-mono">
+                {row.original.assetCode}
+              </span>
+            )}
+          </div>
+        ),
+        size: 210,
+      },
+      {
+        id: 'discrepancyStatus',
+        accessorFn: (row) => row.discrepancyStatus,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="CLASSIFICATION" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const meta = getDiscrepancyStatusMeta(row.original.discrepancyStatus);
+          const textColorClass = (meta.className || '')
+            .replace(/\b(bg|border)-\S+/g, '')
+            .trim();
+          return (
+            <span className={`text-xs font-semibold whitespace-nowrap ${textColorClass}`}>
+              {meta.label}
+            </span>
+          );
+        },
+        size: 140,
+      },
+      {
+        id: 'qty',
+        accessorFn: (row) => Number(row.qty ?? 1),
+        header: ({ column }) => (
+          <DataGridColumnHeader title="QTY" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-bold text-xs text-gray-800 tabular-nums">{row.original.qty ?? 1}</span>
+        ),
+        size: 65,
+      },
+      {
+        id: 'uuid',
+        accessorFn: (row) => row.uuid || '-',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="QR UUID" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-mono text-[11px] text-gray-600 truncate block max-w-36" title={row.original.uuid}>
+            {row.original.uuid || '-'}
+          </span>
+        ),
+        enableSorting: false,
+        size: 145,
+      },
+      {
+        id: 'remarks',
+        accessorFn: (row) => row.remarks || '-',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="REMARKS" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs text-gray-600 truncate block max-w-44" title={row.original.remarks}>
+            {row.original.remarks || '-'}
+          </span>
+        ),
+        enableSorting: false,
+        size: 165,
+      },
+      ...(canReconcile && onDeleteDiscrepancy
+        ? [
+            {
+              id: 'actions',
+              header: ({ column }) => (
+                <DataGridColumnHeader title="ACTION" column={column} className="my-1.5 text-[11px]! whitespace-nowrap" />
+              ),
+              cell: ({ row }) => (
+                <button
+                  type="button"
+                  disabled={deletingDiscrepancyId === row.original.id}
+                  onClick={() => onDeleteDiscrepancy(row.original.id)}
+                  title="Delete Discrepancy"
+                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition cursor-pointer disabled:opacity-40"
+                >
+                  {deletingDiscrepancyId === row.original.id ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={14} />
+                  )}
+                </button>
+              ),
+              enableSorting: false,
+              size: 75,
+            },
+          ]
+        : []),
+    ],
+    [pagination.pageIndex, pagination.pageSize, canReconcile, onDeleteDiscrepancy, deletingDiscrepancyId]
+  );
+
+  const columns =
+    activeTab === 'scanned'
+      ? scannedColumns
+      : activeTab === 'remaining'
+        ? remainingColumns
+        : discrepancyColumns;
 
   const table = useReactTable({
     data: filteredAssets,
@@ -446,11 +826,31 @@ const AuditAssetsBreakdown = ({
               {loadingUnscanned ? '...' : remainingCount}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => handleTabClick('discrepancies')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'discrepancies'
+                ? 'bg-white text-purple-800 shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <span>Discrepancies</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                activeTab === 'discrepancies'
+                  ? 'bg-purple-100 text-purple-800'
+                  : 'bg-gray-200/80 text-gray-600'
+              }`}
+            >
+              {derivedDiscrepancies.length}
+            </span>
+          </button>
         </div>
 
         {/* Search, Category & Location Filter Toolbar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:max-w-3xl">
-          <div className="w-full sm:w-44 shrink-0">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 flex-wrap lg:flex-nowrap">
+          <div className="w-full sm:w-36 shrink-0">
             <Select value={selectedCategory} onValueChange={setSelectedCategory}>
               <SelectTrigger className="w-full h-9 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#084E92] shadow-2xs">
                 <SelectValue placeholder="All Categories" />
@@ -469,7 +869,7 @@ const AuditAssetsBreakdown = ({
           </div>
 
           {activeTab === 'remaining' && (
-            <div className="w-full sm:w-44 shrink-0">
+            <div className="w-full sm:w-36 shrink-0">
               <Select value={selectedLocation} onValueChange={setSelectedLocation}>
                 <SelectTrigger className="w-full h-9 px-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#084E92] shadow-2xs">
                   <SelectValue placeholder="All Locations" />
@@ -488,7 +888,7 @@ const AuditAssetsBreakdown = ({
             </div>
           )}
 
-          <div className="relative flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[160px]">
             <Search size={14} className="absolute left-3 top-2.5 text-gray-400 pointer-events-none" />
             <input
               type="text"
@@ -528,19 +928,6 @@ const AuditAssetsBreakdown = ({
               <span>Reset</span>
             </button>
           )}
-
-          {activeTab === 'remaining' && onRefreshRemaining && (
-            <button
-              type="button"
-              disabled={loadingUnscanned}
-              onClick={onRefreshRemaining}
-              title="Refresh Remaining Assets"
-              className="h-9 px-3 text-xs font-semibold text-gray-700 bg-white border border-[#C3C6D1] hover:bg-gray-50 rounded-xl inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              <RefreshCw size={13} className={loadingUnscanned ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">Refresh</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -549,7 +936,11 @@ const AuditAssetsBreakdown = ({
           <span>
             Showing <span className="font-bold text-gray-900">{filteredAssets.length}</span> of{' '}
             <span className="font-bold text-gray-900">{activeList.length}</span>{' '}
-            {activeTab === 'scanned' ? 'scanned' : 'remaining'} assets
+            {activeTab === 'scanned'
+              ? 'scanned assets'
+              : activeTab === 'remaining'
+                ? 'remaining assets'
+                : 'discrepancies'}
           </span>
           <div className="flex items-center gap-3">
             {selectedCategory !== 'ALL' && (

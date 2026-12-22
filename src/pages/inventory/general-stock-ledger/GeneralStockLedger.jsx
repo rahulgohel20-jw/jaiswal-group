@@ -7,6 +7,13 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   getCoreRowModel,
   getPaginationRowModel,
   getSortedRowModel,
@@ -38,6 +45,12 @@ import {
   getAllRawMaterialCategory,
   getAllRawMaterialItems,
 } from '@/services/apiServices';
+import {
+  ITEM_TYPE_FINISHED_FOOD,
+  ITEM_TYPE_RAW_MATERIAL,
+  fetchFinishedFoodItemsPage,
+  fetchMenuCategoryList,
+} from '@/utils/finishedFoodCatalog';
 import { OrgTypes } from '@/constants/orgTypes';
 import { formatToDDMMYYYY } from '@/utils/dateUtils';
 
@@ -59,6 +72,11 @@ const formatDateShort = (val) => {
   }
   return val;
 };
+
+const ITEM_TYPE_OPTIONS = [
+  { value: ITEM_TYPE_RAW_MATERIAL, label: 'Raw Material' },
+  { value: ITEM_TYPE_FINISHED_FOOD, label: 'Finished Food' },
+];
 
 const REFERENCE_TYPE_OPTIONS = [
   { value: '', label: 'All Reference Types' },
@@ -140,7 +158,8 @@ const GeneralStockLedger = () => {
   const [outlets, setOutlets] = useState([]);
   const [subOutlets, setSubOutlets] = useState([]);
   const [subLocations, setSubLocations] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const [rawCategories, setRawCategories] = useState([]);
+  const [menuCategories, setMenuCategories] = useState([]);
   const [rawMaterials, setRawMaterials] = useState([]);
   const [rawMaterialPage, setRawMaterialPage] = useState(1);
   const [hasMoreRawMaterials, setHasMoreRawMaterials] = useState(false);
@@ -157,7 +176,9 @@ const GeneralStockLedger = () => {
   const [outlet, setOutlet] = useState('');
   const [subOutlet, setSubOutlet] = useState('');
   const [subLocation, setSubLocation] = useState('');
-  const [itemType] = useState('RAW_MATERIAL');
+  const [itemType, setItemType] = useState(ITEM_TYPE_RAW_MATERIAL);
+  const isFinishedFood = itemType === ITEM_TYPE_FINISHED_FOOD;
+  const categories = isFinishedFood ? menuCategories : rawCategories;
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [selectedRawMaterialIds, setSelectedRawMaterialIds] = useState([]);
   const [appliedDateRange, setAppliedDateRange] = useState({ from: '', to: '' });
@@ -281,20 +302,25 @@ const GeneralStockLedger = () => {
     setLoadingSubLocations(false);
   }, [subOutlet, getSubLocations]);
 
-  // Fetch Categories on mount
+  // Fetch Raw Material & Menu Categories on mount
   const fetchCategories = useCallback(async () => {
     setLoadingCategories(true);
     try {
-      const res = await getAllRawMaterialCategory(0);
+      const [rmRes, ffCats] = await Promise.all([
+        getAllRawMaterialCategory(0),
+        fetchMenuCategoryList().catch(() => []),
+      ]);
       const raw =
-        res?.data?.data?.['Raw Material Category Details'] ||
-        res?.data?.data ||
+        rmRes?.data?.data?.['Raw Material Category Details'] ||
+        rmRes?.data?.data ||
         [];
       const list = Array.isArray(raw) ? raw.filter((c) => c.isActive !== false) : [];
-      setCategories(list);
+      setRawCategories(list);
+      setMenuCategories(ffCats);
     } catch (error) {
-      console.error('Failed to load raw material categories:', error);
-      setCategories([]);
+      console.error('Failed to load categories:', error);
+      setRawCategories([]);
+      setMenuCategories([]);
     } finally {
       setLoadingCategories(false);
     }
@@ -304,7 +330,7 @@ const GeneralStockLedger = () => {
     fetchCategories();
   }, [fetchCategories]);
 
-  // Fetch Raw Materials only when categories (including "All") are selected, paginated on scroll
+  // Fetch Items (Raw Material or Finished Food) when categories are selected, paginated on scroll
   useEffect(() => {
     let cancelled = false;
 
@@ -322,35 +348,52 @@ const GeneralStockLedger = () => {
 
     const categoryKey = selectedCategoryIds.map(String).join(',');
     const searchTerm = rawMaterialSearch.trim();
-    const requestKey = `${categoryKey}::${searchTerm}`;
+    const requestKey = `${itemType}::${categoryKey}::${searchTerm}`;
     rawMaterialsCategoryKeyRef.current = requestKey;
     loadingMoreRawMaterialsRef.current = false;
     setRawMaterialPage(1);
     setHasMoreRawMaterials(false);
     setLoadingMoreRawMaterials(false);
 
-    const fetchRawMaterials = async () => {
+    const fetchFilterItems = async () => {
       setLoadingRawMaterials(true);
       try {
-        const res = await getAllRawMaterialItems(
-          selectedCategoryIds,
-          0,
-          '',
-          searchTerm,
-          1,
-          RAW_MATERIAL_PAGE_SIZE
-        );
-        const { items: list, hasMore } = extractRawMaterialPage(
-          res,
-          1,
-          RAW_MATERIAL_PAGE_SIZE
-        );
+        let list = [];
+        let hasMore = false;
+
+        if (itemType === ITEM_TYPE_FINISHED_FOOD) {
+          const extracted = await fetchFinishedFoodItemsPage({
+            categoryIds: selectedCategoryIds,
+            totalMenuCategories: menuCategories.length,
+            searchTerm,
+            page: 1,
+            pageSize: RAW_MATERIAL_PAGE_SIZE,
+          });
+          list = extracted.items;
+          hasMore = extracted.hasMore;
+        } else {
+          const res = await getAllRawMaterialItems(
+            selectedCategoryIds,
+            0,
+            '',
+            searchTerm,
+            1,
+            RAW_MATERIAL_PAGE_SIZE
+          );
+          const extracted = extractRawMaterialPage(
+            res,
+            1,
+            RAW_MATERIAL_PAGE_SIZE
+          );
+          list = extracted.items;
+          hasMore = extracted.hasMore;
+        }
 
         if (cancelled || rawMaterialsCategoryKeyRef.current !== requestKey) return;
 
         list.forEach((item) => {
           if (item?.id != null) {
-            rawMaterialCacheRef.current.set(String(item.id), item);
+            rawMaterialCacheRef.current.set(`${itemType}:${item.id}`, item);
           }
         });
 
@@ -361,14 +404,17 @@ const GeneralStockLedger = () => {
         const selectedCatSet = new Set(selectedCategoryIds.map(String));
         setSelectedRawMaterialIds((prev) => {
           const next = prev.filter((id) => {
-            const cached = rawMaterialCacheRef.current.get(String(id));
-            const catId = cached?.rawMaterialCatId ?? cached?.rawMaterialCat?.id;
+            const cached = rawMaterialCacheRef.current.get(`${itemType}:${id}`);
+            const catId =
+              cached?.rawMaterialCatId ??
+              cached?.rawMaterialCat?.id ??
+              cached?.categoryId;
             return catId == null || selectedCatSet.has(String(catId));
           });
           return next.length === prev.length ? prev : next;
         });
       } catch (error) {
-        console.error('Failed to load raw materials:', error);
+        console.error('Failed to load filter items:', error);
         if (!cancelled) {
           setRawMaterials([]);
           setHasMoreRawMaterials(false);
@@ -378,11 +424,11 @@ const GeneralStockLedger = () => {
       }
     };
 
-    fetchRawMaterials();
+    fetchFilterItems();
     return () => {
       cancelled = true;
     };
-  }, [selectedCategoryIds, rawMaterialSearch]);
+  }, [itemType, selectedCategoryIds, rawMaterialSearch, menuCategories.length]);
 
   useEffect(() => {
     return () => {
@@ -421,25 +467,42 @@ const GeneralStockLedger = () => {
     setLoadingMoreRawMaterials(true);
 
     try {
-      const res = await getAllRawMaterialItems(
-        selectedCategoryIds,
-        0,
-        '',
-        activeSearch,
-        nextPage,
-        RAW_MATERIAL_PAGE_SIZE
-      );
-      if (rawMaterialsCategoryKeyRef.current !== requestKey) return;
+      let list = [];
+      let hasMore = false;
 
-      const { items: list, hasMore } = extractRawMaterialPage(
-        res,
-        nextPage,
-        RAW_MATERIAL_PAGE_SIZE
-      );
+      if (itemType === ITEM_TYPE_FINISHED_FOOD) {
+        const extracted = await fetchFinishedFoodItemsPage({
+          categoryIds: selectedCategoryIds,
+          totalMenuCategories: menuCategories.length,
+          searchTerm: activeSearch,
+          page: nextPage,
+          pageSize: RAW_MATERIAL_PAGE_SIZE,
+        });
+        list = extracted.items;
+        hasMore = extracted.hasMore;
+      } else {
+        const res = await getAllRawMaterialItems(
+          selectedCategoryIds,
+          0,
+          '',
+          activeSearch,
+          nextPage,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        const extracted = extractRawMaterialPage(
+          res,
+          nextPage,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        list = extracted.items;
+        hasMore = extracted.hasMore;
+      }
+
+      if (rawMaterialsCategoryKeyRef.current !== requestKey) return;
 
       list.forEach((item) => {
         if (item?.id != null) {
-          rawMaterialCacheRef.current.set(String(item.id), item);
+          rawMaterialCacheRef.current.set(`${itemType}:${item.id}`, item);
         }
       });
 
@@ -447,12 +510,34 @@ const GeneralStockLedger = () => {
       setRawMaterialPage(nextPage);
       setHasMoreRawMaterials(hasMore);
     } catch (error) {
-      console.error('Failed to load more raw materials:', error);
+      console.error('Failed to load more filter items:', error);
     } finally {
       loadingMoreRawMaterialsRef.current = false;
       setLoadingMoreRawMaterials(false);
     }
-  }, [selectedCategoryIds, hasMoreRawMaterials, loadingRawMaterials, rawMaterialPage]);
+  }, [itemType, selectedCategoryIds, hasMoreRawMaterials, loadingRawMaterials, rawMaterialPage, menuCategories.length]);
+
+  const handleItemTypeChange = (nextType) => {
+    const resolved = nextType || ITEM_TYPE_RAW_MATERIAL;
+    if (resolved === itemType) return;
+    if (rawMaterialSearchTimerRef.current) {
+      clearTimeout(rawMaterialSearchTimerRef.current);
+    }
+    rawMaterialSearchRef.current = '';
+    lastMultiQueryRef.current = '';
+    setItemType(resolved);
+    setSelectedCategoryIds([]);
+    setSelectedRawMaterialIds([]);
+    setRawMaterials([]);
+    setRawMaterialPage(1);
+    setHasMoreRawMaterials(false);
+    setRawMaterialSearch('');
+    setBrandFilter('');
+    setCommittedFilters(null);
+    setLedgerData([]);
+    setCurrentStockData(null);
+    setTotalRecords(0);
+  };
 
   // Brand options depend on the selected raw material, so reset the brand filter when it changes.
   const selectedRawMaterialKey = selectedRawMaterialIds.join(',');
@@ -527,8 +612,10 @@ const GeneralStockLedger = () => {
       if (activeSubLocation) base.subLocationId = Number(activeSubLocation);
       if (activeReferenceType) base.referenceType = activeReferenceType;
       if (activeTransactionType) base.transactionType = activeTransactionType;
-      const brandParam = toBrandFilterParam(activeBrandFilter);
-      if (brandParam !== undefined) base.brandId = brandParam;
+      if (activeItemType !== ITEM_TYPE_FINISHED_FOOD) {
+        const brandParam = toBrandFilterParam(activeBrandFilter);
+        if (brandParam !== undefined) base.brandId = brandParam;
+      }
       if (activeSearch) base.search = activeSearch;
       return base;
     };
@@ -681,7 +768,11 @@ const GeneralStockLedger = () => {
       return;
     }
     if (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0) {
-      notify.warning('Please select a Category or Raw Material');
+      notify.warning(
+        isFinishedFood
+          ? 'Please select a Menu Category or Menu Item'
+          : 'Please select a Category or Raw Material'
+      );
       return;
     }
 
@@ -855,7 +946,11 @@ const GeneralStockLedger = () => {
         cell: ({ row }) => (
           <span className="text-xs text-gray-700 truncate block" title={row.original.brandName || ''}>
             {row.original.brandName ||
-              (row.original.brandId ? `Brand #${row.original.brandId}` : 'Without Brand')}
+              (row.original.brandId
+                ? `Brand #${row.original.brandId}`
+                : row.original.itemType === ITEM_TYPE_FINISHED_FOOD
+                  ? '—'
+                  : 'Without Brand')}
           </span>
         ),
         enableSorting: true,
@@ -1029,362 +1124,419 @@ const GeneralStockLedger = () => {
         <PageHeader
           title="General Stock Ledger"
           description=""
+          className="mb-1"
         />
 
-        {/* Filter Panel (Company, Outlet, Sub-Outlet, Sub-Location, Category, Raw Material, Show Ledgers) */}
-        <div
-          className={`grid gap-4 items-end ${
-            isGroupUser
-              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
-              : !isOutletUser
-              ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]'
-              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]'
-          }`}
-        >
-          {/* 1. Company Selection (Hidden for Company & Outlet users, visible ONLY for Group user) */}
-          {isGroupUser && (
-            <div>
-              <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-                Company <span className="text-red-500">*</span>
-              </label>
-              <SearchableSelect
-                options={companyOptions}
-                value={company}
-                onChange={(e) => handleCompanyChange(e.target.value)}
-                disabled={loadingCompanies}
-                placeholder={
-                  loadingCompanies
-                    ? 'Loading companies...'
-                    : 'Select Company'
-                }
-                isClearable={true}
-              />
-            </div>
-          )}
+        {/* Scope & Item Filter Card */}
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-2xs space-y-4">
+          {/* Row 1: Organization / Location Scope */}
+          <div
+            className={`grid gap-4 items-end ${
+              isGroupUser
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                : !isOutletUser
+                ? 'grid-cols-1 sm:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2'
+            }`}
+          >
+            {/* 1. Company Selection (Hidden for Company & Outlet users, visible ONLY for Group user) */}
+            {isGroupUser && (
+              <div>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Company <span className="text-red-500">*</span>
+                </label>
+                <SearchableSelect
+                  options={companyOptions}
+                  value={company}
+                  onChange={(e) => handleCompanyChange(e.target.value)}
+                  disabled={loadingCompanies}
+                  placeholder={
+                    loadingCompanies
+                      ? 'Loading companies...'
+                      : 'Select Company'
+                  }
+                  isClearable={true}
+                  className="mt-1.5 h-10! rounded-xl! border-[#C3C6D1]! text-xs!"
+                />
+              </div>
+            )}
 
-          {/* 2. Unit Selection (Compulsory, Hidden for Unit user, visible for Group & Company users) */}
-          {!isOutletUser && (
+            {/* 2. Unit Selection (Compulsory, Hidden for Unit user, visible for Group & Company users) */}
+            {!isOutletUser && (
+              <div>
+                <label className="text-xs font-medium text-gray-600 block">
+                  Unit <span className="text-red-500">*</span>
+                </label>
+                <SearchableSelect
+                  options={outletOptions}
+                  value={outlet}
+                  onChange={(e) => {
+                    setOutlet(e.target.value);
+                    setSubOutlet('');
+                    setSubLocation('');
+                  }}
+                  disabled={(isGroupUser && !company) || loadingOutlets}
+                  placeholder={
+                    loadingOutlets
+                      ? 'Loading units...'
+                      : isGroupUser && !company
+                      ? 'Select Company first'
+                      : 'Select Unit'
+                  }
+                  className="mt-1.5 h-10! rounded-xl! border-[#C3C6D1]! text-xs!"
+                />
+              </div>
+            )}
+
+            {/* 3. Sub-Unit Selection (Optional) */}
             <div>
-              <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-                Unit <span className="text-red-500">*</span>
+              <label className="text-xs font-medium text-gray-600 block">
+                Sub-Unit <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
               </label>
               <SearchableSelect
-                options={outletOptions}
-                value={outlet}
+                options={subOutletOptions}
+                value={subOutlet}
                 onChange={(e) => {
-                  setOutlet(e.target.value);
-                  setSubOutlet('');
+                  setSubOutlet(e.target.value);
                   setSubLocation('');
                 }}
-                disabled={(isGroupUser && !company) || loadingOutlets}
+                disabled={!outlet || loadingSubOutlets}
                 placeholder={
-                  loadingOutlets
-                    ? 'Loading units...'
-                    : isGroupUser && !company
-                    ? 'Select Company first'
-                    : 'Select Unit'
+                  !outlet
+                    ? 'Select Unit first'
+                    : loadingSubOutlets
+                    ? 'Loading...'
+                    : 'Select Sub-Unit'
                 }
+                className="mt-1.5 h-10! rounded-xl! border-[#C3C6D1]! text-xs!"
               />
             </div>
-          )}
 
-          {/* 3. Sub-Unit Selection (Optional) */}
-          <div>
-            <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Sub-Unit
-            </label>
-            <SearchableSelect
-              options={subOutletOptions}
-              value={subOutlet}
-              onChange={(e) => {
-                setSubOutlet(e.target.value);
-                setSubLocation('');
-              }}
-              disabled={!outlet || loadingSubOutlets}
-              placeholder={
-                !outlet
-                  ? 'Select Unit first'
-                  : loadingSubOutlets
-                  ? 'Loading...'
-                  : 'Select Sub-Unit'
-              }
-            />
+            {/* 4. Sub-Location Selection (Optional) */}
+            <div>
+              <label className="text-xs font-medium text-gray-600 block">
+                Sub-Location <span className="text-[10px] text-gray-400 font-normal">(Optional)</span>
+              </label>
+              <SearchableSelect
+                options={subLocationOptions}
+                value={subLocation}
+                onChange={(e) => {
+                  setSubLocation(e.target.value);
+                }}
+                disabled={!subOutlet || loadingSubLocations}
+                placeholder={
+                  !subOutlet
+                    ? 'Select Sub-Unit first'
+                    : loadingSubLocations
+                    ? 'Loading...'
+                    : 'Select Sub-Location'
+                }
+                className="mt-1.5 h-10! rounded-xl! border-[#C3C6D1]! text-xs!"
+              />
+            </div>
           </div>
 
-          {/* 4. Sub-Location Selection (Optional) */}
-          <div>
-            <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Sub-Location
-            </label>
-            <SearchableSelect
-              options={subLocationOptions}
-              value={subLocation}
-              onChange={(e) => {
-                setSubLocation(e.target.value);
-              }}
-              disabled={!subOutlet || loadingSubLocations}
-              placeholder={
-                !subOutlet
-                  ? 'Select Sub-Outlet first'
-                  : loadingSubLocations
-                  ? 'Loading...'
-                  : 'Select Sub-Location'
-              }
-            />
-          </div>
+          {/* Row 2: Item Type, Category, Menu Item / Raw Material, Show Ledgers */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.35fr)_auto] gap-4 items-end">
+            {/* 5. Item Type Selection */}
+            <div>
+              <label className="text-xs font-medium text-gray-600 block">
+                Item Type <span className="text-red-500">*</span>
+              </label>
+              <Select
+                value={itemType}
+                onValueChange={handleItemTypeChange}
+              >
+                <SelectTrigger className="mt-1.5 h-10! w-full border-[#C3C6D1] rounded-xl bg-white px-3 text-xs font-medium text-gray-800 shadow-none">
+                  <SelectValue placeholder="Select Item Type" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ITEM_TYPE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* 5. Category Filter (Optional Multi-select) */}
-          <div>
-            <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Category
-            </label>
-            <MultiSelectFilter
-              options={categoryOptions}
-              selected={selectedCategoryIds}
-              onChange={(newIds) => {
-                setSelectedCategoryIds(newIds);
-              }}
-              loading={loadingCategories}
-              placeholder="All Categories"
-              loadingPlaceholder="Loading categories..."
-              allLabel="All"
-              allSelectedLabel={`All Categories (${categoryOptions.length})`}
-              emptyText="No categories found."
-              fallbackLabelPrefix="Category"
-            />
-          </div>
+            {/* 6. Category Filter (Optional Multi-select) */}
+            <div>
+              <label className="text-xs font-medium text-gray-600 block">
+                {isFinishedFood ? 'Menu Category' : 'Category'}
+              </label>
+              <MultiSelectFilter
+                key={`cat-${itemType}`}
+                className="mt-1.5"
+                options={categoryOptions}
+                selected={selectedCategoryIds}
+                onChange={(newIds) => {
+                  setSelectedCategoryIds(newIds);
+                }}
+                loading={loadingCategories}
+                placeholder="All Categories"
+                loadingPlaceholder="Loading categories..."
+                allLabel="All"
+                allSelectedLabel={`All Categories (${categoryOptions.length})`}
+                emptyText="No categories found."
+                fallbackLabelPrefix="Category"
+              />
+            </div>
 
-          {/* 6. Raw Material Selection (Compulsory Multi-select) */}
-          <div>
-            <label className="text-xs font-semibold text-[#43474F] mb-1.5 block">
-              Raw Material <span className="text-red-500">*</span>
-            </label>
-            <MultiSelectFilter
-              options={rawMaterialOptions}
-              selected={selectedRawMaterialIds}
-              onChange={(newIds) => {
-                setSelectedRawMaterialIds(newIds);
-              }}
-              disabled={selectedCategoryIds.length === 0}
-              loading={loadingRawMaterials}
-              hasMore={hasMoreRawMaterials}
-              loadingMore={loadingMoreRawMaterials}
-              onLoadMore={handleLoadMoreRawMaterials}
-              onSearch={handleRawMaterialSearch}
-              placeholder={
-                selectedCategoryIds.length === 0
-                  ? 'Select Category first'
-                  : 'Select Raw Materials...'
-              }
-              loadingPlaceholder="Loading raw materials..."
-              allLabel="All"
-              allSelectedLabel={`All Materials (${rawMaterialOptions.length})`}
-              emptyText="No raw materials found."
-              fallbackLabelPrefix="Item"
-              resolveFallbackName={(id) => {
-                const cached = rawMaterialCacheRef.current.get(String(id));
-                return cached?.nameEnglish || cached?.name || '';
-              }}
-            />
-          </div>
+            {/* 7. Raw Material / Menu Item Selection */}
+            <div>
+              <label className="text-xs font-medium text-gray-600 block">
+                {isFinishedFood ? 'Menu Items' : 'Raw Material'} <span className="text-red-500">*</span>
+              </label>
+              <MultiSelectFilter
+                key={`item-${itemType}`}
+                className="mt-1.5"
+                options={rawMaterialOptions}
+                selected={selectedRawMaterialIds}
+                onChange={(newIds) => {
+                  setSelectedRawMaterialIds(newIds);
+                }}
+                disabled={selectedCategoryIds.length === 0}
+                loading={loadingRawMaterials}
+                hasMore={hasMoreRawMaterials}
+                loadingMore={loadingMoreRawMaterials}
+                onLoadMore={handleLoadMoreRawMaterials}
+                onSearch={handleRawMaterialSearch}
+                placeholder={
+                  selectedCategoryIds.length === 0
+                    ? 'Select Category first'
+                    : isFinishedFood
+                      ? 'Select Menu Items...'
+                      : 'Select Raw Materials...'
+                }
+                loadingPlaceholder={isFinishedFood ? 'Loading menu items...' : 'Loading raw materials...'}
+                allLabel="All"
+                allSelectedLabel={
+                  isFinishedFood
+                    ? `All Menu Items (${rawMaterialOptions.length})`
+                    : `All Materials (${rawMaterialOptions.length})`
+                }
+                emptyText={isFinishedFood ? 'No menu items found.' : 'No raw materials found.'}
+                fallbackLabelPrefix="Item"
+                resolveFallbackName={(id) => {
+                  const cached = rawMaterialCacheRef.current.get(`${itemType}:${id}`);
+                  return cached?.nameEnglish || cached?.name || '';
+                }}
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={handleShowLedgers}
-            disabled={loadingLedger}
-            className="h-10 w-full lg:w-auto flex items-center justify-center gap-2 bg-[#084E92] hover:bg-[#063d73] text-white px-4 text-xs font-semibold rounded-xl shadow-xs whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-          >
-            {loadingLedger && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Show Ledgers
-          </button>
+            <button
+              type="button"
+              onClick={handleShowLedgers}
+              disabled={loadingLedger}
+              className="h-10 w-full lg:w-auto flex items-center justify-center gap-2 bg-[#084E92] hover:bg-[#063d73] text-white px-5 text-xs font-semibold rounded-xl shadow-xs whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            >
+              {loadingLedger && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Show Ledgers
+            </button>
+          </div>
         </div>
 
         {/* Current Stock Summary Cards (When Raw Material and Outlet are loaded) */}
         {currentStockData && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full">
-            <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 flex items-center justify-between shadow-2xs">
               <div className="flex flex-col min-w-0">
                 <span className="text-[11px] font-medium text-gray-500">Current Stock</span>
-                <span className="text-base sm:text-lg font-bold text-gray-900 font-mono truncate">
+                <span className="text-sm sm:text-base font-bold text-gray-900 font-mono truncate mt-0.5">
                   {currentStockData.currentStock ?? 0} {currentStockData.unitSymbol || ''}
                 </span>
               </div>
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                <Package className="w-3.5 h-3.5" />
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 flex items-center justify-between shadow-2xs">
               <div className="flex flex-col min-w-0">
                 <span className="text-[11px] font-medium text-gray-500">Avg Cost Rate</span>
-                <span className="text-base sm:text-lg font-bold text-gray-900 font-mono truncate">
+                <span className="text-sm sm:text-base font-bold text-gray-900 font-mono truncate mt-0.5">
                   ₹{Number(currentStockData.avgCostRate || 0).toFixed(2)}
                   {currentStockData.unitSymbol ? `/${currentStockData.unitSymbol}` : ''}
                 </span>
               </div>
-              <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 font-bold text-xs">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 font-bold text-xs">
                 ₹
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 flex items-center justify-between shadow-2xs">
               <div className="flex flex-col min-w-0">
                 <span className="text-[11px] font-medium text-gray-500">Total Valuation</span>
-                <span className="text-base sm:text-lg font-bold text-[#084E92] font-mono truncate">
+                <span className="text-sm sm:text-base font-bold text-[#084E92] font-mono truncate mt-0.5">
                   ₹{Number(currentStockData.totalValuation || 0).toFixed(2)}
                 </span>
               </div>
-              <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 font-bold text-xs">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 font-bold text-xs">
                 ₹
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 flex items-center justify-between shadow-2xs">
               <div className="flex flex-col min-w-0">
                 <span className="text-[11px] font-medium text-gray-500">Min Stock Alert</span>
-                <span className="text-base sm:text-lg font-bold text-gray-700 font-mono truncate">
+                <span className="text-sm sm:text-base font-bold text-gray-700 font-mono truncate mt-0.5">
                   {currentStockData.minStockAlert ?? 0} {currentStockData.unitSymbol || ''}
                 </span>
               </div>
-              <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 font-bold text-xs">
+              <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 font-bold text-xs">
                 !
               </div>
             </div>
           </div>
         )}
 
-        {/* Toolbar with SearchBar, Reference Type, Transaction Type dropdowns, and Date Range */}
-        <div className="flex flex-col md:flex-row items-center gap-2.5 w-full flex-wrap">
-          <div className="flex-1 min-w-[220px] w-full">
-            <SearchBar
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              onClear={() => setSearchInput('')}
-              placeholder="Search by transaction code, item, batch..."
-            />
-          </div>
-
-          <div className="w-full md:w-52 shrink-0">
-            <SearchableSelect
-              options={REFERENCE_TYPE_OPTIONS}
-              value={referenceType}
-              onChange={(e) => {
-                setReferenceType(e.target.value);
-              }}
-              placeholder="All Reference Types"
-            />
-          </div>
-
-          <div className="w-full md:w-52 shrink-0">
-            <SearchableSelect
-              options={TRANSACTION_TYPE_OPTIONS}
-              value={transactionType}
-              onChange={(e) => {
-                setTransactionType(e.target.value);
-              }}
-              placeholder="All Transaction Types"
-            />
-          </div>
-
-          <div className="w-full md:w-52 shrink-0">
-            <BrandFilterSelect
-              rawMaterialIds={selectedRawMaterialIds}
-              outletId={outlet || undefined}
-              subOutletId={subOutlet || undefined}
-              value={brandFilter}
-              onChange={setBrandFilter}
-            />
-          </div>
-
-          <Popover
-            open={dateRangeOpen}
-            onOpenChange={(open) => {
-              if (open) {
-                setTempDateRange(appliedDateRange);
-              }
-              setDateRangeOpen(open);
-            }}
-          >
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="h-10 w-full md:w-auto flex items-center justify-center gap-2 border border-[#C3C6D1] bg-white text-[#101828] px-3.5 text-xs rounded-xl font-medium hover:bg-gray-50 whitespace-nowrap cursor-pointer shrink-0"
-              >
-                <CalendarRange size={14} className="text-[#98A2B3]" />
-                {appliedDateRange.from && appliedDateRange.to
-                  ? `${formatDateShort(appliedDateRange.from)} - ${formatDateShort(appliedDateRange.to)}`
-                  : 'Date Range'}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-72 p-4 space-y-3 bg-white shadow-xl rounded-xl border border-gray-100">
-              <div>
-                <label className="text-xs font-medium text-gray-500 mb-1 block">
-                  From <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  value={tempDateRange.from}
-                  onChange={(e) => setTempDateRange((prev) => ({ ...prev, from: e.target.value }))}
-                  max={tempDateRange.to || undefined}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-gray-500 mb-1 block">
-                  To <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  value={tempDateRange.to}
-                  onChange={(e) => setTempDateRange((prev) => ({ ...prev, to: e.target.value }))}
-                  min={tempDateRange.from || undefined}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none"
-                />
-              </div>
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTempDateRange({ from: '', to: '' });
-                    setAppliedDateRange({ from: '', to: '' });
-                    setDateRangeOpen(false);
-                  }}
-                  className="text-xs text-gray-500 hover:text-gray-700 cursor-pointer"
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!tempDateRange.from || !tempDateRange.to) {
-                      notify.warning('Both From Date and To Date are compulsory.');
-                      return;
-                    }
-                    if (tempDateRange.from > tempDateRange.to) {
-                      notify.warning('From Date cannot be later than To Date.');
-                      return;
-                    }
-                    setAppliedDateRange({ from: tempDateRange.from, to: tempDateRange.to });
-                    setDateRangeOpen(false);
-                  }}
-                  className="bg-[#084E92] text-white text-xs font-medium px-3.5 py-1.5 rounded-lg hover:bg-[#063d73] cursor-pointer"
-                >
-                  Apply
-                </button>
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
-
-        {/* DataGrid Table Card */}
+        {/* DataGrid Table Card (with integrated Filter Toolbar) */}
         <div className="w-full border border-[#E2E8F0] rounded-2xl overflow-hidden bg-white shadow-2xs">
+          {/* Table Filter Toolbar */}
+          <div className="px-4 py-3.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+            <div className="flex-1 min-w-[200px] w-full">
+              <SearchBar
+                isStandalone={false}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onClear={() => setSearchInput('')}
+                placeholder="Search by transaction code, item, batch..."
+                wrapperClassName="w-full"
+                className="h-9! rounded-xl! border-[#C3C6D1]! text-xs!"
+              />
+            </div>
+
+            <div className="w-full sm:w-44 shrink-0">
+              <SearchableSelect
+                options={REFERENCE_TYPE_OPTIONS}
+                value={referenceType}
+                onChange={(e) => {
+                  setReferenceType(e.target.value);
+                }}
+                placeholder="All Reference Types"
+                className="h-9! py-1! rounded-xl! border-[#C3C6D1]! text-xs!"
+              />
+            </div>
+
+            <div className="w-full sm:w-44 shrink-0">
+              <SearchableSelect
+                options={TRANSACTION_TYPE_OPTIONS}
+                value={transactionType}
+                onChange={(e) => {
+                  setTransactionType(e.target.value);
+                }}
+                placeholder="All Transaction Types"
+                className="h-9! py-1! rounded-xl! border-[#C3C6D1]! text-xs!"
+              />
+            </div>
+
+            {!isFinishedFood && (
+              <div className="w-full sm:w-44 shrink-0">
+                <BrandFilterSelect
+                  rawMaterialIds={selectedRawMaterialIds}
+                  outletId={outlet || undefined}
+                  subOutletId={subOutlet || undefined}
+                  value={brandFilter}
+                  onChange={setBrandFilter}
+                  className="h-9! py-1! rounded-xl! border-[#C3C6D1]! text-xs!"
+                />
+              </div>
+            )}
+
+            <Popover
+              open={dateRangeOpen}
+              onOpenChange={(open) => {
+                if (open) {
+                  setTempDateRange(appliedDateRange);
+                }
+                setDateRangeOpen(open);
+              }}
+            >
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="h-9 w-full sm:w-auto flex items-center justify-center gap-2 border border-[#C3C6D1] bg-white text-[#101828] px-3.5 text-xs rounded-xl font-medium hover:bg-gray-50 whitespace-nowrap cursor-pointer shrink-0 transition"
+                >
+                  <CalendarRange size={14} className="text-[#98A2B3]" />
+                  {appliedDateRange.from && appliedDateRange.to
+                    ? `${formatDateShort(appliedDateRange.from)} - ${formatDateShort(appliedDateRange.to)}`
+                    : 'Date Range'}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 p-4 space-y-3 bg-white shadow-xl rounded-xl border border-gray-100">
+                <div>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block">
+                    From <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={tempDateRange.from}
+                    onChange={(e) => setTempDateRange((prev) => ({ ...prev, from: e.target.value }))}
+                    max={tempDateRange.to || undefined}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block">
+                    To <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={tempDateRange.to}
+                    onChange={(e) => setTempDateRange((prev) => ({ ...prev, to: e.target.value }))}
+                    min={tempDateRange.from || undefined}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTempDateRange({ from: '', to: '' });
+                      setAppliedDateRange({ from: '', to: '' });
+                      setDateRangeOpen(false);
+                    }}
+                    className="text-xs text-gray-500 hover:text-gray-700 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!tempDateRange.from || !tempDateRange.to) {
+                        notify.warning('Both From Date and To Date are compulsory.');
+                        return;
+                      }
+                      if (tempDateRange.from > tempDateRange.to) {
+                        notify.warning('From Date cannot be later than To Date.');
+                        return;
+                      }
+                      setAppliedDateRange({ from: tempDateRange.from, to: tempDateRange.to });
+                      setDateRangeOpen(false);
+                    }}
+                    className="bg-[#084E92] text-white text-xs font-medium px-3.5 py-1.5 rounded-lg hover:bg-[#063d73] cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          </div>
+
           {!outlet || (selectedRawMaterialIds.length === 0 && selectedCategoryIds.length === 0) ? (
-            <div className="p-14 text-center flex flex-col items-center justify-center gap-2.5 text-gray-400">
-              <Package size={38} className="text-gray-300 stroke-1" />
+            <div className="py-16 px-6 text-center flex flex-col items-center justify-center gap-3 text-gray-400">
+              <div className="w-12 h-12 rounded-2xl bg-[#EFF4FF] text-[#084E92]/70 flex items-center justify-center">
+                <Package size={24} className="stroke-[1.6]" />
+              </div>
               <p className="text-sm font-semibold text-gray-700">
                 {!outlet
-                  ? 'Select an Unit and Category or Raw Material to load the Stock Ledger'
-                  : 'Select a Category or Raw Material to load the Stock Ledger'}
+                  ? isFinishedFood
+                    ? 'Select a Unit and Menu Category or Menu Item to load the Stock Ledger'
+                    : 'Select a Unit and Category or Raw Material to load the Stock Ledger'
+                  : isFinishedFood
+                    ? 'Select a Menu Category or Menu Item to load the Stock Ledger'
+                    : 'Select a Category or Raw Material to load the Stock Ledger'}
               </p>
             </div>
           ) : !committedFilters ? (

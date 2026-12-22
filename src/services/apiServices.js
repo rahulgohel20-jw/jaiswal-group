@@ -847,6 +847,7 @@ export const getRawMaterialByCategory = async ({ cat_id_list, page = 0, size = 1
     throw err;
   }
 };
+
 export const GetRawMaterialByCategory = getRawMaterialByCategory;
 
 //Raw material item Vendor price approval API
@@ -1157,6 +1158,7 @@ export const updateVendorApprovalStatus = async (id, { approvedBy, status, remar
   }
 };
 
+
 export const deleteKycById = (id) => {
   return DELETE('/kyc/deleteById', { id }, { skipGlobalToast: true });
 };
@@ -1302,6 +1304,68 @@ export const getAssignedAssetsByOrgAndSubOutlet = (orgId, assetUnitLocationId = 
 
   return GET('/assets/assigned-by-location', params);
 }
+
+const toPositiveNumberArray = (val) => {
+  const arr = Array.isArray(val) ? val : val !== undefined && val !== null ? [val] : [];
+  return Array.from(
+    new Set(
+      arr
+        .map((v) => Number(v))
+        .filter((n) => !Number.isNaN(n) && n > 0)
+    )
+  );
+};
+
+const toCleanStringArray = (val) => {
+  const arr = Array.isArray(val) ? val : val !== undefined && val !== null ? [val] : [];
+  return Array.from(
+    new Set(
+      arr
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+};
+
+export const getAssignedAssetsByLocationsList = (payload = {}) => {
+  const organizationIds = toPositiveNumberArray(payload.organizationIds);
+  const assetUnitLocationIds = toPositiveNumberArray(payload.assetUnitLocationIds);
+  const locationIds = toPositiveNumberArray(payload.locationIds);
+  const subOutletIds = toPositiveNumberArray(payload.subOutletIds);
+  const categoryIds = toPositiveNumberArray(payload.categoryIds);
+  const brandIds = toPositiveNumberArray(payload.brandIds);
+  const assetCategories = toCleanStringArray(payload.assetCategories);
+  const brandNames = toCleanStringArray(payload.brandNames);
+
+  const body = {
+    ...(organizationIds.length > 0 ? { organizationIds } : {}),
+    ...(assetUnitLocationIds.length > 0 ? { assetUnitLocationIds } : {}),
+    ...(locationIds.length > 0 ? { locationIds } : {}),
+    ...(subOutletIds.length > 0 ? { subOutletIds } : {}),
+    ...(categoryIds.length > 0 ? { categoryIds } : {}),
+    ...(brandIds.length > 0 ? { brandIds } : {}),
+    ...(assetCategories.length > 0 ? { assetCategories } : {}),
+    ...(brandNames.length > 0 ? { brandNames } : {}),
+  };
+
+  const custodianTypeStr = String(payload.custodianType ?? '').trim();
+  const custodianValNum = Number(payload.custodianValue);
+  const custodianIdNum = Number(payload.custodianId);
+
+  if (custodianTypeStr) {
+    body.custodianType = custodianTypeStr;
+  }
+  if (!Number.isNaN(custodianValNum) && custodianValNum > 0) {
+    body.custodianValue = custodianValNum;
+  }
+  if (!Number.isNaN(custodianIdNum) && custodianIdNum > 0) {
+    body.custodianId = custodianIdNum;
+  }
+
+  return POST('/assets/assigned-by-locations-list', body, {
+    skipGlobalLoader: true,
+  });
+};
 
 // ---- HRMS User APIs ----
 export const getHrmsUsersPaginated = (params = {}, search = '') => {
@@ -2233,6 +2297,24 @@ export const updateAssetAuditEvent = (id, payload) => {
 export const scanAssetAuditQr = (payload) => {
   return POST('/asset-audit/scan', payload);
 };
+export const manualScanAssetAudit = (payload) => {
+  return POST('/asset-audit/manual-scan', payload);
+};
+export const reconcileAssetAudit = (payload) => {
+  return POST('/asset-audit/reconcile', payload);
+};
+export const deleteAssetAuditDiscrepancy = (discrepancyId) => {
+  return DELETE(`/asset-audit/reconcile/${discrepancyId}`);
+};
+export const submitAssetAudit = (payload) => {
+  return POST('/asset-audit/submit', payload);
+};
+export const approveAssetAudit = (payload) => {
+  return POST('/asset-audit/approve', payload);
+};
+export const rejectAssetAudit = (payload) => {
+  return POST('/asset-audit/reject', payload);
+};
 export const getScanReportById = (id) => {
   return GET(`/asset-audit/report?id=${id}`);
 };
@@ -2370,6 +2452,7 @@ export const saveManPowerBatch = async (proposalIdOrPayload, maybePayload, maybe
   }
 };
 
+
 export const saveManpowerBatch = saveManPowerBatch;
 
 export const getManpowerByProposalId = async (proposalId) => {
@@ -2407,6 +2490,7 @@ export const deleteCommercialManpower = async (manpowerId) => {
     throw err;
   }
 };
+
 
 export const deleteProposalManpower = deleteCommercialManpower;
 
@@ -2454,6 +2538,7 @@ export const saveAssetBatch = async (proposalIdOrPayload, maybePayload, maybePar
   }
 };
 
+
 export const saveProposalAssetBatch = saveAssetBatch;
 
 export const getAssetsByProposalId = async (proposalId) => {
@@ -2492,6 +2577,7 @@ export const deleteCommercialAsset = async (assetId) => {
     throw err;
   }
 };
+
 
 export const deleteProposalAsset = deleteCommercialAsset;
 
@@ -2560,6 +2646,7 @@ export const saveOtherCostBatch = async (proposalIdOrPayload, maybePayload, mayb
   }
 };
 
+
 export const saveProposalOtherCostBatch = saveOtherCostBatch;
 
 export const getOtherCostsByProposalId = async (proposalId) => {
@@ -2598,6 +2685,7 @@ export const deleteOtherCost = async (otherCostId) => {
     throw err;
   }
 };
+
 
 export const deleteCommercialOtherCost = deleteOtherCost;
 export const deleteProposalOtherCost = deleteOtherCost;
@@ -2656,6 +2744,7 @@ export const getCompleteProposalById = async (id) => {
   }
 };
 
+
 export const getProposalComplete = (id) => {
   return GET(`/proposal/${id}/complete`);
 };
@@ -2696,8 +2785,23 @@ export const downloadProposalQuotationPdf = (id) => {
   return GET(`/proposal/${id}/quotation-pdf`, {}, { responseType: 'blob' });
 };
 
-export const downloadExecutiveCostingPdf = (id) => {
-  return GET(`/proposal/${id}/executive-costing-pdf`, {}, { responseType: 'blob' });
+export const downloadExecutiveCostingPdf = (
+  id,
+  {
+    showManpowerCost = true,
+    showAssetCost = true,
+    showOtherCosts = true,
+  } = {}
+) => {
+  return GET(
+    `/proposal/${id}/executive-costing-pdf`,
+    {
+      showManpowerCost: Boolean(showManpowerCost),
+      showAssetCost: Boolean(showAssetCost),
+      showOtherCosts: Boolean(showOtherCosts),
+    },
+    { responseType: 'blob' }
+  );
 };
 
 // Proposal Shifts
@@ -2739,6 +2843,7 @@ export const saveProposalShift = async (proposalId, payload) => {
   }
 };
 
+
 export const saveProposalShiftsBulk = async (proposalId, payload) => {
   const pId = Number(proposalId) || 0;
   const path = `/proposal-menu/proposals/${pId}/shifts/bulk-save?proposalId=${pId}`;
@@ -2766,6 +2871,7 @@ export const saveProposalShiftsBulk = async (proposalId, payload) => {
   }
 };
 
+
 export const bulkSaveShifts = saveProposalShiftsBulk;
 
 export const deleteProposalShift = (proposalId, shiftId, userId = 1) => {
@@ -2790,6 +2896,7 @@ export const uploadProposalAttachment = async (formData) => {
     throw err;
   }
 };
+
 
 export const getProposalAttachments = async (proposalId) => {
   const pId = Number(proposalId) || proposalId;
@@ -2824,6 +2931,7 @@ export const deleteProposalAttachment = async (attachmentId) => {
     throw err;
   }
 };
+
 
 export const getAttachmentsByProposalId = getProposalAttachments;
 export const uploadAttachment = uploadProposalAttachment;
@@ -2912,6 +3020,7 @@ export const getTermsByProposalId = async (proposalId) => {
   }
 };
 
+
 export const copyDefaultTerms = async (proposalId) => {
   const pId = Number(proposalId) || proposalId;
   const path = `/proposal-terms/proposals/${pId}/copy-defaults`;
@@ -2924,6 +3033,7 @@ export const copyDefaultTerms = async (proposalId) => {
     throw err;
   }
 };
+
 
 export const saveTermsBatch = async (proposalId, termsList) => {
   const pId = Number(proposalId) || proposalId;
@@ -2938,6 +3048,7 @@ export const saveTermsBatch = async (proposalId, termsList) => {
   }
 };
 
+
 export const deleteTerm = async (termId) => {
   const tId = Number(termId) || termId;
   const path = `/proposal-terms/delete/${tId}`;
@@ -2950,6 +3061,7 @@ export const deleteTerm = async (termId) => {
     throw err;
   }
 };
+
 
 // ============================================
 // Proposal Menu & Recipe Costing APIs
@@ -3129,6 +3241,7 @@ export const getRawMaterialsEffectivePrices = async (payload = {}) => {
   }
 };
 
+
 // Meal Structure Recipe Mapping (Eligible recipes per slot)
 export const getEligibleSlotRecipes = (params = {}) => {
   return GET('/meal-structure-recipe-mapping/get-effective', params);
@@ -3209,6 +3322,10 @@ export const getAllMenuPlans = ({ page, pageNo, size, pageSize, ...payload } = {
 
 export const saveOrUpdateMenuPlan = (payload) => {
   return POST('/menu-plan/save', payload);
+};
+
+export const copyMenuPlan = (payload) => {
+  return POST('/menu-plan/copy', payload);
 };
 
 export const getMenuPlanById = (id) => {
@@ -3365,6 +3482,7 @@ export const saveProductionPlan = async (payload) => {
   }
 };
 
+
 export const SaveProductionPlan = saveProductionPlan;
 
 export const updateProductionPlanStatus = async (payload) => {
@@ -3377,6 +3495,7 @@ export const updateProductionPlanStatus = async (payload) => {
     throw err;
   }
 };
+
 
 export const UpdateProductionPlanStatus = updateProductionPlanStatus;
 
@@ -3485,4 +3604,136 @@ export const GetMenuRecipeFilter = (id) => {
   return GET(`/menuitemrawmaterial/getallbyfilter`);
 };
 
+// ---- Terms & Conditions Master APIs ----
+export const getAllTermsConditions = (params = {}) => {
+  return GET('/termscondition/getall', params);
+};
 
+export const getTermsConditionById = async (id) => {
+  try {
+    return await GET('/termscondition/getbyid', { id }, { skipGlobalToast: true });
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      return await GET(`/termscondition/getbyid/${id}`);
+    }
+    throw err;
+  }
+};
+
+
+export const addOrUpdateTermsCondition = (payload) => {
+  return POST('/termscondition/add-update', payload);
+};
+
+export const deleteTermsCondition = async (id) => {
+  try {
+    return await DELETE('/termscondition/delete', { id }, { skipGlobalToast: true });
+  } catch (err) {
+    if (err?.response?.status === 404 || err?.response?.status === 405) {
+      return await DELETE(`/termscondition/delete/${id}`);
+    }
+    throw err;
+  }
+};
+
+
+export const updateTermsConditionStatus = async (id, isActive) => {
+  try {
+    return await PUT(
+      `/termscondition/isActive?id=${id}&isActive=${Boolean(isActive)}`,
+      null,
+      undefined,
+      { skipGlobalToast: true }
+    );
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 404 || status === 405) {
+      return await POST(
+        `/termscondition/isActive?id=${id}&isActive=${Boolean(isActive)}`,
+        null
+      );
+    }
+    throw err;
+  }
+};
+
+// ---- Manual Purchase APIs ----
+
+export const createManualPurchase = (payload) => {
+  return POST('/manual-purchases/create', payload);
+};
+
+export const updateManualPurchase = (id, payload) => {
+  return PUT(`/manual-purchases/update/${id}`, payload);
+};
+
+export const deleteManualPurchase = (id, params = {}) => {
+  const queryParams =
+    typeof params === 'object' && params !== null ? params : { userId: params };
+  return DELETE(`/manual-purchases/delete/${id}`, queryParams);
+};
+
+export const getManualPurchasesPaginated = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    const val = cleanParams[key];
+    if (val === undefined || val === null || val === '' || val === 'ALL') {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/manual-purchases/getall/page', cleanParams);
+};
+
+export const getManualPurchaseById = (id) => {
+  return GET(`/manual-purchases/${id}`);
+};
+
+export const lookupManualPurchaseItems = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    const val = cleanParams[key];
+    if (val === undefined || val === null || val === '') {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/manual-purchases/lookup-items', cleanParams, {
+    skipGlobalToast: true,
+  });
+};
+
+export const getManualPurchaseFiles = (id) => {
+  return GET(`/manual-purchases/${id}/files`, undefined, {
+    skipGlobalToast: true,
+  });
+};
+
+export const uploadManualPurchaseFiles = async (id, files = []) => {
+  const fileList = Array.isArray(files) ? files.filter((f) => f instanceof File) : [];
+  if (fileList.length === 0) return { data: { data: [] } };
+
+  const buildFormData = (fieldName) => {
+    const formData = new FormData();
+    fileList.forEach((file) => {
+      formData.append(fieldName, file);
+    });
+    return formData;
+  };
+
+  try {
+    return await UPLOAD(`/manual-purchases/${id}/files`, buildFormData('File'), {
+      skipGlobalToast: true,
+    });
+  } catch (err) {
+    const msg = String(
+      err?.response?.data?.message || err?.response?.data?.msg || err?.message || ''
+    ).toLowerCase();
+    if (err?.response?.status === 400 && msg.includes('files')) {
+      return await UPLOAD(`/manual-purchases/${id}/files`, buildFormData('files'));
+    }
+    throw err;
+  }
+};
+
+export const deleteManualPurchaseFile = (id, fileId) => {
+  return DELETE(`/manual-purchases/${id}/files/${fileId}`);
+};

@@ -497,7 +497,7 @@ const ProposalListing = () => {
         id: 'margin',
         accessorFn: (row) => row.margin,
         header: ({ column }) => (
-          <DataGridColumnHeader title="MARGIN" column={column} className="my-1 text-[11px] font-bold -ms-1 px-1 gap-1" />
+          <DataGridColumnHeader title="PROFIT PCT" column={column} className="my-1 text-[11px] font-bold -ms-1 px-1 gap-1" />
         ),
         cell: ({ row }) => (
           <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded whitespace-nowrap">

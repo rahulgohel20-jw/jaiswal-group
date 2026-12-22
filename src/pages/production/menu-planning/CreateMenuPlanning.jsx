@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   TrendingUp,
@@ -27,8 +27,6 @@ import {
   saveOrUpdateMenuPlan,
   getMenuPlanById,
   getMealStructureById,
-  getMenuPlanDayById,
-  saveShiftRecipes,
   GetAllStoreByOrg,
 } from '@/services/apiServices';
 import AddShiftModal from './AddShiftModal';
@@ -160,8 +158,197 @@ const CreateMenuPlanning = () => {
 
   // Copy Menu Plan State
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
-  const [copiedPlanInfo, setCopiedPlanInfo] = useState(null);
-  const [isCopyingRecipes, setIsCopyingRecipes] = useState(false);
+
+  const hydrateMenuPlanData = useCallback((data, fallbackId = 0) => {
+    if (!data) return;
+
+    const currentId = Number(data.id || data.menuPlanId || fallbackId || 0);
+    const loadedOrgIdStr = String(data.organizationId || '');
+    const loadedSubOutletStr = data.subOutletId ? String(data.subOutletId) : '';
+    const loadedSubLocRaw =
+      data.subLocationId ?? data.productionLocationId ?? data.kitchenId ?? 0;
+    const loadedSubLocStr = Number(loadedSubLocRaw) > 0 ? String(loadedSubLocRaw) : '';
+
+    if (currentId > 0) setMenuPlanId(currentId);
+    setPlanCode(data.planCode || '');
+    if (loadedOrgIdStr) setUnitFilter(loadedOrgIdStr);
+    setSubUnitFilter(loadedSubOutletStr);
+    if (loadedSubLocStr) setKitchenFilter(loadedSubLocStr);
+
+    loadedEditHasKitchenRef.current = Boolean(loadedSubLocStr);
+    if (!loadedSubLocStr && loadedSubOutletStr) {
+      pendingEditHierarchyRef.current = {
+        orgId: loadedOrgIdStr,
+        subOutletId: loadedSubOutletStr,
+        resolved: false,
+      };
+    } else {
+      pendingEditHierarchyRef.current = null;
+    }
+
+    setFromDate(data.fromDate || getTodayDateString());
+    setToDate(data.toDate || '');
+    setRemarks(data.remarks || '');
+
+    let mappedStructures = [];
+    if (Array.isArray(data.mealStructures)) {
+      mappedStructures = data.mealStructures.map((ms) => {
+        const expected = Number(ms.expectedPax) || 0;
+        const planned = Number(ms.plannedPax) || 0;
+
+        let derivedBufferPax = 0;
+        if (ms.bufferPax !== undefined && ms.bufferPax !== null) {
+          derivedBufferPax = Number(ms.bufferPax) || 0;
+        } else if (ms.bufferPercentage !== undefined && ms.bufferPercentage !== null) {
+          derivedBufferPax = Math.round((expected * Number(ms.bufferPercentage)) / 100);
+        } else if (planned > expected) {
+          derivedBufferPax = planned - expected;
+        }
+
+        return {
+          id: ms.id || 0,
+          mealTypeId: Number(ms.mealTypeId),
+          mealTypeName: ms.mealTypeName || `Meal Type #${ms.mealTypeId}`,
+          mealStructureId: Number(ms.mealStructureId),
+          mealStructureName: ms.mealStructureName || `Structure #${ms.mealStructureId}`,
+          expectedPax:
+            ms.expectedPax !== undefined && ms.expectedPax !== null
+              ? String(ms.expectedPax)
+              : '',
+          bufferPax: String(derivedBufferPax),
+          plannedPax:
+            ms.plannedPax !== undefined && ms.plannedPax !== null
+              ? String(ms.plannedPax)
+              : String(expected + derivedBufferPax),
+        };
+      });
+      setMealDemandRows(mappedStructures);
+    }
+
+    let mappedDestinations = [];
+    const rawDestList = Array.isArray(data.destinationOutlets)
+      ? data.destinationOutlets
+      : Array.isArray(data.destinations)
+        ? data.destinations
+        : [];
+
+    const planOrgIdNum = Number(data.organizationId || 0);
+    const planSubIdNum = Number(data.subOutletId || 0);
+
+    const currentUnits = unitsRef.current || EMPTY_ARRAY;
+    const currentSubUnits = subUnitsRef.current || EMPTY_ARRAY;
+
+    if (rawDestList.length > 0) {
+      mappedDestinations = rawDestList.map((dest) => {
+        const outletId = Number(dest.destinationOutletId ?? dest.organizationId ?? 0);
+        const subOutletIdVal = Number(dest.destinationSubOutletId ?? dest.subOutletId ?? 0);
+        const subLocIdVal = Number(dest.destinationSubLocationId ?? 0);
+
+        const foundUnit = currentUnits.find((u) => String(u.id) === String(outletId));
+        const foundSubUnit = currentSubUnits.find((su) => String(su.id) === String(subOutletIdVal));
+
+        const matchesPlanUnit =
+          planOrgIdNum > 0 &&
+          outletId === planOrgIdNum &&
+          subOutletIdVal === planSubIdNum;
+
+        return {
+          ...(Number(dest.id) > 0 && { id: Number(dest.id) }),
+          destinationOutletId: outletId,
+          unitName:
+            dest.destinationOutletName ||
+            dest.unitName ||
+            dest.organizationName ||
+            foundUnit?.name ||
+            foundUnit?.companyNameEnglish ||
+            foundUnit?.companyName ||
+            `Unit #${outletId}`,
+          destinationSubOutletId: subOutletIdVal,
+          destinationSubLocationId: subLocIdVal,
+          subUnitName:
+            dest.destinationSubOutletName ||
+            dest.subUnitName ||
+            dest.subOutletName ||
+            foundSubUnit?.subOutletName ||
+            foundSubUnit?.name ||
+            '',
+          plannedPax:
+            dest.plannedPax !== undefined && dest.plannedPax !== null
+              ? String(dest.plannedPax)
+              : '',
+          deliveryTime: dest.deliveryTime || '',
+          isTransferRequired: Boolean(
+            dest.isTransferRequired !== undefined
+              ? dest.isTransferRequired
+              : dest.transferRequired
+          ),
+          notes: dest.notes || dest.remarks || '',
+          ...(matchesPlanUnit ? { isDefault: true } : {}),
+        };
+      });
+    }
+
+    const foundPlanSubUnitCheck = currentSubUnits.find(
+      (su) => String(su.id) === String(planSubIdNum)
+    );
+    const effectiveLoadedSubId =
+      planSubIdNum > 0 && (Boolean(loadedSubLocStr) || Boolean(foundPlanSubUnitCheck))
+        ? planSubIdNum
+        : 0;
+
+    const hasPlanUnitDest =
+      planOrgIdNum > 0 &&
+      mappedDestinations.some(
+        (d) =>
+          Number(d.destinationOutletId) === planOrgIdNum &&
+          Number(d.destinationSubOutletId || 0) === effectiveLoadedSubId
+      );
+
+    const snapshotDestinations = [...mappedDestinations];
+
+    if (planOrgIdNum > 0 && !hasPlanUnitDest) {
+      const foundPlanUnit = currentUnits.find((u) => String(u.id) === String(planOrgIdNum));
+      const foundPlanSubUnit = effectiveLoadedSubId > 0 ? foundPlanSubUnitCheck : null;
+      mappedDestinations = [
+        {
+          destinationOutletId: planOrgIdNum,
+          unitName:
+            data.organizationName ||
+            foundPlanUnit?.name ||
+            foundPlanUnit?.companyNameEnglish ||
+            foundPlanUnit?.companyName ||
+            `Unit #${planOrgIdNum}`,
+          destinationSubOutletId: effectiveLoadedSubId,
+          destinationSubLocationId: 0,
+          subUnitName: foundPlanSubUnit
+            ? foundPlanSubUnit.subOutletName ||
+              foundPlanSubUnit.name ||
+              foundPlanSubUnit.locationName ||
+              ''
+            : '',
+          plannedPax: '',
+          deliveryTime: '',
+          isTransferRequired: false,
+          notes: '',
+          isDefault: true,
+        },
+        ...mappedDestinations,
+      ];
+    }
+
+    setDestinationRows(mappedDestinations);
+
+    initialDemandSnapshot.current = {
+      unitFilter: loadedOrgIdStr,
+      subUnitFilter: loadedSubOutletStr,
+      kitchenFilter: loadedSubLocStr,
+      fromDate: data.fromDate || getTodayDateString(),
+      toDate: data.toDate || '',
+      remarks: data.remarks || '',
+      mealDemandRows: JSON.stringify(mappedStructures),
+      destinationRows: JSON.stringify(snapshotDestinations),
+    };
+  }, []);
 
   // Fetch existing plan details when planId exists
   useEffect(() => {
@@ -177,195 +364,7 @@ const CreateMenuPlanning = () => {
         const data = res?.data?.data ?? res?.data;
 
         if (data) {
-          const currentId = Number(data.id || passedPlanId);
-          const loadedOrgIdStr = String(data.organizationId || '');
-          const loadedSubOutletStr = data.subOutletId ? String(data.subOutletId) : '';
-          const loadedSubLocRaw =
-            data.subLocationId ?? data.productionLocationId ?? data.kitchenId ?? 0;
-          const loadedSubLocStr = Number(loadedSubLocRaw) > 0 ? String(loadedSubLocRaw) : '';
-
-          setMenuPlanId(currentId);
-          setPlanCode(data.planCode || '');
-          setUnitFilter(loadedOrgIdStr);
-          setSubUnitFilter(loadedSubOutletStr);
-          setKitchenFilter(loadedSubLocStr);
-
-          loadedEditHasKitchenRef.current = Boolean(loadedSubLocStr);
-          if (!loadedSubLocStr && loadedSubOutletStr) {
-            pendingEditHierarchyRef.current = {
-              orgId: loadedOrgIdStr,
-              subOutletId: loadedSubOutletStr,
-              resolved: false,
-            };
-          } else {
-            pendingEditHierarchyRef.current = null;
-          }
-
-          setFromDate(data.fromDate || getTodayDateString());
-          setToDate(data.toDate || '');
-          setRemarks(data.remarks || '');
-
-          let mappedStructures = [];
-          if (Array.isArray(data.mealStructures)) {
-            mappedStructures = data.mealStructures.map((ms) => {
-              const expected = Number(ms.expectedPax) || 0;
-              const planned = Number(ms.plannedPax) || 0;
-
-              let derivedBufferPax = 0;
-              if (ms.bufferPax !== undefined && ms.bufferPax !== null) {
-                derivedBufferPax = Number(ms.bufferPax) || 0;
-              } else if (ms.bufferPercentage !== undefined && ms.bufferPercentage !== null) {
-                derivedBufferPax = Math.round((expected * Number(ms.bufferPercentage)) / 100);
-              } else if (planned > expected) {
-                derivedBufferPax = planned - expected;
-              }
-
-              return {
-                id: ms.id || 0,
-                mealTypeId: Number(ms.mealTypeId),
-                mealTypeName: ms.mealTypeName || `Meal Type #${ms.mealTypeId}`,
-                mealStructureId: Number(ms.mealStructureId),
-                mealStructureName: ms.mealStructureName || `Structure #${ms.mealStructureId}`,
-                expectedPax:
-                  ms.expectedPax !== undefined && ms.expectedPax !== null
-                    ? String(ms.expectedPax)
-                    : '',
-                bufferPax: String(derivedBufferPax),
-                plannedPax:
-                  ms.plannedPax !== undefined && ms.plannedPax !== null
-                    ? String(ms.plannedPax)
-                    : String(expected + derivedBufferPax),
-              };
-            });
-            setMealDemandRows(mappedStructures);
-          }
-
-          let mappedDestinations = [];
-          const rawDestList = Array.isArray(data.destinationOutlets)
-            ? data.destinationOutlets
-            : Array.isArray(data.destinations)
-              ? data.destinations
-              : [];
-
-          const planOrgIdNum = Number(data.organizationId || 0);
-          const planSubIdNum = Number(data.subOutletId || 0);
-          const planSubLocIdNum = Number(
-            data.subLocationId ?? data.productionLocationId ?? data.kitchenId ?? 0
-          );
-
-          const currentUnits = unitsRef.current || EMPTY_ARRAY;
-          const currentSubUnits = subUnitsRef.current || EMPTY_ARRAY;
-
-          if (rawDestList.length > 0) {
-            mappedDestinations = rawDestList.map((dest) => {
-              const outletId = Number(dest.destinationOutletId ?? dest.organizationId ?? 0);
-              const subOutletIdVal = Number(dest.destinationSubOutletId ?? dest.subOutletId ?? 0);
-              const subLocIdVal = Number(dest.destinationSubLocationId ?? 0);
-
-              const foundUnit = currentUnits.find((u) => String(u.id) === String(outletId));
-              const foundSubUnit = currentSubUnits.find((su) => String(su.id) === String(subOutletIdVal));
-
-              const matchesPlanUnit =
-                planOrgIdNum > 0 &&
-                outletId === planOrgIdNum &&
-                subOutletIdVal === planSubIdNum;
-
-              return {
-                ...(Number(dest.id) > 0 && { id: Number(dest.id) }),
-                destinationOutletId: outletId,
-                unitName:
-                  dest.destinationOutletName ||
-                  dest.unitName ||
-                  dest.organizationName ||
-                  foundUnit?.name ||
-                  foundUnit?.companyNameEnglish ||
-                  foundUnit?.companyName ||
-                  `Unit #${outletId}`,
-                destinationSubOutletId: subOutletIdVal,
-                destinationSubLocationId: subLocIdVal,
-                subUnitName:
-                  dest.destinationSubOutletName ||
-                  dest.subUnitName ||
-                  dest.subOutletName ||
-                  foundSubUnit?.subOutletName ||
-                  foundSubUnit?.name ||
-                  '',
-                plannedPax:
-                  dest.plannedPax !== undefined && dest.plannedPax !== null
-                    ? String(dest.plannedPax)
-                    : '',
-                deliveryTime: dest.deliveryTime || '',
-                isTransferRequired: Boolean(
-                  dest.isTransferRequired !== undefined
-                    ? dest.isTransferRequired
-                    : dest.transferRequired
-                ),
-                notes: dest.notes || dest.remarks || '',
-                ...(matchesPlanUnit ? { isDefault: true } : {}),
-              };
-            });
-          }
-
-          const foundPlanSubUnitCheck = currentSubUnits.find(
-            (su) => String(su.id) === String(planSubIdNum)
-          );
-          const effectiveLoadedSubId =
-            planSubIdNum > 0 && (Boolean(loadedSubLocStr) || Boolean(foundPlanSubUnitCheck))
-              ? planSubIdNum
-              : 0;
-
-          const hasPlanUnitDest =
-            planOrgIdNum > 0 &&
-            mappedDestinations.some(
-              (d) =>
-                Number(d.destinationOutletId) === planOrgIdNum &&
-                Number(d.destinationSubOutletId || 0) === effectiveLoadedSubId
-            );
-
-          const snapshotDestinations = [...mappedDestinations];
-
-          if (planOrgIdNum > 0 && !hasPlanUnitDest) {
-            const foundPlanUnit = currentUnits.find((u) => String(u.id) === String(planOrgIdNum));
-            const foundPlanSubUnit = effectiveLoadedSubId > 0 ? foundPlanSubUnitCheck : null;
-            mappedDestinations = [
-              {
-                destinationOutletId: planOrgIdNum,
-                unitName:
-                  data.organizationName ||
-                  foundPlanUnit?.name ||
-                  foundPlanUnit?.companyNameEnglish ||
-                  foundPlanUnit?.companyName ||
-                  `Unit #${planOrgIdNum}`,
-                destinationSubOutletId: effectiveLoadedSubId,
-                destinationSubLocationId: 0,
-                subUnitName: foundPlanSubUnit
-                  ? foundPlanSubUnit.subOutletName ||
-                    foundPlanSubUnit.name ||
-                    foundPlanSubUnit.locationName ||
-                    ''
-                  : '',
-                plannedPax: '',
-                deliveryTime: '',
-                isTransferRequired: false,
-                notes: '',
-                isDefault: true,
-              },
-              ...mappedDestinations,
-            ];
-          }
-
-          setDestinationRows(mappedDestinations);
-
-          initialDemandSnapshot.current = {
-            unitFilter: loadedOrgIdStr,
-            subUnitFilter: loadedSubOutletStr,
-            kitchenFilter: loadedSubLocStr,
-            fromDate: data.fromDate || getTodayDateString(),
-            toDate: data.toDate || '',
-            remarks: data.remarks || '',
-            mealDemandRows: JSON.stringify(mappedStructures),
-            destinationRows: JSON.stringify(snapshotDestinations),
-          };
+          hydrateMenuPlanData(data, passedPlanId);
         }
       } catch (err) {
         if (!isCancelled) {
@@ -384,7 +383,7 @@ const CreateMenuPlanning = () => {
     return () => {
       isCancelled = true;
     };
-  }, [passedPlanId]);
+  }, [passedPlanId, hydrateMenuPlanData]);
 
   const activeUnitForLookup =
     unitFilter || (!showUnitDropdown && effectiveOutletId ? String(effectiveOutletId) : '');
@@ -921,7 +920,7 @@ const CreateMenuPlanning = () => {
   // Keep the selected plan unit (and optional LOCATION sub-unit) added by default in Destination;
   // Kitchen is never added as a Destination.
   useEffect(() => {
-    if (passedPlanId || fetchingPlan || !activePlanUnitId) return;
+    if (passedPlanId || menuPlanId > 0 || fetchingPlan || !activePlanUnitId) return;
 
     const targetOutletId = Number(activePlanUnitId);
     const targetSubOutletId = activePlanSubUnitId ? Number(activePlanSubUnitId) : 0;
@@ -1136,203 +1135,67 @@ const CreateMenuPlanning = () => {
     };
   };
 
-  const handleApplyCopiedPlan = (data) => {
-    if (!data) return;
+  const copyTargetHierarchy = useMemo(() => {
+    const effectiveUnitId =
+      unitFilter || (effectiveOutletId ? String(effectiveOutletId) : String(currentOrgId));
 
-    // 1. Map meal structures
-    if (Array.isArray(data.mealStructures) && data.mealStructures.length > 0) {
-      const mappedStructures = data.mealStructures.map((ms) => {
-        const expected = Number(ms.expectedPax) || 0;
-        const planned = Number(ms.plannedPax) || 0;
-        let derivedBufferPax = 0;
-        if (ms.bufferPax !== undefined && ms.bufferPax !== null) {
-          derivedBufferPax = Number(ms.bufferPax) || 0;
-        } else if (ms.bufferPercentage !== undefined && ms.bufferPercentage !== null) {
-          derivedBufferPax = Math.round((expected * Number(ms.bufferPercentage)) / 100);
-        } else if (planned > expected) {
-          derivedBufferPax = planned - expected;
-        }
+    const targetSubOutletId = subUnitFilter ? Number(subUnitFilter) : 0;
+    const targetProductionsuboutletId = selectedKitchenObj?.isSubLocation
+      ? Number(selectedKitchenObj.subOutletId || subUnitFilter || 0)
+      : selectedKitchenObj
+        ? Number(selectedKitchenObj.subOutletId || selectedKitchenObj.id || 0)
+        : resolvedPlanHierarchyIds.subOutletId || 0;
+    const targetProductionLocationId = selectedKitchenObj?.isSubLocation
+      ? Number(selectedKitchenObj.subLocationId || selectedKitchenObj.id || 0)
+      : selectedKitchenObj
+        ? 0
+        : resolvedPlanHierarchyIds.subLocationId || 0;
 
-        return {
-          id: 0,
-          mealTypeId: Number(ms.mealTypeId),
-          mealTypeName: ms.mealTypeName || `Meal Type #${ms.mealTypeId}`,
-          mealStructureId: Number(ms.mealStructureId),
-          mealStructureName: ms.mealStructureName || `Structure #${ms.mealStructureId}`,
-          expectedPax: String(expected || ''),
-          bufferPax: String(derivedBufferPax),
-          plannedPax: String(planned || expected + derivedBufferPax),
-        };
-      });
-      setMealDemandRows(mappedStructures);
+    return {
+      targetOrganizationId: Number(effectiveUnitId) || 0,
+      targetSubOutletId,
+      targetProductionsuboutletId,
+      targetProductionLocationId,
+    };
+  }, [unitFilter, effectiveOutletId, currentOrgId, subUnitFilter, selectedKitchenObj, resolvedPlanHierarchyIds]);
+
+  const handleOpenCopyModal = () => {
+    if (showUnitDropdown && !copyTargetHierarchy.targetOrganizationId) {
+      notify.warning('Please select a Unit before copying a menu plan.');
+      return;
     }
-
-    // 2. Remarks (optional default)
-    if (!remarks) {
-      setRemarks(`Copied from Plan #${data.planCode || data.id}`);
+    if (loadingKitchens) {
+      notify.warning('Loading kitchens, please wait...');
+      return;
     }
-
-    // 3. Save copied plan info for later recipe population
-    const numDays =
-      Array.isArray(data.days) && data.days.length > 0
-        ? data.days.length
-        : Number(data.totalDays) ||
-          (data.fromDate && data.toDate
-            ? Math.ceil((new Date(data.toDate) - new Date(data.fromDate)) / 86400000) + 1
-            : 4);
-
-    setCopiedPlanInfo({
-      id: Number(data.id),
-      planCode: data.planCode || `MPL-${data.id}`,
-      totalDays: numDays,
-      days: Array.isArray(data.days) ? data.days : [],
-    });
-
-    notify.success(
-      `Plan #${data.planCode || data.id} copied! Please select your Unit and Date Range manually.`
-    );
+    if (!kitchenFilter) {
+      notify.warning('Please select a Kitchen before copying a menu plan.');
+      return;
+    }
+    setIsCopyModalOpen(true);
   };
 
-  const copyRecipesFromSourcePlan = async (sourcePlanId, newPlanId, cachedSourceDays = []) => {
-    // 1. Fetch new plan details to get its newly generated days
-    const newPlanRes = await getMenuPlanById(newPlanId);
-    const newPlan = newPlanRes?.data?.data ?? newPlanRes?.data;
-    const newDays = Array.isArray(newPlan?.days) ? newPlan.days : [];
-    if (newDays.length === 0) return 0;
+  const handleCopySuccess = async (copiedPlan, meta = {}) => {
+    const newPlanId = Number(copiedPlan?.id || copiedPlan?.menuPlanId || menuPlanId || 0);
+    if (meta.fromDate) setFromDate(meta.fromDate);
+    if (meta.toDate) setToDate(meta.toDate);
 
-    // 2. Fetch source plan details if days not cached
-    let sourceDays = cachedSourceDays;
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
-      const sourceRes = await getMenuPlanById(sourcePlanId);
-      const sourcePlan = sourceRes?.data?.data ?? sourceRes?.data;
-      sourceDays = Array.isArray(sourcePlan?.days) ? sourcePlan.days : [];
-    }
-    if (sourceDays.length === 0) return 0;
-
-    // Determine how many days to copy (e.g. if new is 10 days, copied is 4 days -> first 4 days)
-    const numDaysToCopy = Math.min(sourceDays.length, newDays.length);
-
-    for (let i = 0; i < numDaysToCopy; i++) {
-      const sourceDayRef = sourceDays[i];
-      const newDayRef = newDays[i];
-
+    if (newPlanId > 0) {
+      setFetchingPlan(true);
       try {
-        const [sourceDayRes, newDayRes] = await Promise.all([
-          getMenuPlanDayById(sourceDayRef.id),
-          getMenuPlanDayById(newDayRef.id),
-        ]);
-        const sourceDay = sourceDayRes?.data?.data ?? sourceDayRes?.data;
-        const newDay = newDayRes?.data?.data ?? newDayRes?.data;
-
-        if (!sourceDay || !newDay) continue;
-
-        const sourceShifts = Array.isArray(sourceDay.shifts) ? sourceDay.shifts : [];
-        const newShifts = Array.isArray(newDay.shifts) ? newDay.shifts : [];
-        const sourceDayItems = Array.isArray(sourceDay.items) ? sourceDay.items : [];
-
-        for (const newShift of newShifts) {
-          const matchingSourceShift = sourceShifts.find(
-            (ss) => Number(ss.mealTypeId) === Number(newShift.mealTypeId)
-          );
-          if (!matchingSourceShift) continue;
-
-          const newSlots = Array.isArray(newShift.slots) ? newShift.slots : [];
-          const sourceSlots = Array.isArray(matchingSourceShift.slots)
-            ? matchingSourceShift.slots
-            : [];
-          const shiftDayItems = sourceDayItems.filter(
-            (it) => Number(it.mealTypeId) === Number(newShift.mealTypeId)
-          );
-
-          const slotGroups = [];
-
-          for (const newSlot of newSlots) {
-            const detailId = newSlot.mealStructureDetailId || newSlot.daySlotId;
-            const slotDetailNum = Number(detailId);
-
-            const matchingSourceSlot = sourceSlots.find(
-              (ss) =>
-                Number(ss.mealStructureDetailId) === slotDetailNum ||
-                (ss.kitchenMenuCategoryId &&
-                  Number(ss.kitchenMenuCategoryId) === Number(newSlot.kitchenMenuCategoryId))
-            );
-
-            const matchingFromDayItems = shiftDayItems.filter(
-              (it) => Number(it.mealStructureDetailId) === slotDetailNum
-            );
-            const matchingFromSlotRecipes = Array.isArray(matchingSourceSlot?.recipes)
-              ? matchingSourceSlot.recipes
-              : [];
-
-            const rawRecipes =
-              matchingFromDayItems.length > 0 ? matchingFromDayItems : matchingFromSlotRecipes;
-
-            if (rawRecipes.length === 0) continue;
-
-            const seen = new Set();
-            const uniqueRecipes = rawRecipes.filter((r) => {
-              const kId = Number(r.kitchenMenuItemId || r.id);
-              if (seen.has(kId)) return false;
-              seen.add(kId);
-              return true;
-            });
-
-            const mappedSlotRecipes = uniqueRecipes.map((r, rIdx) => {
-              const headerPortionSize = Number(r.portionQuantity || r.portionSize) || 150;
-              const pax = Number(r.actualPax || r.plannedPax) || Number(newShift.plannedPax) || 0;
-              const rateSource = r.rateSource || 'LAST_PURCHASE';
-
-              const rawMaterials = Array.isArray(r.rawMaterials) ? r.rawMaterials : [];
-              const captainRecipes = Array.isArray(r.captainRecipes) ? r.captainRecipes : [];
-
-              return {
-                costPerPortion: Number(r.costPerPortion) || 0,
-                destinations: [],
-                kitchenMenuItemId: Number(r.kitchenMenuItemId || r.id),
-                plannedPax: pax,
-                plannedQty: Number(r.totalPlannedQty || r.plannedQty) || 0,
-                portionSize: headerPortionSize,
-                portionUnitId: Number(r.portionUnitId || r.unitId) || 0,
-                rateSource,
-                rawMaterials: rawMaterials.map((rm) => ({
-                  ...rm,
-                  id: undefined,
-                })),
-                captainRecipes: captainRecipes.map((cr) => ({
-                  ...cr,
-                  id: undefined,
-                })),
-                remarks: r.remarks || '',
-                sequenceOrder: rIdx + 1,
-                unitId: Number(r.unitId) || 0,
-              };
-            });
-
-            if (mappedSlotRecipes.length > 0) {
-              slotGroups.push({
-                daySlotId: Number(newSlot.daySlotId) || 0,
-                mealStructureDetailId: slotDetailNum,
-                recipes: mappedSlotRecipes,
-              });
-            }
-          }
-
-          if (slotGroups.length > 0) {
-            await saveShiftRecipes({
-              mealTypeId: Number(newShift.mealTypeId),
-              menuPlanDayId: Number(newDay.id),
-              remarks: `Copied from Plan #${copiedPlanInfo?.planCode || sourcePlanId}`,
-              slots: slotGroups,
-              userId: currentUserId,
-            });
-          }
+        const res = await getMenuPlanById(newPlanId);
+        const fullPlan = res?.data?.data ?? res?.data ?? copiedPlan;
+        if (fullPlan) {
+          hydrateMenuPlanData(fullPlan, newPlanId);
         }
-      } catch (dayCopyErr) {
-        console.warn(`Failed to copy recipes for day index ${i}:`, dayCopyErr);
+      } catch {
+        if (copiedPlan) {
+          hydrateMenuPlanData(copiedPlan, newPlanId);
+        }
+      } finally {
+        setFetchingPlan(false);
       }
     }
-
-    return numDaysToCopy;
   };
 
   const handleSaveMenuPlan = async (confirmRegenerate = false) => {
@@ -1426,27 +1289,6 @@ const CreateMenuPlanning = () => {
 
       setMenuPlanId(targetId);
 
-      // If a plan was copied, populate recipes for the first N days
-      if (copiedPlanInfo && copiedPlanInfo.id && targetId) {
-        setIsCopyingRecipes(true);
-        try {
-          const copiedDaysCount = await copyRecipesFromSourcePlan(
-            copiedPlanInfo.id,
-            targetId,
-            copiedPlanInfo.days
-          );
-          if (copiedDaysCount > 0) {
-            notify.success(
-              `Menu Plan created! First ${copiedDaysCount} days were populated with recipes from Plan #${copiedPlanInfo.planCode}.`
-            );
-          }
-        } catch (copyErr) {
-          console.warn('Recipe copy process encountered an issue:', copyErr);
-        } finally {
-          setIsCopyingRecipes(false);
-        }
-      }
-
       initialDemandSnapshot.current = {
         unitFilter,
         subUnitFilter,
@@ -1512,12 +1354,12 @@ const CreateMenuPlanning = () => {
           description=''
           actions={
             <div className="flex items-center gap-3">
-              {!isApprovalFlow && !isEditMode && (
+              {!isApprovalFlow && (
                 <button
                   type="button"
-                  onClick={() => setIsCopyModalOpen(true)}
+                  onClick={handleOpenCopyModal}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[#084E92] hover:bg-blue-100 text-xs font-semibold transition cursor-pointer shadow-2xs"
-                  title="Copy from an existing approved menu plan"
+                  title="Copy days from one or more approved menu plans"
                 >
                   <Copy size={13} />
                   Copy Menu Plan
@@ -1538,37 +1380,6 @@ const CreateMenuPlanning = () => {
             </div>
           }
         />
-
-        {/* Copied Plan Banner */}
-        {copiedPlanInfo && !fetchingPlan && (
-          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-blue-100 text-[#084E92] flex items-center justify-center shrink-0">
-                <Copy size={15} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900">
-                    Copied from Menu Plan #{copiedPlanInfo.planCode} ({copiedPlanInfo.totalDays} Days)
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-[#084E92] border border-blue-200">
-                    Active Copy
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Shifts & Demand structures have been loaded. Please select your <strong>Unit</strong> and <strong>Date Range</strong> manually. The first {copiedPlanInfo.totalDays} days will automatically be filled with recipes upon creation.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCopiedPlanInfo(null)}
-              className="px-2.5 py-1 text-xs text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg font-semibold transition cursor-pointer shrink-0 ml-3"
-            >
-              Clear Copy
-            </button>
-          </div>
-        )}
 
         {fetchingPlan ? (
           <div className="flex items-center justify-center gap-2 py-20 text-gray-500 text-sm bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
@@ -2128,16 +1939,11 @@ const CreateMenuPlanning = () => {
             <div className="border-t p-5 flex justify-end border-[#C3C6D1] flex-col sm:flex-row gap-4">
               <button
                 type="button"
-                disabled={isSubmitting || isCopyingRecipes}
+                disabled={isSubmitting}
                 onClick={() => handleSaveMenuPlan(false)}
                 className="px-10 py-2 cursor-pointer rounded-lg bg-[#084E92] text-white hover:bg-[#063c70] transition disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold flex items-center gap-1.5"
               >
-                {isCopyingRecipes ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    Copying Recipes ({copiedPlanInfo?.totalDays || 4} Days)...
-                  </>
-                ) : isSubmitting ? (
+                {isSubmitting ? (
                   <>
                     <Loader2 size={14} className="animate-spin" />
                     Saving...
@@ -2198,7 +2004,16 @@ const CreateMenuPlanning = () => {
         <CopyMenuPlanModal
           isOpen={isCopyModalOpen}
           onClose={() => setIsCopyModalOpen(false)}
-          onSelectPlan={handleApplyCopiedPlan}
+          targetFromDate={fromDate}
+          targetToDate={toDate}
+          targetMenuPlanId={menuPlanId || 0}
+          targetOrganizationId={copyTargetHierarchy.targetOrganizationId}
+          targetSubOutletId={copyTargetHierarchy.targetSubOutletId}
+          targetProductionsuboutletId={copyTargetHierarchy.targetProductionsuboutletId}
+          targetProductionLocationId={copyTargetHierarchy.targetProductionLocationId}
+          remarks={remarks}
+          userId={currentUserId}
+          onCopySuccess={handleCopySuccess}
         />
       </div>
     </Container>

@@ -137,6 +137,7 @@ export const MENU_SIDEBAR = [
       { title: 'Purchase Invoice List', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
+      { title: 'Manual Purchase', path: '/purchase/manual-purchase' },
     ],
   },
   {
@@ -276,6 +277,7 @@ export const MENU_SIDEBAR = [
       { title: 'Asset Disposal', path: '/assets/asset-disposal' },
       { title: 'Export Assets QR', path: '/assets/export-assets-qr' },
       { title: 'Asset Audit Event', path: '/assets/asset-audit-event' },
+      { title: 'Asset Audit Approval', path: '/assets/asset-audit-approval' },
     ],
   },
   {
@@ -295,6 +297,11 @@ export const MENU_SIDEBAR = [
       { title: 'State', path: '/location/state' },
       { title: 'City', path: '/location/city' },
     ],
+  },
+  {
+    title: 'Terms & Conditions',
+    icon: FileText,
+    path: '/terms-conditions-master',
   },
 ];
 
@@ -330,6 +337,7 @@ export const MENU_SIDEBAR_ADMIN = [
       { title: 'Purchase Invoice Report', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
+      { title: 'Manual Purchase', path: '/purchase/manual-purchase' },
     ],
   },
   {
@@ -441,6 +449,11 @@ export const MENU_SIDEBAR_ADMIN = [
       { title: 'Available Stock', path: '/stocks/available-stocks' },
       { title: 'Closing Stock', path: '/stocks/closing-stock' },
     ],
+  },
+  {
+    title: 'Terms & Conditions',
+    icon: FileText,
+    path: '/terms-conditions-master',
   },
 ];
 

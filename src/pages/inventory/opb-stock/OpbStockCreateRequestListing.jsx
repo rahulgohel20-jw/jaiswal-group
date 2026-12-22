@@ -68,6 +68,22 @@ const formatUnit = (unit) => {
     return UNIT_SYMBOL_MAP[clean] || unit;
 };
 
+const ITEM_TYPE_OPTIONS = [
+    { value: 'RAW_MATERIAL', label: 'Raw Material' },
+    { value: 'FINISHED_FOOD', label: 'Finished Food' },
+];
+
+const formatItemType = (itemType) => {
+    const key = String(itemType || '').trim().toUpperCase();
+    if (key === 'RAW_MATERIAL') return { label: 'Raw Material', color: 'text-[#084E92]' };
+    if (key === 'FINISHED_FOOD') return { label: 'Finished Food', color: 'text-emerald-700' };
+    if (!key) return { label: '—', color: 'text-gray-400' };
+    return {
+        label: key.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()),
+        color: 'text-gray-700',
+    };
+};
+
 const PAGE_SIZE = 10;
 
 const parseDateToTimestamp = (dateStr) => {
@@ -101,6 +117,7 @@ const OpbStockCreateRequestListing = () => {
     const [subUnits, setSubUnits] = useState([]);
     const [selectedOutletId, setSelectedOutletId] = useState('');
     const [selectedSubOutletId, setSelectedSubOutletId] = useState('');
+    const [selectedItemType, setSelectedItemType] = useState('');
 
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
     const [detailsOpen, setDetailsOpen] = useState(false);
@@ -176,6 +193,10 @@ const OpbStockCreateRequestListing = () => {
                 params.subOutletId = Number(selectedSubOutletId);
             }
 
+            if (selectedItemType) {
+                params.itemType = selectedItemType;
+            }
+
             if (search) {
                 params.search = search;
             }
@@ -200,6 +221,7 @@ const OpbStockCreateRequestListing = () => {
         search,
         selectedOutletId,
         selectedSubOutletId,
+        selectedItemType,
         orgScopeLoading,
         orgScopeError,
         isOutletUser,
@@ -253,13 +275,13 @@ const OpbStockCreateRequestListing = () => {
                 cell: ({ row }) => (
                     <CodeCell
                         code={row.original.opbCode}
-                        maxWidth="max-w-[140px]"
+                        maxWidth="max-w-[125px]"
                         onClick={() => handleViewRequest(row.original)}
                         className="font-semibold text-[#084E92] text-xs cursor-pointer hover:underline"
                     />
                 ),
                 enableSorting: false,
-                size: 200,
+                size: 145,
             },
             {
                 id: 'opbDate',
@@ -278,7 +300,7 @@ const OpbStockCreateRequestListing = () => {
                     </span>
                 ),
                 enableSorting: true,
-                size: 90,
+                size: 85,
             },
             {
                 id: 'outletLocation',
@@ -286,7 +308,7 @@ const OpbStockCreateRequestListing = () => {
                     <DataGridColumnHeader title="UNIT / LOCATION" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[130px]">
+                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[115px]">
                         <div
                             className="font-medium text-xs text-gray-800 truncate max-w-full"
                             title={row.original.organizationName}
@@ -312,7 +334,7 @@ const OpbStockCreateRequestListing = () => {
                     </div>
                 ),
                 enableSorting: false,
-                size: 150,
+                size: 120,
             },
             {
                 id: 'itemName',
@@ -321,7 +343,7 @@ const OpbStockCreateRequestListing = () => {
                     <DataGridColumnHeader title="ITEM" column={column} className="text-[11px]! font-bold -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="min-w-0 max-w-[130px]">
+                    <div className="min-w-0 max-w-[120px]">
                         <span
                             className="text-xs font-medium text-gray-800 block truncate max-w-full capitalize"
                             title={row.original.itemName}
@@ -331,7 +353,24 @@ const OpbStockCreateRequestListing = () => {
                     </div>
                 ),
                 enableSorting: true,
-                size: 150,
+                size: 125,
+            },
+            {
+                id: 'itemType',
+                accessorFn: (row) => row.itemType || '',
+                header: ({ column }) => (
+                    <DataGridColumnHeader title="ITEM TYPE" column={column} className="text-[11px]! font-bold whitespace-nowrap" />
+                ),
+                cell: ({ row }) => {
+                    const meta = formatItemType(row.original.itemType);
+                    return (
+                        <span className={`text-xs font-semibold whitespace-nowrap ${meta.color}`}>
+                            {meta.label}
+                        </span>
+                    );
+                },
+                enableSorting: false,
+                size: 100,
             },
             {
                 id: 'batchNumber',
@@ -345,7 +384,7 @@ const OpbStockCreateRequestListing = () => {
                     <DataGridColumnHeader title="BATCH / EXPIRY" column={column} className="text-[11px]! font-bold -ms-1 px-1 gap-1 whitespace-nowrap" />
                 ),
                 cell: ({ row }) => (
-                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[130px]">
+                    <div className="flex flex-col gap-0.5 min-w-0 max-w-[120px]">
                         <span className="font-semibold text-xs text-gray-800 truncate" title={row.original.batchNumber || '-'}>
                             {row.original.batchNumber || '-'}
                         </span>
@@ -357,7 +396,7 @@ const OpbStockCreateRequestListing = () => {
                     </div>
                 ),
                 enableSorting: true,
-                size: 170,
+                size: 135,
             },
             {
                 id: 'quantity',
@@ -425,8 +464,15 @@ const OpbStockCreateRequestListing = () => {
         [pagination.pageIndex, pagination.pageSize]
     );
 
+    const filteredRequests = useMemo(() => {
+        if (!selectedItemType) return requests;
+        return requests.filter(
+            (r) => !r?.itemType || String(r.itemType).trim().toUpperCase() === selectedItemType
+        );
+    }, [requests, selectedItemType]);
+
     const table = useReactTable({
-        data: requests,
+        data: filteredRequests,
         columns,
         state: { pagination, sorting },
         manualPagination: true,
@@ -458,53 +504,64 @@ const OpbStockCreateRequestListing = () => {
                     onRetry={orgScopeError ? retryScope : fetchOpbList}
                 />
 
-                {/* Filter Bar: Search + Outlet + Sub-Outlet */}
-                <div className="space-y-3">
-                    <div className={`grid md:grid-cols-2 grid-cols-1 gap-4`}>
-                        {/* Search Input */}
-                        <div>
-                            <SearchBar
-                                isStandalone={false}
-                                placeholder="Search by Request Code, Item, Unit..."
-                                value={searchInput}
-                                onChange={(e) => setSearchInput(e.target.value)}
-                                onClear={() => setSearchInput('')}
-                                wrapperClassName="w-full"
-                            />
-                        </div>
-                        <div className={`grid ${!isOutletUser && 'sm:grid-cols-2'}  grid-cols-1 gap-4`}>
-                        {/* Outlet Filter (Hidden for Outlet-locked Users) */}
-                        {!isOutletUser && (
-                            <div>
-                                <SearchableSelect
-                                    name="outlet"
-                                    value={selectedOutletId}
-                                    onChange={(e) => {
-                                        setSelectedOutletId(e.target.value);
-                                        setSelectedSubOutletId('');
-                                        setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-                                    }}
-                                    options={outletOptions}
-                                    placeholder="All Units..."
-                                />
-                            </div>
-                        )}
+                {/* Filter Bar: Search + Outlet + Sub-Outlet + Item Type */}
+                <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
+                    {/* Search Input */}
+                    <div className="flex-1 min-w-[200px]">
+                        <SearchBar
+                            isStandalone={false}
+                            placeholder="Search by Request Code, Item, Unit..."
+                            value={searchInput}
+                            onChange={(e) => setSearchInput(e.target.value)}
+                            onClear={() => setSearchInput('')}
+                            wrapperClassName="w-full"
+                        />
+                    </div>
 
-                        {/* Sub-Outlet Filter */}
-                        <div>
+                    {/* Outlet Filter (Hidden for Outlet-locked Users) */}
+                    {!isOutletUser && (
+                        <div className="w-full lg:w-44 shrink-0">
                             <SearchableSelect
-                                name="subOutlet"
-                                value={selectedSubOutletId}
+                                name="outlet"
+                                value={selectedOutletId}
                                 onChange={(e) => {
-                                    setSelectedSubOutletId(e.target.value);
+                                    setSelectedOutletId(e.target.value);
+                                    setSelectedSubOutletId('');
                                     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
                                 }}
-                                options={subOutletOptions}
-                                disabled={!isOutletUser && !selectedOutletId}
-                                placeholder={!isOutletUser && !selectedOutletId ? 'Select Unit First' : 'All Sub-Units...'}
+                                options={outletOptions}
+                                placeholder="All Units..."
                             />
                         </div>
-                        </div>
+                    )}
+
+                    {/* Sub-Outlet Filter */}
+                    <div className="w-full lg:w-44 shrink-0">
+                        <SearchableSelect
+                            name="subOutlet"
+                            value={selectedSubOutletId}
+                            onChange={(e) => {
+                                setSelectedSubOutletId(e.target.value);
+                                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                            }}
+                            options={subOutletOptions}
+                            disabled={!isOutletUser && !selectedOutletId}
+                            placeholder={!isOutletUser && !selectedOutletId ? 'Select Unit First' : 'All Sub-Units...'}
+                        />
+                    </div>
+
+                    {/* Item Type Filter */}
+                    <div className="w-full lg:w-44 shrink-0">
+                        <SearchableSelect
+                            name="itemType"
+                            value={selectedItemType}
+                            onChange={(e) => {
+                                setSelectedItemType(e.target.value);
+                                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                            }}
+                            options={ITEM_TYPE_OPTIONS}
+                            placeholder="All Item Types..."
+                        />
                     </div>
                 </div>
 
@@ -518,7 +575,11 @@ const OpbStockCreateRequestListing = () => {
                     ) : (
                         <DataGrid
                             table={table}
-                            recordCount={totalElements}
+                            recordCount={
+                                selectedItemType && filteredRequests.length !== requests.length
+                                    ? filteredRequests.length
+                                    : totalElements
+                            }
                             className="rounded-2xl w-full"
                             tableLayout={{
                                 dense: true,

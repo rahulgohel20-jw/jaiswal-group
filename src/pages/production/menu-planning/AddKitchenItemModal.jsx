@@ -53,35 +53,63 @@ const getShortUnit = (unit) => {
   return UNIT_SHORT_FORMS[cleaned] || unit;
 };
 
-const normalizeKitchenItem = (item) => ({
-  ...item,
-  id: item.kitchenMenuItemId ?? item.menuItemId ?? item.id,
-  nameEnglish:
-    item.nameEnglish ||
-    item.kitchenMenuItemName ||
-    item.recipeName ||
-    item.menuItemName ||
-    item.name ||
-    `Item #${item.kitchenMenuItemId ?? item.menuItemId ?? item.id}`,
-});
+const pickValidItemId = (...candidates) => {
+  for (const val of candidates) {
+    if (val !== undefined && val !== null && String(val).trim() !== '' && Number(val) !== 0) {
+      return val;
+    }
+  }
+  return undefined;
+};
+
+const normalizeKitchenItem = (item) => {
+  const resolvedId = pickValidItemId(
+    item?.kitchenMenuItemId,
+    item?.menuItemId,
+    item?.id
+  );
+  return {
+    ...item,
+    id: resolvedId,
+    nameEnglish:
+      item?.nameEnglish ||
+      item?.kitchenMenuItemNameEnglish ||
+      item?.kitchenMenuItemName ||
+      item?.recipeName ||
+      item?.menuItemNameEnglish ||
+      item?.menuItemName ||
+      item?.itemName ||
+      item?.name ||
+      (resolvedId != null ? `Item #${resolvedId}` : ''),
+  };
+};
 
 const extractKitchenMenuItemsPage = (res, page = 1, pageSize = KITCHEN_ITEMS_PAGE_SIZE) => {
   const payload = res?.data?.data ?? res?.data ?? {};
   const rawList = Array.isArray(payload?.['Menu Item Details'])
     ? payload['Menu Item Details']
-    : Array.isArray(payload?.items)
-      ? payload.items
-      : Array.isArray(payload?.content)
-        ? payload.content
-        : Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload?.recipes)
-            ? payload.recipes
-            : Array.isArray(payload)
-              ? payload
-              : [];
+    : Array.isArray(payload?.['Kitchen Menu Item Details'])
+      ? payload['Kitchen Menu Item Details']
+      : Array.isArray(payload?.['Kitchen MenuItem Details'])
+        ? payload['Kitchen MenuItem Details']
+        : Array.isArray(payload?.headers)
+          ? payload.headers
+          : Array.isArray(payload?.items)
+            ? payload.items
+            : Array.isArray(payload?.content)
+              ? payload.content
+              : Array.isArray(payload?.data)
+                ? payload.data
+                : Array.isArray(payload?.recipes)
+                  ? payload.recipes
+                  : Array.isArray(payload)
+                    ? payload
+                    : [];
 
-  const items = rawList.filter((m) => m?.isActive !== false).map(normalizeKitchenItem);
+  const items = rawList
+    .filter((m) => m?.isActive !== false)
+    .map(normalizeKitchenItem)
+    .filter((m) => m?.id != null);
 
   const totalPages = Number(payload?.totalPages ?? 0);
   const totalItems = Number(
@@ -192,7 +220,7 @@ const ItemMultiSelect = ({
         <div
           role="button"
           tabIndex={disabled ? -1 : 0}
-          className={`min-h-10 w-full border rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${
+          className={`min-h-10 max-h-28 overflow-y-auto w-full border rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${
             disabled
               ? 'bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none'
               : 'bg-white cursor-pointer hover:border-gray-400 focus-within:border-[#084E92] focus-within:ring-2 focus-within:ring-[#084E92]/15'
@@ -280,7 +308,7 @@ const ItemMultiSelect = ({
         align="start"
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="p-0 w-[--radix-popover-trigger-width] min-w-64 bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs overflow-hidden"
+        className="p-0 w-(--radix-popover-trigger-width) min-w-64 bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-[60] text-xs overflow-hidden"
       >
         <div
           ref={scrollContainerRef}
@@ -304,13 +332,18 @@ const ItemMultiSelect = ({
                 return (
                   <label
                     key={optId}
-                    className="flex items-center gap-2 px-3 py-2 text-gray-700 hover:bg-blue-50/70 rounded-lg cursor-pointer"
+                    onMouseDown={(e) => e.preventDefault()}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                      selected
+                        ? 'bg-blue-50 text-[#084E92] font-medium'
+                        : 'text-gray-700 hover:bg-blue-50/70'
+                    }`}
                   >
                     <input
                       type="checkbox"
                       checked={selected}
                       onChange={() => onToggle(opt)}
-                      className="accent-[#084E92] rounded"
+                      className="accent-[#084E92] rounded cursor-pointer shrink-0"
                     />
                     <span className="truncate">{label}</span>
                   </label>
@@ -340,6 +373,20 @@ const ItemMultiSelect = ({
   );
 };
 
+const getSlotKey = (slot) => {
+  if (!slot) return '';
+  if (slot.mealStructureDetailId && Number(slot.mealStructureDetailId) > 0) {
+    return String(slot.mealStructureDetailId);
+  }
+  if (slot.daySlotId && Number(slot.daySlotId) > 0) {
+    return String(slot.daySlotId);
+  }
+  if (slot.kitchenMenuCategoryId && Number(slot.kitchenMenuCategoryId) > 0) {
+    return `cat-${Number(slot.kitchenMenuCategoryId)}`;
+  }
+  return slot.id ? String(slot.id) : '';
+};
+
 const AddKitchenItemModal = ({
   isOpen,
   onClose,
@@ -350,7 +397,11 @@ const AddKitchenItemModal = ({
   activeShift,
   preselectedSlotDetailId = null,
   initialSelectedMenuItemIds = [],
+  initialSelectedItems = [],
+  mode = 'add',
+  excludeMenuItemIds = [],
 }) => {
+  const isEditMode = mode === 'edit' || initialSelectedMenuItemIds.length > 0;
   const [selectedSlotDetailId, setSelectedSlotDetailId] = useState('');
   const [showAllMenuItems, setShowAllMenuItems] = useState(false);
 
@@ -370,10 +421,14 @@ const AddKitchenItemModal = ({
   const kitchenSearchTimerRef = useRef(null);
   const loadingMoreRef = useRef(false);
   const kitchenReqKeyRef = useRef('');
+  const wasOpenRef = useRef(false);
+  const prevSlotInitRef = useRef('');
 
-  // Auto-resolve slot object from preselected ID or first available slot
+  // Auto-resolve slot object and initialize selection ONLY on modal open or slot change
   useEffect(() => {
     if (!isOpen) {
+      wasOpenRef.current = false;
+      prevSlotInitRef.current = '';
       setShowAllMenuItems(false);
       setKitchenSearch('');
       kitchenSearchRef.current = '';
@@ -381,21 +436,36 @@ const AddKitchenItemModal = ({
       return;
     }
 
-    if (preselectedSlotDetailId) {
-      setSelectedSlotDetailId(String(preselectedSlotDetailId));
-    } else if (slots.length > 0) {
-      const firstId = slots[0].mealStructureDetailId || slots[0].daySlotId;
-      setSelectedSlotDetailId(String(firstId));
-    } else {
-      setSelectedSlotDetailId('');
-    }
+    const resolvedSlotId = preselectedSlotDetailId
+      ? String(preselectedSlotDetailId)
+      : slots.length > 0
+        ? getSlotKey(slots[0])
+        : '';
 
-    if (Array.isArray(initialSelectedMenuItemIds) && initialSelectedMenuItemIds.length > 0) {
-      setSelectedIds(initialSelectedMenuItemIds.map(String));
-    } else {
-      setSelectedIds([]);
+    const justOpened = !wasOpenRef.current;
+    const slotChanged = resolvedSlotId !== prevSlotInitRef.current;
+    wasOpenRef.current = true;
+
+    if (justOpened || slotChanged) {
+      prevSlotInitRef.current = resolvedSlotId;
+      setSelectedSlotDetailId(resolvedSlotId);
+
+      if (Array.isArray(initialSelectedItems) && initialSelectedItems.length > 0) {
+        initialSelectedItems.forEach((item) => {
+          const normalized = normalizeKitchenItem(item);
+          if (normalized?.id != null) {
+            itemCacheRef.current.set(String(normalized.id), normalized);
+          }
+        });
+      }
+
+      if (Array.isArray(initialSelectedMenuItemIds) && initialSelectedMenuItemIds.length > 0) {
+        setSelectedIds(initialSelectedMenuItemIds.map(String));
+      } else {
+        setSelectedIds([]);
+      }
     }
-  }, [isOpen, preselectedSlotDetailId, initialSelectedMenuItemIds, slots]);
+  }, [isOpen, preselectedSlotDetailId, initialSelectedMenuItemIds, initialSelectedItems, slots]);
 
   useEffect(() => {
     return () => {
@@ -406,7 +476,7 @@ const AddKitchenItemModal = ({
   const activeSlotObj = useMemo(() => {
     return (
       (slots || []).find(
-        (s) => String(s.mealStructureDetailId || s.daySlotId) === String(selectedSlotDetailId)
+        (s) => getSlotKey(s) === String(selectedSlotDetailId)
       ) || null
     );
   }, [slots, selectedSlotDetailId]);
@@ -415,6 +485,14 @@ const AddKitchenItemModal = ({
     activeSlotObj?.kitchenMenuCategoryName ||
     activeSlotObj?.mealSlotName ||
     'Category';
+
+  const availableMenuItems = useMemo(() => {
+    if (isEditMode || !Array.isArray(excludeMenuItemIds) || excludeMenuItemIds.length === 0) {
+      return menuItems;
+    }
+    const excludedSet = new Set(excludeMenuItemIds.map(String));
+    return menuItems.filter((item) => !excludedSet.has(String(item.id)));
+  }, [menuItems, excludeMenuItemIds, isEditMode]);
 
   // Fetch eligible recipes (default mode)
   useEffect(() => {
@@ -446,7 +524,10 @@ const AddKitchenItemModal = ({
           ? data
           : data.items || data.content || data.recipes || [];
 
-        const normalized = rawList.map(normalizeKitchenItem);
+        const normalized = rawList
+          .filter((m) => m?.isActive !== false)
+          .map(normalizeKitchenItem)
+          .filter((m) => m?.id != null);
         const seen = new Set();
         const unique = normalized.filter((it) => {
           const key = String(it.id);
@@ -692,10 +773,12 @@ const AddKitchenItemModal = ({
         })
       );
 
-      const targetSlotId = Number(activeSlotObj.mealStructureDetailId || activeSlotObj.daySlotId);
+      const numericSlotId = Number(activeSlotObj.mealStructureDetailId || activeSlotObj.daySlotId);
+      const targetSlotId = numericSlotId > 0 ? numericSlotId : getSlotKey(activeSlotObj);
       onSaveSlotRecipes({
         slotDetailId: targetSlotId,
         chosenItems: enrichedChosenItems,
+        mode: isEditMode ? 'edit' : 'add',
       });
       onClose();
     } catch (err) {
@@ -707,16 +790,16 @@ const AddKitchenItemModal = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-[#E5E7EB] overflow-hidden animate-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-[#E5E7EB] animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5E7EB]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5E7EB] rounded-t-2xl">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center">
               <BookOpen size={18} />
             </div>
             <div>
               <h3 className="text-base font-bold text-gray-900">
-                {initialSelectedMenuItemIds.length > 0 ? 'Edit Recipe' : 'Add Recipe'}
+                {isEditMode ? 'Edit Recipe' : 'Add Recipe'}
               </h3>
               <p className="text-xs text-gray-500">
                 Shift: {activeShift?.mealTypeName} • Category:{' '}
@@ -762,7 +845,7 @@ const AddKitchenItemModal = ({
 
             <ItemMultiSelect
               key={showAllMenuItems ? 'all-menu-items' : 'eligible-menu-items'}
-              options={menuItems}
+              options={availableMenuItems}
               selectedIds={selectedIds}
               resolveItemName={(id) => {
                 const cached = itemCacheRef.current.get(String(id));
@@ -786,7 +869,7 @@ const AddKitchenItemModal = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#E5E7EB] bg-[#F8FAFC]">
+        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#E5E7EB] bg-[#F8FAFC] rounded-b-2xl">
           <button
             type="button"
             onClick={onClose}
@@ -805,7 +888,7 @@ const AddKitchenItemModal = ({
                 <Loader2 size={13} className="animate-spin" />
                 Calculating...
               </>
-            ) : initialSelectedMenuItemIds.length > 0 ? (
+            ) : isEditMode ? (
               'Update'
             ) : (
               '+ Add'

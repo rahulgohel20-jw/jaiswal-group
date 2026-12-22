@@ -100,6 +100,8 @@ import AssetsManagement from '../pages/assest-management/assest-registry/AssetsM
 import CreateAuditEvent from '../pages/assest-management/asset-audit-event/CreateAuditEvent';
 import ListAssetAuditEvent from '../pages/assest-management/asset-audit-event/ListAssetAuditEvent';
 import ViewAssetAuditEvent from '../pages/assest-management/asset-audit-event/ViewAssetAuditEvent';
+import AssetAuditApproval from '../pages/assest-management/asset-audit-event/AssetAuditApproval';
+import AssetAuditApprovalView from '../pages/assest-management/asset-audit-event/AssetAuditApprovalView';
 import AssetBrandListing from '../pages/assest-management/asset-brand/AssetBrandListing';
 import AssetLocation from '../pages/assest-management/asset-location/AssetLocation';
 import AddAssetsDisposal from '../pages/assest-management/assets-disposal-log/AddAssetsDisposal';
@@ -206,6 +208,11 @@ import DebitCreditEligibleInvoices from '../pages/purchase-credit-debite-note/De
 import DebitCreditNoteCreate from '../pages/purchase-credit-debite-note/DebitCreditNoteCreate';
 import DebitCreditNoteDetails from '../pages/purchase-credit-debite-note/DebitCreditNoteDetails';
 import DebitCreditNoteListing from '../pages/purchase-credit-debite-note/DebitCreditNoteListing';
+import {
+  ManualPurchaseListing,
+  CreateManualPurchase,
+  ManualPurchaseView,
+} from '../pages/manual-purchase';
 import ApproveInvoice from '../pages/purchase-invoice/ApproveInvoice';
 import GenerateGrnInvoice from '../pages/purchase-invoice/GenerateGrnInvoice';
 import PurchaseInvoice from '../pages/purchase-invoice/PurchaseInvoice';
@@ -272,6 +279,7 @@ import AddMealStructure from '../pages/production/meal-structure-master/AddMealS
 import ManPowerListing from '../pages/proposal/manpower-master/ManPowerListing';
 import CostTypeListing from '../pages/proposal/costtype-master/CostTypeListing';
 import ProposalTypeListing from '../pages/proposal/proposal-type-master/ProposalTypeListing';
+import TermsConditionsListing from '../pages/terms-conditions-master/TermsConditionsListing';
 
 function LegacyMealStructureEditRedirect() {
   const { id } = useParams();
@@ -525,6 +533,8 @@ export function AppRoutingSetup() {
           <Route path="/assets/asset-audit-event/create" element={<CreateAuditEvent />} />
           <Route path="/assets/asset-audit-event/create/:id" element={<CreateAuditEvent />} />
           <Route path="/assets/asset-audit-event/view/:id" element={<ViewAssetAuditEvent />} />
+          <Route path="/assets/asset-audit-approval" element={<AssetAuditApproval />} />
+          <Route path="/assets/asset-audit-approval/view/:id" element={<AssetAuditApprovalView />} />
 
           <Route path="/location/state" element={<StateMaster />} />
           <Route path="/location/city" element={<CityMaster />} />
@@ -532,6 +542,7 @@ export function AppRoutingSetup() {
           <Route path="/roles" element={<RoleMaster />} />
           <Route path="/pages" element={<PageMaster />} />
           <Route path="/module-rights" element={<ModuleMaster />} />
+          <Route path="/terms-conditions-master" element={<TermsConditionsListing />} />
 
           <Route path="/material/types" element={<RawMaterialTypeListing />} />
           <Route
@@ -789,6 +800,23 @@ export function AppRoutingSetup() {
           <Route
             path="/purchase/debit-credit-notes/edit/:id"
             element={<DebitCreditNoteCreate />}
+          />
+
+          <Route
+            path="/purchase/manual-purchase"
+            element={<ManualPurchaseListing />}
+          />
+          <Route
+            path="/purchase/manual-purchase/create"
+            element={<CreateManualPurchase />}
+          />
+          <Route
+            path="/purchase/manual-purchase/edit/:id"
+            element={<CreateManualPurchase />}
+          />
+          <Route
+            path="/purchase/manual-purchase/view/:id"
+            element={<ManualPurchaseView />}
           />
 
           <Route path="/inventory/generate-grn" element={<GenerateGRN />} />

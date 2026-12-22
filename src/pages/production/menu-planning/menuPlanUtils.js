@@ -402,3 +402,318 @@ export const getItemTotalRecipeCost = (item, fallbackShiftPax = 0) => {
     0;
   return (Number(item.costPerPortion) || 0) * pax;
 };
+
+export const getSlotKey = (slot) => {
+  if (!slot) return '';
+  if (slot.mealStructureDetailId && Number(slot.mealStructureDetailId) > 0) {
+    return String(slot.mealStructureDetailId);
+  }
+  if (slot.daySlotId && Number(slot.daySlotId) > 0) {
+    return String(slot.daySlotId);
+  }
+  if (slot.kitchenMenuCategoryId && Number(slot.kitchenMenuCategoryId) > 0) {
+    return `cat-${Number(slot.kitchenMenuCategoryId)}`;
+  }
+  return slot.id ? String(slot.id) : '';
+};
+
+const defaultSlotKeyResolver = getSlotKey;
+
+/**
+ * Merges master-structure slots for a shift with ad-hoc category slots found
+ * in saved day items or added locally for the active day/shift.
+ */
+export const mergeShiftSlotsWithItemsAndCustom = ({
+  baseSlots = [],
+  dayItems = [],
+  mealTypeId,
+  customSlots = [],
+}) => {
+  const merged = Array.isArray(baseSlots) ? [...baseSlots] : [];
+  const mealTypeNum = Number(mealTypeId || 0);
+  const shiftItems = (Array.isArray(dayItems) ? dayItems : []).filter(
+    (it) => Number(it?.mealTypeId) === mealTypeNum
+  );
+
+  const hasMatch = (catId, detailId, daySlotId) =>
+    merged.some(
+      (s) =>
+        (detailId > 0 && Number(s?.mealStructureDetailId) === detailId) ||
+        (daySlotId > 0 && Number(s?.daySlotId) === daySlotId) ||
+        (catId > 0 &&
+          !(Number(s?.mealStructureDetailId) > 0) &&
+          Number(s?.kitchenMenuCategoryId) === catId)
+    );
+
+  shiftItems.forEach((it) => {
+    const detailId = Number(it?.mealStructureDetailId || 0);
+    const daySlotId = Number(it?.daySlotId || 0);
+    const catId = Number(it?.kitchenMenuCategoryId || it?.recipeCategoryId || 0);
+    if (detailId <= 0 && (daySlotId > 0 || catId > 0) && !hasMatch(catId, detailId, daySlotId)) {
+      const label =
+        it?.slotName ||
+        it?.mealSlotName ||
+        it?.kitchenMenuCategoryName ||
+        it?.recipeCategoryName ||
+        'Category';
+      merged.push({
+        daySlotId,
+        mealStructureDetailId: 0,
+        kitchenMenuCategoryId: catId,
+        kitchenMenuCategoryName: label,
+        mealSlotName: label,
+        slotName: label,
+        sequence: Number(it?.sequence || it?.sequenceOrder || merged.length + 1),
+        isCustomSlot: true,
+      });
+    }
+  });
+
+  (Array.isArray(customSlots) ? customSlots : []).forEach((cs) => {
+    const catId = Number(cs?.kitchenMenuCategoryId || 0);
+    const daySlotId = Number(cs?.daySlotId || 0);
+    if (!hasMatch(catId, 0, daySlotId)) {
+      merged.push(cs);
+    }
+  });
+
+  return merged;
+};
+
+/**
+ * Formats a shift slot payload entry for /menu-plan/day/shift-recipes/save.
+ * Master structure slots send mealStructureDetailId; ad-hoc category slots send
+ * kitchenMenuCategoryId, slotName, and sequence so master structure stays untouched.
+ */
+export const buildShiftSlotSaveEntry = (slot, mappedSlotRecipes, slotIdx = 0) => {
+  const detailIdNum = Number(slot?.mealStructureDetailId || 0);
+  const daySlotIdNum = Number(slot?.daySlotId || 0);
+  const catIdNum = Number(slot?.kitchenMenuCategoryId || 0);
+
+  if (detailIdNum > 0) {
+    return {
+      ...(daySlotIdNum > 0 ? { daySlotId: daySlotIdNum } : {}),
+      mealStructureDetailId: detailIdNum,
+      ...(catIdNum > 0 ? { kitchenMenuCategoryId: catIdNum } : {}),
+      recipes: mappedSlotRecipes,
+    };
+  }
+
+  return {
+    ...(daySlotIdNum > 0 ? { daySlotId: daySlotIdNum } : {}),
+    ...(catIdNum > 0 ? { kitchenMenuCategoryId: catIdNum } : {}),
+    slotName:
+      slot?.slotName ||
+      slot?.mealSlotName ||
+      slot?.kitchenMenuCategoryName ||
+      'Category',
+    sequence: Number(slot?.sequence || slot?.sequenceOrder || slotIdx + 1),
+    recipes: mappedSlotRecipes,
+  };
+};
+
+export const countActiveShiftRecipes = (
+  activeShiftSlots,
+  slotRecipes,
+  getSlotKeyFn = defaultSlotKeyResolver
+) => {
+  if (!Array.isArray(activeShiftSlots) || activeShiftSlots.length === 0) return 0;
+  return activeShiftSlots.reduce((sum, slot) => {
+    const slotKey = getSlotKeyFn(slot);
+    const list =
+      slotKey !== undefined && slotKey !== null && slotKey !== ''
+        ? slotRecipes?.[slotKey]
+        : null;
+    return sum + (Array.isArray(list) ? list.length : 0);
+  }, 0);
+};
+
+const formatApprovalDayLabel = (dayData, fallbackIndex = 0) => {
+  const name = dayData?.dayOfWeekName || dayData?.dayOfWeek || '';
+  const date = dayData?.planDate ? formatDateDisplay(dayData.planDate) : '';
+  if (name && date) return `${name} (${date})`;
+  return name || date || `Day ${fallbackIndex + 1}`;
+};
+
+const doesShiftHaveRecipes = (dayData, shiftObj, activeContext) => {
+  if (
+    activeContext &&
+    Number(dayData?.id || 0) > 0 &&
+    Number(dayData?.id) === Number(activeContext.activeDayId) &&
+    Number(shiftObj?.mealTypeId || 0) === Number(activeContext.activeMealTypeId)
+  ) {
+    return (
+      countActiveShiftRecipes(
+        activeContext.activeShiftSlots,
+        activeContext.slotRecipes,
+        activeContext.getSlotKeyFn
+      ) > 0
+    );
+  }
+
+  const dayItems = Array.isArray(dayData?.items) ? dayData.items : [];
+  const shiftMealTypeId = Number(shiftObj?.mealTypeId || 0);
+  const shiftId = Number(shiftObj?.id ?? shiftObj?.menuPlanShiftId ?? 0);
+
+  if (
+    dayItems.some((it) => {
+      if (shiftMealTypeId > 0 && Number(it?.mealTypeId) === shiftMealTypeId) return true;
+      if (shiftId > 0 && Number(it?.menuPlanShiftId) === shiftId) return true;
+      return false;
+    })
+  ) {
+    return true;
+  }
+
+  const slots = Array.isArray(shiftObj?.slots) ? shiftObj.slots : [];
+  if (
+    slots.some(
+      (slot) =>
+        (Array.isArray(slot?.recipes) && slot.recipes.length > 0) ||
+        (Array.isArray(slot?.items) && slot.items.length > 0) ||
+        Number(slot?.recipesCount ?? slot?.itemsCount ?? 0) > 0
+    )
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(shiftObj?.items) && shiftObj.items.length > 0) return true;
+  if (Array.isArray(shiftObj?.recipes) && shiftObj.recipes.length > 0) return true;
+  if (Number(shiftObj?.totalItemsCount ?? shiftObj?.itemsCount ?? shiftObj?.recipesCount ?? 0) > 0) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Validates that every shift being approved (SHIFT, selected DAYS, or whole PLAN)
+ * has at least one recipe configured before allowing approval.
+ */
+export const validateMenuPlanApprovalRecipes = async ({
+  scope,
+  activeDay,
+  activeShift,
+  activeShiftSlots,
+  slotRecipes,
+  selectedDayIds = [],
+  allDaysList = [],
+  fetchDayById,
+  getSlotKeyFn = defaultSlotKeyResolver,
+}) => {
+  if (scope === 'SHIFT') {
+    if (!activeShift) {
+      return { valid: false, message: 'No active shift selected.' };
+    }
+    const recipeCount = countActiveShiftRecipes(activeShiftSlots, slotRecipes, getSlotKeyFn);
+    if (recipeCount === 0) {
+      const shiftName = activeShift?.mealTypeName || 'this';
+      return {
+        valid: false,
+        message: `Cannot approve ${shiftName} shift without a recipe. Please add at least one recipe before approving.`,
+      };
+    }
+    return { valid: true };
+  }
+
+  const targetDays =
+    scope === 'DAYS'
+      ? (allDaysList || []).filter((d) =>
+          (selectedDayIds || []).some((id) => Number(id) === Number(d?.id))
+        )
+      : allDaysList || [];
+
+  if (targetDays.length === 0) {
+    return {
+      valid: false,
+      message:
+        scope === 'DAYS'
+          ? 'Please select at least one day to approve.'
+          : 'No days configured in this menu plan to approve.',
+    };
+  }
+
+  const activeContext = {
+    activeDayId: activeDay?.id,
+    activeMealTypeId: activeShift?.mealTypeId,
+    activeShiftSlots,
+    slotRecipes,
+    getSlotKeyFn,
+  };
+
+  let hydratedDays;
+  try {
+    hydratedDays = await Promise.all(
+      targetDays.map(async (d, idx) => {
+        const dId = Number(d?.id || 0);
+        if (dId > 0 && dId === Number(activeDay?.id)) {
+          return { dayData: activeDay, idx };
+        }
+        if (dId > 0 && typeof fetchDayById === 'function') {
+          const res = await fetchDayById(dId);
+          const fetched = res?.data?.data ?? res?.data;
+          if (fetched) {
+            return { dayData: { ...d, ...fetched }, idx };
+          }
+        }
+        return { dayData: d, idx };
+      })
+    );
+  } catch (err) {
+    console.error('Failed to validate recipes across menu plan days:', err);
+    return {
+      valid: false,
+      message: 'Failed to verify shift recipes before approval. Please try again.',
+    };
+  }
+
+  const missingShifts = [];
+  let validRecipeShiftCount = 0;
+
+  for (const { dayData, idx } of hydratedDays) {
+    const dayStatus = String(dayData?.status || '').toUpperCase();
+    if (scope === 'PLAN' && dayStatus === 'REJECTED') {
+      continue;
+    }
+
+    const dayLabel = formatApprovalDayLabel(dayData, idx);
+    const rawShifts = Array.isArray(dayData?.shifts) ? dayData.shifts : [];
+    const activeShifts = rawShifts.filter(
+      (s) => String(s?.status || '').toUpperCase() !== 'REJECTED'
+    );
+
+    if (activeShifts.length === 0) {
+      if (rawShifts.length === 0) {
+        missingShifts.push(`${dayLabel} (no shifts configured)`);
+      }
+      continue;
+    }
+
+    for (const shiftObj of activeShifts) {
+      if (doesShiftHaveRecipes(dayData, shiftObj, activeContext)) {
+        validRecipeShiftCount += 1;
+      } else {
+        missingShifts.push(`${dayLabel} – ${shiftObj?.mealTypeName || 'Shift'}`);
+      }
+    }
+  }
+
+  if (missingShifts.length > 0) {
+    const preview = missingShifts.slice(0, 3).join(', ');
+    const extra = missingShifts.length > 3 ? ` (+${missingShifts.length - 3} more)` : '';
+    const targetLabel = scope === 'DAYS' ? 'selected days' : 'Menu Plan';
+    return {
+      valid: false,
+      message: `Cannot approve ${targetLabel} because ${preview}${extra} has no recipe. Every shift must have at least one recipe before approval.`,
+    };
+  }
+
+  if (validRecipeShiftCount === 0) {
+    return {
+      valid: false,
+      message: `Cannot approve ${scope === 'DAYS' ? 'selected days' : 'Menu Plan'} without at least one recipe.`,
+    };
+  }
+
+  return { valid: true };
+};
