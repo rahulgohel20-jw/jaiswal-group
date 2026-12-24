@@ -210,7 +210,7 @@ const KitchenMenuItemListing = () => {
             };
 
             if (search.trim()) {
-                params.search = search.trim();
+                params.itemName = search.trim();
             }
 
             if (categoryFilter) {
