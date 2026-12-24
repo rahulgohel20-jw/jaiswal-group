@@ -169,7 +169,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
   });
 
   const [closingDate, setClosingDate] = useState(getTodayDateString());
-  const [pax, setPax] = useState({ paidPax: '', unpaidPax: '', staffPax: '' });
+  const [pax, setPax] = useState({
+    regularPaidPax: '',
+    visitorPaidPax: '',
+    unpaidPax: '',
+    staffPax: '',
+  });
   const [items, setItems] = useState([]);
   const [remarks, setRemarks] = useState('');
   const [itemErrors, setItemErrors] = useState({});
@@ -325,7 +330,8 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
       };
 
       const nextPax = {
-        paidPax: formatPaxInput(uPax.paidPax ?? data.paidPax),
+        regularPaidPax: formatPaxInput(uPax.regularPaidPax ?? data.regularPaidPax),
+        visitorPaidPax: formatPaxInput(uPax.visitorPaidPax ?? data.visitorPaidPax),
         unpaidPax: formatPaxInput(uPax.unpaidPax ?? data.unpaidPax),
         staffPax: formatPaxInput(uPax.staffPax ?? data.staffPax),
       };
@@ -611,7 +617,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     };
 
     setItems([]);
-    setPax({ paidPax: '', unpaidPax: '', staffPax: '' });
+    setPax({
+      regularPaidPax: '',
+      visitorPaidPax: '',
+      unpaidPax: '',
+      staffPax: '',
+    });
     setRemarks('');
     initialSnapshotRef.current = null;
 
@@ -1423,17 +1434,31 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div>
                   <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                    Paid Pax
+                    Regular Paid Pax
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     disabled={isClosed}
-                    value={pax.paidPax}
-                    onChange={(e) => handlePaxChange('paidPax', e.target.value)}
+                    value={pax.regularPaidPax}
+                    onChange={(e) => handlePaxChange('regularPaidPax', e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 text-xs font-bold focus:border-[#084E92] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-gray-600 block mb-1">
+                    Visitor Paid Pax
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={isClosed}
+                    value={pax.visitorPaidPax}
+                    onChange={(e) => handlePaxChange('visitorPaidPax', e.target.value)}
                     placeholder="0"
                     className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 text-xs font-bold focus:border-[#084E92] focus:outline-none"
                   />

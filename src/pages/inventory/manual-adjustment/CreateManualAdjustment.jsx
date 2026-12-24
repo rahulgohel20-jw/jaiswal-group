@@ -1227,7 +1227,7 @@ const CreateManualAdjustment = () => {
     <Container>
       <div className="mx-auto pt-2 pb-6 space-y-3.5">
         <PageHeader
-          title="Manual Adjustment Creation"
+          title="Closing Stock Creation"
           actions={
             <button
               type="button"
@@ -1436,15 +1436,6 @@ const CreateManualAdjustment = () => {
 
         {/* Manual Adjustment Details Table Card */}
         <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0]">
-            <span className="font-semibold text-[#0F172A]">
-              Manual Adjustment Details
-            </span>
-
-            <span className="px-3 py-1 rounded-full border border-blue-200 bg-blue-50 text-[#084E92] text-xs font-medium">
-              {rows.length} {rows.length === 1 ? 'Item' : 'Items'} Selected
-            </span>
-          </div>
 
           <div className="w-full overflow-x-hidden">
             <table className="w-full text-xs">

@@ -45,6 +45,7 @@ import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { SearchBar } from '@/components/common/SearchBar';
 import { getApiErrorMessage, notify } from '@/utils/toast';
 import { OrgTypes } from '../../constants/orgTypes';
+import { filterActiveApprovedVendors } from '../vendors/vendorHelper';
 import VendorUnitMappingFormModal from './VendorUnitMappingFormModal';
 import {
   assignVendorOutletMapping,
@@ -633,7 +634,7 @@ const VendorUnitMapping = () => {
       const res = await getAllActiveVendors();
       const raw = res?.data?.data ?? res?.data?.content ?? res?.data ?? [];
       const list = Array.isArray(raw) ? raw : Object.values(raw);
-      setVendors(list.map(normalizeVendor));
+      setVendors(filterActiveApprovedVendors(list).map(normalizeVendor));
     } catch (err) {
       console.error(err);
       setVendorsError(getApiErrorMessage(err, 'Failed to load vendors.'));

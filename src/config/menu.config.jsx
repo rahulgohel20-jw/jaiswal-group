@@ -137,7 +137,6 @@ export const MENU_SIDEBAR = [
       { title: 'Purchase Invoice List', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
-      { title: 'Manual Purchase', path: '/purchase/manual-purchase' },
     ],
   },
   {
@@ -197,7 +196,7 @@ export const MENU_SIDEBAR = [
       { title: 'STR Discrepancy Approval', path: '/inventory/str-discrepancy-approval' },
       { title: 'STR Received', path: '/inventory/transfer-receive-requests' },
       { title: 'OPB Stock', path: '/inventory/opb-stock-create-request-list' },
-      { title: 'Manual Adjustment', path: '/inventory/manual-adjustment-listing' },
+      { title: 'Closing Stock', path: '/inventory/manual-adjustment-listing' },
       { title: 'General Stock Ledger', path: '/inventory/general-stock-ledger' },
       { title: 'View Current Stock', path: '/inventory/current-stock' },
       { title: 'Raw Material Barcode', path: '/inventory/raw-material-barcode' },
@@ -235,7 +234,7 @@ export const MENU_SIDEBAR = [
     title: 'Menu Item',
     icon: ShoppingCart,
     children: [
-      { title: 'Menu Categories', path: '/menu-item/categories' },
+      { title: 'Meal Items Categories', path: '/menu-item/categories' },
       // { title: 'Sub Category', path: '/menu-item/sub-category' },
       { title: 'Menu Items', path: '/menu-item/menu-items' },
       { title: 'Menu Item Consumption', path: '/menu-item/consumption' },
@@ -337,7 +336,6 @@ export const MENU_SIDEBAR_ADMIN = [
       { title: 'Purchase Invoice Report', path: '/purchase/invoice-listing' },
       { title: 'Generate Debit Note', path: '/purchase/create-selection' },
       { title: 'Debit Note List', path: '/purchase/debit-credit-notes' },
-      { title: 'Manual Purchase', path: '/purchase/manual-purchase' },
     ],
   },
   {
@@ -434,7 +432,7 @@ export const MENU_SIDEBAR_ADMIN = [
     title: 'Menu Item',
     icon: ShoppingCart,
     children: [
-      { title: 'Menu Categories', path: '/menu-item/categories' },
+      { title: 'Meal Items Categories', path: '/menu-item/categories' },
       // { title: 'Sub Category', path: '/menu-item/sub-category' },
       { title: 'Menu Items', path: '/menu-item/menu-items' },
       { title: 'Menu Item Consumption', path: '/menu-item/consumption' },

@@ -68,6 +68,8 @@ export function parseOrgHierarchy(rootNode) {
       level: node.level || rawLevel,
       orgType: node.level || rawLevel,
       organizationType: node.level || rawLevel,
+      subOutletType: node.subOutletType || node.locationType || node.subLocationType || node.type || '',
+      type: node.type || node.subOutletType || node.locationType || node.subLocationType || '',
       parentId: parents.currentParentId || null,
       outletId: parents.outletId || null,
       organizationId: parents.outletId || nodeId,

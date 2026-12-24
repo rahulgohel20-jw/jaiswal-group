@@ -262,17 +262,15 @@ const VendorViewDetails = () => {
                 <ArrowLeft className="w-4 h-4" />
                 {backLabel}
               </button>
-              {!isApproved && (
-                <button
-                  onClick={() =>
-                    navigate("/vendors/update-vendor", { state: { vendorId: vendor.id, vendor, fromApproval } })
-                  }
-                  className="bg-[#084E92] text-white px-4 py-2 rounded-xl flex items-center gap-2 font-semibold text-xs sm:text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
-                >
-                  <SquarePen className="w-4 h-4" />
-                  Edit Vendor
-                </button>
-              )}
+              <button
+                onClick={() =>
+                  navigate("/vendors/update-vendor", { state: { vendorId: vendor.id, vendor, fromApproval } })
+                }
+                className="bg-[#084E92] text-white px-4 py-2 rounded-xl flex items-center gap-2 font-semibold text-xs sm:text-sm cursor-pointer hover:bg-[#073e77] transition shadow-xs"
+              >
+                <SquarePen className="w-4 h-4" />
+                Edit Vendor
+              </button>
             </div>
           }
         />
@@ -305,6 +303,19 @@ const VendorViewDetails = () => {
               >
                 {statusPill.label}
               </span>
+              {isApproved && (
+                <span
+                  className={`text-xs font-medium px-3 py-1 rounded-full ${
+                    vendor.isActive !== false && String(vendor.isActive).toLowerCase() !== 'false'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {vendor.isActive !== false && String(vendor.isActive).toLowerCase() !== 'false'
+                    ? 'Active'
+                    : 'Deactivated'}
+                </span>
+              )}
               {vendor.isGstApplicable && (
                 <span className="bg-blue-50 text-[#084E92] text-xs font-medium px-3 py-1 rounded-full">
                   GST Enabled

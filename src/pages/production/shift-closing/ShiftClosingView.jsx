@@ -133,7 +133,12 @@ export const ShiftClosingView = () => {
     status: String(routeState?.prefetchedData?.status || 'DRAFT').toUpperCase(),
   });
 
-  const [pax, setPax] = useState({ paidPax: 0, unpaidPax: 0, staffPax: 0 });
+  const [pax, setPax] = useState({
+    regularPaidPax: 0,
+    visitorPaidPax: 0,
+    unpaidPax: 0,
+    staffPax: 0,
+  });
   const [items, setItems] = useState([]);
   const [remarks, setRemarks] = useState('');
   const [rawData, setRawData] = useState(routeState?.prefetchedData || null);
@@ -197,7 +202,8 @@ export const ShiftClosingView = () => {
       });
 
       setPax({
-        paidPax: Number(uPax.paidPax ?? data.paidPax ?? 0),
+        regularPaidPax: Number(uPax.regularPaidPax ?? data.regularPaidPax ?? 0),
+        visitorPaidPax: Number(uPax.visitorPaidPax ?? data.visitorPaidPax ?? 0),
         unpaidPax: Number(uPax.unpaidPax ?? data.unpaidPax ?? 0),
         staffPax: Number(uPax.staffPax ?? data.staffPax ?? 0),
       });
@@ -379,7 +385,7 @@ export const ShiftClosingView = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 pt-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4 pt-3.5">
                 <DetailField
                   label="Production Date"
                   value={formatDisplayDate(headerInfo.productionDate)}
@@ -393,8 +399,12 @@ export const ShiftClosingView = () => {
                   value={headerInfo.expectedPlannedPax ?? '—'}
                 />
                 <DetailField
-                  label="Paid Pax"
-                  value={summary.paidPax}
+                  label="Regular Paid Pax"
+                  value={summary.regularPaidPax}
+                />
+                <DetailField
+                  label="Visitor Paid Pax"
+                  value={summary.visitorPaidPax}
                 />
                 <DetailField
                   label="Unpaid Pax"

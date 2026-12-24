@@ -192,6 +192,7 @@ const SubUnitDetails = () => {
   const raw = subUnit.originalData || subUnit;
 
   const subOutletName = raw.subOutletName || raw.name || "—";
+  const subOutletType = String(raw.subOutletType || raw.type || raw.locationType || "LOCATION").toUpperCase();
   const outletName = raw.organizationName || raw.parentOrganizationName || raw.companyNameEnglish || "—";
   const outletCode = raw.companyCode || raw.organizationCode || "—";
   const contactPerson = raw.contactPerson || "—";
@@ -251,6 +252,9 @@ const SubUnitDetails = () => {
           </p>
 
           <div className="flex flex-wrap justify-center sm:justify-start gap-2 mt-2.5">
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92]">
+              {subOutletType}
+            </span>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
                 isActive
@@ -283,7 +287,7 @@ const SubUnitDetails = () => {
           icon={Info}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <InfoCard label="Type" value={raw.subOutletType || raw.type || raw.locationType || "LOCATION"} />
+            <InfoCard label="Type" value={subOutletType} />
             <InfoCard label="Sub Unit Name" value={subOutletName} />
             <InfoCard label="Contact Person" value={contactPerson} />
             <InfoCard label="Contact Number" value={contactNumber} />

@@ -98,9 +98,25 @@ export const StoreIssueRegister = () => {
               <tbody className="divide-y divide-gray-100">
                 {filteredIssues.map((row, idx) => (
                   <tr key={idx} className="hover:bg-slate-50/50 transition">
-                    <td className="py-3.5 px-4 font-bold text-[#084E92]">{row.issueNo}</td>
+                    <td className="py-3.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/production/plans/1/store-issue')}
+                        className="font-bold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0 p-0 text-left"
+                      >
+                        {row.issueNo}
+                      </button>
+                    </td>
                     <td className="py-3.5 px-4 text-gray-700 font-medium">{row.date}</td>
-                    <td className="py-3.5 px-4 font-semibold text-gray-900">{row.planCode}</td>
+                    <td className="py-3.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/production/plans/1/store-issue')}
+                        className="font-semibold text-[#084E92] hover:underline cursor-pointer bg-transparent border-0 p-0 text-left"
+                      >
+                        {row.planCode}
+                      </button>
+                    </td>
                     <td className="py-3.5 px-4 text-gray-700">{row.kitchen}</td>
                     <td className="py-3.5 px-4 text-center font-medium text-gray-600">{row.items} items</td>
                     <td className="py-3.5 px-4 font-bold text-gray-900">{row.totalQty}</td>

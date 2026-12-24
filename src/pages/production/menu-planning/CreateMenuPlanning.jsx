@@ -1172,6 +1172,13 @@ const CreateMenuPlanning = () => {
       notify.warning('Please select a Kitchen before copying a menu plan.');
       return;
     }
+    const validShifts = (Array.isArray(mealDemandRows) ? mealDemandRows : []).filter(
+      (r) => Number(r?.mealTypeId) > 0 && Number(r?.mealStructureId) > 0
+    );
+    if (validShifts.length === 0) {
+      notify.warning('Please select at least one Shift and Meal Structure before copying a menu plan.');
+      return;
+    }
     setIsCopyModalOpen(true);
   };
 
@@ -2011,6 +2018,7 @@ const CreateMenuPlanning = () => {
           targetSubOutletId={copyTargetHierarchy.targetSubOutletId}
           targetProductionsuboutletId={copyTargetHierarchy.targetProductionsuboutletId}
           targetProductionLocationId={copyTargetHierarchy.targetProductionLocationId}
+          targetMealStructures={mealDemandRows}
           remarks={remarks}
           userId={currentUserId}
           onCopySuccess={handleCopySuccess}

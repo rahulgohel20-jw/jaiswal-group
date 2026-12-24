@@ -678,14 +678,14 @@ const StockTransferDetail = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-3 shrink-0 flex-wrap">
             <button
               type="button"
               onClick={() => navigate(location.state?.from || '/inventory/stock-transfer')}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
             >
-              <ArrowLeft size={14} />
-              Back
+              <ArrowLeft className="w-4 h-4" />
+              Back to List
             </button>
 
             {(isDraft || isPending) && (transferPermissions.canEdit || approvalPermissions.canEdit) && (

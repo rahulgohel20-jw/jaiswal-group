@@ -1037,7 +1037,7 @@ const CreateMenuItemConsumption = () => {
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title={isEditMode ? 'Edit Menu Item Consumption' : 'Add Menu Item Per-Person Consumption'}
+                    title={isEditMode ? 'Edit Menu Item Consumption' : 'Add Menu Item Consumption'}
                     description=''
                     actions={
                         <button

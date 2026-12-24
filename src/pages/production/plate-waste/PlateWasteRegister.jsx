@@ -57,6 +57,7 @@ const INITIAL_FILTERS = {
 const CHILD_ROUTES = [
   '/production/plate-waste/create',
   '/production/plate-waste/view',
+  '/production/plans/view',
 ];
 
 export const PlateWasteRegister = () => {
@@ -464,7 +465,24 @@ export const PlateWasteRegister = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const planId = Number(r.productionPlanId || 0);
           const code = r.planCode || (r.productionPlanId ? `PP-${r.productionPlanId}` : '—');
+          if (planId > 0) {
+            return (
+              <button
+                type="button"
+                title={code}
+                onClick={() =>
+                  navigate(`/production/plans/view/${planId}`, {
+                    state: { returnTo: '/production/plate-waste' },
+                  })
+                }
+                className="block w-full truncate text-xs font-bold text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
+              >
+                {code}
+              </button>
+            );
+          }
           return (
             <span title={code} className="block truncate text-xs font-semibold text-gray-900">
               {code}
@@ -638,7 +656,7 @@ export const PlateWasteRegister = () => {
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, handleOpenRow]
+    [pageIndex, pageSize, navigate, handleOpenRow]
   );
 
   const pagination = useMemo(() => ({ pageIndex, pageSize }), [pageIndex, pageSize]);

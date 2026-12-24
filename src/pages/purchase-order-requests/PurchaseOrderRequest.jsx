@@ -36,6 +36,8 @@ import { usePurchaseOrders } from './utils/usePurchaseOrders';
 import { OrgTypes } from '@/constants/orgTypes';
 import { PO_STATUS_GROUP, PO_GROUPS, getPoStatusLabel } from './utils/poStatus';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
+import { getManualPurchasesPaginated, deleteManualPurchase } from '@/services/apiServices';
+import { parseDateToInput } from '../manual-purchase/manualPurchaseUtils';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
@@ -54,6 +56,7 @@ import {
 const STAGE = {
   PR_NO_PO: 'PR_NO_PO',
   PO: 'PO',
+  MANUAL_PURCHASE: 'MANUAL_PURCHASE',
 };
 
 const AWAITING_PO_GROUP = 'AWAITING_PO';
@@ -171,6 +174,16 @@ function StatCard({ icon, iconBg, iconFg, label, value }) {
   );
 }
 
+const formatToSlashDate = (val) => {
+  if (!val) return '—';
+  const iso = parseDateToInput(val);
+  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return String(val);
+};
+
 const parseDateToTime = (dateStr, createdAt, id) => {
   if (createdAt) {
     const match = String(createdAt).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i);
@@ -208,6 +221,11 @@ const sortByDateDesc = (a, b) => {
 const PurchaseOrderRequest = () => {
   const navigate = useNavigate();
   const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Generate Purchase Order');
+  const mpPerms = usePagePermissions(['Manual Purchase', 'Manual Purchases', 'Manual Purchase List']);
+  const canViewMp = mpPerms.canView || canView;
+  const canAddMp = mpPerms.canAdd || canAdd;
+  const canEditMp = mpPerms.canEdit || canEdit;
+  const canDeleteMp = mpPerms.canDelete || canDelete;
 
   const {
     loading: scopeLoading,
@@ -270,9 +288,22 @@ const PurchaseOrderRequest = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteSaving, setDeleteSaving] = useState(false);
 
+  const [manualPurchaseList, setManualPurchaseList] = useState([]);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpTotalElements, setMpTotalElements] = useState(0);
+
   const currentUnitId = effectiveOutletId;
+  const resolvedMpOutletId = useMemo(() => {
+    if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
+    if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
+    return null;
+  }, [isOutletUser, effectiveOutletId, selectedUnitId]);
   const isAwaitingPoOnly = activeGroup === AWAITING_PO_GROUP;
   const isAllGroups = activeGroup === ALL_GROUP;
+  const includesManualPurchases =
+    canViewMp &&
+    !isAwaitingPoOnly &&
+    (isAllGroups || activeGroup === 'DRAFT' || activeGroup === 'APPROVED');
 
   // Manual/full refresh
   const loadData = useCallback(() => {
@@ -291,10 +322,112 @@ const PurchaseOrderRequest = () => {
       const targetStatus = isAll ? undefined : (GROUP_TO_STATUSES[activeGroup]?.[0] || activeGroup);
       fetchByOutletandStatus(currentUnitId, targetStatus, pageParam, sizeParam, searchParam, sortBy, direction);
     }
+
+    if (
+      canViewMp &&
+      !isAwaitingPo &&
+      (isAll || activeGroup === 'DRAFT' || activeGroup === 'APPROVED')
+    ) {
+      setMpLoading(true);
+      const mpParams = {
+        page: 0,
+        size: 100,
+        sortBy: 'createdAt',
+        direction: 'DESC',
+      };
+      if (resolvedMpOutletId) {
+        mpParams.outletId = resolvedMpOutletId;
+        mpParams.organizationId = resolvedMpOutletId;
+      }
+      if (activeGroup === 'DRAFT' || activeGroup === 'APPROVED') {
+        mpParams.status = activeGroup;
+      }
+      if (searchParam) {
+        mpParams.search = searchParam;
+      }
+
+      getManualPurchasesPaginated(mpParams)
+        .then((res) => {
+          const body = res?.data || {};
+          const pageData = body?.data && !Array.isArray(body.data) ? body.data : body;
+          const rawList = Array.isArray(pageData?.content)
+            ? pageData.content
+            : Array.isArray(body?.data)
+              ? body.data
+              : Array.isArray(pageData?.items)
+                ? pageData.items
+                : Array.isArray(pageData)
+                  ? pageData
+                  : [];
+
+          const normalized = rawList
+            .filter((mp) => mp && mp.id)
+            .map((mp) => {
+              const statusUpper = String(mp.status || 'DRAFT').toUpperCase();
+              const isApproved = statusUpper === 'APPROVED';
+              const resolvedMpUnitId =
+                mp.outletId && Number(mp.outletId) > 0
+                  ? Number(mp.outletId)
+                  : mp.organizationId && Number(mp.organizationId) > 0
+                    ? Number(mp.organizationId)
+                    : null;
+              return {
+                ...mp,
+                stage: STAGE.MANUAL_PURCHASE,
+                group: isApproved ? 'APPROVED' : 'DRAFT',
+                rawStatus: statusUpper,
+                poCode:
+                  mp.manualPurchaseCode ||
+                  mp.purchaseCode ||
+                  mp.code ||
+                  `MP-${mp.id}`,
+                date: formatToSlashDate(mp.purchaseDate),
+                expectedDeliveryDate: mp.dueDate ? formatToSlashDate(mp.dueDate) : '—',
+                outlet:
+                  mp.outletName ||
+                  mp.organizationName ||
+                  (resolvedMpUnitId ? `Unit #${resolvedMpUnitId}` : '—'),
+                outletId: resolvedMpUnitId,
+                subOutletId: mp.subOutletId ?? null,
+                subOutletName: mp.subOutletName ?? '',
+                vendorName: mp.isWalkInVendor
+                  ? mp.walkInVendorName || 'Walk-In Vendor'
+                  : mp.vendorName ||
+                    mp.vendorCompanyName ||
+                    (mp.vendorId ? `Vendor #${mp.vendorId}` : '—'),
+                raisedBy:
+                  mp.createdByName ||
+                  mp.updatedByName ||
+                  mp.userName ||
+                  mp.createdBy ||
+                  '',
+                displayStatus: isApproved ? 'Approved' : 'Draft',
+              };
+            });
+
+          setManualPurchaseList(normalized);
+          setMpTotalElements(
+            Number(pageData?.totalElements ?? body?.totalElements ?? normalized.length)
+          );
+        })
+        .catch((err) => {
+          console.error('Failed to load manual purchases:', err);
+          setManualPurchaseList([]);
+          setMpTotalElements(0);
+        })
+        .finally(() => {
+          setMpLoading(false);
+        });
+    } else {
+      setManualPurchaseList([]);
+      setMpTotalElements(0);
+    }
   }, [
     scopeLoading,
     currentUnitId,
+    resolvedMpOutletId,
     activeGroup,
+    canViewMp,
     pagination.pageIndex,
     pagination.pageSize,
     search,
@@ -329,9 +462,16 @@ const PurchaseOrderRequest = () => {
   };
 
   const openDeleteConfirm = (item) => {
+    const isMp = item.stage === STAGE.MANUAL_PURCHASE;
     setDeleteTarget({
       id: item.id,
-      itemLabel: item.poCode && item.poCode !== 'TO BE GENERATED' ? item.poCode : `Draft PO #${item.id}`,
+      stage: item.stage,
+      itemLabel:
+        item.poCode && item.poCode !== 'TO BE GENERATED'
+          ? item.poCode
+          : isMp
+            ? `Manual Purchase #${item.id}`
+            : `Draft PO #${item.id}`,
     });
     setShowDeleteConfirm(true);
   };
@@ -348,10 +488,14 @@ const PurchaseOrderRequest = () => {
     try {
       const userId = getUserIdFromToken();
       const actionBy = getUsernameFromToken() || userId;
-      await remove(deleteTarget.id, {
-        userId,
-        actionBy,
-      });
+      if (deleteTarget.stage === STAGE.MANUAL_PURCHASE) {
+        await deleteManualPurchase(deleteTarget.id, userId ? { userId } : {});
+      } else {
+        await remove(deleteTarget.id, {
+          userId,
+          actionBy,
+        });
+      }
       closeDeleteConfirm();
       loadData();
     } catch (err) {
@@ -379,18 +523,60 @@ const PurchaseOrderRequest = () => {
       displayStatus: getPoStatusLabel(p.rawStatus),
     }));
 
+    const shouldMergeMpsHere =
+      includesManualPurchases &&
+      (pagination.pageIndex === 0 || (poTotalElements || formattedPos.length) <= formattedPos.length);
+
+    const formattedMps = shouldMergeMpsHere
+      ? manualPurchaseList.filter(
+          (mp) => isAllGroups || mp.group === activeGroup
+        )
+      : [];
+
+    const sortMergedPos = (items) => {
+      if (items.length <= 1) return items;
+      return items.slice().sort((a, b) => {
+        if (sortBy === 'poDate') {
+          const tA = parseDateToTime(a.date, null, a.id);
+          const tB = parseDateToTime(b.date, null, b.id);
+          return direction === 'ASC' ? tA - tB : tB - tA;
+        }
+        if (sortBy === 'expectedDeliveryDate') {
+          const tA = parseDateToTime(a.expectedDeliveryDate, null, a.id);
+          const tB = parseDateToTime(b.expectedDeliveryDate, null, b.id);
+          return direction === 'ASC' ? tA - tB : tB - tA;
+        }
+        const diff = sortByDateDesc(a, b);
+        return direction === 'ASC' ? -diff : diff;
+      });
+    };
+
     let result = [];
     if (isAwaitingPoOnly) {
       result = formattedPrs;
     } else if (isAllGroups) {
-      result = [...formattedPrs, ...formattedPos];
+      result = [...formattedPrs, ...sortMergedPos([...formattedPos, ...formattedMps])];
     } else {
       const allowedStatuses = GROUP_TO_STATUSES[activeGroup] || [];
-      result = formattedPos.filter((p) => allowedStatuses.includes(p.rawStatus));
+      const filteredPos = formattedPos.filter((p) => allowedStatuses.includes(p.rawStatus));
+      result = sortMergedPos([...filteredPos, ...formattedMps]);
     }
 
     return filterRowsByScope(result);
-  }, [isAwaitingPoOnly, isAllGroups, prList, poRawList, activeGroup, filterRowsByScope]);
+  }, [
+    isAwaitingPoOnly,
+    isAllGroups,
+    includesManualPurchases,
+    prList,
+    poRawList,
+    poTotalElements,
+    manualPurchaseList,
+    activeGroup,
+    pagination.pageIndex,
+    sortBy,
+    direction,
+    filterRowsByScope,
+  ]);
 
   // Unified columns suitable for both PRs (Awaiting PO) and POs
   const columns = useMemo(() => {
@@ -415,21 +601,42 @@ const PurchaseOrderRequest = () => {
         ),
         cell: ({ row }) => {
           const isPrNoPo = row.original.stage === STAGE.PR_NO_PO;
+          const isManualPurchase = row.original.stage === STAGE.MANUAL_PURCHASE;
           const codeVal = isPrNoPo ? (row.original.prCode || '—') : (row.original.poCode || '—');
 
-          return isPrNoPo ? (
-            <CodeCell
-              code={codeVal}
-              maxWidth="max-w-full"
-              className="text-xs"
-              onClick={() => navigate(`/purchase-requisition/view/${row.original.id}`)}
-              subtitle={
-                <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-[9px] whitespace-nowrap font-medium text-gray-500 w-fit">
-                  PR AWAITING PO
-                </span>
-              }
-            />
-          ) : (
+          if (isPrNoPo) {
+            return (
+              <CodeCell
+                code={codeVal}
+                maxWidth="max-w-full"
+                className="text-xs"
+                onClick={() => navigate(`/purchase-requisition/view/${row.original.id}`)}
+                subtitle={
+                  <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-[9px] whitespace-nowrap font-medium text-gray-500 w-fit">
+                    PR AWAITING PO
+                  </span>
+                }
+              />
+            );
+          }
+
+          if (isManualPurchase) {
+            return (
+              <CodeCell
+                code={codeVal}
+                maxWidth="max-w-full"
+                className="text-xs"
+                onClick={() => navigate(`/purchase/manual-purchase/view/${row.original.id}`)}
+                subtitle={
+                  <span className="px-1.5 py-0.5 rounded-full bg-blue-50 text-[9px] whitespace-nowrap font-medium text-[#084E92] w-fit">
+                    MANUAL PURCHASE
+                  </span>
+                }
+              />
+            );
+          }
+
+          return (
             <CodeCell
               code={codeVal}
               maxWidth="max-w-full"
@@ -546,6 +753,55 @@ const PurchaseOrderRequest = () => {
             );
           }
 
+          if (original.stage === STAGE.MANUAL_PURCHASE) {
+            if (original.group === 'DRAFT') {
+              return (
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  {canEditMp && (
+                    <Link
+                      to={`/purchase/manual-purchase/edit/${original.id}`}
+                      className="text-gray-500 hover:text-blue-600 cursor-pointer p-0.5 rounded hover:bg-blue-50 transition"
+                      title="Edit Manual Purchase"
+                    >
+                      <SquarePen size={16} />
+                    </Link>
+                  )}
+                  {canDeleteMp && (
+                    <button
+                      type="button"
+                      onClick={() => openDeleteConfirm(original)}
+                      className="text-red-400 hover:text-red-600 cursor-pointer p-0.5 rounded hover:bg-red-50 transition"
+                      title="Delete Manual Purchase"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                  {!canEditMp && (
+                    <Link
+                      to={`/purchase/manual-purchase/view/${original.id}`}
+                      className="text-gray-500 hover:text-green-600 cursor-pointer p-0.5 rounded hover:bg-green-50 transition"
+                      title="View Manual Purchase"
+                    >
+                      <Eye size={16} />
+                    </Link>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <Link
+                  to={`/purchase/manual-purchase/view/${original.id}`}
+                  className="text-gray-500 hover:text-green-600 cursor-pointer p-0.5 rounded hover:bg-green-50 transition"
+                  title="View Manual Purchase"
+                >
+                  <Eye size={16} />
+                </Link>
+              </div>
+            );
+          }
+
           if (original.group === 'DRAFT') {
             return (
               <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -598,7 +854,7 @@ const PurchaseOrderRequest = () => {
         },
       },
     ];
-  }, [rejectingId, canAdd, canEdit, canDelete, pagination.pageIndex, pagination.pageSize]);
+  }, [rejectingId, canAdd, canEdit, canDelete, canEditMp, canDeleteMp, navigate, pagination.pageIndex, pagination.pageSize]);
 
   const groupCounts = useMemo(() => {
     const counts = {
@@ -616,8 +872,15 @@ const PurchaseOrderRequest = () => {
         counts[group] += 1;
       }
     });
+    if (includesManualPurchases) {
+      (manualPurchaseList || []).forEach((mp) => {
+        if (mp.group && counts[mp.group] !== undefined) {
+          counts[mp.group] += 1;
+        }
+      });
+    }
     return counts;
-  }, [prList, poRawList]);
+  }, [prList, poRawList, manualPurchaseList, includesManualPurchases]);
 
   const filteredRequests = useMemo(() => {
     const keyword = search.toLowerCase().trim();
@@ -643,14 +906,24 @@ const PurchaseOrderRequest = () => {
   }, [combinedList, search, isAwaitingPoOnly]);
 
   const totalCount = useMemo(() => {
+    const mpCount = includesManualPurchases ? (mpTotalElements || manualPurchaseList.length) : 0;
     if (isAwaitingPoOnly) {
       return prList.length;
     }
     if (isAllGroups) {
-      return (poTotalElements || poRawList.length) + prList.length;
+      return (poTotalElements || poRawList.length) + prList.length + mpCount;
     }
-    return poTotalElements || poRawList.length;
-  }, [isAwaitingPoOnly, isAllGroups, prList.length, poTotalElements, poRawList.length]);
+    return (poTotalElements || poRawList.length) + mpCount;
+  }, [
+    isAwaitingPoOnly,
+    isAllGroups,
+    includesManualPurchases,
+    prList.length,
+    poTotalElements,
+    poRawList.length,
+    mpTotalElements,
+    manualPurchaseList.length,
+  ]);
 
   const displayRequests = useMemo(() => {
     if (totalCount > 0 && totalCount === combinedList.length && filteredRequests.length > pagination.pageSize) {
@@ -661,9 +934,12 @@ const PurchaseOrderRequest = () => {
   }, [filteredRequests, totalCount, combinedList.length, pagination.pageIndex, pagination.pageSize]);
 
   const pageCount = useMemo(() => {
+    if (!isAwaitingPoOnly && totalCount === combinedList.length) {
+      return Math.max(1, Math.ceil(totalCount / pagination.pageSize));
+    }
     if (poTotalPages > 0 && !isAwaitingPoOnly) return poTotalPages;
     return Math.max(1, Math.ceil(totalCount / pagination.pageSize));
-  }, [poTotalPages, isAwaitingPoOnly, totalCount, pagination.pageSize]);
+  }, [poTotalPages, isAwaitingPoOnly, totalCount, combinedList.length, pagination.pageSize]);
 
   const table = useReactTable({
     data: displayRequests,
@@ -680,9 +956,9 @@ const PurchaseOrderRequest = () => {
     getPaginationRowModel: getPaginationRowModel(),
   });
 
-  const loading = prLoading || poLoading;
+  const loading = prLoading || poLoading || mpLoading;
 
-  if (!canView) {
+  if (!canView && !canViewMp) {
     return <AccessDenied pageTitle="Generate Purchase Order" />;
   }
 
@@ -692,10 +968,22 @@ const PurchaseOrderRequest = () => {
         <PageHeader
           title="Generate Purchase Order"
           actions={
-            canAdd && (
-              <HeaderActionButton to="/purchase/create-purchase-order-requests">
-                Create New PO
-              </HeaderActionButton>
+            (canAddMp || canAdd) && (
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {canAddMp && (
+                  <HeaderActionButton
+                    to="/purchase/manual-purchase/create"
+                    variant="outline"
+                  >
+                    Manual Purchase
+                  </HeaderActionButton>
+                )}
+                {canAdd && (
+                  <HeaderActionButton to="/purchase/create-purchase-order-requests">
+                    Create New PO
+                  </HeaderActionButton>
+                )}
+              </div>
             )
           }
         />
@@ -788,7 +1076,11 @@ const PurchaseOrderRequest = () => {
         onConfirm={confirmDelete}
         itemLabel={deleteTarget?.itemLabel}
         saving={deleteSaving}
-        title="Delete Purchase Order"
+        title={
+          deleteTarget?.stage === STAGE.MANUAL_PURCHASE
+            ? 'Delete Manual Purchase'
+            : 'Delete Purchase Order'
+        }
       />
     </Container>
   );

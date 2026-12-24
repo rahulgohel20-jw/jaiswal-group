@@ -188,7 +188,7 @@ const ManualAdjustmentScreenListing = () => {
   const navigate = useNavigate();
 
   // Permissions
-  const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Manual Adjustment');
+  const { canAdd, canEdit, canDelete, canView } = usePagePermissions('Closing Stock');
 
   // Role Scoping
   const {
@@ -920,7 +920,7 @@ const ManualAdjustmentScreenListing = () => {
   });
 
   if (!canView) {
-    return <AccessDenied pageTitle="Manual Adjustment" />;
+    return <AccessDenied pageTitle="Closing Stock" />;
   }
 
   return (
@@ -928,11 +928,11 @@ const ManualAdjustmentScreenListing = () => {
       <div className="pt-2 pb-6 mx-auto space-y-4">
         {/* Header Title + Action Button */}
         <PageHeader
-          title="Manual Adjustment List"
+          title="Closing Stock"
           actions={
             canAdd && (
               <HeaderActionButton to="/inventory/manual-adjustment/create">
-                Create Adjustment
+                Create Closing Stock Adjustment
               </HeaderActionButton>
             )
           }
@@ -1111,7 +1111,7 @@ const ManualAdjustmentScreenListing = () => {
                 </div>
                 <div>
                   <DialogTitle className="text-base font-bold text-gray-900">
-                    Cancel Stock Adjustment
+                    Cancel Closing Stock Adjustment
                   </DialogTitle>
                   <DialogDescription className="text-xs text-gray-500 mt-0.5">
                     Voucher #{cancellingItem?.adjustmentCode || cancellingItem?.id} • {cancellingItem?.itemName}
@@ -1122,7 +1122,7 @@ const ManualAdjustmentScreenListing = () => {
 
             <div className="py-3 space-y-3">
               <p className="text-xs text-gray-600 leading-relaxed">
-                Are you sure you want to cancel this draft adjustment? Once cancelled, this voucher will be permanently marked as cancelled and cannot be posted or edited.
+                Are you sure you want to cancel this draft closing stock adjustment? Once cancelled, this voucher will be permanently marked as cancelled and cannot be posted or edited.
               </p>
               <div>
                 <label className="text-xs font-semibold text-gray-700 block mb-1.5">

@@ -30,7 +30,7 @@ import { SearchBar } from '@/components/common/SearchBar';
 import {
     deleteKitchenMenuItemById,
     getAllKitchenMenuCategory,
-    getAllRecipesByFilter,
+    getKitchenMenuItemsByFilter,
     updateKitchenMenuItemStatus,
 } from '../../../services/apiServices';
 import {
@@ -43,7 +43,6 @@ import {
 import SearchableSelect from '../../../utils/SearchableSelect';
 import { useModuleState } from '../../../hooks/useModuleState';
 import { usePagePermissions } from '@/utils/permissions';
-import { useOrgScope } from '@/hooks/useOrgScope';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import MasterExportModal from '../../../utils/MasterExportModal';
@@ -76,7 +75,6 @@ const CHILD_ROUTES = [
 
 const KitchenMenuItemListing = () => {
     const navigate = useNavigate();
-    const { isOutletUser, effectiveOutletId } = useOrgScope();
 
     const [filters, setFilters, resetFilters] = useModuleState(
         'KITCHEN_MENU_ITEMS',
@@ -212,30 +210,26 @@ const KitchenMenuItemListing = () => {
             };
 
             if (search.trim()) {
-                params.itemName = search.trim();
+                params.search = search.trim();
             }
 
-            if (categoryFilter) {
-                params.menuCatId = Number(categoryFilter);
-            }
-
-            if (isOutletUser && effectiveOutletId) {
-                params.orgId = Number(effectiveOutletId);
-            }
-
-            const res = await getAllRecipesByFilter(params);
+            const res = await getKitchenMenuItemsByFilter(params);
             const payload = res?.data?.data ?? res?.data ?? {};
-            const rawList = Array.isArray(payload.headers)
-                ? payload.headers
-                : Array.isArray(payload.items)
-                    ? payload.items
-                    : Array.isArray(payload.content)
-                        ? payload.content
-                        : Array.isArray(payload.data)
-                            ? payload.data
-                            : Array.isArray(payload)
-                                ? payload
-                                : [];
+            const rawList = Array.isArray(payload?.['Menu Item Details'])
+                ? payload['Menu Item Details']
+                : Array.isArray(payload?.['Kitchen Menu Item Details'])
+                    ? payload['Kitchen Menu Item Details']
+                    : Array.isArray(payload?.headers)
+                        ? payload.headers
+                        : Array.isArray(payload?.items)
+                            ? payload.items
+                            : Array.isArray(payload?.content)
+                                ? payload.content
+                                : Array.isArray(payload?.data)
+                                    ? payload.data
+                                    : Array.isArray(payload)
+                                        ? payload
+                                        : [];
 
             const list = rawList.map((item) => {
                 const categoryName =
@@ -249,15 +243,17 @@ const KitchenMenuItemListing = () => {
                     '-';
 
                 const itemName =
+                    item.nameEnglish ||
+                    item.kitchenMenuItemName ||
                     item.menuItemName ||
                     item.itemName ||
-                    item.nameEnglish ||
                     item.name ||
-                    `Item #${item.menuItemId || item.id}`;
+                    `Item #${item.id ?? item.menuItemId}`;
 
                 const imgUrl =
                     item.menuItemImage ||
                     item.image ||
+                    item.imagePath ||
                     (Array.isArray(item.files) && item.files.length > 0
                         ? (item.files.find(
                             (f) =>
@@ -273,12 +269,15 @@ const KitchenMenuItemListing = () => {
                 const isActive = item.isActive !== false;
 
                 return {
-                    id: item.menuItemId || item.id,
-                    recipeHeaderId: item.id,
+                    id: item.id ?? item.menuItemId ?? item.kitchenMenuItemId,
                     image: imgUrl,
                     name: itemName,
                     category: categoryName,
-                    categoryId: item.categoryId || item.menuCatId || item.menuCategoryId || item.menuCategory?.id,
+                    categoryId:
+                        item.categoryId ??
+                        item.menuCatId ??
+                        item.menuCategoryId ??
+                        item.menuCategory?.id,
                     status: isActive ? 'Active' : 'Inactive',
                     isActive,
                     raw: item,
@@ -286,15 +285,17 @@ const KitchenMenuItemListing = () => {
             });
 
             let total =
-                payload.total != null
-                    ? Number(payload.total)
-                    : payload.totalElements != null
-                        ? Number(payload.totalElements)
-                        : payload.totalCount != null
-                            ? Number(payload.totalCount)
-                            : payload.totalRecords != null
-                                ? Number(payload.totalRecords)
-                                : rawList.length;
+                payload.totalItems != null
+                    ? Number(payload.totalItems)
+                    : payload.total != null
+                        ? Number(payload.total)
+                        : payload.totalElements != null
+                            ? Number(payload.totalElements)
+                            : payload.totalCount != null
+                                ? Number(payload.totalCount)
+                                : payload.totalRecords != null
+                                    ? Number(payload.totalRecords)
+                                    : rawList.length;
 
             if (rawList.length > pageSize) {
                 total = rawList.length;
@@ -310,12 +311,16 @@ const KitchenMenuItemListing = () => {
 
             const active =
                 payload.activeCount != null
-                    ? (categoryFilter || search ? list.filter((i) => i.isActive).length : Number(payload.activeCount))
+                    ? (search.trim() ? list.filter((i) => i.isActive).length : Number(payload.activeCount))
                     : list.filter((i) => i.isActive).length;
+            const inactive =
+                payload.inactiveCount != null && !search.trim()
+                    ? Number(payload.inactiveCount)
+                    : Math.max(0, total - active);
 
             setTotalCount(total);
             setActiveCount(active);
-            setInactiveCount(Math.max(0, total - active));
+            setInactiveCount(inactive);
         } catch (err) {
             console.error('Failed to load kitchen menu items:', err);
             setMenuItems([]);
@@ -323,17 +328,24 @@ const KitchenMenuItemListing = () => {
         } finally {
             setLoading(false);
         }
-    }, [pageIndex, pageSize, search, categoryFilter, isOutletUser, effectiveOutletId]);
+    }, [pageIndex, pageSize, search]);
 
     useEffect(() => {
         fetchMenuItems();
     }, [fetchMenuItems]);
 
-    // Client-side status filter slice
+    // Client-side status & category filter slice
     const displayedItems = useMemo(() => {
-        if (!statusFilter || statusFilter === 'All Status') return menuItems;
-        return menuItems.filter((item) => item.status === statusFilter);
-    }, [menuItems, statusFilter]);
+        return menuItems.filter((item) => {
+            if (statusFilter && statusFilter !== 'All Status' && item.status !== statusFilter) {
+                return false;
+            }
+            if (categoryFilter && String(item.categoryId || '') !== String(categoryFilter)) {
+                return false;
+            }
+            return true;
+        });
+    }, [menuItems, statusFilter, categoryFilter]);
 
     // Status action
     const openStatusConfirm = (item) => {
@@ -570,7 +582,7 @@ const KitchenMenuItemListing = () => {
         <Container>
             <div className="pt-2 pb-6 mx-auto space-y-4">
                 <PageHeader
-                    title="Menu Items Master"
+                    title="Menu Items"
                     description=""
                     actions={
                         <div className="flex items-center gap-3">

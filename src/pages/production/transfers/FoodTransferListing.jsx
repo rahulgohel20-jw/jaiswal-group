@@ -100,6 +100,7 @@ const INITIAL_FILTERS = {
 
 const CHILD_ROUTES = [
   '/production/transfers/:stockTransferId',
+  '/production/plans/view',
   '/inventory/stock-transfer-detail/:id',
   '/inventory/stock-transfer-request',
 ];
@@ -487,11 +488,28 @@ export const FoodTransferListing = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const planId = Number(r.productionPlanId || r.referenceId || 0);
           const planLabel =
             r.planCode ||
             r.productionPlanCode ||
             r.referenceCode ||
             (r.productionPlanId ? `PP-${r.productionPlanId}` : r.referenceId ? `PP-${r.referenceId}` : '—');
+          if (planId > 0) {
+            return (
+              <button
+                type="button"
+                title={planLabel}
+                onClick={() =>
+                  navigate(`/production/plans/view/${planId}`, {
+                    state: { returnTo: '/production/transfers' },
+                  })
+                }
+                className="block w-full truncate whitespace-nowrap text-xs font-bold text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
+              >
+                {planLabel}
+              </button>
+            );
+          }
           return (
             <span
               title={planLabel}
@@ -718,7 +736,7 @@ export const FoodTransferListing = () => {
         enableSorting: false,
       },
     ],
-    [pageIndex, pageSize, handleOpenDispatch, handleDispatchTransfer]
+    [pageIndex, pageSize, navigate, handleOpenDispatch, handleDispatchTransfer]
   );
 
   const pagination = useMemo(

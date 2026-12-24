@@ -185,7 +185,7 @@ const SubUnitListing = () => {
     id: item.id,
     name: item.subOutletName || item.name || "",
     code: item.subOutletCode || item.code || item.shortCode || "",
-    type: item.subOutletType || item.type || item.locationType || "LOCATION",
+    type: String(item.subOutletType || item.type || item.locationType || "LOCATION").toUpperCase(),
     location: item.cityName || item.locationName || "",
     email: item.email || item.emailid || item.contactEmail || "",
     mobile: item.contactNumber || item.mobilenumber || item.mobile || "",
@@ -236,7 +236,7 @@ const SubUnitListing = () => {
   const handleEdit = async (subUnit) => {
     try {
       const res = await getSubOutletById(subUnit.id);
-      const fullSubUnit = res?.data?.data || res?.data || null;
+      const fullSubUnit = res?.data?.data || res?.data || subUnit.originalData || null;
       navigate('/sub-units/add', {
         state: { subUnit: fullSubUnit },
       });
@@ -296,7 +296,8 @@ const SubUnitListing = () => {
           statusFilter === "all" || item.status === statusFilter;
 
         const matchType =
-          typeFilter === "all" || item.type === typeFilter;
+          typeFilter === "all" ||
+          String(item.type).toUpperCase() === String(typeFilter).toUpperCase();
 
         const matchUnit =
           !unitFilter ||
@@ -336,7 +337,22 @@ const SubUnitListing = () => {
           />
         ),
         enableSorting: true,
-        size: 220,
+        size: 200,
+      },
+      {
+        id: "type",
+        accessorFn: (row) => row.type,
+        header: ({ column }) => (
+          <DataGridColumnHeader title="TYPE" column={column} className="my-2 text-xs" />
+        ),
+        cell: ({ row }) => (
+          <TruncatedCell
+            value={row.original.type}
+            className="font-semibold text-gray-700 text-xs uppercase"
+          />
+        ),
+        enableSorting: false,
+        size: 100,
       },
       {
         id: "location",
@@ -348,7 +364,7 @@ const SubUnitListing = () => {
           <TruncatedCell value={row.original.location} />
         ),
         enableSorting: false,
-        size: 130,
+        size: 120,
       },
       {
         id: "contactPerson",
@@ -360,7 +376,7 @@ const SubUnitListing = () => {
           <TruncatedCell value={row.original.contactPerson} />
         ),
         enableSorting: false,
-        size: 150,
+        size: 140,
       },
       {
         id: "email",
@@ -372,7 +388,7 @@ const SubUnitListing = () => {
           <TruncatedCell value={row.original.email} />
         ),
         enableSorting: false,
-        size: 240,
+        size: 220,
       },
       {
         id: "status",

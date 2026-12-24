@@ -593,7 +593,7 @@ const StockTransferDiscrepancyApproval = () => {
         {/* Page Header */}
         <PageHeader
           title="Area Manager Discrepancy Approval"
-          description="Review and resolve stock transfer short quantity discrepancies for pending approvals."
+          description=''
         />
 
         {/* Stat Cards */}

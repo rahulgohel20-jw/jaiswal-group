@@ -994,7 +994,7 @@ const StockTransferApproval = () => {
       <div className="pt-2 pb-6 space-y-4">
         <PageHeader
           title="Stock Transfer Approval (STR)"
-          description="Review, edit, approve, or reject stock transfer requests submitted by units and sub-units."
+          description=''
           actions={
             canAdd && (
               <HeaderActionButton to="/inventory/stock-transfer-request">

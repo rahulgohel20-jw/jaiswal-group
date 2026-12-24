@@ -16,6 +16,7 @@ import {
     Plus,
     Loader2,
     Search,
+    Filter,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -360,11 +361,19 @@ const MealStructureListing = () => {
                         className="text-[#43474F] font-semibold uppercase text-xs"
                     />
                 ),
-                cell: ({ row }) => (
-                    <span className="block px-2 text-xs font-semibold text-gray-700 font-mono">
-                        {row.original.code}
-                    </span>
-                ),
+                cell: ({ row }) =>
+                    canEdit ? (
+                        <Link
+                            to={`/production/meal-structure/edit-meal-structure/${row.original.id}`}
+                            className="block px-2 text-xs font-semibold text-[#084E92] hover:underline font-mono whitespace-nowrap"
+                        >
+                            {row.original.code}
+                        </Link>
+                    ) : (
+                        <span className="block px-2 text-xs font-semibold text-gray-700 font-mono whitespace-nowrap">
+                            {row.original.code}
+                        </span>
+                    ),
                 size: 130,
             },
             {
@@ -613,7 +622,11 @@ const MealStructureListing = () => {
                         </div>
 
                         {/* Status Filter */}
-                        <div className="flex items-center">
+                        <div className="relative flex items-center">
+                            <Filter
+                                size={15}
+                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none z-10"
+                            />
                             <Select
                                 value={statusFilter}
                                 onValueChange={(val) =>
@@ -624,12 +637,11 @@ const MealStructureListing = () => {
                                     }))
                                 }
                             >
-                                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs text-gray-700">
-                                    <span className="text-gray-500 mr-1">Status:</span>
-                                    <SelectValue placeholder="All" />
+                                <SelectTrigger className="w-full h-10 pl-9 pr-3.5 border-[#C3C6D1] rounded-xl bg-white text-sm text-gray-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]">
+                                    <SelectValue placeholder="All Status" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="All">All</SelectItem>
+                                    <SelectItem value="All">All Status</SelectItem>
                                     <SelectItem value="Active">Active</SelectItem>
                                     <SelectItem value="Inactive">Inactive</SelectItem>
                                 </SelectContent>

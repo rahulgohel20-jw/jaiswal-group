@@ -66,7 +66,7 @@ export const PAGE_ALIASES = {
   'return and replacement': ['return and replacement', 'return replacement', 'return & replacement'],
   'opening balance stock': ['opening balance stock', 'opb stock', 'opb stock create request'],
   'manual stock adjustment': ['manual stock adjustment', 'manual adjustment', 'manual adjustment screen'],
-  'manual adjustment': ['manual stock adjustment', 'manual adjustment', 'manual adjustment screen'],
+  'manual adjustment': ['closing stock', 'manual stock adjustment', 'manual adjustment', 'manual adjustment screen'],
   'sub locations': ['sub locations', 'sub location', 'sub-locations', 'sub-location', 'sub location master', 'sublocation', 'sublocations'],
   'sub location': ['sub locations', 'sub location', 'sub-locations', 'sub-location', 'sub location master', 'sublocation', 'sublocations'],
 
@@ -153,6 +153,13 @@ export const PAGE_ALIASES = {
   // Asset Audit Module
   'asset audit approval': ['asset audit approval', 'approve asset audit', 'audit approval'],
   'approve asset audit': ['asset audit approval', 'approve asset audit', 'audit approval'],
+
+  // Menu Item Module
+  'meal items categories': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
+  'meal item categories': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
+  'menu categories': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
+  'menu category': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
+  'kitchen menu category': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
 };
 
 /**

@@ -358,9 +358,17 @@ const MenuPlanListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 font-bold text-xs text-slate-900 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() =>
+              navigate(`/production/menu-planning/details/${row.original.id}`, {
+                state: { planId: row.original.id },
+              })
+            }
+            className="block px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap bg-transparent border-0"
+          >
             {row.original.planCode || `#${row.original.id}`}
-          </span>
+          </button>
         ),
         size: 120,
       },

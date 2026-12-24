@@ -499,7 +499,7 @@ useEffect(() => {
         <div className="flex items-center justify-between flex-wrap gap-4 mb-2">
           <div>
             <h2 className="text-xl sm:text-2xl font-bold text-[#101828]">
-              Menu Items Master
+              Menu Items
             </h2>
           </div>
 

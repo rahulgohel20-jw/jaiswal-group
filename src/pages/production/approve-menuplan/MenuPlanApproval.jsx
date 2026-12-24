@@ -425,7 +425,16 @@ function MenuPlanApprovalList() {
           <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.planCode} maxWidth="max-w-[135px]" className="text-xs" />
+          <CodeCell
+            code={row.original.planCode}
+            maxWidth="max-w-[135px]"
+            className="text-xs"
+            onClick={() =>
+              navigate(`/production/menu-planning/details/${row.original.id}`, {
+                state: { planId: row.original.id, fromApproval: true },
+              })
+            }
+          />
         ),
         sortingFn: 'alphanumeric',
         size: 135,

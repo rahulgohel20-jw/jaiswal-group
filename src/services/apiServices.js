@@ -1105,6 +1105,9 @@ export const getVendorsPaginated = (params = {}) => {
   if (queryParams.status === '' || queryParams.status === null || queryParams.status === undefined) {
     delete queryParams.status;
   }
+  if (queryParams.isActive === '' || queryParams.isActive === null || queryParams.isActive === undefined) {
+    delete queryParams.isActive;
+  }
   return GET('/vendor/get-paginated', queryParams);
 };
 
@@ -1130,13 +1133,17 @@ export const deleteVendorById = (id) => {
   return DELETE(`/vendor/delete/${id}`);
 };
 
-export const updateVendorApprovalStatus = async (id, { approvedBy, status, remarks } = {}) => {
+export const updateVendorApprovalStatus = async (
+  id,
+  { approvedBy, status, remarks, isActive } = {}
+) => {
   const numericId = Number(id);
   const trimmedRemarks = typeof remarks === 'string' ? remarks.trim() : '';
   const body = {
     id: numericId,
     approvedBy: approvedBy != null && approvedBy !== '' ? Number(approvedBy) : null,
-    status,
+    ...(status != null && status !== '' ? { status } : {}),
+    ...(isActive !== undefined && isActive !== null ? { isActive: Boolean(isActive) } : {}),
     ...(trimmedRemarks ? { remarks: formatRemarks(trimmedRemarks) } : {}),
   };
   const config = { params: body, skipGlobalToast: true };
@@ -1360,6 +1367,9 @@ export const getAssignedAssetsByLocationsList = (payload = {}) => {
   }
   if (!Number.isNaN(custodianIdNum) && custodianIdNum > 0) {
     body.custodianId = custodianIdNum;
+  }
+  if (typeof payload.isPrinted === 'boolean') {
+    body.isPrinted = payload.isPrinted;
   }
 
   return POST('/assets/assigned-by-locations-list', body, {
@@ -1998,6 +2008,17 @@ export const getAllKitchenMenuItem = (params) => {
   return axiosInstance.get('/kitchenmenuitems/getall', {
     params,
   });
+};
+
+export const getKitchenMenuItemsByFilter = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    const val = cleanParams[key];
+    if (val === undefined || val === null || val === '') {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/kitchenmenuitems/getallbyfilter', cleanParams);
 };
 
 export const getKitchenMenuItemById = (id) => {

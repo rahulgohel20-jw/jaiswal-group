@@ -34,6 +34,7 @@ import {
     getVendorOutletMappingByVendorId,
     getAllVendorPriceConfigurations,
 } from '../../../services/apiServices';
+import { filterActiveApprovedVendors } from '../../vendors/vendorHelper';
 import { useOrgScope } from '../../../hooks/useOrgScope';
 import { getUserIdFromToken } from '../../../utils/auth';
 import { usePagePermissions } from '@/utils/permissions';
@@ -609,7 +610,7 @@ const VendorPriceAssociation = () => {
                     catRes?.data?.data ||
                     [];
                 setCategories(catData.filter((i) => i.isActive === true));
-                setSupplierOptions(vendorRes?.data?.data || []);
+                setSupplierOptions(filterActiveApprovedVendors(vendorRes?.data?.data || []));
             } catch (err) {
                 console.error('Failed to load initial lookups:', err);
             } finally {
