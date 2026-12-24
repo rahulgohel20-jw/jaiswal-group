@@ -213,6 +213,10 @@ const KitchenMenuItemListing = () => {
                 params.search = search.trim();
             }
 
+            if (categoryFilter) {
+                params.menuCatId = Number(categoryFilter);
+            }
+
             const res = await getKitchenMenuItemsByFilter(params);
             const payload = res?.data?.data ?? res?.data ?? {};
             const rawList = Array.isArray(payload?.['Menu Item Details'])
@@ -309,12 +313,13 @@ const KitchenMenuItemListing = () => {
                 setMenuItems(list);
             }
 
+            const isFiltered = Boolean(categoryFilter || search.trim());
             const active =
                 payload.activeCount != null
-                    ? (search.trim() ? list.filter((i) => i.isActive).length : Number(payload.activeCount))
+                    ? (isFiltered ? list.filter((i) => i.isActive).length : Number(payload.activeCount))
                     : list.filter((i) => i.isActive).length;
             const inactive =
-                payload.inactiveCount != null && !search.trim()
+                payload.inactiveCount != null && !isFiltered
                     ? Number(payload.inactiveCount)
                     : Math.max(0, total - active);
 
@@ -328,24 +333,17 @@ const KitchenMenuItemListing = () => {
         } finally {
             setLoading(false);
         }
-    }, [pageIndex, pageSize, search]);
+    }, [pageIndex, pageSize, search, categoryFilter]);
 
     useEffect(() => {
         fetchMenuItems();
     }, [fetchMenuItems]);
 
-    // Client-side status & category filter slice
+    // Client-side status filter slice
     const displayedItems = useMemo(() => {
-        return menuItems.filter((item) => {
-            if (statusFilter && statusFilter !== 'All Status' && item.status !== statusFilter) {
-                return false;
-            }
-            if (categoryFilter && String(item.categoryId || '') !== String(categoryFilter)) {
-                return false;
-            }
-            return true;
-        });
-    }, [menuItems, statusFilter, categoryFilter]);
+        if (!statusFilter || statusFilter === 'All Status') return menuItems;
+        return menuItems.filter((item) => item.status === statusFilter);
+    }, [menuItems, statusFilter]);
 
     // Status action
     const openStatusConfirm = (item) => {
