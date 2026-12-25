@@ -35,7 +35,7 @@ import { usePurchaseOrders } from '../purchase-order-requests/utils/usePurchaseO
 import { PO_STATUS, getPoStatusLabel } from '../purchase-order-requests/utils/poStatus';
 import { closePurchaseOrder, getManualPurchasesPaginated } from '@/services/apiServices';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
-import { parseDateToInput } from '../manual-purchase/manualPurchaseUtils';
+import { normalizeManualPurchaseStatus, parseDateToInput } from '../manual-purchase/manualPurchaseUtils';
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -65,6 +65,7 @@ const APPROVER_VISIBLE_STATUSES = [
   PO_STATUS.APPROVED,
   PO_STATUS.CLOSED,
   PO_STATUS.REJECTED,
+  PO_STATUS.CANCELLED,
 ];
 const ACTIONABLE_STATUSES = [PO_STATUS.SENT_FOR_APPROVAL, PO_STATUS.IN_PROGRESS];
 const EDITABLE_STATUSES = [];
@@ -79,11 +80,13 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 const STATUS_META = {
+  [PO_STATUS.PENDING]: { bg: '#FEF6E7', fg: '#B7791F' },
   [PO_STATUS.SENT_FOR_APPROVAL]: { bg: '#EEF2FE', fg: '#2952E3' },
   [PO_STATUS.IN_PROGRESS]: { bg: '#FEF6E7', fg: '#B7791F' },
   [PO_STATUS.APPROVED]: { bg: '#E7F7EE', fg: '#14804A' },
   [PO_STATUS.CLOSED]: { bg: '#F2F4F7', fg: '#667085' },
   [PO_STATUS.REJECTED]: { bg: '#FBEAEC', fg: '#C0293D' },
+  [PO_STATUS.CANCELLED]: { bg: '#F2F4F7', fg: '#667085' },
   DRAFT: { bg: '#FEF6E7', fg: '#B7791F' },
 };
 
@@ -297,9 +300,7 @@ const PurchaseOrderApproval = () => {
 
   const includesManualPurchases =
     canViewMp &&
-    (statusFilter === ALL_STATUS ||
-      statusFilter === PO_STATUS.SENT_FOR_APPROVAL ||
-      statusFilter === PO_STATUS.APPROVED);
+    (statusFilter === ALL_STATUS || APPROVER_VISIBLE_STATUSES.includes(statusFilter));
 
   const loadData = useCallback(() => {
     if (scopeLoading || scopeError) return;
@@ -328,11 +329,7 @@ const PurchaseOrderApproval = () => {
         mpParams.outletId = resolvedMpOutletId;
         mpParams.organizationId = resolvedMpOutletId;
       }
-      if (statusFilter === PO_STATUS.SENT_FOR_APPROVAL) {
-        mpParams.status = 'DRAFT';
-      } else if (statusFilter === PO_STATUS.APPROVED) {
-        mpParams.status = 'APPROVED';
-      }
+      mpParams.status = statusFilter === ALL_STATUS ? PO_STATUS.PENDING : statusFilter;
       if (query.trim()) {
         mpParams.search = query.trim();
       }
@@ -354,8 +351,7 @@ const PurchaseOrderApproval = () => {
           const normalized = rawList
             .filter((mp) => mp && mp.id)
             .map((mp) => {
-              const statusUpper = String(mp.status || 'DRAFT').toUpperCase();
-              const isApproved = statusUpper === 'APPROVED';
+              const statusUpper = normalizeManualPurchaseStatus(mp.status);
               const resolvedMpUnitId =
                 mp.outletId && Number(mp.outletId) > 0
                   ? Number(mp.outletId)
@@ -371,10 +367,8 @@ const PurchaseOrderApproval = () => {
               return {
                 ...mp,
                 isManualPurchase: true,
-                approverStatusGroup: isApproved
-                  ? PO_STATUS.APPROVED
-                  : PO_STATUS.SENT_FOR_APPROVAL,
-                rawStatus: isApproved ? PO_STATUS.APPROVED : 'DRAFT',
+                approverStatusGroup: statusUpper,
+                rawStatus: statusUpper,
                 poCode:
                   mp.manualPurchaseCode ||
                   mp.purchaseCode ||
@@ -456,10 +450,11 @@ const PurchaseOrderApproval = () => {
       (pagination.pageIndex === 0 || (poTotalElements || visiblePos.length) <= visiblePos.length);
 
     const visibleMps = shouldMergeMpsHere
-      ? manualPurchaseList.filter(
-          (mp) =>
-            statusFilter === ALL_STATUS ||
-            mp.approverStatusGroup === statusFilter
+      ? manualPurchaseList.filter((mp) =>
+          statusFilter === ALL_STATUS
+            ? APPROVER_VISIBLE_STATUSES.includes(mp.rawStatus) ||
+              mp.rawStatus === PO_STATUS.PENDING
+            : mp.approverStatusGroup === statusFilter
         )
       : [];
 
@@ -844,10 +839,10 @@ const PurchaseOrderApproval = () => {
         cell: ({ row }) => {
           const po = row.original;
           if (po.isManualPurchase) {
-            const isMpDraft = po.rawStatus === 'DRAFT';
+            const isMpActionable = ACTIONABLE_STATUSES.includes(po.rawStatus);
             return (
               <div className="flex items-center gap-1.5 whitespace-nowrap">
-                {isMpDraft ? (
+                {isMpActionable ? (
                   <button
                     type="button"
                     onClick={() => handleView(po)}

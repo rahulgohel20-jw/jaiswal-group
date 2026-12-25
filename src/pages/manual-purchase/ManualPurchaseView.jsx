@@ -11,10 +11,12 @@ import {
   FileText,
   Loader2,
   Package,
+  Send,
   SquarePen,
   Store,
   Trash2,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -37,8 +39,11 @@ import {
   formatDisplayDate,
   formatEnumLabel,
   getItemTypeLabel,
+  getManualPurchaseStatusLabel,
   getPaymentStatusLabel,
   getPurchaseTypeLabel,
+  MANUAL_PURCHASE_STATUS,
+  normalizeManualPurchaseStatus,
   PAYMENT_STATUS_COLORS,
   parseDateToInput,
   STATUS_COLORS,
@@ -98,7 +103,7 @@ const ManualPurchaseView = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [approving, setApproving] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -195,13 +200,14 @@ const ManualPurchaseView = () => {
   const paidAmount = Number(record?.paidAmount) || 0;
   const balanceDue = Math.max(0, Number((Number(displayNetAmount || 0) - paidAmount).toFixed(2)));
 
-  const handleApprove = async () => {
+  const handleStatusUpdate = async (targetStatus) => {
     if (!record) return;
-    setApproving(true);
+    setStatusUpdating(targetStatus);
     try {
       const userId = Number(getUserIdFromToken()) || record.userId || 0;
+      const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
       const payload = {
-        autoApprove: true,
+        autoApprove: resolvedStatus === MANUAL_PURCHASE_STATUS.APPROVED,
         companyId: Number(record.companyId || 0),
         discountAmount: Number(record.discountAmount ?? totals.totalDiscount) || 0,
         discountPercentage: Number(record.discountPercentage ?? totals.effectiveDiscountPercentage) || 0,
@@ -245,6 +251,7 @@ const ManualPurchaseView = () => {
         purchaseType: record.purchaseType || 'CREDIT_PURCHASE',
         remarks: record.remarks || '',
         roundOff: Number(record.roundOff ?? totals.roundOff) || 0,
+        status: resolvedStatus,
         subLocationId: record.subLocationId ? Number(record.subLocationId) : null,
         subOutletId: record.subOutletId ? Number(record.subOutletId) : null,
         userId,
@@ -259,10 +266,10 @@ const ManualPurchaseView = () => {
       await updateManualPurchase(id, payload);
       await loadData();
     } catch (err) {
-      console.error('Failed to approve manual purchase:', err);
-      notify.error(err, 'Failed to approve manual purchase.');
+      console.error('Failed to update manual purchase status:', err);
+      notify.error(err, 'Failed to update manual purchase status.');
     } finally {
-      setApproving(false);
+      setStatusUpdating(null);
     }
   };
 
@@ -328,12 +335,21 @@ const ManualPurchaseView = () => {
     );
   }
 
-  const statusUpper = String(record.status || 'DRAFT').toUpperCase();
-  const isDraft = statusUpper === 'DRAFT';
+  const statusUpper = normalizeManualPurchaseStatus(record.status);
+  const isDraft = statusUpper === MANUAL_PURCHASE_STATUS.PENDING;
+  const isEditableStatus =
+    isDraft ||
+    statusUpper === MANUAL_PURCHASE_STATUS.IN_PROGRESS ||
+    statusUpper === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL;
+  const isApprovableStatus =
+    statusUpper === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ||
+    statusUpper === MANUAL_PURCHASE_STATUS.IN_PROGRESS;
+  const canApprove = poAppPerms.canEdit || poAppPerms.canView || canEdit;
   const statusStyle = STATUS_COLORS[statusUpper] || {
     badge: 'bg-gray-100 text-gray-700 border-gray-200',
     dot: 'bg-gray-400',
   };
+  const statusLabel = getManualPurchaseStatusLabel(statusUpper);
   const paymentStatusUpper = String(record.paymentStatus || 'UNPAID').toUpperCase();
   const paymentBadgeCls =
     PAYMENT_STATUS_COLORS[paymentStatusUpper] || 'bg-gray-100 text-gray-700 border-gray-200';
@@ -369,31 +385,63 @@ const ManualPurchaseView = () => {
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-semibold ${statusStyle.badge}`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
-              {statusUpper === 'APPROVED' ? 'Approved' : 'Draft'}
+              {statusLabel}
             </span>
 
+            {isEditableStatus && canEdit && (
+              <button
+                type="button"
+                onClick={() => navigate(`/purchase/manual-purchase/edit/${id}`)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-sm font-semibold text-[#084E92] hover:bg-white transition cursor-pointer border-0 shadow-sm"
+              >
+                <SquarePen className="w-4 h-4" />
+                Edit
+              </button>
+            )}
+
             {isDraft && canEdit && (
+              <button
+                type="button"
+                disabled={Boolean(statusUpdating)}
+                onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-[#084E92] text-sm font-semibold hover:bg-white transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
+              >
+                {statusUpdating === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                Send for Approval
+              </button>
+            )}
+
+            {isApprovableStatus && canApprove && (
               <>
                 <button
                   type="button"
-                  onClick={() => navigate(`/purchase/manual-purchase/edit/${id}`)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-sm font-semibold text-[#084E92] hover:bg-white transition cursor-pointer border-0 shadow-sm"
-                >
-                  <SquarePen className="w-4 h-4" />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  disabled={approving}
-                  onClick={handleApprove}
+                  disabled={Boolean(statusUpdating)}
+                  onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.APPROVED)}
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#14804A] text-white text-sm font-semibold hover:bg-[#106b3d] transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
                 >
-                  {approving ? (
+                  {statusUpdating === MANUAL_PURCHASE_STATUS.APPROVED ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <CheckCircle2 className="w-4 h-4" />
                   )}
                   Approve
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(statusUpdating)}
+                  onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.REJECTED)}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
+                >
+                  {statusUpdating === MANUAL_PURCHASE_STATUS.REJECTED ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <XCircle className="w-4 h-4" />
+                  )}
+                  Reject
                 </button>
               </>
             )}

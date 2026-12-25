@@ -35,7 +35,9 @@ import {
   approveTransfer,
   rejectTransfer,
   normalizeStockTransferItemType,
+  normalizeStockTransferReferenceType,
 } from '@/services/apiServices';
+import { extractTransferShiftMeta } from './itemTypeUtils';
 import { getUserIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
 import { readBrandId, readBrandName } from '@/components/common/BrandDropdown';
@@ -423,9 +425,33 @@ const StockTransferDetail = () => {
         resolutionQuantity: Number(item.resolutionQuantity || shortQty || 0),
         status: item.status || '',
         remarks: item.remarks || item.discrepancyRemarks || item.reasonCategory || item.reason || '—',
+        originatingMealTypeId: item.originatingMealTypeId ?? item.sourceMealTypeId ?? null,
+        originatingMealTypeName: item.originatingMealTypeName || item.sourceMealTypeName || '',
+        sourceProductionPlanId: item.sourceProductionPlanId ?? null,
+        sourceProductionPlanCode: item.sourceProductionPlanCode || '',
+        sourceLeftoverId: item.sourceLeftoverId ?? null,
       };
     });
   }, [transfer, isRejected, rawStatus]);
+
+  const shiftMeta = React.useMemo(
+    () => extractTransferShiftMeta(transfer, manifestItems),
+    [transfer, manifestItems]
+  );
+
+  const normalizedRefType = normalizeStockTransferReferenceType(transfer?.referenceType);
+  const isLeftoverOrFinishedFood = React.useMemo(
+    () =>
+      normalizedRefType === 'LEFTOVER_TRANSFER' ||
+      normalizeStockTransferItemType(transfer?.itemType) === 'FINISHED_FOOD' ||
+      manifestItems.some(
+        (i) =>
+          i.itemType === 'FINISHED_FOOD' ||
+          Boolean(i.originatingMealTypeName) ||
+          Boolean(i.sourceProductionPlanCode)
+      ),
+    [normalizedRefType, transfer?.itemType, manifestItems]
+  );
 
   const openVisualizer = (rowItem) => {
     setSelectedItemForVisualizer({
@@ -503,6 +529,31 @@ const StockTransferDetail = () => {
         size: 190,
         enableSorting: false,
       },
+      ...(isLeftoverOrFinishedFood
+        ? [
+            {
+              id: 'sourceProductionPlanCode',
+              accessorFn: (row) => row.sourceProductionPlanCode,
+              header: ({ column }) => (
+                <DataGridColumnHeader
+                  title="SOURCE PLAN"
+                  column={column}
+                  className="text-[#43474F] font-bold uppercase text-xs"
+                />
+              ),
+              cell: ({ row }) =>
+                row.original.sourceProductionPlanCode ? (
+                  <span className="font-mono text-xs font-semibold text-gray-800 whitespace-nowrap">
+                    {row.original.sourceProductionPlanCode}
+                  </span>
+                ) : (
+                  <span className="text-gray-400 text-xs">—</span>
+                ),
+              size: 125,
+              enableSorting: false,
+            },
+          ]
+        : []),
       {
         id: 'requestedQuantity',
         accessorFn: (row) => row.requestedQuantity,
@@ -647,7 +698,7 @@ const StockTransferDetail = () => {
     });
 
     return cols;
-  }, [transfer, isRejected, manifestItems]);
+  }, [transfer, isRejected, manifestItems, isLeftoverOrFinishedFood]);
 
   const table = useReactTable({
     data: manifestItems,
@@ -670,6 +721,11 @@ const StockTransferDetail = () => {
                 {transfer?.transferCode || transfer?.code || `Transfer #${id}`}
               </h1>
               <StatusBadge status={transfer?.status || (isDraft ? 'Draft' : 'In Transit')} />
+              {normalizedRefType === 'LEFTOVER_TRANSFER' && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                  Leftover Transfer
+                </span>
+              )}
               {transfer?.totalValuation > 0 && (
                 <span className="text-xs font-semibold text-gray-700">
                   Total Valuation: ₹{Number(transfer.totalValuation).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -798,6 +854,18 @@ const StockTransferDetail = () => {
                   <div className="pt-2.5 border-t border-gray-100">
                     <label className="text-[10.5px] font-semibold text-gray-400 uppercase tracking-wider block">Requested Date & Time</label>
                     <p className="text-xs font-semibold text-gray-800 mt-0.5 font-mono">{transfer.requestedAt}</p>
+                  </div>
+                )}
+                {isLeftoverOrFinishedFood && (shiftMeta.originatingShiftsSummary || shiftMeta.originatingMealTypeName) && (
+                  <div className="pt-2.5 border-t border-gray-100">
+                    <label className="text-[10.5px] font-semibold text-gray-400 uppercase tracking-wider block">
+                      Originating Shift
+                    </label>
+                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#084E92] border border-blue-200">
+                        {shiftMeta.originatingShiftsSummary || shiftMeta.originatingMealTypeName}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -964,9 +1032,14 @@ const StockTransferDetail = () => {
                   headerBorder: true,
                   rowBorder: true,
                 }}
+                tableClassNames={{
+                  base: 'w-full',
+                  headerRow: '[&>th]:px-2 [&>th]:whitespace-nowrap',
+                  bodyRow: '[&>td]:px-2',
+                }}
               >
                 <Card className="rounded-none border-0 shadow-none">
-                  <CardTable className="w-full overflow-x-auto">
+                  <CardTable className="w-full overflow-x-hidden">
                     <DataGridTable />
                   </CardTable>
                 </Card>

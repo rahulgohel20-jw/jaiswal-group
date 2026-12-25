@@ -381,8 +381,8 @@ const GenerateGRNDetail = () => {
           isPoDetailClosed:
             !isCompleted &&
             orderedQty > 0 &&
-            initialApproved > 0 &&
-            Math.round((alreadyReceivedQty + initialApproved) * 10000) / 10000 ===
+            initialApproved + initialReturn > 0 &&
+            Math.round((alreadyReceivedQty + initialApproved + initialReturn) * 10000) / 10000 ===
               Math.round(orderedQty * 10000) / 10000,
           isClosePoManual: false,
           remarks: d.remarks || '',
@@ -483,19 +483,23 @@ const GenerateGRNDetail = () => {
       if (row.isCompleted) return row;
       const key = getPoLineKey(row);
       const baseReceived = roundQty(row.receivedQuantity);
-      const priorApproved = runningPriorByKey.get(key) || 0;
-      const receivedTillNow = roundQty(baseReceived + priorApproved);
+      const priorConsumed = runningPriorByKey.get(key) || 0;
+      const receivedTillNow = roundQty(baseReceived + priorConsumed);
       const currentApproved = Number(row.approvedQty) || 0;
+      const currentReturn = Number(row.returnQty) || 0;
+      const currentTotal = roundQty(currentApproved + currentReturn);
       const orderedQty = roundQty(row.orderedQty);
+      const remainingQty = Math.max(0, roundQty(orderedQty - receivedTillNow));
 
-      runningPriorByKey.set(key, roundQty(priorApproved + currentApproved));
+      runningPriorByKey.set(key, roundQty(priorConsumed + currentTotal));
 
       if (row.isClosePoManual) return row;
 
       const shouldClose =
         orderedQty > 0 &&
-        currentApproved > 0 &&
-        roundQty(receivedTillNow + currentApproved) === orderedQty;
+        remainingQty > 0 &&
+        currentTotal > 0 &&
+        currentTotal === remainingQty;
 
       return row.isPoDetailClosed === shouldClose
         ? row
@@ -513,7 +517,7 @@ const GenerateGRNDetail = () => {
 
     const map = new Map();
     groups.forEach((entries) => {
-      let runningPriorApproved = 0;
+      let runningPriorConsumed = 0;
       entries.forEach(({ item }) => {
         const orderedQty = roundQty(item.orderedQty);
         const baseReceivedQty = roundQty(item.receivedQuantity);
@@ -528,7 +532,8 @@ const GenerateGRNDetail = () => {
         }
 
         const currentApproved = Number(item.approvedQty) || 0;
-        const receivedTillNow = roundQty(baseReceivedQty + runningPriorApproved);
+        const currentReturn = Number(item.returnQty) || 0;
+        const receivedTillNow = roundQty(baseReceivedQty + runningPriorConsumed);
         const remainingQty = Math.max(0, roundQty(orderedQty - receivedTillNow));
 
         map.set(item.id, {
@@ -537,14 +542,47 @@ const GenerateGRNDetail = () => {
           remainingQty,
         });
 
-        runningPriorApproved = roundQty(runningPriorApproved + currentApproved);
+        runningPriorConsumed = roundQty(runningPriorConsumed + currentApproved + currentReturn);
       });
     });
 
     return map;
   }, [items]);
 
-  const handleApprovedQtyChange = (itemId, val) => {
+  const clampRowQuantities = (row, maxAllowed) => {
+    const hasApproved = row.approvedQty !== '';
+    const hasReturn = row.returnQty !== '';
+    let nextApproved = hasApproved ? Math.max(0, roundQty(row.approvedQty)) : '';
+    let nextReturn = hasReturn ? Math.max(0, roundQty(row.returnQty)) : '';
+
+    const numReturn = nextReturn === '' ? 0 : nextReturn;
+    const clampedReturn = Math.min(numReturn, maxAllowed);
+    if (nextReturn !== '' && clampedReturn !== numReturn) {
+      nextReturn = clampedReturn;
+    }
+
+    const remainingForApproved = Math.max(0, roundQty(maxAllowed - clampedReturn));
+    const numApproved = nextApproved === '' ? 0 : nextApproved;
+    const clampedApproved = Math.min(numApproved, remainingForApproved);
+    if (nextApproved !== '' && clampedApproved !== numApproved) {
+      nextApproved = clampedApproved;
+    }
+
+    const changed = nextApproved !== row.approvedQty || nextReturn !== row.returnQty;
+    return {
+      row: changed
+        ? {
+            ...row,
+            approvedQty: nextApproved,
+            returnQty: nextReturn,
+            isClosePoManual: false,
+          }
+        : row,
+      consumed: roundQty(clampedApproved + clampedReturn),
+    };
+  };
+
+  const updateRowQuantities = (itemId, val, computeTargetPatch) => {
     if (val !== '' && Number(val) < 0) {
       notify.warning('Negative numbers are not allowed.');
       return;
@@ -559,36 +597,33 @@ const GenerateGRNDetail = () => {
       const orderedQty = roundQty(target.orderedQty);
       const baseReceivedQty = roundQty(target.receivedQuantity);
 
-      let priorApproved = 0;
+      let priorConsumed = 0;
       for (let i = 0; i < targetIndex; i += 1) {
         const row = prev[i];
         if (!row.isCompleted && getPoLineKey(row) === key) {
-          priorApproved = roundQty(priorApproved + (Number(row.approvedQty) || 0));
+          priorConsumed = roundQty(
+            priorConsumed + (Number(row.approvedQty) || 0) + (Number(row.returnQty) || 0)
+          );
         }
       }
 
-      const maxAllowedForTarget = Math.max(
+      const rowRemaining = Math.max(
         0,
-        roundQty(orderedQty - baseReceivedQty - priorApproved)
+        roundQty(orderedQty - baseReceivedQty - priorConsumed)
       );
 
-      let finalVal = numericVal;
-      if (finalVal !== '' && Number(finalVal) > maxAllowedForTarget) {
-        notify.warning(
-          `Approved quantity cannot exceed remaining quantity (${maxAllowedForTarget}) for "${target.itemName}".`
-        );
-        finalVal = maxAllowedForTarget;
-      }
-
-      let runningApproved = roundQty(
-        priorApproved + (finalVal === '' ? 0 : Number(finalVal))
+      const { patch, consumed: targetConsumed } = computeTargetPatch(
+        target,
+        numericVal,
+        rowRemaining
       );
+      let runningConsumed = roundQty(priorConsumed + targetConsumed);
 
       const nextItems = prev.map((item, idx) => {
         if (idx === targetIndex) {
           return {
             ...item,
-            approvedQty: finalVal,
+            ...patch,
             isClosePoManual: false,
           };
         }
@@ -596,24 +631,11 @@ const GenerateGRNDetail = () => {
         if (idx > targetIndex && !item.isCompleted && getPoLineKey(item) === key) {
           const rowMaxRemaining = Math.max(
             0,
-            roundQty(orderedQty - baseReceivedQty - runningApproved)
+            roundQty(orderedQty - baseReceivedQty - runningConsumed)
           );
-          const existingApproved = item.approvedQty === '' ? '' : Number(item.approvedQty) || 0;
-          const clampedApproved =
-            existingApproved === ''
-              ? ''
-              : Math.min(existingApproved, rowMaxRemaining);
-          runningApproved = roundQty(
-            runningApproved + (clampedApproved === '' ? 0 : Number(clampedApproved))
-          );
-
-          if (clampedApproved !== existingApproved) {
-            return {
-              ...item,
-              approvedQty: clampedApproved,
-              isClosePoManual: false,
-            };
-          }
+          const { row: clampedRow, consumed } = clampRowQuantities(item, rowMaxRemaining);
+          runningConsumed = roundQty(runningConsumed + consumed);
+          return clampedRow;
         }
 
         return item;
@@ -623,25 +645,56 @@ const GenerateGRNDetail = () => {
     });
   };
 
+  const handleApprovedQtyChange = (itemId, val) => {
+    updateRowQuantities(itemId, val, (target, numericVal, rowRemaining) => {
+      const currentReturn = roundQty(Number(target.returnQty) || 0);
+      const maxAllowed = Math.max(0, roundQty(rowRemaining - currentReturn));
+
+      let finalApproved = numericVal;
+      if (finalApproved !== '' && roundQty(Number(finalApproved)) > maxAllowed) {
+        notify.warning(
+          `Approved quantity cannot exceed remaining quantity (${maxAllowed}) for "${target.itemName}".`
+        );
+        finalApproved = maxAllowed;
+      }
+
+      const numApproved = finalApproved === '' ? 0 : roundQty(Number(finalApproved));
+      return {
+        patch: { approvedQty: finalApproved },
+        consumed: roundQty(numApproved + currentReturn),
+      };
+    });
+  };
+
   const handleReturnQtyChange = (itemId, val) => {
-    if (val !== '' && Number(val) < 0) {
-      notify.warning('Negative numbers are not allowed.');
-      return;
-    }
-    const numericVal = val === '' ? '' : Math.max(0, Number(val));
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id === itemId) {
-          const retVal = Number(numericVal) || 0;
-          return {
-            ...item,
-            returnQty: numericVal,
-            returnReplacementStatus: retVal > 0 ? (item.returnReplacementStatus || 'RETURN') : (item.returnReplacementStatus || 'RETURN'),
-          };
-        }
-        return item;
-      })
-    );
+    updateRowQuantities(itemId, val, (target, numericVal, rowRemaining) => {
+      let finalReturn = numericVal;
+      if (finalReturn !== '' && roundQty(Number(finalReturn)) > rowRemaining) {
+        notify.warning(
+          `Return quantity cannot exceed remaining quantity (${rowRemaining}) for "${target.itemName}".`
+        );
+        finalReturn = rowRemaining;
+      }
+
+      const oldReturn = roundQty(Number(target.returnQty) || 0);
+      const newReturn = finalReturn === '' ? 0 : roundQty(Number(finalReturn));
+      const deltaReturn = roundQty(newReturn - oldReturn);
+      const oldApproved = roundQty(Number(target.approvedQty) || 0);
+      const nextApproved = Math.min(
+        Math.max(0, roundQty(rowRemaining - newReturn)),
+        Math.max(0, roundQty(oldApproved - deltaReturn))
+      );
+
+      return {
+        patch: {
+          approvedQty: nextApproved,
+          returnQty: finalReturn,
+          returnReplacementStatus:
+            target.returnReplacementStatus || 'RETURN_REQUESTED',
+        },
+        consumed: roundQty(nextApproved + newReturn),
+      };
+    });
   };
 
   const handleReturnStatusChange = (itemId, val) => {
@@ -805,16 +858,18 @@ const GenerateGRNDetail = () => {
         const remainingLimit =
           metrics?.remainingQty ??
           Math.max(0, roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0)));
-        if (Number(item.approvedQty || 0) > remainingLimit) {
+        const approvedQtyVal = Number(item.approvedQty || 0);
+        const returnQtyVal = Number(item.returnQty || 0);
+        if (roundQty(approvedQtyVal + returnQtyVal) > remainingLimit) {
           notify.warning(
-            `Approved quantity (${Number(item.approvedQty || 0)}) cannot exceed remaining quantity (${remainingLimit}) for "${item.itemName}".`
+            `Approved + Return quantity (${roundQty(approvedQtyVal + returnQtyVal)}) cannot exceed remaining quantity (${remainingLimit}) for "${item.itemName}".`
           );
           return;
         }
       }
     }
 
-    // Check if the same raw material has multiple copies and approved quantity is 0
+    // Check if the same raw material has multiple copies and approved + return quantity is 0
     const rawMaterialCounts = {};
     for (const item of items) {
       if (item.isCompleted) continue;
@@ -826,8 +881,8 @@ const GenerateGRNDetail = () => {
       if (item.isCompleted) continue;
       const key = item.rawMaterialId || item.purchaseOrderDetailId || item.itemName;
       if (rawMaterialCounts[key] > 1) {
-        const apprQty = Number(item.approvedQty);
-        if (!apprQty || apprQty <= 0) {
+        const totalRowQty = roundQty((Number(item.approvedQty) || 0) + (Number(item.returnQty) || 0));
+        if (!totalRowQty || totalRowQty <= 0) {
           notify.warning(`Please enter quantity greater than 0 for "${item.itemName}" or remove copied raw material.`);
           return;
         }
@@ -1523,13 +1578,16 @@ const GenerateGRNDetail = () => {
                           <input
                             type="number"
                             min="0"
-                            max={
-                              rowQtyMetricsMap.get(item.id)?.remainingQty ??
-                              Math.max(
-                                0,
-                                roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0))
+                            max={Math.max(
+                              0,
+                              roundQty(
+                                (rowQtyMetricsMap.get(item.id)?.remainingQty ??
+                                  Math.max(
+                                    0,
+                                    roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0))
+                                  )) - (Number(item.returnQty) || 0)
                               )
-                            }
+                            )}
                             value={item.approvedQty}
                             onChange={(e) => handleApprovedQtyChange(item.id, e.target.value)}
                             className="w-11 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
@@ -1574,6 +1632,13 @@ const GenerateGRNDetail = () => {
                           <input
                             type="number"
                             min="0"
+                            max={
+                              rowQtyMetricsMap.get(item.id)?.remainingQty ??
+                              Math.max(
+                                0,
+                                roundQty((Number(item.orderedQty) || 0) - (Number(item.receivedQuantity) || 0))
+                              )
+                            }
                             value={item.returnQty}
                             onChange={(e) => handleReturnQtyChange(item.id, e.target.value)}
                             className="w-9 h-5.5 border border-gray-200 rounded px-1 text-right font-bold text-xs text-gray-900 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"

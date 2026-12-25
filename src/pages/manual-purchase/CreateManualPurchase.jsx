@@ -14,6 +14,7 @@ import {
   Plus,
   Save,
   Search,
+  Send,
   Store,
   Trash2,
   Upload,
@@ -47,7 +48,7 @@ import {
   getActiveAssetUnits,
   getAssetUnits,
   getAllActiveVendors,
-  getAllAssets,
+  getAllActiveWithSearchPaginated,
   getAllKitchenMenuItem,
   getAllRawMaterialItems,
   getAllRawMaterialUnits,
@@ -68,9 +69,10 @@ import {
   extractFilesList,
   getItemTypeLabel,
   MANUAL_PURCHASE_ITEM_TYPES,
+  MANUAL_PURCHASE_STATUS,
   normalizeLookupItems,
+  normalizeManualPurchaseStatus,
   parseDateToInput,
-  PAYMENT_STATUSES,
   PURCHASE_TYPES,
   todayISODate,
 } from './manualPurchaseUtils';
@@ -111,9 +113,9 @@ const CreateManualPurchase = () => {
   const navigate = useNavigate();
 
   const { canAdd, canEdit, canView } = usePagePermissions([
-    'Manual Purchase',
-    'Manual Purchase',
-    'Manual Purchase List',
+    'Generate Purchase Order',
+    'Edit Purchase Order',
+    'View Purchase Order'
   ]);
 
   const {
@@ -129,6 +131,8 @@ const CreateManualPurchase = () => {
 
   const [initialLoading, setInitialLoading] = useState(isEditMode);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState(null);
+  const [currentStatus, setCurrentStatus] = useState(MANUAL_PURCHASE_STATUS.PENDING);
 
   // Organization / Location
   const [outletId, setOutletId] = useState('');
@@ -394,9 +398,14 @@ const CreateManualPurchase = () => {
           return;
         }
 
-        const statusUpper = String(record.status || 'DRAFT').toUpperCase();
-        if (statusUpper === 'APPROVED') {
-          notify.info('Approved manual purchases are read-only.');
+        const statusUpper = normalizeManualPurchaseStatus(record.status);
+        setCurrentStatus(statusUpper);
+        if (
+          statusUpper === MANUAL_PURCHASE_STATUS.APPROVED ||
+          statusUpper === MANUAL_PURCHASE_STATUS.REJECTED ||
+          statusUpper === MANUAL_PURCHASE_STATUS.CANCELLED
+        ) {
+          notify.info('Completed manual purchases are read-only.');
           navigate(`/purchase/manual-purchase/view/${id}`);
           return;
         }
@@ -628,19 +637,13 @@ const CreateManualPurchase = () => {
             if (seq !== lookupSeqRef.current) return;
             setLookupResults(normalizeLookupItems(rmRes, itemTypeArg));
           } else if (itemTypeArg === 'ASSET') {
-            const aRes = await getAllAssets();
+            const aRes = await getAllActiveWithSearchPaginated({
+              page: 0,
+              size: 50,
+              search: (searchArg || '').trim() || undefined,
+            });
             if (seq !== lookupSeqRef.current) return;
-            const normalized = normalizeLookupItems(aRes, 'ASSET');
-            const q = (searchArg || '').trim().toLowerCase();
-            setLookupResults(
-              q
-                ? normalized.filter(
-                    (it) =>
-                      it.itemName.toLowerCase().includes(q) ||
-                      it.itemCode.toLowerCase().includes(q)
-                  )
-                : normalized
-            );
+            setLookupResults(normalizeLookupItems(aRes, 'ASSET'));
           } else if (itemTypeArg === 'MENU_ITEM' || itemTypeArg === 'FINISHED_FOOD') {
             const mRes = await getAllKitchenMenuItem({
               page: 1,
@@ -876,7 +879,7 @@ const CreateManualPurchase = () => {
     );
   }, [units, outletId, userCompanyId]);
 
-  const validateAndBuildPayload = (autoApprove) => {
+  const validateAndBuildPayload = (targetStatus = MANUAL_PURCHASE_STATUS.PENDING) => {
     if (!outletId) {
       notify.warning('Please select a Unit.');
       return null;
@@ -975,8 +978,9 @@ const CreateManualPurchase = () => {
         moduleName: c.moduleName || 'PO',
       }));
 
+    const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
     return {
-      autoApprove: Boolean(autoApprove),
+      autoApprove: resolvedStatus === MANUAL_PURCHASE_STATUS.APPROVED,
       companyId: resolvedCompanyId,
       discountAmount: Number(totals.totalDiscount.toFixed(2)),
       discountPercentage: Number(
@@ -999,6 +1003,7 @@ const CreateManualPurchase = () => {
       purchaseType,
       remarks: formatRemarks(remarks || ''),
       roundOff: Number(totals.roundOff || 0),
+      status: resolvedStatus,
       subLocationId: subLocationId ? Number(subLocationId) : null,
       subOutletId: subOutletId ? Number(subOutletId) : null,
       userId,
@@ -1011,11 +1016,15 @@ const CreateManualPurchase = () => {
     };
   };
 
-  const handleSubmit = async (autoApprove = false) => {
-    const payload = validateAndBuildPayload(autoApprove);
+  const handleSubmit = async (targetStatus = MANUAL_PURCHASE_STATUS.PENDING) => {
+    const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
+    const payload = validateAndBuildPayload(resolvedStatus);
     if (!payload) return;
 
     setSubmitting(true);
+    setSubmittingAction(
+      resolvedStatus === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ? 'SEND_FOR_APPROVAL' : 'DRAFT'
+    );
     try {
       const res = isEditMode
         ? await updateManualPurchase(id, payload)
@@ -1041,12 +1050,17 @@ const CreateManualPurchase = () => {
       }
 
       navigate(
-        recordId ? `/purchase/manual-purchase/view/${recordId}` : '/purchase-order-request/purchase'
+        resolvedStatus === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL
+          ? '/purchase-order-request/purchase'
+          : recordId
+            ? `/purchase/manual-purchase/view/${recordId}`
+            : '/purchase-order-request/purchase'
       );
     } catch (err) {
       console.error('Failed to save manual purchase:', err);
     } finally {
       setSubmitting(false);
+      setSubmittingAction(null);
     }
   };
 
@@ -2317,19 +2331,40 @@ const CreateManualPurchase = () => {
             Cancel
           </button>
 
-          <div className="flex items-center gap-3 ml-auto">
+          <div className="flex items-center gap-3 ml-auto flex-wrap">
             <button
               type="button"
               disabled={submitting}
-              onClick={() => handleSubmit(false)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#084E92] text-white rounded-lg hover:bg-[#063d73] cursor-pointer disabled:opacity-50 font-semibold text-sm transition shadow-sm"
+              onClick={() =>
+                handleSubmit(
+                  currentStatus === MANUAL_PURCHASE_STATUS.IN_PROGRESS
+                    ? MANUAL_PURCHASE_STATUS.IN_PROGRESS
+                    : MANUAL_PURCHASE_STATUS.PENDING
+                )
+              }
+              className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#084E92] text-[#084E92] rounded-lg hover:bg-[#EFF6FF] cursor-pointer disabled:opacity-50 font-semibold text-sm transition bg-white"
             >
-              {submitting ? (
+              {submitting && submittingAction === 'DRAFT' ? (
                 <Loader2 size={15} className="animate-spin" />
               ) : (
                 <Save size={15} />
               )}
-              {isEditMode ? 'Update Manual Purchase' : 'Create Manual Purchase'}
+              {submitting && submittingAction === 'DRAFT' ? 'Saving...' : 'Save as Draft'}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => handleSubmit(MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#084E92] text-white rounded-lg hover:bg-[#063d73] cursor-pointer disabled:opacity-50 font-semibold text-sm transition shadow-sm"
+            >
+              {submitting && submittingAction === 'SEND_FOR_APPROVAL' ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Send size={15} />
+              )}
+              {submitting && submittingAction === 'SEND_FOR_APPROVAL'
+                ? 'Sending...'
+                : 'Send for Approval'}
             </button>
           </div>
         </div>

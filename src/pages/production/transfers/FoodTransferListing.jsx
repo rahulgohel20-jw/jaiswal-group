@@ -34,7 +34,12 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import {
   getTransferList,
   getAllMealTypes,
+  normalizeStockTransferReferenceType,
 } from '@/services/apiServices';
+import {
+  extractTransferShiftMeta,
+  OriginatingShiftCell,
+} from '@/pages/inventory/stock-transfer/itemTypeUtils';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -86,6 +91,7 @@ const VALID_TRANSFER_STATUSES = new Set([
 
 const INITIAL_FILTERS = {
   search: '',
+  referenceType: 'PRODUCTION_PLAN',
   productionPlanId: '',
   dispatchDate: '',
   mealTypeId: '',
@@ -125,6 +131,7 @@ export const FoodTransferListing = () => {
 
   const {
     search,
+    referenceType = 'PRODUCTION_PLAN',
     productionPlanId,
     dispatchDate,
     mealTypeId,
@@ -245,12 +252,16 @@ export const FoodTransferListing = () => {
     try {
       const activeSort = sorting[0] || { id: 'createdAt', desc: true };
       const params = {
-        referenceType: 'PRODUCTION_PLAN',
         page: pageIndex,
         size: pageSize,
         sortBy: activeSort.id || 'createdAt',
         sortDirection: activeSort.desc ? 'DESC' : 'ASC',
       };
+      if (referenceType === 'FINISHED_FOOD') {
+        params.itemType = 'FINISHED_FOOD';
+      } else {
+        params.referenceType = referenceType || 'PRODUCTION_PLAN';
+      }
 
       if (search && search.trim() !== '') {
         params.search = search.trim();
@@ -265,7 +276,11 @@ export const FoodTransferListing = () => {
         params.dispatchDate = dispatchDate;
       }
       if (mealTypeId && Number(mealTypeId) > 0) {
-        params.mealTypeId = Number(mealTypeId);
+        if (referenceType === 'LEFTOVER_TRANSFER' || referenceType === 'FINISHED_FOOD') {
+          params.originatingMealTypeId = Number(mealTypeId);
+        } else {
+          params.mealTypeId = Number(mealTypeId);
+        }
       }
       if (sourceKitchenLocationId && Number(sourceKitchenLocationId) > 0) {
         params.fromSubLocationId = Number(sourceKitchenLocationId);
@@ -297,6 +312,10 @@ export const FoodTransferListing = () => {
         return;
       }
 
+      const bodyObj =
+        res?.data?.data && typeof res.data.data === 'object' && !Array.isArray(res.data.data)
+          ? res.data.data
+          : res?.data || {};
       const data = res?.data?.data ?? res?.data ?? {};
       const list = Array.isArray(data)
         ? data
@@ -308,10 +327,14 @@ export const FoodTransferListing = () => {
               ? res.data.content
               : [];
       const total = Number(
-        res?.data?.totalElements ??
-          data?.totalElements ??
-          data?.totalRecords ??
-          data?.total ??
+        bodyObj?.totalElements ??
+          bodyObj?.totalRecords ??
+          bodyObj?.totalCount ??
+          bodyObj?.total ??
+          res?.data?.totalElements ??
+          res?.data?.totalRecords ??
+          res?.data?.totalCount ??
+          res?.data?.total ??
           list.length
       );
 
@@ -338,6 +361,7 @@ export const FoodTransferListing = () => {
     pageSize,
     sorting,
     search,
+    referenceType,
     productionPlanId,
     dispatchDate,
     mealTypeId,
@@ -397,9 +421,9 @@ export const FoodTransferListing = () => {
         id: 'sno',
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="S.NO"
+            title="#"
             column={column}
-            className="py-3 text-[11px] uppercase text-[#43474F] font-semibold"
+            className="py-2.5 text-[10.5px] uppercase text-[#43474F] font-semibold"
           />
         ),
         cell: ({ row }) => (
@@ -407,9 +431,9 @@ export const FoodTransferListing = () => {
             {String(pageIndex * pageSize + row.index + 1).padStart(2, '0')}
           </span>
         ),
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
         enableSorting: false,
-        size: 44,
+        size: 34,
       },
       {
         id: 'transferCode',
@@ -419,7 +443,7 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Transfer Code"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
@@ -436,23 +460,23 @@ export const FoodTransferListing = () => {
               type="button"
               title={transferLabel}
               onClick={() => handleOpenDispatch(r)}
-              className="block w-full truncate whitespace-nowrap font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
+              className="block max-w-[115px] truncate whitespace-nowrap font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
             >
               {transferLabel}
             </button>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 175,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 120,
       },
       {
         id: 'transferDate',
         accessorFn: (row) => row.transferDate || row.dispatchDate || row.productionDate,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Dispatch Date"
+            title="Date"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
@@ -468,32 +492,48 @@ export const FoodTransferListing = () => {
               title={tooltipText}
               className="flex items-center gap-1 text-xs text-slate-800 font-semibold whitespace-nowrap overflow-hidden"
             >
-              <Calendar size={12} className="text-slate-400 shrink-0" />
+              <Calendar size={11} className="text-slate-400 shrink-0" />
               <span className="truncate">{dateText}</span>
             </div>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 102,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 88,
       },
       {
         id: 'planCode',
         accessorFn: (row) => row.planCode || row.productionPlanCode || row.referenceCode || row.productionPlanId || row.referenceId,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Plan Code"
+            title="Plan"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
-          const planId = Number(r.productionPlanId || r.referenceId || 0);
+          const itemsArr = Array.isArray(r.items)
+            ? r.items
+            : Array.isArray(r.transferItems)
+              ? r.transferItems
+              : Array.isArray(r.details)
+                ? r.details
+                : [];
+          const firstPlanItem = itemsArr.find(
+            (it) => it?.sourceProductionPlanCode || it?.sourceProductionPlanId
+          );
+          const planId = Number(
+            r.productionPlanId ||
+              r.referenceId ||
+              firstPlanItem?.sourceProductionPlanId ||
+              0
+          );
           const planLabel =
             r.planCode ||
             r.productionPlanCode ||
             r.referenceCode ||
-            (r.productionPlanId ? `PP-${r.productionPlanId}` : r.referenceId ? `PP-${r.referenceId}` : '—');
+            firstPlanItem?.sourceProductionPlanCode ||
+            (planId > 0 ? `PP-${planId}` : '—');
           if (planId > 0) {
             return (
               <button
@@ -504,7 +544,7 @@ export const FoodTransferListing = () => {
                     state: { returnTo: '/production/transfers' },
                   })
                 }
-                className="block w-full truncate whitespace-nowrap text-xs font-bold text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
+                className="block max-w-[85px] truncate whitespace-nowrap text-xs font-bold text-[#084E92] hover:underline cursor-pointer text-left bg-transparent border-0 p-0"
               >
                 {planLabel}
               </button>
@@ -513,40 +553,88 @@ export const FoodTransferListing = () => {
           return (
             <span
               title={planLabel}
-              className="block truncate whitespace-nowrap text-xs font-semibold text-slate-900"
+              className="block max-w-[85px] truncate whitespace-nowrap text-xs font-semibold text-slate-900"
             >
               {planLabel}
             </span>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 108,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 85,
       },
       {
-        id: 'mealTypeName',
-        accessorFn: (row) => row.mealTypeName,
+        id: 'originatingShift',
+        accessorFn: (row) => row.originatingShiftsSummary || row.originatingMealTypeName || '',
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Meal Type"
+            title="Orig. Shift"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
           const r = row.original;
-          const mealLabel =
-            r.mealTypeName || (r.mealTypeId ? `Meal #${r.mealTypeId}` : 'General');
+          const itemsArr = Array.isArray(r.items)
+            ? r.items
+            : Array.isArray(r.transferItems)
+              ? r.transferItems
+              : Array.isArray(r.details)
+                ? r.details
+                : [];
+          const shiftMeta = extractTransferShiftMeta(r, itemsArr);
+          const refType = normalizeStockTransferReferenceType(r.referenceType) || '';
+          return (
+            <div className="max-w-[95px]">
+              <OriginatingShiftCell
+                originatingShiftsSummary={shiftMeta.originatingShiftsSummary}
+                originatingMealTypeName={shiftMeta.originatingMealTypeName}
+                referenceType={refType}
+              />
+            </div>
+          );
+        },
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 95,
+        enableSorting: false,
+      },
+      {
+        id: 'destinationShift',
+        accessorFn: (row) =>
+          row.destinationMealTypeName ||
+          row.targetMealTypeName ||
+          row.toMealTypeName ||
+          row.mealTypeName ||
+          '',
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Dest. Shift"
+            column={column}
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
+          />
+        ),
+        cell: ({ row }) => {
+          const r = row.original;
+          const destShiftLabel =
+            r.destinationMealTypeName ||
+            r.targetMealTypeName ||
+            r.toMealTypeName ||
+            r.mealTypeName ||
+            (r.destinationMealTypeId
+              ? `Meal #${r.destinationMealTypeId}`
+              : r.mealTypeId
+                ? `Meal #${r.mealTypeId}`
+                : '—');
           return (
             <span
-              title={mealLabel}
-              className="block truncate whitespace-nowrap text-xs font-medium text-slate-700"
+              title={destShiftLabel}
+              className="block max-w-[85px] truncate whitespace-nowrap text-xs font-medium text-slate-700"
             >
-              {mealLabel}
+              {destShiftLabel}
             </span>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 112,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 85,
       },
       {
         id: 'destinationName',
@@ -561,7 +649,7 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Destination"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
@@ -588,23 +676,23 @@ export const FoodTransferListing = () => {
           return (
             <span
               title={destLabel}
-              className="block truncate whitespace-nowrap text-xs font-semibold text-gray-800"
+              className="block max-w-[110px] truncate whitespace-nowrap text-xs font-semibold text-gray-800"
             >
               {destLabel}
             </span>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 145,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 115,
       },
       {
         id: 'itemsCount',
         accessorFn: (row) => row.itemsCount ?? row.itemCount ?? row.totalItems ?? 0,
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Items / Qty"
+            title="Qty"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
@@ -654,14 +742,14 @@ export const FoodTransferListing = () => {
           return (
             <span
               title={label}
-              className="block truncate whitespace-nowrap text-xs font-bold text-slate-800"
+              className="block max-w-[95px] truncate whitespace-nowrap text-xs font-bold text-slate-800"
             >
               {label}
             </span>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 115,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 95,
         enableSorting: false,
       },
       {
@@ -671,7 +759,7 @@ export const FoodTransferListing = () => {
           <DataGridColumnHeader
             title="Status"
             column={column}
-            className="text-[#43474F] font-semibold uppercase text-[11px]"
+            className="text-[#43474F] font-semibold uppercase text-[10.5px]"
           />
         ),
         cell: ({ row }) => {
@@ -686,16 +774,16 @@ export const FoodTransferListing = () => {
             </span>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden', cellClassName: 'px-2 overflow-hidden' },
-        size: 105,
+        meta: { headerClassName: 'px-1.5 overflow-hidden', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 80,
       },
       {
         id: 'actions',
         header: ({ column }) => (
           <DataGridColumnHeader
-            title="Actions"
+            title="Action"
             column={column}
-            className="py-3 uppercase text-[#43474F] font-semibold text-[11px] justify-center"
+            className="py-2.5 uppercase text-[#43474F] font-semibold text-[10.5px] justify-center"
           />
         ),
         cell: ({ row }) => {
@@ -715,7 +803,7 @@ export const FoodTransferListing = () => {
                 aria-label="View Transfer"
                 className="p-1 text-slate-600 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
               >
-                <Eye size={16} />
+                <Eye size={15} />
               </button>
               {isApproved && (
                 <button
@@ -725,14 +813,14 @@ export const FoodTransferListing = () => {
                   aria-label="Dispatch Transfer"
                   className="p-1 text-[#084E92] hover:text-[#063b6f] hover:bg-blue-50 rounded-lg transition cursor-pointer"
                 >
-                  <Send size={15} />
+                  <Send size={14} />
                 </button>
               )}
             </div>
           );
         },
-        meta: { headerClassName: 'px-2 overflow-hidden text-center', cellClassName: 'px-2 overflow-hidden' },
-        size: 76,
+        meta: { headerClassName: 'px-1.5 overflow-hidden text-center', cellClassName: 'px-1.5 overflow-hidden' },
+        size: 62,
         enableSorting: false,
       },
     ],
@@ -749,9 +837,10 @@ export const FoodTransferListing = () => {
       setFilters((prev) => {
         const current = { pageIndex: prev.page, pageSize: prev.pageSize };
         const next = typeof updater === 'function' ? updater(current) : updater;
+        const pageSizeChanged = next.pageSize !== current.pageSize;
         return {
           ...prev,
-          page: next.pageIndex,
+          page: pageSizeChanged ? 0 : next.pageIndex,
           pageSize: next.pageSize,
         };
       });
@@ -809,7 +898,7 @@ export const FoodTransferListing = () => {
         {/* Filter Bar */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
             {/* Search */}
-            <div className="lg:col-span-4">
+            <div className="lg:col-span-3">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 Search
               </label>
@@ -829,6 +918,34 @@ export const FoodTransferListing = () => {
                   className="w-full h-10 pl-8 pr-3 bg-white border border-[#C3C6D1] rounded-xl text-xs font-medium text-slate-900 focus:border-[#084E92] focus:outline-none"
                 />
               </div>
+            </div>
+
+            {/* Transfer Type */}
+            <div className="lg:col-span-2">
+              <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                Transfer Type
+              </label>
+              <Select
+                value={referenceType}
+                onValueChange={(val) =>
+                  setFilters((prev) => ({ ...prev, referenceType: val, page: 0 }))
+                }
+              >
+                <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl bg-white text-xs">
+                  <SelectValue placeholder="Production Plan" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="PRODUCTION_PLAN" className="text-xs">
+                    Production Plan
+                  </SelectItem>
+                  <SelectItem value="LEFTOVER_TRANSFER" className="text-xs">
+                    Leftover Transfer
+                  </SelectItem>
+                  <SelectItem value="FINISHED_FOOD" className="text-xs">
+                    All Finished Food
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Dispatch Date */}
@@ -851,7 +968,7 @@ export const FoodTransferListing = () => {
             </div>
 
             {/* Meal Type */}
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-2">
               <label className="text-xs font-semibold text-slate-700 block mb-1.5">
                 Meal Type
               </label>
@@ -1016,17 +1133,19 @@ export const FoodTransferListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
               }}
               tableClassNames={{
                 base: 'w-full',
+                headerRow: '[&>th]:px-1.5 [&>th]:whitespace-nowrap',
+                bodyRow: '[&>td]:px-1.5',
               }}
             >
               <Card className="rounded-t-none border-t-0 rounded-2xl shadow-none border-0">
-                <CardTable className="w-full">
+                <CardTable className="w-full overflow-x-hidden">
                   <DataGridTable />
                 </CardTable>
                 <CardFooter className="bg-[#EFF4FF] border-t border-[#C3C6D1] rounded-b-2xl">

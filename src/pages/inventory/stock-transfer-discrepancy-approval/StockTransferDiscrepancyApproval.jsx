@@ -212,10 +212,8 @@ const StockTransferDiscrepancyApproval = () => {
         params.companyId = Number(selectedCompanyId);
       }
 
-      if (pagination.pageIndex > 0) {
-        params.page = pagination.pageIndex;
-        params.size = pagination.pageSize;
-      }
+      params.page = pagination.pageIndex;
+      params.size = pagination.pageSize;
 
       const res = await getTransferList(params);
       const rawList =
@@ -682,10 +680,15 @@ const StockTransferDiscrepancyApproval = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
+              }}
+              tableClassNames={{
+                base: 'w-full',
+                headerRow: '[&>th]:px-2 [&>th]:whitespace-nowrap',
+                bodyRow: '[&>td]:px-2',
               }}
             >
               <Card className="rounded-2xl border-0 shadow-none">

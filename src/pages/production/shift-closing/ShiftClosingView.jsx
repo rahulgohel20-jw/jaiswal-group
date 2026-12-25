@@ -17,6 +17,7 @@ import {
   hasEnteredClosingQty,
   normalizeShiftClosingItem,
 } from './shiftClosingCalc';
+import LeftoverTransferModal from '../leftover-transfer/LeftoverTransferModal';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -142,6 +143,9 @@ export const ShiftClosingView = () => {
   const [items, setItems] = useState([]);
   const [remarks, setRemarks] = useState('');
   const [rawData, setRawData] = useState(routeState?.prefetchedData || null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferModalItems, setTransferModalItems] = useState([]);
+  const [lastCreatedTransfer, setLastCreatedTransfer] = useState(null);
 
   const fetchSeqRef = useRef(0);
 
@@ -285,6 +289,29 @@ export const ShiftClosingView = () => {
   );
 
   const isClosed = headerInfo.status === 'CLOSED';
+  const reuseItems = useMemo(
+    () =>
+      items.filter(
+        (it) =>
+          String(it.disposition || '').toUpperCase() === 'REUSE' &&
+          Number(it.closingQty || 0) > 0
+      ),
+    [items]
+  );
+
+  const openLeftoverTransfer = useCallback(
+    (targetItems) => {
+      const eligible = (targetItems || []).filter(
+        (it) =>
+          String(it.disposition || '').toUpperCase() === 'REUSE' &&
+          Number(it.closingQty || 0) > 0
+      );
+      if (eligible.length === 0) return;
+      setTransferModalItems(eligible);
+      setTransferModalOpen(true);
+    },
+    []
+  );
   const primaryUnit = summary.hasMixedUnits ? '' : summary.unitsList[0] || '';
   const cleanOrg = headerInfo.organizationName && headerInfo.organizationName !== '-' ? headerInfo.organizationName.trim() : '';
   const cleanSub = headerInfo.subOutletName && headerInfo.subOutletName !== '-' ? headerInfo.subOutletName.trim() : '';
@@ -309,21 +336,14 @@ export const ShiftClosingView = () => {
           title="Shift Closing Details"
           actions={
             <div className="flex items-center gap-2.5 flex-wrap">
-              {isClosed && summary.totalReusedQty > 0 && (
+              {isClosed && reuseItems.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    navigate('/production/leftover-transfer', {
-                      state: {
-                        organizationId: headerInfo.organizationId,
-                        subOutletId: headerInfo.subOutletId,
-                      },
-                    })
-                  }
+                  onClick={() => openLeftoverTransfer(reuseItems)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold transition cursor-pointer"
                 >
                   <ArrowRightLeft size={14} />
-                  Transfer Leftover Food
+                  Transfer Leftover
                 </button>
               )}
               {!isClosed && (
@@ -358,6 +378,25 @@ export const ShiftClosingView = () => {
         />
 
         <PageErrorAlert error={error} onRetry={loadDetails} />
+
+        {lastCreatedTransfer?.id && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-800">
+            <span className="font-semibold">
+              Leftover transfer{' '}
+              <strong>{lastCreatedTransfer.transferCode || `#${lastCreatedTransfer.id}`}</strong>{' '}
+              created ({lastCreatedTransfer.status}).
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                navigate(`/inventory/stock-transfer-detail/${lastCreatedTransfer.id}`)
+              }
+              className="px-3 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100 transition cursor-pointer"
+            >
+              View Transfer
+            </button>
+          </div>
+        )}
 
         {loading && !rawData ? (
           <div className="bg-white border border-[#E5E7EB] rounded-2xl py-20 flex items-center justify-center gap-2 text-slate-500 text-sm">
@@ -530,15 +569,29 @@ export const ShiftClosingView = () => {
                                 : '—'}
                             </td>
                             <td className="py-2.5 px-4 whitespace-nowrap">
-                              {dispMeta ? (
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${dispMeta.cls}`}
-                                >
-                                  {dispMeta.label}
-                                </span>
-                              ) : (
-                                <span className="text-gray-400">—</span>
-                              )}
+                              <div className="flex items-center gap-2">
+                                {dispMeta ? (
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${dispMeta.cls}`}
+                                  >
+                                    {dispMeta.label}
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-400">—</span>
+                                )}
+                                {isClosed &&
+                                  dispKey === 'REUSE' &&
+                                  Number(row.closingQty || 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openLeftoverTransfer([row])}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#084E92] hover:bg-[#063c70] text-white text-[11px] font-semibold transition cursor-pointer"
+                                    >
+                                      <ArrowRightLeft size={11} />
+                                      Transfer Leftover
+                                    </button>
+                                  )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -560,6 +613,29 @@ export const ShiftClosingView = () => {
             </div>
           </>
         )}
+        {/* Leftover Transfer Modal (Option A — from Shift Closing) */}
+        <LeftoverTransferModal
+          isOpen={transferModalOpen}
+          onClose={() => {
+            setTransferModalOpen(false);
+            setTransferModalItems([]);
+          }}
+          mode="SHIFT_CLOSING"
+          sourceShiftClosingId={headerInfo.shiftClosingId || headerInfo.id}
+          sourceContext={{
+            organizationId: headerInfo.organizationId,
+            organizationName: headerInfo.organizationName,
+            subOutletId: headerInfo.subOutletId,
+            subOutletName: headerInfo.subOutletName,
+            mealTypeName: headerInfo.mealTypeName,
+            planCode: headerInfo.planCode,
+          }}
+          items={transferModalItems}
+          onSuccess={(created) => {
+            setLastCreatedTransfer(created || null);
+            loadDetails();
+          }}
+        />
       </div>
     </Container>
   );

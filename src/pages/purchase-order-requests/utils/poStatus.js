@@ -17,6 +17,7 @@ export const PO_STATUS = {
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
   CLOSED: 'CLOSED',
+  CANCELLED: 'CANCELLED',
 };
 
 export const PO_STATUS_LIST = Object.values(PO_STATUS);
@@ -29,6 +30,7 @@ const PO_STATUS_LABELS = {
   [PO_STATUS.APPROVED]: 'Approved',
   [PO_STATUS.REJECTED]: 'Rejected',
   [PO_STATUS.CLOSED]: 'Closed',
+  [PO_STATUS.CANCELLED]: 'Cancelled',
 };
 
 export const getPoStatusLabel = (status) => PO_STATUS_LABELS[status] || status || '';
@@ -43,6 +45,7 @@ export const PO_STATUS_GROUP = {
   [PO_STATUS.APPROVED]: 'APPROVED',
   [PO_STATUS.REJECTED]: 'REJECTED',
   [PO_STATUS.CLOSED]: 'CLOSED',
+  [PO_STATUS.CANCELLED]: 'CANCELLED',
 };
 
 // Group definitions for the Purchase Order Request list page, in display order.
@@ -54,4 +57,5 @@ export const PO_GROUPS = [
   { key: 'APPROVED', label: 'Approved' },
   { key: 'CLOSED', label: 'Closed' },
   { key: 'REJECTED', label: 'Rejected' },
+  { key: 'CANCELLED', label: 'Cancelled' },
 ];

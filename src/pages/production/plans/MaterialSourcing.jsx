@@ -19,8 +19,10 @@ import {
   Calendar,
   Store,
   ChevronDown,
+  ChevronUp,
   Pencil,
   Utensils,
+  X,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -106,8 +108,19 @@ export const MaterialSourcing = () => {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // PR generation state (Global PR)
+  // PR generation & execution confirmation state
   const [generatedPR, setGeneratedPR] = useState(null);
+  const [showExecuteConfirmModal, setShowExecuteConfirmModal] = useState(false);
+  const [expandedProcurementIds, setExpandedProcurementIds] = useState(() => new Set());
+
+  const toggleProcurementRow = (id) => {
+    setExpandedProcurementIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Shortfall = max(required, issue) minus what can actually be fulfilled from available store stock
   const computeShortfall = (reqQty, issueQty, availQty) => {
@@ -129,35 +142,51 @@ export const MaterialSourcing = () => {
       it.plannedQty ??
       0
     );
+    const liveStockQty = Number(
+      it.liveStockQty ??
+      it.availableQtySnapshot ??
+      (Array.isArray(it.storeSplits) ? it.storeSplits[0]?.availableQtySnapshot : undefined) ??
+      0
+    );
+    const priorCommittedQty = Number(it.priorCommittedQty ?? 0);
     const availStock =
-      it.totalAvailableQty !== undefined && it.totalAvailableQty !== null
-        ? Number(it.totalAvailableQty)
-        : Number(
-          it.effectiveAvailableQty ??
-          it.liveStockQty ??
-          it.availableStock ??
-          it.availableQty ??
-          0
-        );
+      it.effectiveAvailableQty !== undefined && it.effectiveAvailableQty !== null
+        ? Number(it.effectiveAvailableQty)
+        : it.totalAvailableQty !== undefined && it.totalAvailableQty !== null
+          ? Number(it.totalAvailableQty)
+          : it.availableStock !== undefined && it.availableStock !== null
+            ? Number(it.availableStock)
+            : it.availableQty !== undefined && it.availableQty !== null
+              ? Number(it.availableQty)
+              : Math.max(0, Number((liveStockQty - priorCommittedQty).toFixed(3)));
 
+    const rawShortfallQty = Number(
+      it.rawShortfallQty !== undefined && it.rawShortfallQty !== null
+        ? it.rawShortfallQty
+        : Math.max(0, Number((reqQty - availStock).toFixed(3)))
+    );
+
+    const hasPersistedIndentId = Number(it.id || 0) > 0;
     const issueQty =
-      it.totalAllocatedIssueQty !== undefined && it.totalAllocatedIssueQty !== null
+      hasPersistedIndentId && it.totalAllocatedIssueQty !== undefined && it.totalAllocatedIssueQty !== null
         ? Number(it.totalAllocatedIssueQty)
-        : Number(it.issueQty ?? Math.min(availStock, reqQty));
+        : hasPersistedIndentId && it.issueQty !== undefined && it.issueQty !== null
+          ? Number(it.issueQty)
+          : rawShortfallQty;
 
-    const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
-    const apiShortfall =
+    const shortfall = Number(
       it.shortfallQty !== undefined && it.shortfallQty !== null
-        ? Number(it.shortfallQty)
-        : it.netShortfallQty !== undefined && it.netShortfallQty !== null
-          ? Number(it.netShortfallQty)
-          : it.rawShortfallQty !== undefined && it.rawShortfallQty !== null
-            ? Number(it.rawShortfallQty)
-            : calculatedShortfall;
-    const shortfall = Math.max(apiShortfall, calculatedShortfall);
+        ? it.shortfallQty
+        : it.rawShortfallQty !== undefined && it.rawShortfallQty !== null
+          ? it.rawShortfallQty
+          : rawShortfallQty
+    );
 
     const rate = Number(it.estimatedUnitRate ?? it.unitRate ?? it.rate ?? it.price ?? 0);
     const cost = Number(it.estimatedTotalCost ?? it.estimatedCost ?? reqQty * rate);
+    const shortfallCost = Number(
+      it.estimatedShortfallCost ?? Number((shortfall * rate).toFixed(2))
+    );
     const isShortfall = shortfall > 0;
     const firstSplit = Array.isArray(it.storeSplits) ? it.storeSplits[0] : null;
     const rawMatId = Number(it.rawMaterialId || it.kitchenMenuItemRawMaterialId || 0);
@@ -196,13 +225,16 @@ export const MaterialSourcing = () => {
         it.unitName ||
         'KG',
       canonicalUomId: Number(it.canonicalUomId || it.uomId || 1),
+      liveStockQty,
+      priorCommittedQty,
       availableStore: availStock,
+      rawShortfallQty,
       issueQty: issueQty,
       shortfall: shortfall,
       isShortfall: isShortfall,
       rate: rate,
       estimatedCost: cost,
-      estimatedShortfallCost: Number(it.estimatedShortfallCost ?? shortfall * rate),
+      estimatedShortfallCost: shortfallCost,
       status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
       mealTypeId: it.mealTypeId,
       mealTypeName: it.mealTypeName,
@@ -258,6 +290,8 @@ export const MaterialSourcing = () => {
           requiredQty: qty,
           baseUom: uom,
           canonicalUomId: Number(am.uomId || am.canonicalUomId || 1),
+          liveStockQty: Number(am.liveStockQty ?? avail),
+          priorCommittedQty: Number(am.priorCommittedQty ?? 0),
           availableStore: avail,
           issueQty,
           shortfall,
@@ -401,27 +435,43 @@ export const MaterialSourcing = () => {
             const reqQty = Number(existingItem.requiredQty || 0);
 
             if (matchedApiItem) {
+              const liveStockQty = Number(
+                matchedApiItem.liveStockQty ??
+                matchedApiItem.availableQtySnapshot ??
+                (Array.isArray(matchedApiItem.storeSplits)
+                  ? matchedApiItem.storeSplits[0]?.availableQtySnapshot
+                  : undefined) ??
+                0
+              );
+              const priorCommittedQty = Number(matchedApiItem.priorCommittedQty ?? 0);
               const availStock =
-                matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
-                  ? Number(matchedApiItem.totalAvailableQty)
-                  : Number(
-                    matchedApiItem.effectiveAvailableQty ??
-                    matchedApiItem.liveStockQty ??
-                    matchedApiItem.availableStock ??
-                    matchedApiItem.availableQty ??
-                    0
-                  );
+                matchedApiItem.effectiveAvailableQty !== undefined && matchedApiItem.effectiveAvailableQty !== null
+                  ? Number(matchedApiItem.effectiveAvailableQty)
+                  : matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
+                    ? Number(matchedApiItem.totalAvailableQty)
+                    : matchedApiItem.availableStock !== undefined && matchedApiItem.availableStock !== null
+                      ? Number(matchedApiItem.availableStock)
+                      : matchedApiItem.availableQty !== undefined && matchedApiItem.availableQty !== null
+                        ? Number(matchedApiItem.availableQty)
+                        : Math.max(0, Number((liveStockQty - priorCommittedQty).toFixed(3)));
 
-              const issueQty =
-                matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
-                  ? Number(matchedApiItem.totalAllocatedIssueQty)
-                  : Number(matchedApiItem.issueQty ?? Math.min(availStock, reqQty));
-              const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
-              const apiShortfall =
+              const rawShortfallQty = Number(
+                matchedApiItem.rawShortfallQty !== undefined && matchedApiItem.rawShortfallQty !== null
+                  ? matchedApiItem.rawShortfallQty
+                  : Math.max(0, Number((reqQty - availStock).toFixed(3)))
+              );
+              const issueQty = rawShortfallQty;
+              const shortfall = Number(
                 matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
-                  ? Number(matchedApiItem.shortfallQty)
-                  : calculatedShortfall;
-              const shortfall = Math.max(apiShortfall, calculatedShortfall);
+                  ? matchedApiItem.shortfallQty
+                  : rawShortfallQty
+              );
+              const rateVal = Number(
+                matchedApiItem.estimatedUnitRate ?? existingItem.rate ?? 0
+              );
+              const shortfallCost = Number(
+                matchedApiItem.estimatedShortfallCost ?? Number((shortfall * rateVal).toFixed(2))
+              );
               const isShortfall = shortfall > 0;
 
               return {
@@ -434,10 +484,22 @@ export const MaterialSourcing = () => {
                 rawMaterialId: Number(matchedApiItem.rawMaterialId || existingItem.rawMaterialId || 0),
                 issueStore: currentStoreName,
                 issueStoreId: targetStoreId,
+                liveStockQty,
+                priorCommittedQty,
                 availableStore: availStock,
+                rawShortfallQty,
                 issueQty: issueQty,
                 shortfall: shortfall,
                 isShortfall: isShortfall,
+                pipelineInboundQty: Number(
+                  matchedApiItem.pipelineInboundQty ?? existingItem.pipelineInboundQty ?? 0
+                ),
+                openPrQty: Number(matchedApiItem.openPrQty ?? existingItem.openPrQty ?? 0),
+                openPoQty: Number(matchedApiItem.openPoQty ?? existingItem.openPoQty ?? 0),
+                openProcurementReferences: Array.isArray(matchedApiItem.openProcurementReferences)
+                  ? matchedApiItem.openProcurementReferences
+                  : (existingItem.openProcurementReferences || []),
+                estimatedShortfallCost: shortfallCost,
                 status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
                 storeSplits: Array.isArray(matchedApiItem.storeSplits)
                   ? matchedApiItem.storeSplits
@@ -452,6 +514,8 @@ export const MaterialSourcing = () => {
                 ...existingItem,
                 issueStore: currentStoreName,
                 issueStoreId: targetStoreId,
+                liveStockQty: 0,
+                priorCommittedQty: 0,
                 availableStore: 0,
                 issueQty: 0,
                 shortfall: reqQty,
@@ -757,108 +821,6 @@ export const MaterialSourcing = () => {
     fetchStoreIndents(newStoreId, matched, newStoreName);
   };
 
-  const handleItemStoreChange = async (itemId, newStoreName) => {
-    const matched = storeOptions.find((s) => s.name === newStoreName);
-    const newStoreId = Number(matched ? (matched.storeId || matched.id) : 0);
-    setIngredients((prev) =>
-      prev.map((item) => {
-        if (item.id !== itemId) return item;
-        return {
-          ...item,
-          issueStore: newStoreName,
-          issueStoreId: newStoreId || item.issueStoreId,
-        };
-      })
-    );
-
-    if (!matched) return;
-    const useSubLocation = Boolean(matched.isSubUnit);
-    const subLocationIdVal = Number(matched.subLocationId || (useSubLocation ? newStoreId : 0) || 0);
-    const subOutletIdVal = Number(matched.subOutletId || (!useSubLocation ? newStoreId : 0) || 0);
-
-    try {
-      const targetItem = ingredients.find((it) => it.id === itemId);
-      const res = await generateProductionPlanStoreIndent({
-        includePipelineStock: false,
-        includePriorCommitments: true,
-        mealTypeId: Number(
-          targetItem?.mealTypeId || savedPlan.mealTypeId || state.mealTypeId || 0
-        ),
-        productionPlanId: Number(savedPlan?.id || state.productionPlanId || planId || 0),
-        storeSubLocationIds: useSubLocation && subLocationIdVal > 0 ? [subLocationIdVal] : [0],
-        storeSubOutletIds: !useSubLocation && subOutletIdVal > 0 ? [subOutletIdVal] : [0],
-      });
-      const data = res?.data?.data || res?.data;
-      const apiItems = Array.isArray(data)
-        ? data
-        : data?.storeIndents || data?.items || data?.indents || [];
-      if (!Array.isArray(apiItems)) return;
-
-      setIngredients((prev) =>
-        prev.map((item) => {
-          if (item.id !== itemId) return item;
-          const itemName = String(item.ingredient || item.rawMaterialName || '')
-            .trim()
-            .toLowerCase();
-          const matchedApiItem = apiItems.find(
-            (it) =>
-              (it.rawMaterialId && Number(it.rawMaterialId) === Number(item.rawMaterialId)) ||
-              (itemName && it.rawMaterialName && it.rawMaterialName.trim().toLowerCase() === itemName)
-          );
-          const reqQty = Number(item.requiredQty || 0);
-          if (!matchedApiItem) {
-            return {
-              ...item,
-              issueStore: newStoreName,
-              issueStoreId: newStoreId || item.issueStoreId,
-              availableStore: 0,
-              issueQty: 0,
-              shortfall: reqQty,
-              isShortfall: reqQty > 0,
-              status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-            };
-          }
-          const availStock =
-            matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
-              ? Number(matchedApiItem.totalAvailableQty)
-              : Number(matchedApiItem.effectiveAvailableQty ?? matchedApiItem.liveStockQty ?? 0);
-          const issueQty =
-            matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
-              ? Number(matchedApiItem.totalAllocatedIssueQty)
-              : Math.min(availStock, reqQty);
-          const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
-          const apiShortfall =
-            matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
-              ? Number(matchedApiItem.shortfallQty)
-              : calculatedShortfall;
-          const shortfall = Math.max(apiShortfall, calculatedShortfall);
-          return {
-            ...item,
-            issueStore: newStoreName,
-            issueStoreId: newStoreId || item.issueStoreId,
-            availableStore: availStock,
-            issueQty,
-            shortfall,
-            isShortfall: shortfall > 0,
-            status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-            storeSplits: Array.isArray(matchedApiItem.storeSplits)
-              ? matchedApiItem.storeSplits
-              : (item.storeSplits || []),
-          };
-        })
-      );
-      setUsageByIngredient((prev) => {
-        if (!prev[itemId]) return prev;
-        const next = { ...prev };
-        delete next[itemId];
-        return next;
-      });
-      notify.success(`Stock updated for ${newStoreName}.`);
-    } catch (err) {
-      console.warn('Failed to refresh stock on row store change:', err);
-    }
-  };
-
   const handleRecalculateStock = () => {
     fetchStoreIndents(selectedStoreId);
   };
@@ -884,7 +846,9 @@ export const MaterialSourcing = () => {
         if (ing.id !== itemId) return ing;
         const reqQty = Number(ing.requiredQty || 0);
         const availQty = Number(ing.availableStore || 0);
-        const shortfall = computeShortfall(reqQty, totalIssueQty, availQty);
+        const shortfall = Number(
+          ing.shortfall ?? Math.max(0, Number((reqQty - availQty).toFixed(3)))
+        );
         const rate = Number(ing.rate || 0);
         const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
         const updatedSplits =
@@ -910,10 +874,6 @@ export const MaterialSourcing = () => {
     setIngredientModalMode(mode);
     setSelectedIngredientForModal(item);
     setModalFetchNonce((n) => n + 1);
-    const cached = usageByIngredient[item.id]?.items;
-    if (mode === 'edit' && Array.isArray(cached) && cached.length > 0) {
-      syncIngredientIssueFromUsages(item.id, cached);
-    }
   };
 
   const handleRecipeUsageIssueQtyChange = (itemId, usageKey, newIssueQtyStr) => {
@@ -1110,7 +1070,9 @@ export const MaterialSourcing = () => {
         const reqQty = Number(ing.requiredQty || ing.recipeRequiredQty || 0);
         const availQty = Number(ing.availableStore || 0);
         const issueQty = Number(ing.issueQty || 0);
-        const shortfall = computeShortfall(reqQty, issueQty, availQty);
+        const shortfall = Number(
+          ing.shortfall ?? Math.max(0, Number((reqQty - availQty).toFixed(3)))
+        );
         const rate = Number(ing.rate || ing.estimatedUnitRate || 0);
         const totalCost = Number(ing.estimatedCost != null ? ing.estimatedCost : reqQty * rate);
         const shortfallCost = Number(
@@ -1236,6 +1198,9 @@ export const MaterialSourcing = () => {
         remarks: savedPlan?.remarks || state.notes || '',
         userId: currentUserId,
         items: savedPlan?.items || [],
+        ...(Array.isArray(savedPlan?.removedItems) && savedPlan.removedItems.length > 0
+          ? { removedItems: savedPlan.removedItems }
+          : {}),
         additionalMaterials: savedPlan?.additionalMaterials || [],
         storeIndents: formattedStoreIndents,
       };
@@ -1277,7 +1242,7 @@ export const MaterialSourcing = () => {
   };
 
   return (
-    <Container>
+    <Container width="fluid" className="px-2 sm:px-4">
       <div className="space-y-6 pb-16 pt-2">
         {/* Page Header */}
         <PageHeader
@@ -1501,17 +1466,17 @@ export const MaterialSourcing = () => {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div>
             {loading ? (
               <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
                 <Loader2 size={24} className="animate-spin text-[#084E92]" />
                 <span>Loading store indents and stock availability...</span>
               </div>
             ) : (
-              <table className="w-full text-xs text-left">
+              <table className="w-full text-[11px] text-left table-auto">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-wider whitespace-nowrap">
-                    <th className="sticky left-0 bg-slate-50 z-20 py-2.5 px-2 w-8 text-center whitespace-nowrap">
+                  <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400 tracking-tight leading-tight">
+                    <th className="py-2.5 px-1.5 w-7 text-center">
                       <input
                         type="checkbox"
                         checked={isAllSelected}
@@ -1523,26 +1488,27 @@ export const MaterialSourcing = () => {
                         title={isAllSelected ? 'Deselect All' : 'Select All'}
                       />
                     </th>
-                    <th className="sticky left-8 bg-slate-50 z-20 py-2.5 px-2.5 text-left whitespace-nowrap border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                    <th className="py-2.5 px-2 text-left">
                       Ingredient
                     </th>
-                    <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Category</th>
-                    <th className="py-2.5 px-1.5 text-left whitespace-nowrap">Issue Store</th>
-                    <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Req. Qty</th>
-                    <th className="py-2.5 px-1 text-center whitespace-nowrap">UOM</th>
-                    <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Avail. Qty</th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[90px]">Issue Qty</th>
-                    <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Shortfall</th>
-                    <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Rate (₹)</th>
-                    <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Est. Cost (₹)</th>
-                    <th className="py-2.5 px-1.5 text-center whitespace-nowrap">Status</th>
-                    <th className="py-2.5 px-1 text-center whitespace-nowrap w-8">Action</th>
+                    <th className="py-2.5 px-1 text-right">Req. Qty</th>
+                    <th className="py-2.5 px-1 text-right">Live Stock</th>
+                    <th className="py-2.5 px-1 text-right">Prior Committed</th>
+                    <th className="py-2.5 px-1 text-right">Pipeline Qty</th>
+                    <th className="py-2.5 px-1 text-right">Avail. Qty</th>
+                    <th className="py-2.5 px-1 text-center">Issue Qty</th>
+                    <th className="py-2.5 px-1 text-right">Shortfall</th>
+                    <th className="py-2.5 px-1 text-center">UOM</th>
+                    <th className="py-2.5 px-1 text-right">Rate (₹)</th>
+                    <th className="py-2.5 px-1 text-right">Est. Cost (₹)</th>
+                    <th className="py-2.5 px-1 text-center">Status</th>
+                    <th className="py-2.5 px-1.5 text-center w-8">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredIngredients.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="py-12 text-center text-xs text-slate-500">
+                      <td colSpan={14} className="py-12 text-center text-xs text-slate-500">
                         No store indent ingredients found for this production plan.
                       </td>
                     </tr>
@@ -1550,117 +1516,166 @@ export const MaterialSourcing = () => {
                     filteredIngredients.map((item) => {
                       const isShortfall = item.shortfall > 0 || item.status === 'SHORTFALL';
                       const isSelected = selectedItemIds.has(item.id);
-                      const validRowStore =
-                        storeOptions && storeOptions.length > 0
-                          ? storeOptions.some((st) => (st.name || st.label || st) === item.issueStore)
-                            ? item.issueStore
-                            : storeOptions.some((st) => (st.name || st.label || st) === issueStore)
-                              ? issueStore
-                              : storeOptions[0]?.name || storeOptions[0]?.label || storeOptions[0] || ''
-                          : !isKitchenName(item.issueStore)
-                            ? item.issueStore
-                            : !isKitchenName(issueStore)
-                              ? issueStore
-                              : '';
+                      const procRefs = Array.isArray(item.openProcurementReferences)
+                        ? item.openProcurementReferences
+                        : [];
+                      const isProcExpanded =
+                        procRefs.length > 0 && expandedProcurementIds.has(item.id);
 
                       return (
-                        <tr
-                          key={item.id}
-                          className={`group hover:bg-slate-50/50 transition ${!isSelected ? 'opacity-60 bg-gray-50/30' : ''
-                            }`}
-                        >
-                          <td className="sticky left-0 bg-white group-hover:bg-slate-50 z-10 py-2 px-2 text-center whitespace-nowrap">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => handleToggleSelectItem(item.id)}
-                              className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
-                            />
-                          </td>
-                          <td className="sticky left-8 bg-white group-hover:bg-slate-50 z-10 py-2 px-2.5 font-bold text-gray-900 whitespace-nowrap border-r border-slate-100 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
-                            {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
-                          </td>
-                          <td className="py-2 px-1.5 text-gray-600 font-medium whitespace-nowrap text-[11px]">
-                            {item.category}
-                          </td>
-                          <td className="py-2 px-1.5 whitespace-nowrap">
-                            <select
-                              value={validRowStore}
-                              onChange={(e) => handleItemStoreChange(item.id, e.target.value)}
-                              className="h-7 w-24 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer shadow-2xs hover:border-gray-300"
-                              title={validRowStore}
-                            >
-                              {storeOptions && storeOptions.length > 0 ? (
-                                storeOptions.map((st) => (
-                                  <option key={st.id || st.name} value={st.name || st.label || st}>
-                                    {st.name || st.label || st}
-                                  </option>
-                                ))
-                              ) : (
-                                validRowStore && (
-                                  <option value={validRowStore}>{validRowStore}</option>
-                                )
-                              )}
-                            </select>
-                          </td>
-                          <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
-                            {item.requiredQty}
-                          </td>
-                          <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
-                            {item.baseUom}
-                          </td>
-                          <td className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap">
-                            {item.availableStore}
-                          </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              <span className="font-bold text-gray-900">
-                                {item.issueQty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => openIngredientModal(item, 'edit')}
-                                title="Edit issue quantity per recipe in item modal"
-                                className="p-1 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
-                              >
-                                <Pencil size={12} />
-                              </button>
-                            </div>
-                          </td>
-                          <td
-                            className={`py-2 px-1.5 text-right font-bold whitespace-nowrap ${isShortfall ? 'text-rose-600' : 'text-emerald-600'
+                        <React.Fragment key={item.id}>
+                          <tr
+                            className={`group hover:bg-slate-50/50 transition ${!isSelected ? 'opacity-60 bg-gray-50/30' : ''
                               }`}
                           >
-                            {item.shortfall}
-                          </td>
-                          <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
-                            ₹{item.rate}
-                          </td>
-                          <td className="py-2 px-1.5 text-right font-bold text-gray-900 whitespace-nowrap">
-                            ₹{Number(item.estimatedCost || 0).toLocaleString('en-IN')}
-                          </td>
-                          <td className="py-2 px-1.5 text-center whitespace-nowrap">
-                            {isShortfall ? (
-                              <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200">
-                                SHORTFALL
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
-                                AVAILABLE
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-1 text-center whitespace-nowrap w-8">
-                            <button
-                              type="button"
-                              title="View Ingredient Details"
-                              onClick={() => openIngredientModal(item, 'view')}
-                              className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                            <td className="py-2 px-1.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleSelectItem(item.id)}
+                                className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-2 px-2 max-w-[180px]">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span
+                                  className="font-bold text-gray-900 truncate"
+                                  title={item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || ''}
+                                >
+                                  {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
+                                </span>
+                                {procRefs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleProcurementRow(item.id)}
+                                    title={
+                                      isProcExpanded
+                                        ? 'Hide open procurement references'
+                                        : `Show open procurement references (${procRefs.length})`
+                                    }
+                                    className={`p-0.5 rounded-md transition cursor-pointer shrink-0 ${
+                                      isProcExpanded
+                                        ? 'bg-blue-100 text-[#084E92]'
+                                        : 'text-slate-400 hover:text-[#084E92] hover:bg-blue-50'
+                                    }`}
+                                  >
+                                    {isProcExpanded ? (
+                                      <ChevronUp size={13} />
+                                    ) : (
+                                      <ChevronDown size={13} />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-medium text-slate-400 truncate">
+                                {item.category}
+                              </div>
+                            </td>
+                            <td className="py-2 px-1 text-right font-semibold text-gray-800 whitespace-nowrap">
+                              {item.requiredQty}
+                            </td>
+                            <td className="py-2 px-1 text-right font-medium text-gray-700 whitespace-nowrap">
+                              {item.liveStockQty ?? 0}
+                            </td>
+                            <td className="py-2 px-1 text-right font-medium text-amber-700 whitespace-nowrap">
+                              {item.priorCommittedQty ?? 0}
+                            </td>
+                            <td className="py-2 px-1 text-right font-medium text-[#084E92] whitespace-nowrap">
+                              {item.pipelineInboundQty ?? 0}
+                            </td>
+                            <td className="py-2 px-1 text-right font-semibold text-gray-800 whitespace-nowrap">
+                              {item.availableStore}
+                            </td>
+                            <td className="py-2 px-1 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <span className="font-bold text-gray-900">
+                                  {item.issueQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openIngredientModal(item, 'edit')}
+                                  title="Edit issue quantity per recipe in item modal"
+                                  className="p-0.5 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                                >
+                                  <Pencil size={11} />
+                                </button>
+                              </div>
+                            </td>
+                            <td
+                              className={`py-2 px-1 text-right font-bold whitespace-nowrap ${isShortfall ? 'text-rose-600' : 'text-emerald-600'
+                                }`}
                             >
-                              <Eye size={15} />
-                            </button>
-                          </td>
-                        </tr>
+                              {item.shortfall}
+                            </td>
+                            <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[10px]">
+                              {item.baseUom}
+                            </td>
+                            <td className="py-2 px-1 text-right font-semibold text-gray-800 whitespace-nowrap">
+                              ₹{item.rate}
+                            </td>
+                            <td className="py-2 px-1 text-right font-bold text-gray-900 whitespace-nowrap">
+                              ₹{Number(item.estimatedShortfallCost ?? 0).toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 px-1 text-center whitespace-nowrap">
+                              {isShortfall ? (
+                                <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase">
+                                  SHORTFALL
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase">
+                                  AVAILABLE
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 text-center w-8">
+                              <button
+                                type="button"
+                                title="View Ingredient Details"
+                                onClick={() => openIngredientModal(item, 'view')}
+                                className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                              >
+                                <Eye size={15} />
+                              </button>
+                            </td>
+                          </tr>
+
+                          {isProcExpanded && (
+                            <tr className="bg-blue-50/30 border-b border-blue-100/80">
+                              <td colSpan={14} className="px-4 py-2.5">
+                                <div className="flex flex-col gap-1.5">
+                                  <div className="flex items-center gap-3 flex-wrap text-[11px]">
+                                    <span className="font-bold text-[#084E92] uppercase tracking-wide">
+                                      Open Procurement References ({procRefs.length})
+                                    </span>
+                                    {(Number(item.openPrQty || 0) > 0 || Number(item.openPoQty || 0) > 0) && (
+                                      <span className="text-slate-500">
+                                        Open PR:{' '}
+                                        <strong className="text-slate-800">
+                                          {item.openPrQty ?? 0} {item.baseUom}
+                                        </strong>
+                                        {' · '}
+                                        Open PO:{' '}
+                                        <strong className="text-slate-800">
+                                          {item.openPoQty ?? 0} {item.baseUom}
+                                        </strong>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {procRefs.map((refStr, rIdx) => (
+                                      <span
+                                        key={`${item.id}-ref-${rIdx}`}
+                                        className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-blue-200/80 text-[11px] font-medium text-slate-700 shadow-2xs"
+                                      >
+                                        {refStr}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       );
                     })
                   )}
@@ -1691,7 +1706,7 @@ export const MaterialSourcing = () => {
             </button>
             <button
               type="button"
-              onClick={() => handleSaveStoreIndent(true)}
+              onClick={() => setShowExecuteConfirmModal(true)}
               disabled={saving}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
             >
@@ -1754,9 +1769,6 @@ export const MaterialSourcing = () => {
               items: loadedItems,
             },
           }));
-          if (ingredientModalMode === 'edit' && Array.isArray(loadedItems) && loadedItems.length > 0) {
-            syncIngredientIssueFromUsages(selectedIngredientForModal.id, loadedItems);
-          }
         }}
         onUpdateUsageIssueQty={(usageKey, newVal) => {
           if (!selectedIngredientForModal) return;
@@ -1764,6 +1776,94 @@ export const MaterialSourcing = () => {
         }}
         onClose={() => setSelectedIngredientForModal(null)}
       />
+
+      {showExecuteConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-2xl p-6 space-y-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-execute-production-title"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0 border border-blue-200">
+                  <CheckCircle2 size={18} />
+                </div>
+                <div className="space-y-1">
+                  <h3 id="confirm-execute-production-title" className="text-sm font-bold text-slate-900">
+                    Confirm &amp; Execute Production
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Are you sure you want to confirm and execute production plan{' '}
+                    <strong className="text-slate-900">{planCode}</strong>?
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setShowExecuteConfirmModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
+                aria-label="Close confirmation"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100 text-center text-[11px]">
+              <div>
+                <span className="text-slate-500 block">Ingredients</span>
+                <strong className="text-slate-900 text-xs">{totalIngredientsCount}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Shortfalls</span>
+                <strong className={`text-xs ${shortfallCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  {shortfallCount}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Issue Store</span>
+                <strong className="text-slate-900 text-xs truncate block" title={issueStore || '—'}>
+                  {issueStore || '—'}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setShowExecuteConfirmModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  await handleSaveStoreIndent(true);
+                  setShowExecuteConfirmModal(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    Executing...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={14} />
+                    Yes, Confirm &amp; Execute
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Container>
   );
 };

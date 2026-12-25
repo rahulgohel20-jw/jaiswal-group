@@ -1,5 +1,5 @@
 import { ArrowLeft, Building2, ClipboardList, Info, MapPin, Save, Store, Users, Wrench } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useLocation } from 'react-router';
 import { Container } from "@/components/common/container";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -7,13 +7,16 @@ import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import SearchableSelect from '../../../utils/SearchableSelect';
 import {
-    getAllAssets,
     getRegisteredCompany,
     createAssetMaintenance,
     updateAssetMaintenance,
     getAllAssetsMaintenance,
     getAssetMaintenanceById,
+    getAssetById,
+    getAssignmentsByAssetId,
+    getAllActiveAssignAssets,
 } from '../../../services/apiServices';
+import { usePaginatedAssets } from '@/hooks/usePaginatedAssets';
 import { getUserIdFromToken } from '../../../utils/auth';
 
 const inputCls =
@@ -50,12 +53,159 @@ const toInputDate = (apiDate) => {
     return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
 };
 
-const unwrapList = (response) => response?.data?.data ?? response?.data ?? [];
+const unwrapList = (response) => {
+    const raw = response?.data?.data ?? response?.data?.content ?? response?.data ?? [];
+    return Array.isArray(raw) ? raw : [];
+};
 
-const mapAssetToOption = (asset) => ({
-    value: String(asset.id),
-    label: asset.assetCode ? `${asset.assetCode} — ${asset.itemName}` : (asset.itemName ?? `Asset ${asset.id}`),
-});
+const extractAssignmentsForAsset = (response, assetId) => {
+    const payload = response?.data?.data ?? response?.data ?? response;
+    if (!payload) return [];
+    let list = [];
+    if (Array.isArray(payload)) {
+        list = payload;
+    } else if (Array.isArray(payload?.content)) {
+        list = payload.content;
+    } else if (typeof payload === 'object') {
+        const byKey = payload[String(assetId)] ?? payload[Number(assetId)];
+        if (Array.isArray(byKey)) {
+            list = byKey;
+        } else if (byKey && typeof byKey === 'object') {
+            list = [byKey];
+        } else if (payload.assetId != null || payload.companiesId != null || payload.organizationId != null) {
+            list = [payload];
+        }
+    }
+    const matching = list.filter((item) => item && (item.assetId == null || Number(item.assetId) === Number(assetId)));
+    const activeFirst = matching.filter((item) => item.active !== false && item.isActive !== false);
+    return activeFirst.length > 0 ? activeFirst : matching;
+};
+
+const resolveCompanyAndUnitFromSources = (sources = [], organizations = []) => {
+    if (!Array.isArray(organizations) || organizations.length === 0) return null;
+
+    const flatSources = [];
+    (sources ?? []).forEach((src) => {
+        if (!src || typeof src !== 'object') return;
+        flatSources.push(src);
+        const nestedAssigns = Array.isArray(src.assignments)
+            ? src.assignments
+            : Array.isArray(src.assetAssignments)
+                ? src.assetAssignments
+                : [];
+        nestedAssigns.forEach((a) => {
+            if (a && typeof a === 'object' && a.active !== false && a.isActive !== false) {
+                flatSources.push(a);
+            }
+        });
+    });
+
+    const candidateIds = [];
+    flatSources.forEach((src) => {
+        [
+            src.outletId,
+            src.unitId,
+            src.companiesId,
+            src.assignedOrganizationId,
+            src.assignedOrgId,
+            src.organizationId,
+            src.orgId,
+            src.companyId,
+            src.outlet?.id,
+            src.unit?.id,
+            src.organization?.id,
+            src.company?.id,
+        ].forEach((val) => {
+            if (val != null && val !== '' && Number(val) > 0) {
+                candidateIds.push(String(val));
+            }
+        });
+    });
+
+    let matchedOutlet = null;
+    let matchedCompanyOrGroup = null;
+
+    for (const cid of candidateIds) {
+        const org = organizations.find((o) => String(o.id) === cid);
+        if (!org) continue;
+        if (org.orgType === 'OUTLET' && !matchedOutlet) {
+            matchedOutlet = org;
+        } else if ((org.orgType === 'SUB_COMPANY' || org.orgType === 'GROUP') && !matchedCompanyOrGroup) {
+            matchedCompanyOrGroup = org;
+        }
+    }
+
+    if (matchedOutlet) {
+        const parentCompany =
+            matchedOutlet.parentId != null
+                ? organizations.find((o) => String(o.id) === String(matchedOutlet.parentId))
+                : null;
+        return {
+            company: parentCompany
+                ? String(parentCompany.id)
+                : matchedCompanyOrGroup
+                    ? String(matchedCompanyOrGroup.id)
+                    : (matchedOutlet.parentId != null ? String(matchedOutlet.parentId) : ''),
+            unit: String(matchedOutlet.id),
+        };
+    }
+
+    if (matchedCompanyOrGroup) {
+        return {
+            company: String(matchedCompanyOrGroup.id),
+            unit: '',
+        };
+    }
+
+    // Fallback by organization/unit name if IDs were not included on the asset/assignment payload
+    const candidateNames = [];
+    flatSources.forEach((src) => {
+        [
+            src.unitName,
+            src.outletName,
+            src.companiesName,
+            src.organizationName,
+            src.orgName,
+            src.companyName,
+        ].forEach((name) => {
+            const trimmed = String(name ?? '').trim().toLowerCase();
+            if (trimmed && trimmed !== '-' && trimmed !== '—') {
+                candidateNames.push(trimmed);
+            }
+        });
+    });
+
+    for (const cname of candidateNames) {
+        const org = organizations.find((o) => {
+            const orgName = String(o.companyNameEnglish || o.organizationName || o.name || '').trim().toLowerCase();
+            return orgName && orgName === cname;
+        });
+        if (!org) continue;
+        if (org.orgType === 'OUTLET' && !matchedOutlet) {
+            matchedOutlet = org;
+        } else if ((org.orgType === 'SUB_COMPANY' || org.orgType === 'GROUP') && !matchedCompanyOrGroup) {
+            matchedCompanyOrGroup = org;
+        }
+    }
+
+    if (matchedOutlet) {
+        return {
+            company: matchedOutlet.parentId != null
+                ? String(matchedOutlet.parentId)
+                : (matchedCompanyOrGroup ? String(matchedCompanyOrGroup.id) : ''),
+            unit: String(matchedOutlet.id),
+        };
+    }
+
+    if (matchedCompanyOrGroup) {
+        return {
+            company: String(matchedCompanyOrGroup.id),
+            unit: '',
+        };
+    }
+
+    return null;
+};
 
 
 const mapMaintenanceToForm = (record) => ({
@@ -99,8 +249,18 @@ const AddAssetsMaintenanceLog = () => {
     const [errors, setErrors] = useState({});
     const [submitting, setSubmitting] = useState(false);
 
-    const [assets, setAssets] = useState([]);
-    const [loadingAssets, setLoadingAssets] = useState(false);
+    const {
+        assets,
+        assetOptions,
+        loading: loadingAssets,
+        loadingMore: loadingAssetsMore,
+        hasMore: hasMoreAssets,
+        handleSearch: handleAssetSearch,
+        handleLoadMore: handleLoadMoreAssets,
+    } = usePaginatedAssets({
+        pageSize: 20,
+        selectedAssetId: form.assetId,
+    });
 
     const [organizations, setOrganizations] = useState([]);
     const [loadingOrganizations, setLoadingOrganizations] = useState(false);
@@ -108,23 +268,10 @@ const AddAssetsMaintenanceLog = () => {
     const [fetchedRecord, setFetchedRecord] = useState( null);
     const [loadingRecord, setLoadingRecord] = useState(false);
 
-    // Load asset list once
-    useEffect(() => {
-        const loadAssets = async () => {
-            setLoadingAssets(true);
-
-            try {
-                const response = await getAllAssets();
-                setAssets(unwrapList(response));
-            } catch (error) {
-                console.error(error);
-            } finally {
-                setLoadingAssets(false);
-            }
-        };
-
-        loadAssets();
-    }, []);
+    const assetLookupSeqRef = useRef(0);
+    const activeAssignmentsCacheRef = useRef(null);
+    const autoFilledFromAssetRef = useRef(false);
+    const pendingAssetSourcesRef = useRef(null);
 
     // Load the full Group/Company/Outlet org list once
     useEffect(() => {
@@ -198,11 +345,6 @@ const AddAssetsMaintenanceLog = () => {
         }
     }, [fetchedRecord, organizations]);
 
-    const assetOptions = useMemo(
-        () => (assets ?? []).map(mapAssetToOption),
-        [assets],
-    );
-
     // "Company" dropdown = Group + Company (SUB_COMPANY) orgs only.
     const companyOptions = useMemo(
         () =>
@@ -223,21 +365,59 @@ const AddAssetsMaintenanceLog = () => {
 
         if (selectedCompanyOrg.orgType === 'SUB_COMPANY') {
             return (organizations ?? [])
-                .filter((o) => o.orgType === 'OUTLET' && o.parentId === selectedCompanyOrg.id)
+                .filter((o) => o.orgType === 'OUTLET' && String(o.parentId) === String(selectedCompanyOrg.id))
                 .map((o) => ({ value: String(o.id), label: o.companyNameEnglish }));
         }
 
-        // GROUP: outlets belonging to any company under this group.
+        // GROUP: outlets belonging to any company under this group (or directly under the group).
         const companyIds = new Set(
             (organizations ?? [])
-                .filter((o) => o.orgType === 'SUB_COMPANY' && o.parentId === selectedCompanyOrg.id)
-                .map((o) => o.id),
+                .filter((o) => o.orgType === 'SUB_COMPANY' && String(o.parentId) === String(selectedCompanyOrg.id))
+                .map((o) => String(o.id)),
         );
 
         return (organizations ?? [])
-            .filter((o) => o.orgType === 'OUTLET' && companyIds.has(o.parentId))
+            .filter(
+                (o) =>
+                    o.orgType === 'OUTLET' &&
+                    (String(o.parentId) === String(selectedCompanyOrg.id) || companyIds.has(String(o.parentId))),
+            )
             .map((o) => ({ value: String(o.id), label: o.companyNameEnglish }));
     }, [organizations, selectedCompanyOrg]);
+
+    const applyResolvedAssetOrg = useCallback(
+        (sources) => {
+            const resolved = resolveCompanyAndUnitFromSources(sources, organizations);
+            if (resolved) {
+                autoFilledFromAssetRef.current = true;
+                setForm((prev) => ({
+                    ...prev,
+                    company: resolved.company,
+                    unit: resolved.unit,
+                }));
+                setErrors((prev) => ({ ...prev, company: undefined, unit: undefined }));
+                return true;
+            }
+            return false;
+        },
+        [organizations],
+    );
+
+    // If user selected an asset while organizations were still loading, apply once organizations arrive
+    useEffect(() => {
+        const pending = pendingAssetSourcesRef.current;
+        if (!pending || organizations.length === 0) return;
+        if (String(pending.assetId) !== String(form.assetId)) {
+            pendingAssetSourcesRef.current = null;
+            return;
+        }
+        const applied = applyResolvedAssetOrg(pending.sources);
+        if (!applied && autoFilledFromAssetRef.current) {
+            autoFilledFromAssetRef.current = false;
+            setForm((prev) => ({ ...prev, company: '', unit: '' }));
+        }
+        pendingAssetSourcesRef.current = null;
+    }, [organizations, form.assetId, applyResolvedAssetOrg]);
 
     const set = (key, value) => {
         setForm((prev) => ({
@@ -252,18 +432,115 @@ const AddAssetsMaintenanceLog = () => {
         set(name, value);
     };
 
-    const handleAssetChange = (e) => {
-        set('assetId', e.target.value);
+    const handleAssetChange = async (e) => {
+        const newAssetId = e.target.value;
+        const seq = ++assetLookupSeqRef.current;
+
+        set('assetId', newAssetId);
+
+        if (!newAssetId) {
+            pendingAssetSourcesRef.current = null;
+            if (autoFilledFromAssetRef.current) {
+                autoFilledFromAssetRef.current = false;
+                setForm((prev) => ({ ...prev, company: '', unit: '' }));
+            }
+            return;
+        }
+
+        const listedAsset = (assets ?? []).find((a) => String(a.id) === String(newAssetId)) ?? null;
+        const immediateResolved = listedAsset && organizations.length > 0
+            ? resolveCompanyAndUnitFromSources([listedAsset], organizations)
+            : null;
+
+        if (immediateResolved) {
+            applyResolvedAssetOrg([listedAsset]);
+            // If we already found a specific OUTLET unit on the listed asset, no extra assignment fetch needed
+            if (immediateResolved.unit) {
+                pendingAssetSourcesRef.current = null;
+                return;
+            }
+        }
+
+        try {
+            const [assignRes, detailRes] = await Promise.allSettled([
+                getAssignmentsByAssetId(newAssetId, { skipGlobalToast: true, skipGlobalLoader: true }),
+                getAssetById(newAssetId),
+            ]);
+
+            if (seq !== assetLookupSeqRef.current) return;
+
+            const assetAssignments =
+                assignRes.status === 'fulfilled'
+                    ? extractAssignmentsForAsset(assignRes.value, newAssetId)
+                    : [];
+            const detailAsset =
+                detailRes.status === 'fulfilled'
+                    ? (detailRes.value?.data?.data ?? detailRes.value?.data ?? null)
+                    : null;
+
+            const combinedSources = [
+                ...assetAssignments,
+                ...(detailAsset ? [detailAsset] : []),
+                ...(listedAsset ? [listedAsset] : []),
+            ];
+
+            let matched = organizations.length > 0
+                ? resolveCompanyAndUnitFromSources(combinedSources, organizations)
+                : null;
+
+            // Fallback: fetch active assignments list (cached) when asset detail & /assets/assignments have no org
+            if (!matched && assetAssignments.length === 0) {
+                try {
+                    if (!Array.isArray(activeAssignmentsCacheRef.current)) {
+                        const allAssignRes = await getAllActiveAssignAssets();
+                        activeAssignmentsCacheRef.current = unwrapList(allAssignRes);
+                    }
+                    if (seq !== assetLookupSeqRef.current) return;
+
+                    const fallbackMatches = (activeAssignmentsCacheRef.current ?? []).filter(
+                        (a) => Number(a.assetId) === Number(newAssetId) && a.active !== false,
+                    );
+                    if (fallbackMatches.length > 0) {
+                        combinedSources.unshift(...fallbackMatches);
+                        matched = organizations.length > 0
+                            ? resolveCompanyAndUnitFromSources(combinedSources, organizations)
+                            : null;
+                    }
+                } catch {
+                    // Ignore fallback failure; user can still select company/unit manually
+                }
+            }
+
+            if (seq !== assetLookupSeqRef.current) return;
+
+            if (organizations.length === 0) {
+                pendingAssetSourcesRef.current = { assetId: newAssetId, sources: combinedSources };
+                return;
+            }
+
+            if (matched) {
+                applyResolvedAssetOrg(combinedSources);
+            } else if (autoFilledFromAssetRef.current) {
+                autoFilledFromAssetRef.current = false;
+                setForm((prev) => ({ ...prev, company: '', unit: '' }));
+            }
+        } catch (err) {
+            console.error('Failed to auto-fill company and unit for asset:', err);
+        }
     };
 
     // Switching Company resets Unit, since Unit is scoped under Company.
     const handleCompanyChange = (e) => {
         const newCompanyId = e.target.value;
+        autoFilledFromAssetRef.current = false;
+        pendingAssetSourcesRef.current = null;
         setForm((prev) => ({ ...prev, company: newCompanyId, unit: '' }));
         setErrors((prev) => ({ ...prev, company: undefined }));
     };
 
     const handleUnitChange = (e) => {
+        autoFilledFromAssetRef.current = false;
+        pendingAssetSourcesRef.current = null;
         set('unit', e.target.value);
     };
 
@@ -340,6 +617,9 @@ const AddAssetsMaintenanceLog = () => {
                 await createAssetMaintenance(payload);
 
                 if (addAnother) {
+                    assetLookupSeqRef.current += 1;
+                    autoFilledFromAssetRef.current = false;
+                    pendingAssetSourcesRef.current = null;
                     setForm(initialForm);
                 } else {
                     navigate('/assets/asset-maintenance');
@@ -353,6 +633,9 @@ const AddAssetsMaintenanceLog = () => {
     };
 
     const handleReset = () => {
+        assetLookupSeqRef.current += 1;
+        autoFilledFromAssetRef.current = false;
+        pendingAssetSourcesRef.current = null;
         if (isEditMode && fetchedRecord) {
             setForm((prev) => ({ ...prev, ...mapMaintenanceToForm(fetchedRecord) }));
         } else {
@@ -413,9 +696,13 @@ const AddAssetsMaintenanceLog = () => {
                                     name="assetId"
                                     value={form.assetId}
                                     onChange={handleAssetChange}
-                                    placeholder={loadingAssets ? "Loading assets..." : "Select Asset..."}
+                                    placeholder={loadingAssets && assetOptions.length === 0 ? "Loading assets..." : "Select Asset..."}
                                     options={assetOptions}
-                                    disabled={loadingAssets}
+                                    onSearch={handleAssetSearch}
+                                    onLoadMore={handleLoadMoreAssets}
+                                    hasMore={hasMoreAssets}
+                                    loading={loadingAssets}
+                                    loadingMore={loadingAssetsMore}
                                     hasError={!!errors.assetId}
                                 />
                                 {errors.assetId && (

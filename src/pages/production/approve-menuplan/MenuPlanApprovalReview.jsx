@@ -3496,7 +3496,11 @@ const MenuPlanApprovalReviewContent = () => {
                     dayStatus
                   );
                   const isChecked = selectedDayIdsForApproval.includes(Number(day.id));
-                  const dateObj = new Date(day.planDate);
+                  const ymd = String(day.planDate || '').split('T')[0].split('-').map(Number);
+                  const dateObj =
+                    ymd.length === 3 && !ymd.some(Number.isNaN)
+                      ? new Date(ymd[0], ymd[1] - 1, ymd[2])
+                      : new Date(day.planDate);
                   const isCompactWeek = visibleDays.length >= 5;
                   const fullDayLabel = day.dayOfWeekName || day.dayOfWeek || '';
                   const displayDayLabel = isCompactWeek

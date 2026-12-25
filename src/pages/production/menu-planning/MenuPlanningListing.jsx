@@ -90,6 +90,12 @@ const EDITABLE_STATUSES = ['DRAFT', 'REJECTED'];
 
 const formatDateDot = (d) => {
   if (!d) return '';
+  if (typeof d === 'string') {
+    const parts = d.split('T')[0].trim().split('-');
+    if (parts.length === 3 && parts[0].length === 4) {
+      return `${parts[2].padStart(2, '0')}.${parts[1].padStart(2, '0')}.${parts[0]}`;
+    }
+  }
   const dateObj = typeof d === 'string' ? new Date(d) : d;
   if (isNaN(dateObj.getTime())) return '';
   const day = String(dateObj.getDate()).padStart(2, '0');

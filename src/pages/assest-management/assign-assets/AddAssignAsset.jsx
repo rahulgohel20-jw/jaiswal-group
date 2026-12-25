@@ -21,7 +21,7 @@ import {
   createAssignAsset,
   getActiveCompany,
   getAllActiveEmployees,
-  getAllActiveAssetsPaginated,
+  getAllActiveWithSearchPaginated,
   getAssignAssetById,
   updateAssignAsset,
   getAssetUnitLocationsByOrganization,
@@ -147,6 +147,7 @@ export const AssetMultiSelect = ({
   hasMore = false,
   totalCount = 0,
   onLoadMore,
+  onSearch,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -171,11 +172,12 @@ export const AssetMultiSelect = ({
   const filteredOptions = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return options;
-    return options.filter((o) =>
+    const localMatches = options.filter((o) =>
       (o.name ?? "").toLowerCase().includes(term) ||
       (o.code ?? "").toLowerCase().includes(term)
     );
-  }, [options, query]);
+    return onSearch && localMatches.length === 0 ? options : localMatches;
+  }, [options, query, onSearch]);
 
   const isSelected = (id) => selected.some((s) => String(s.id) === String(id));
 
@@ -257,7 +259,9 @@ export const AssetMultiSelect = ({
               if (!open) setOpen(true);
             }}
             onChange={(e) => {
-              setQuery(e.target.value);
+              const val = e.target.value;
+              setQuery(val);
+              onSearch?.(val);
               if (!open) setOpen(true);
             }}
             className="flex-1 min-w-24 bg-transparent text-sm text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
@@ -272,6 +276,7 @@ export const AssetMultiSelect = ({
                   e.stopPropagation();
                   onChange([]);
                   setQuery("");
+                  onSearch?.("");
                 }}
               />
             )}
@@ -389,6 +394,10 @@ const AddAssignAsset = () => {
   const assetPageRef = useRef(0);
   const hasMoreRef = useRef(true);
   const loadingMoreRef = useRef(false);
+  const assetSearchRef = useRef('');
+  const assetSearchTimerRef = useRef(null);
+  const assetReqSeqRef = useRef(0);
+  const [assetSearchTerm, setAssetSearchTerm] = useState('');
 
   const [hrmsUsers, setHrmsUsers] = useState([]);
   const [userPage, setUserPage] = useState(0);
@@ -422,10 +431,11 @@ const AddAssignAsset = () => {
 
   const [quantities, setQuantities] = useState({});
 
-  const PAGE_SIZE = 50;
+  const PAGE_SIZE = 20;
   const [totalAssetsCount, setTotalAssetsCount] = useState(0);
-  const fetchAssetsPage = async (pageToFetch = 0, isInitial = false) => {
-    if (loadingMoreRef.current) return;
+  const fetchAssetsPage = useCallback(async (pageToFetch = 0, isInitial = false, searchTerm = assetSearchRef.current) => {
+    if (!isInitial && loadingMoreRef.current) return;
+    const reqSeq = ++assetReqSeqRef.current;
     try {
       if (isInitial) {
         setLoadingAssets(true);
@@ -434,10 +444,22 @@ const AddAssignAsset = () => {
         setLoadingAssetsMore(true);
       }
 
-      const res = await getAllActiveAssetsPaginated(pageToFetch, PAGE_SIZE);
-      const pageData = res?.data?.data ?? res?.data;
-      const content = pageData?.content || [];
-      const isLast = pageData?.last ?? (content.length < PAGE_SIZE);
+      const res = await getAllActiveWithSearchPaginated({
+        page: pageToFetch,
+        size: PAGE_SIZE,
+        search: (searchTerm || '').trim() || undefined,
+      });
+      if (reqSeq !== assetReqSeqRef.current) return;
+
+      const pageData = res?.data?.data ?? res?.data ?? {};
+      const content = Array.isArray(pageData?.content) ? pageData.content : [];
+      const totalPages = Number(pageData?.totalPages ?? 0);
+      const isLast =
+        pageData?.last !== undefined
+          ? Boolean(pageData.last)
+          : totalPages > 0
+            ? pageToFetch + 1 >= totalPages
+            : content.length < PAGE_SIZE;
 
       // Capture totalElements from backend
       if (pageData?.totalElements != null) {
@@ -446,10 +468,7 @@ const AddAssignAsset = () => {
 
       setAssets((prev) => {
         if (pageToFetch === 0) {
-          const currentLoaded = content;
-          const currentIds = new Set(currentLoaded.map((a) => String(a.id)));
-          const preserved = prev.filter((a) => !currentIds.has(String(a.id)));
-          return [...preserved, ...currentLoaded];
+          return content;
         }
         const existingIds = new Set(prev.map((a) => String(a.id)));
         const newUnique = content.filter((a) => !existingIds.has(String(a.id)));
@@ -462,18 +481,39 @@ const AddAssignAsset = () => {
       hasMoreRef.current = !isLast;
       setHasMoreAssets(!isLast);
     } catch (err) {
-      console.error('Failed to load paginated assets:', err);
+      if (reqSeq === assetReqSeqRef.current) {
+        console.error('Failed to load paginated assets:', err);
+      }
     } finally {
-      if (isInitial) setLoadingAssets(false);
+      if (reqSeq === assetReqSeqRef.current) {
+        setLoadingAssets(false);
+      }
       loadingMoreRef.current = false;
       setLoadingAssetsMore(false);
     }
-  };
+  }, []);
 
   const handleLoadMoreAssets = useCallback(() => {
     if (hasMoreRef.current && !loadingMoreRef.current) {
-      fetchAssetsPage(assetPageRef.current + 1, false);
+      fetchAssetsPage(assetPageRef.current + 1, false, assetSearchRef.current);
     }
+  }, [fetchAssetsPage]);
+
+  const handleAssetSearch = useCallback((term) => {
+    const trimmed = (term ?? '').trim();
+    if (assetSearchTimerRef.current) clearTimeout(assetSearchTimerRef.current);
+    if (trimmed === assetSearchRef.current) return;
+    assetSearchTimerRef.current = setTimeout(() => {
+      assetSearchRef.current = trimmed;
+      setAssetSearchTerm(trimmed);
+      fetchAssetsPage(0, true, trimmed);
+    }, 350);
+  }, [fetchAssetsPage]);
+
+  useEffect(() => {
+    return () => {
+      if (assetSearchTimerRef.current) clearTimeout(assetSearchTimerRef.current);
+    };
   }, []);
 
   const handleAssetQuantityChange = (assetId, val, maxAvailable) => {
@@ -723,14 +763,16 @@ const AddAssignAsset = () => {
   // Combine fetched assets and selected assets so loaded items never disappear from options
   const assetOptions = useMemo(() => {
     const list = [...(assets ?? [])];
-    const existingIds = new Set(list.map((a) => String(a.id)));
-    selectedAssets.forEach((sel) => {
-      if (!existingIds.has(String(sel.id))) {
-        list.push(sel);
-      }
-    });
+    if (!assetSearchTerm) {
+      const existingIds = new Set(list.map((a) => String(a.id)));
+      selectedAssets.forEach((sel) => {
+        if (!existingIds.has(String(sel.id))) {
+          list.push(sel);
+        }
+      });
+    }
     return list.map((a) => extractAssetFields(a));
-  }, [assets, selectedAssets]);
+  }, [assets, selectedAssets, assetSearchTerm]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1355,11 +1397,12 @@ const AddAssignAsset = () => {
                   setSelectedAssets(newSelected);
                   set('quantity', '');
                 }}
-                disabled={loadingAssets && assets.length === 0}
-                loading={loadingAssetsMore || (loadingAssets && assets.length === 0)}
+                disabled={loadingAssets && assets.length === 0 && !assetSearchTerm}
+                loading={loadingAssetsMore || loadingAssets}
                 hasMore={hasMoreAssets}
                 totalCount={totalAssetsCount}
                 onLoadMore={handleLoadMoreAssets}
+                onSearch={handleAssetSearch}
               />
             </div>
 

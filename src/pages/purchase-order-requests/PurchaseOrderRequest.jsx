@@ -37,7 +37,7 @@ import { OrgTypes } from '@/constants/orgTypes';
 import { PO_STATUS_GROUP, PO_GROUPS, getPoStatusLabel } from './utils/poStatus';
 import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
 import { getManualPurchasesPaginated, deleteManualPurchase } from '@/services/apiServices';
-import { parseDateToInput } from '../manual-purchase/manualPurchaseUtils';
+import { getManualPurchaseStatusLabel, normalizeManualPurchaseStatus, parseDateToInput } from '../manual-purchase/manualPurchaseUtils';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
@@ -95,6 +95,7 @@ const STATUS_TEXT_COLORS = {
   Approved: 'text-emerald-600',
   Rejected: 'text-rose-600',
   Closed: 'text-gray-500',
+  Cancelled: 'text-gray-500',
 };
 
 const StatusBadge = ({ status }) => {
@@ -302,8 +303,7 @@ const PurchaseOrderRequest = () => {
   const isAllGroups = activeGroup === ALL_GROUP;
   const includesManualPurchases =
     canViewMp &&
-    !isAwaitingPoOnly &&
-    (isAllGroups || activeGroup === 'DRAFT' || activeGroup === 'APPROVED');
+    !isAwaitingPoOnly;
 
   // Manual/full refresh
   const loadData = useCallback(() => {
@@ -323,11 +323,7 @@ const PurchaseOrderRequest = () => {
       fetchByOutletandStatus(currentUnitId, targetStatus, pageParam, sizeParam, searchParam, sortBy, direction);
     }
 
-    if (
-      canViewMp &&
-      !isAwaitingPo &&
-      (isAll || activeGroup === 'DRAFT' || activeGroup === 'APPROVED')
-    ) {
+    if (canViewMp && !isAwaitingPo) {
       setMpLoading(true);
       const mpParams = {
         page: 0,
@@ -339,9 +335,10 @@ const PurchaseOrderRequest = () => {
         mpParams.outletId = resolvedMpOutletId;
         mpParams.organizationId = resolvedMpOutletId;
       }
-      if (activeGroup === 'DRAFT' || activeGroup === 'APPROVED') {
-        mpParams.status = activeGroup;
-      }
+      const mappedMpStatus = isAll
+        ? 'PENDING'
+        : GROUP_TO_STATUSES[activeGroup]?.[0] || activeGroup;
+      mpParams.status = mappedMpStatus === 'DRAFT' ? 'PENDING' : mappedMpStatus;
       if (searchParam) {
         mpParams.search = searchParam;
       }
@@ -363,8 +360,8 @@ const PurchaseOrderRequest = () => {
           const normalized = rawList
             .filter((mp) => mp && mp.id)
             .map((mp) => {
-              const statusUpper = String(mp.status || 'DRAFT').toUpperCase();
-              const isApproved = statusUpper === 'APPROVED';
+              const statusUpper = normalizeManualPurchaseStatus(mp.status);
+              const resolvedGroup = PO_STATUS_GROUP[statusUpper] || 'DRAFT';
               const resolvedMpUnitId =
                 mp.outletId && Number(mp.outletId) > 0
                   ? Number(mp.outletId)
@@ -374,7 +371,7 @@ const PurchaseOrderRequest = () => {
               return {
                 ...mp,
                 stage: STAGE.MANUAL_PURCHASE,
-                group: isApproved ? 'APPROVED' : 'DRAFT',
+                group: resolvedGroup,
                 rawStatus: statusUpper,
                 poCode:
                   mp.manualPurchaseCode ||
@@ -401,7 +398,7 @@ const PurchaseOrderRequest = () => {
                   mp.userName ||
                   mp.createdBy ||
                   '',
-                displayStatus: isApproved ? 'Approved' : 'Draft',
+                displayStatus: getManualPurchaseStatusLabel(statusUpper),
               };
             });
 
@@ -865,6 +862,7 @@ const PurchaseOrderRequest = () => {
       APPROVED: 0,
       CLOSED: 0,
       REJECTED: 0,
+      CANCELLED: 0,
     };
     (poRawList || []).forEach((p) => {
       const group = PO_STATUS_GROUP[p.rawStatus];

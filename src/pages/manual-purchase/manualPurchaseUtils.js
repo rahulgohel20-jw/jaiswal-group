@@ -1,8 +1,44 @@
 import { numberToWords } from '@/pages/purchase-order-requests/utils/taxUtils';
 
 export const MANUAL_PURCHASE_STATUS = {
-  DRAFT: 'DRAFT',
+  PENDING: 'PENDING',
+  SENT_FOR_APPROVAL: 'SENT_FOR_APPROVAL',
+  IN_PROGRESS: 'IN_PROGRESS',
   APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+};
+
+export const MANUAL_PURCHASE_STATUS_OPTIONS = [
+  { value: 'PENDING', label: 'Draft' },
+  { value: 'SENT_FOR_APPROVAL', label: 'Sent for Approval' },
+  { value: 'IN_PROGRESS', label: 'In Progress' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+];
+
+const MANUAL_PURCHASE_STATUS_LABELS = {
+  PENDING: 'Draft',
+  DRAFT: 'Draft',
+  SENT_FOR_APPROVAL: 'Sent for Approval',
+  IN_PROGRESS: 'In Progress',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+  CANCELLED: 'Cancelled',
+  CLOSED: 'Closed',
+};
+
+export const normalizeManualPurchaseStatus = (status) => {
+  const upper = String(status || 'PENDING').trim().toUpperCase();
+  if (!upper || upper === 'DRAFT') return MANUAL_PURCHASE_STATUS.PENDING;
+  return upper;
+};
+
+export const getManualPurchaseStatusLabel = (status) => {
+  const upper = String(status || '').trim().toUpperCase();
+  if (!upper) return 'Draft';
+  return MANUAL_PURCHASE_STATUS_LABELS[upper] || formatEnumLabel(upper);
 };
 
 export const PURCHASE_TYPES = [
@@ -20,9 +56,6 @@ export const PAYMENT_STATUSES = [
 export const MANUAL_PURCHASE_ITEM_TYPES = [
   { value: 'RAW_MATERIAL', label: 'Raw Material' },
   { value: 'ASSET', label: 'Asset' },
-  { value: 'SEMI_FINISHED', label: 'Semi Finished' },
-  { value: 'PACKAGING', label: 'Packaging' },
-  { value: 'KITCHEN_CONSUMABLE', label: 'Kitchen Consumable' },
   { value: 'MENU_ITEM', label: 'Menu Item' },
   { value: 'FINISHED_FOOD', label: 'Finished Food' },
 ];
@@ -47,8 +80,13 @@ export const ITEM_TYPE_BADGE_COLORS = {
 };
 
 export const STATUS_COLORS = {
+  PENDING: { text: 'text-amber-600', badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500' },
   DRAFT: { text: 'text-amber-600', badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500' },
+  SENT_FOR_APPROVAL: { text: 'text-blue-600', badge: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500' },
+  IN_PROGRESS: { text: 'text-indigo-600', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', dot: 'bg-indigo-500' },
   APPROVED: { text: 'text-emerald-600', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
+  REJECTED: { text: 'text-rose-600', badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500' },
+  CANCELLED: { text: 'text-gray-500', badge: 'bg-gray-100 text-gray-600 border-gray-200', dot: 'bg-gray-400' },
 };
 
 export const PAYMENT_STATUS_COLORS = {

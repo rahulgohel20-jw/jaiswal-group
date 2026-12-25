@@ -43,21 +43,28 @@ const WASTE_TYPES = [
   { value: 'OTHER', label: 'Other' },
 ];
 
-const normalizeImageList = (rawValue) => {
+const normalizeIncomingImageItems = (rawValue) => {
   if (typeof rawValue === 'string') {
     const trimmed = rawValue.trim();
-    return trimmed ? [trimmed] : [];
+    return trimmed ? [{ id: null, url: trimmed, file: null }] : [];
   }
   if (!Array.isArray(rawValue)) return [];
   return rawValue
     .map((img) => {
-      if (typeof img === 'string') return img.trim();
+      if (typeof img === 'string') {
+        const trimmed = img.trim();
+        return trimmed ? { id: null, url: trimmed, file: null } : null;
+      }
       if (img && typeof img === 'object') {
-        return String(
+        const url = String(
           img.url || img.imageUrl || img.path || img.filePath || img.dataUrl || ''
         ).trim();
+        if (!url) return null;
+        const rawId = img.id ?? img.imageId ?? null;
+        const numericId = rawId != null && Number(rawId) > 0 ? Number(rawId) : null;
+        return { id: numericId, url, file: null };
       }
-      return '';
+      return null;
     })
     .filter(Boolean);
 };
@@ -74,6 +81,9 @@ const normalizeIncomingEntry = (item, idx) => {
         : 0;
   const rawType = String(item.wasteType || 'PEELING').toUpperCase();
   const validType = WASTE_TYPES.some((w) => w.value === rawType) ? rawType : 'PEELING';
+  const imageItems = normalizeIncomingImageItems(
+    item.images ?? item.imageList ?? item.imageUrls ?? item.photoUrls ?? item.imageUrl
+  );
 
   return {
     localKey: `entry-${item.id || idx}-${idx}-${Date.now()}`,
@@ -81,6 +91,7 @@ const normalizeIncomingEntry = (item, idx) => {
     rawMaterialId: Number(item.rawMaterialId) || 0,
     rawMaterialName:
       item.rawMaterialName || item.ingredient || (item.rawMaterialId ? `Material #${item.rawMaterialId}` : ''),
+    brandId: item.brandId != null && Number(item.brandId) > 0 ? Number(item.brandId) : null,
     uom: item.uomSymbol || item.unitSymbol || item.unitName || item.uomName || item.uom || 'kg',
     unitId: Number(item.unitId ?? item.uomId) || 0,
     mealTypeId: Number(item.mealTypeId) || 0,
@@ -91,9 +102,9 @@ const normalizeIncomingEntry = (item, idx) => {
     wastePercentage: wastePct,
     wasteType: validType,
     remarks: item.remarks ?? '',
-    images: normalizeImageList(
-      item.imageUrl ?? item.images ?? item.imageList ?? item.imageUrls ?? item.photoUrls
-    ),
+    imageItems,
+    images: imageItems.map((img) => img.url),
+    deleteImageIds: [],
   };
 };
 
@@ -517,6 +528,7 @@ export const PreparationWasteEntry = () => {
         id: 0,
         rawMaterialId: Number(rm.id),
         rawMaterialName: rm.nameEnglish || rm.name || `Material #${rm.id}`,
+        brandId: rm.brandId != null && Number(rm.brandId) > 0 ? Number(rm.brandId) : null,
         uom,
         unitId: Number(rm.currentStock?.unitId ?? rm.unit?.id ?? rm.unitId) || 0,
         mealTypeId: Number(mealTypeId) || 0,
@@ -527,7 +539,9 @@ export const PreparationWasteEntry = () => {
         wastePercentage: 0,
         wasteType: 'PEELING',
         remarks: '',
+        imageItems: [],
         images: [],
+        deleteImageIds: [],
       },
     ]);
     setSelectedRawMaterialId('');
@@ -607,18 +621,28 @@ export const PreparationWasteEntry = () => {
           new Promise((resolve) => {
             const reader = new FileReader();
             reader.onload = () =>
-              resolve(typeof reader.result === 'string' ? reader.result : '');
-            reader.onerror = () => resolve('');
+              resolve(
+                typeof reader.result === 'string' && reader.result
+                  ? { id: null, url: reader.result, file }
+                  : null
+              );
+            reader.onerror = () => resolve(null);
             reader.readAsDataURL(file);
           })
       )
     ).then((results) => {
-      const added = results.filter(Boolean);
-      if (added.length === 0) return;
+      const addedItems = results.filter(Boolean);
+      if (addedItems.length === 0) return;
       setEntries((prev) =>
         prev.map((item) => {
           if (item.localKey !== localKey) return item;
-          return { ...item, images: [added[0]] };
+          const prevItems = Array.isArray(item.imageItems) ? item.imageItems : [];
+          const nextItems = [...prevItems, ...addedItems];
+          return {
+            ...item,
+            imageItems: nextItems,
+            images: nextItems.map((img) => img.url),
+          };
         })
       );
     });
@@ -629,8 +653,20 @@ export const PreparationWasteEntry = () => {
     setEntries((prev) =>
       prev.map((item) => {
         if (item.localKey !== localKey) return item;
-        const nextImages = (item.images || []).filter((_, idx) => idx !== imgIndex);
-        return { ...item, images: nextImages };
+        const prevItems = Array.isArray(item.imageItems) ? item.imageItems : [];
+        const removedItem = prevItems[imgIndex];
+        const prevDeleted = Array.isArray(item.deleteImageIds) ? item.deleteImageIds : [];
+        const nextDeleted =
+          removedItem?.id != null && Number(removedItem.id) > 0
+            ? Array.from(new Set([...prevDeleted, Number(removedItem.id)]))
+            : prevDeleted;
+        const nextItems = prevItems.filter((_, idx) => idx !== imgIndex);
+        return {
+          ...item,
+          imageItems: nextItems,
+          images: nextItems.map((img) => img.url),
+          deleteImageIds: nextDeleted,
+        };
       })
     );
     setImageModalState((prev) => {
@@ -708,38 +744,51 @@ export const PreparationWasteEntry = () => {
   const handleSavePrepWaste = async (isDraft) => {
     if (!validateEntries()) return;
 
-    const payload = {
-      entries: entries.map((item) => {
-        const issued = Number(item.issuedQuantity) || 0;
-        const waste = Number(item.wasteQuantity) || 0;
-        const actual = Math.max(0, Number(item.actualUsedQuantity) || 0);
-        const wastePct = issued > 0 ? Number(((waste / issued) * 100).toFixed(2)) : 0;
-        const resolvedImageUrl =
-          Array.isArray(item.images) && item.images.length > 0
-            ? String(item.images[0] || '')
-            : '';
+    const formData = new FormData();
+    formData.append('productionPlanId', String(Number(productionPlanId)));
+    formData.append('mealTypeId', String(Number(mealTypeId)));
+    formData.append('userId', String(Number(getUserIdFromToken()) || 1));
+    formData.append('isDraft', String(Boolean(isDraft)));
+    formData.append('notes', String(notes || '').trim());
 
-        return {
-          actualUsedQuantity: actual,
-          id: Number(item.id) || 0,
-          imageUrl: resolvedImageUrl,
-          issuedQuantity: issued,
-          materialSource: item.materialSource || 'RECIPE',
-          mealTypeId: Number(item.mealTypeId || mealTypeId) || 0,
-          rawMaterialId: Number(item.rawMaterialId) || 0,
-          remarks: String(item.remarks || '').trim(),
-          unitId: Number(item.unitId) || 0,
-          wastePercentage: wastePct,
-          wasteQuantity: waste,
-          wasteType: item.wasteType,
-        };
-      }),
-      isDraft: Boolean(isDraft),
-      mealTypeId: Number(mealTypeId),
-      notes: String(notes || '').trim(),
-      productionPlanId: Number(productionPlanId),
-      userId: Number(getUserIdFromToken()) || 1,
-    };
+    entries.forEach((item, idx) => {
+      const issued = Number(item.issuedQuantity) || 0;
+      const waste = Number(item.wasteQuantity) || 0;
+      const actual = Math.max(0, Number(item.actualUsedQuantity) || 0);
+      const wastePct = issued > 0 ? Number(((waste / issued) * 100).toFixed(2)) : 0;
+      const prefix = `entries[${idx}]`;
+
+      formData.append(`${prefix}.id`, String(Number(item.id) || 0));
+      formData.append(`${prefix}.rawMaterialId`, String(Number(item.rawMaterialId) || 0));
+      formData.append(`${prefix}.unitId`, String(Number(item.unitId) || 0));
+      formData.append(
+        `${prefix}.mealTypeId`,
+        String(Number(item.mealTypeId || mealTypeId) || 0)
+      );
+      if (item.brandId != null && Number(item.brandId) > 0) {
+        formData.append(`${prefix}.brandId`, String(Number(item.brandId)));
+      }
+      formData.append(`${prefix}.materialSource`, item.materialSource || 'RECIPE');
+      formData.append(`${prefix}.issuedQuantity`, String(issued));
+      formData.append(`${prefix}.actualUsedQuantity`, String(actual));
+      formData.append(`${prefix}.wasteQuantity`, String(waste));
+      formData.append(`${prefix}.wastePercentage`, String(wastePct));
+      formData.append(`${prefix}.wasteType`, item.wasteType);
+      formData.append(`${prefix}.remarks`, String(item.remarks || '').trim());
+
+      const newFiles = (item.imageItems || [])
+        .map((img) => img?.file)
+        .filter((file) => file instanceof File);
+
+      newFiles.forEach((file) => {
+        formData.append(`${prefix}.imageFiles`, file);
+      });
+
+      const deletedIds = Array.isArray(item.deleteImageIds) ? item.deleteImageIds : [];
+      deletedIds.forEach((delId) => {
+        formData.append(`${prefix}.deleteImageIds`, String(delId));
+      });
+    });
 
     if (isDraft) {
       setSavingDraft(true);
@@ -748,7 +797,7 @@ export const PreparationWasteEntry = () => {
     }
 
     try {
-      await SavePreWaste(payload);
+      await SavePreWaste(formData);
       notify.success(
         isDraft
           ? 'Preparation waste draft saved successfully!'
@@ -1072,10 +1121,11 @@ export const PreparationWasteEntry = () => {
                                   title="Add images for this item"
                                 >
                                   <ImagePlus size={13} />
-                                  <span>{(row.images || []).length > 0 ? 'Replace' : 'Add Image'}</span>
+                                  <span>{(row.images || []).length > 0 ? 'Add More' : 'Add Image'}</span>
                                   <input
                                     type="file"
                                     accept="image/png,image/jpeg,image/jpg,image/webp"
+                                    multiple
                                     className="hidden"
                                     onChange={(e) => {
                                       handleAddItemImages(row.localKey, e.target.files);

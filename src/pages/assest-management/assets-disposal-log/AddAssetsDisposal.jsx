@@ -11,7 +11,6 @@ import { usePagePermissions } from "@/utils/permissions";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import {
-    getAllAssets,
     getAllActiveEmployees,
     createAssetDisposal,
     updateAssetDisposal,
@@ -19,6 +18,7 @@ import {
     getAllActiveSubOutlets,
     getRegisteredCompany,
 } from "../../../services/apiServices";
+import { usePaginatedAssets } from "@/hooks/usePaginatedAssets";
 import { getUserIdFromToken } from "../../../utils/auth";
 import { OrgTypes } from "../../../constants/orgTypes";
 import { formatRemarks } from "@/utils/textUtils";
@@ -55,11 +55,6 @@ const toInputDate = (apiDate) => {
 };
 
 const unwrapList = (response) => response?.data?.data ?? response?.data ?? [];
-
-const mapAssetToOption = (asset) => ({
-    value: String(asset.id),
-    label: asset.assetCode ? `${asset.assetCode} — ${asset.itemName}` : (asset.itemName ?? `Asset ${asset.id}`),
-});
 
 const mapEmployeeToOption = (employee) => ({
     value: String(employee.id),
@@ -125,8 +120,17 @@ const AddAssetsDisposal = () => {
     const [errors, setErrors] = useState({});
     const [submitting, setSubmitting] = useState(false);
 
-    const [assets, setAssets] = useState([]);
-    const [loadingAssets, setLoadingAssets] = useState(false);
+    const {
+        assetOptions,
+        loading: loadingAssets,
+        loadingMore: loadingAssetsMore,
+        hasMore: hasMoreAssets,
+        handleSearch: handleAssetSearch,
+        handleLoadMore: handleLoadMoreAssets,
+    } = usePaginatedAssets({
+        pageSize: 20,
+        selectedAssetId: form.assetId,
+    });
 
     const [organizations, setOrganizations] = useState([]);
     const [loadingOrganizations, setLoadingOrganizations] = useState(false);
@@ -139,24 +143,6 @@ const AddAssetsDisposal = () => {
 
     const [fetchedRecord, setFetchedRecord] = useState(null);
     const [loadingRecord, setLoadingRecord] = useState(false);
-
-    // Load asset list once
-    useEffect(() => {
-        const loadAssets = async () => {
-            setLoadingAssets(true);
-
-            try {
-                const response = await getAllAssets();
-                setAssets(unwrapList(response));
-            } catch (error) {
-                console.error(error);
-            } finally {
-                setLoadingAssets(false);
-            }
-        };
-
-        loadAssets();
-    }, []);
 
     // Load flat org list once (Group / Company / Outlet)
     useEffect(() => {
@@ -267,8 +253,6 @@ const AddAssetsDisposal = () => {
             }));
         }
     }, [fetchedRecord, organizations]);
-
-    const assetOptions = useMemo(() => (assets ?? []).map(mapAssetToOption), [assets]);
 
     const employeeOptions = useMemo(() => (employees ?? []).map(mapEmployeeToOption), [employees]);
 
@@ -529,9 +513,13 @@ const AddAssetsDisposal = () => {
                                     name="assetId"
                                     value={form.assetId}
                                     onChange={handleAssetChange}
-                                    placeholder={loadingAssets ? "Loading assets..." : "Select Asset..."}
+                                    placeholder={loadingAssets && assetOptions.length === 0 ? "Loading assets..." : "Select Asset..."}
                                     options={assetOptions}
-                                    disabled={loadingAssets}
+                                    onSearch={handleAssetSearch}
+                                    onLoadMore={handleLoadMoreAssets}
+                                    hasMore={hasMoreAssets}
+                                    loading={loadingAssets}
+                                    loadingMore={loadingAssetsMore}
                                     hasError={!!errors.assetId}
                                 />
                                 {errors.assetId && <p className="text-xs text-red-500 mt-1">{errors.assetId}</p>}

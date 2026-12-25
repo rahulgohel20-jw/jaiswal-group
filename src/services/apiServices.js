@@ -1202,9 +1202,9 @@ export const deleteDeducteeTypeById = (id) => {
 
 // ---- Vendor-Outlet Mapping APIs ----
 
-export const assignVendorOutletMapping = (payload) => {
+export const assignVendorOutletMapping = (payload, config = {}) => {
   // payload: { outletIds: number[], username: string, vendorId: number }
-  return POST('/vendor-outlet-mapping/assign', payload);
+  return POST('/vendor-outlet-mapping/assign', payload, config);
 };
 
 export const deleteVendorOutletMapping = (vendorId, outletId) => {
@@ -1717,6 +1717,7 @@ export const STOCK_TRANSFER_ITEM_TYPE_KEYS = [
 
 export const STOCK_TRANSFER_REFERENCE_TYPES = [
   'PRODUCTION_PLAN',
+  'LEFTOVER_TRANSFER',
   'GENERAL',
 ];
 
@@ -1791,6 +1792,29 @@ export const getTransferList = (params = {}) => {
       cleanParams.referenceType = normalizedRefType;
     } else {
       delete cleanParams.referenceType;
+    }
+  }
+  if (
+    cleanParams.originatingMealTypeId === '' ||
+    cleanParams.originatingMealTypeId === null ||
+    cleanParams.originatingMealTypeId === undefined ||
+    String(cleanParams.originatingMealTypeId).toUpperCase() === 'ALL'
+  ) {
+    delete cleanParams.originatingMealTypeId;
+  } else {
+    const parsedMealId = Number(cleanParams.originatingMealTypeId);
+    if (Number.isFinite(parsedMealId) && parsedMealId > 0) {
+      cleanParams.originatingMealTypeId = parsedMealId;
+    } else {
+      delete cleanParams.originatingMealTypeId;
+    }
+  }
+  const resolvedSize = cleanParams.size ?? cleanParams.pageSize;
+  if (resolvedSize !== undefined && resolvedSize !== null && resolvedSize !== '') {
+    const parsedSize = Number(resolvedSize);
+    if (Number.isFinite(parsedSize) && parsedSize > 0) {
+      cleanParams.size = parsedSize;
+      cleanParams.pageSize = parsedSize;
     }
   }
   return GET('/stock-transfer/list', cleanParams);
@@ -3437,22 +3461,17 @@ export const GetPrepWaste = (payload) => {
 export const getPrepWaste = GetPrepWaste;
 
 export const SavePreWaste = (payload = {}) => {
+  if (typeof FormData !== 'undefined' && payload instanceof FormData) {
+    return POST('/production-plan/prep-waste/save', payload);
+  }
   const topMealTypeId = Number(payload.mealTypeId) || 0;
   const normalizedPayload = {
     ...payload,
     entries: Array.isArray(payload.entries)
       ? payload.entries.map((entry) => {
-          const { images, ...rest } = entry || {};
-          const resolvedImageUrl =
-            entry?.imageUrl != null
-              ? String(entry.imageUrl)
-              : Array.isArray(images) && images.length > 0
-                ? String(images[0] || '')
-                : '';
-
+          const { images, imageUrl, imageUrls, ...rest } = entry || {};
           return {
             ...rest,
-            imageUrl: resolvedImageUrl,
             materialSource: rest.materialSource || 'RECIPE',
             mealTypeId: Number(rest.mealTypeId || topMealTypeId) || 0,
             unitId: Number(rest.unitId) || 0,
@@ -3551,6 +3570,19 @@ export const submitShiftClosing = (payload) => {
 
 export const getAllShiftClosings = (payload) => {
   return POST('/production-plan/shift-closing/list', payload, { skipGlobalToast: true });
+};
+
+export const getAvailableLeftovers = (payload = {}) => {
+  return POST('/production-plan/available-leftovers', payload, {
+    skipGlobalToast: true,
+    skipGlobalLoader: true,
+  });
+};
+
+export const transferProductionPlanLeftover = (payload) => {
+  return POST('/production-plan/leftover/transfer', payload, {
+    skipGlobalToast: true,
+  });
 };
 
 // ---- Plate Waste APIs ----
@@ -3702,6 +3734,10 @@ export const getManualPurchasesPaginated = (params = {}) => {
       delete cleanParams[key];
     }
   });
+  const normalizedStatus = String(cleanParams.status || '').trim().toUpperCase();
+  if (!normalizedStatus || normalizedStatus === 'DRAFT' || normalizedStatus === 'ALL') {
+    cleanParams.status = 'PENDING';
+  }
   return GET('/manual-purchases/getall/page', cleanParams);
 };
 

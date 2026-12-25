@@ -28,6 +28,7 @@ import {
   MapPin,
   Info,
   Archive,
+  PlusCircle,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -123,6 +124,14 @@ const getPriorityClass = (priority) => {
   const key = String(priority || '').toUpperCase();
   return PRIORITY_BADGE_MAP[key] || 'bg-slate-100 text-slate-700 border-slate-200';
 };
+
+const isRecipeAddedInProduction = (item) =>
+  Boolean(item?.isAddedFromProduction) ||
+  String(item?.changeType || '').toUpperCase().includes('ADDED');
+
+const isRecipeRemovedInProduction = (item) =>
+  Boolean(item?.isRemovedInProduction) ||
+  String(item?.changeType || '').toUpperCase() === 'REMOVED_IN_PRODUCTION';
 
 /* -------------------------------------------------------------------------- */
 /* Reusable Collapsible Section & Field Primitives                            */
@@ -378,7 +387,38 @@ export const ProductionPlanDetails = () => {
     setExpandedIndents((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const items = Array.isArray(plan?.items) ? plan.items : [];
+  const rawItemsList = Array.isArray(plan?.items) ? plan.items : [];
+  const items = useMemo(
+    () => rawItemsList.filter((it) => !isRecipeRemovedInProduction(it)),
+    [rawItemsList]
+  );
+  const removedItems = useMemo(() => {
+    const fromRemovedProp = Array.isArray(plan?.removedItems) ? plan.removedItems : [];
+    const fromItemsFlag = rawItemsList.filter(isRecipeRemovedInProduction);
+    const merged = [...fromRemovedProp, ...fromItemsFlag];
+    const seen = new Set();
+    return merged.filter((it, idx) => {
+      const key =
+        it?.id != null
+          ? `id:${it.id}`
+          : `${it?.kitchenMenuItemId ?? ''}|${it?.menuPlanDayItemId ?? ''}|${idx}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [plan?.removedItems, rawItemsList]);
+  const addedInProductionCount = useMemo(() => {
+    if (plan?.addedInProductionCount != null) {
+      return Number(plan.addedInProductionCount);
+    }
+    return items.filter(isRecipeAddedInProduction).length;
+  }, [plan?.addedInProductionCount, items]);
+  const removedInProductionCount = useMemo(() => {
+    if (plan?.removedInProductionCount != null) {
+      return Math.max(Number(plan.removedInProductionCount), removedItems.length);
+    }
+    return removedItems.length;
+  }, [plan?.removedInProductionCount, removedItems.length]);
   const additionalMaterials = Array.isArray(plan?.additionalMaterials) ? plan.additionalMaterials : [];
   const storeIndents = Array.isArray(plan?.storeIndents) ? plan.storeIndents : [];
   const generatedTransfers = Array.isArray(plan?.generatedTransfers) ? plan.generatedTransfers : [];
@@ -641,6 +681,26 @@ export const ProductionPlanDetails = () => {
                       value={formatNum(plan.totalItemsCount ?? items.length, 0)}
                     />
                     <InfoItem
+                      label="Menu Plan / Production Changes"
+                      value={
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                            Menu Plan: {formatNum(plan.menuPlanItemsCount ?? items.length, 0)}
+                          </span>
+                          {addedInProductionCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                              +{formatNum(addedInProductionCount, 0)} Added
+                            </span>
+                          )}
+                          {removedInProductionCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                              -{formatNum(removedInProductionCount, 0)} Deleted
+                            </span>
+                          )}
+                        </div>
+                      }
+                    />
+                    <InfoItem
                       label="Total Estimated Cost"
                       value={
                         Number(plan.totalEstimatedCost || 0) > 0
@@ -674,80 +734,127 @@ export const ProductionPlanDetails = () => {
               title="Planned Recipes, Outlet Allocations & BOM Raw Materials"
               icon={Utensils}
               badge={`${items.length} ${items.length === 1 ? 'Recipe' : 'Recipes'}`}
+              headerExtra={
+                (addedInProductionCount > 0 || removedInProductionCount > 0) && (
+                  <div className="hidden sm:flex items-center gap-2 text-xs">
+                    {addedInProductionCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                        <PlusCircle className="w-3 h-3" />
+                        {addedInProductionCount} Added at Production
+                      </span>
+                    )}
+                    {removedInProductionCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                        <Trash2 className="w-3 h-3" />
+                        {removedInProductionCount} Deleted
+                      </span>
+                    )}
+                  </div>
+                )
+              }
               isOpen={openSections.recipes}
               onToggle={toggleSection}
             >
-              {items.length === 0 ? (
+              {items.length === 0 && removedItems.length === 0 ? (
                 <EmptySectionState message="No planned recipes recorded in this production plan." />
               ) : (
-                <div className="space-y-3">
-                  {items.map((item, idx) => {
-                    const rowKey = item.id ?? idx;
-                    const isRowExpanded = !!expandedRecipes[rowKey];
-                    const allocations = Array.isArray(item.allocations) ? item.allocations : [];
-                    const rawMaterials = Array.isArray(item.rawMaterials) ? item.rawMaterials : [];
-                    const captainRecipes = Array.isArray(item.captainRecipes) ? item.captainRecipes : [];
-                    const reusedGoods = Array.isArray(item.reusedFinishedGoods)
-                      ? item.reusedFinishedGoods
-                      : [];
-                    const recipeCost = rawMaterials.reduce(
-                      (sum, rm) => sum + Number(rm.totalMaterialCost || 0),
-                      0
-                    );
+                <div className="space-y-4">
+                  {items.length > 0 && (
+                    <div className="space-y-3">
+                      {items.map((item, idx) => {
+                        const rowKey = item.id ?? idx;
+                        const isRowExpanded = !!expandedRecipes[rowKey];
+                        const isAddedAtProd = isRecipeAddedInProduction(item);
+                        const allocations = Array.isArray(item.allocations) ? item.allocations : [];
+                        const rawMaterials = Array.isArray(item.rawMaterials) ? item.rawMaterials : [];
+                        const captainRecipes = Array.isArray(item.captainRecipes) ? item.captainRecipes : [];
+                        const reusedGoods = Array.isArray(item.reusedFinishedGoods)
+                          ? item.reusedFinishedGoods
+                          : [];
+                        const recipeCost = rawMaterials.reduce(
+                          (sum, rm) => sum + Number(rm.totalMaterialCost || 0),
+                          0
+                        );
 
-                    return (
-                      <div
-                        key={rowKey}
-                        className="border border-slate-200 rounded-xl overflow-hidden bg-white"
-                      >
-                        {/* Recipe Summary Row */}
-                        <div
-                          onClick={() => toggleRecipeRow(rowKey)}
-                          className="px-5 py-4 bg-slate-50/60 hover:bg-slate-100/60 transition cursor-pointer flex flex-wrap items-center justify-between gap-4"
-                        >
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-bold text-slate-400">
-                                #{String(idx + 1).padStart(2, '0')}
-                              </span>
-                              <span className="text-sm font-bold text-slate-900">
-                                {item.recipeName || 'Unnamed Recipe'}
-                              </span>
-                              {item.recipeCategoryName && (
-                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
-                                  {item.recipeCategoryName}
-                                </span>
-                              )}
-                              {item.status && (
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getStatusClass(
-                                    item.status
-                                  )}`}
-                                >
-                                  {item.status}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500">
-                              <span>
-                                Meal: <strong className="text-slate-700">{item.mealTypeName || '—'}</strong>
-                              </span>
-                              {item.mealStructureName && (
-                                <span>
-                                  Structure:{' '}
-                                  <strong className="text-slate-700">{item.mealStructureName}</strong>
-                                </span>
-                              )}
-                              <span>
-                                Allocations:{' '}
-                                <strong className="text-slate-700">{allocations.length}</strong>
-                              </span>
-                              <span>
-                                Raw Materials:{' '}
-                                <strong className="text-slate-700">{rawMaterials.length}</strong>
-                              </span>
-                            </div>
-                          </div>
+                        return (
+                          <div
+                            key={rowKey}
+                            className={`border rounded-xl overflow-hidden bg-white ${
+                              isAddedAtProd
+                                ? 'border-emerald-200 border-l-4 border-l-emerald-500'
+                                : 'border-slate-200'
+                            }`}
+                          >
+                            {/* Recipe Summary Row */}
+                            <div
+                              onClick={() => toggleRecipeRow(rowKey)}
+                              className={`px-5 py-4 transition cursor-pointer flex flex-wrap items-center justify-between gap-4 ${
+                                isAddedAtProd
+                                  ? 'bg-emerald-50/40 hover:bg-emerald-50/70'
+                                  : 'bg-slate-50/60 hover:bg-slate-100/60'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-400">
+                                    #{String(idx + 1).padStart(2, '0')}
+                                  </span>
+                                  <span className="text-sm font-bold text-slate-900">
+                                    {item.recipeName || 'Unnamed Recipe'}
+                                  </span>
+                                  {isAddedAtProd ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      <PlusCircle className="w-3 h-3" />
+                                      Added at Production
+                                    </span>
+                                  ) : (
+                                    item.changeType === 'FROM_MENU_PLAN' && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                        From Menu Plan
+                                      </span>
+                                    )
+                                  )}
+                                  {item.recipeCategoryName && (
+                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#084E92] border border-blue-100">
+                                      {item.recipeCategoryName}
+                                    </span>
+                                  )}
+                                  {item.status && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getStatusClass(
+                                        item.status
+                                      )}`}
+                                    >
+                                      {item.status}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500">
+                                  <span>
+                                    Meal: <strong className="text-slate-700">{item.mealTypeName || '—'}</strong>
+                                  </span>
+                                  {item.mealStructureName && (
+                                    <span>
+                                      Structure:{' '}
+                                      <strong className="text-slate-700">{item.mealStructureName}</strong>
+                                    </span>
+                                  )}
+                                  {item.mealSlotName && (
+                                    <span>
+                                      Slot:{' '}
+                                      <strong className="text-slate-700">{item.mealSlotName}</strong>
+                                    </span>
+                                  )}
+                                  <span>
+                                    Allocations:{' '}
+                                    <strong className="text-slate-700">{allocations.length}</strong>
+                                  </span>
+                                  <span>
+                                    Raw Materials:{' '}
+                                    <strong className="text-slate-700">{rawMaterials.length}</strong>
+                                  </span>
+                                </div>
+                              </div>
 
                           <div className="flex items-center gap-6 shrink-0">
                             <div className="text-right">
@@ -1052,8 +1159,126 @@ export const ProductionPlanDetails = () => {
                           </div>
                         )}
                       </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {removedItems.length > 0 && (
+                    <div className="pt-2 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <div className="flex items-center gap-2">
+                          <Trash2 className="w-4 h-4 text-rose-600" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-rose-700">
+                            Deleted from Production ({removedItems.length})
+                          </h3>
+                        </div>
+                        <span className="text-[11px] text-rose-600/80 font-medium">
+                          Originally from Menu Plan, removed during production planning
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {removedItems.map((rem, rIdx) => (
+                          <div
+                            key={rem.id ?? `removed-${rIdx}`}
+                            className="border border-rose-200 border-l-4 border-l-rose-500 rounded-xl bg-rose-50/35 px-5 py-3.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-rose-400">
+                                    #{String(rIdx + 1).padStart(2, '0')}
+                                  </span>
+                                  <span className="text-sm font-bold text-rose-900/80 line-through">
+                                    {rem.recipeName || 'Unnamed Recipe'}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                                    <Trash2 className="w-3 h-3" />
+                                    Deleted
+                                  </span>
+                                  {rem.recipeCategoryName && (
+                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-slate-700 border border-slate-200">
+                                      {rem.recipeCategoryName}
+                                    </span>
+                                  )}
+                                  {rem.mealSlotName && (
+                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-white text-slate-600 border border-slate-200">
+                                      Slot: {rem.mealSlotName}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600">
+                                  <span>
+                                    Meal: <strong className="text-slate-800">{rem.mealTypeName || '—'}</strong>
+                                  </span>
+                                  {rem.mealStructureName && (
+                                    <span>
+                                      Structure:{' '}
+                                      <strong className="text-slate-800">{rem.mealStructureName}</strong>
+                                    </span>
+                                  )}
+                                  {(rem.removedByName || rem.removedBy != null) && (
+                                    <span>
+                                      Removed By:{' '}
+                                      <strong className="text-slate-800">
+                                        {rem.removedByName || `User #${rem.removedBy}`}
+                                      </strong>
+                                    </span>
+                                  )}
+                                  {rem.removedAt && (
+                                    <span>
+                                      Removed At:{' '}
+                                      <strong className="text-slate-800">
+                                        {formatDateTimeDot(rem.removedAt)}
+                                      </strong>
+                                    </span>
+                                  )}
+                                </div>
+
+                                {rem.removalRemarks && (
+                                  <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200/80 rounded-lg px-3 py-1.5 mt-1">
+                                    <span className="font-semibold">Removal Remarks:</span>{' '}
+                                    {rem.removalRemarks}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-5 shrink-0">
+                                <div className="text-right">
+                                  <div className="text-[11px] font-semibold uppercase text-slate-400">
+                                    Menu Plan PAX
+                                  </div>
+                                  <div className="text-sm font-bold text-slate-700 tabular-nums">
+                                    {formatNum(rem.menuPlanPax, 0)}
+                                  </div>
+                                </div>
+                                <div className="text-right">
+                                  <div className="text-[11px] font-semibold uppercase text-slate-400">
+                                    Menu Plan Qty
+                                  </div>
+                                  <div className="text-sm font-bold text-slate-700 tabular-nums">
+                                    {formatNum(rem.menuPlanQty, 3)}{' '}
+                                    {rem.unitSymbol || rem.unitName || ''}
+                                  </div>
+                                </div>
+                                <div className="text-right">
+                                  <div className="text-[11px] font-semibold uppercase text-rose-500">
+                                    Variance
+                                  </div>
+                                  <div className="text-sm font-bold text-rose-600 tabular-nums">
+                                    {formatNum(rem.qtyVariance ?? rem.paxVariance, 3)}{' '}
+                                    {rem.qtyVariance != null ? (rem.unitSymbol || rem.unitName || '') : 'PAX'}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </CollapsibleSection>
@@ -1468,7 +1693,52 @@ export const ProductionPlanDetails = () => {
               />
             </CollapsibleSection>
 
-            {/* Section 7: Plate Waste Drafts */}
+            {/* Section 7: Shift Closing Drafts */}
+            <CollapsibleSection
+              id="shiftClosing"
+              title="Shift Closing Records"
+              icon={Archive}
+              badge={`${shiftClosingDrafts.length} ${shiftClosingDrafts.length === 1 ? 'Record' : 'Records'
+                }`}
+              isOpen={openSections.shiftClosing}
+              onToggle={toggleSection}
+            >
+              <GenericRecordsTable
+                records={shiftClosingDrafts}
+                emptyMessage="No shift closing records logged for this production plan."
+                columns={[
+                  {
+                    key: 'item',
+                    label: 'Recipe / Finished Good',
+                    render: (r) => (
+                      <span className="font-semibold text-slate-800">
+                        {r.recipeName || r.itemName || '—'}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'qty',
+                    label: 'Closing / Leftover Qty',
+                    align: 'right',
+                    render: (r) =>
+                      `${formatNum(r.closingQty ?? r.leftoverQty ?? r.qty, 3)} ${r.uomSymbol || r.unitName || ''
+                      }`,
+                  },
+                  {
+                    key: 'disposition',
+                    label: 'Disposition Type',
+                    render: (r) => r.disposition || r.action || '—',
+                  },
+                  {
+                    key: 'remarks',
+                    label: 'Remarks',
+                    render: (r) => r.remarks || '—',
+                  },
+                ]}
+              />
+            </CollapsibleSection>
+
+            {/* Section 8: Plate Waste Drafts */}
             <CollapsibleSection
               id="plateWaste"
               title="Plate Waste Records"
@@ -1508,51 +1778,6 @@ export const ProductionPlanDetails = () => {
                     key: 'reason',
                     label: 'Reason',
                     render: (r) => r.wasteReason || r.reason || '—',
-                  },
-                  {
-                    key: 'remarks',
-                    label: 'Remarks',
-                    render: (r) => r.remarks || '—',
-                  },
-                ]}
-              />
-            </CollapsibleSection>
-
-            {/* Section 8: Shift Closing Drafts */}
-            <CollapsibleSection
-              id="shiftClosing"
-              title="Shift Closing Records"
-              icon={Archive}
-              badge={`${shiftClosingDrafts.length} ${shiftClosingDrafts.length === 1 ? 'Record' : 'Records'
-                }`}
-              isOpen={openSections.shiftClosing}
-              onToggle={toggleSection}
-            >
-              <GenericRecordsTable
-                records={shiftClosingDrafts}
-                emptyMessage="No shift closing records logged for this production plan."
-                columns={[
-                  {
-                    key: 'item',
-                    label: 'Recipe / Finished Good',
-                    render: (r) => (
-                      <span className="font-semibold text-slate-800">
-                        {r.recipeName || r.itemName || '—'}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'qty',
-                    label: 'Closing / Leftover Qty',
-                    align: 'right',
-                    render: (r) =>
-                      `${formatNum(r.closingQty ?? r.leftoverQty ?? r.qty, 3)} ${r.uomSymbol || r.unitName || ''
-                      }`,
-                  },
-                  {
-                    key: 'disposition',
-                    label: 'Disposition Type',
-                    render: (r) => r.disposition || r.action || '—',
                   },
                   {
                     key: 'remarks',
