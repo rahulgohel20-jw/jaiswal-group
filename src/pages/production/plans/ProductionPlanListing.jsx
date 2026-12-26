@@ -901,6 +901,22 @@ export const ProductionPlanListing = () => {
                 </button>
               )}
 
+              {showShiftClosing && (
+                <button
+                  type="button"
+                  title="Shift Closing"
+                  disabled={openingShiftPlanId === Number(row.original.id)}
+                  onClick={() => handleOpenShiftClosing(row.original)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  {openingShiftPlanId === Number(row.original.id) ? (
+                    <Loader2 size={15} className="animate-spin text-[#084E92]" />
+                  ) : (
+                    <Lock size={15} />
+                  )}
+                </button>
+              )}
+
               {showPlateWaste && (
                 <button
                   type="button"
@@ -924,22 +940,6 @@ export const ProductionPlanListing = () => {
                   className="p-1 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                 >
                   <Utensils size={15} />
-                </button>
-              )}
-
-              {showShiftClosing && (
-                <button
-                  type="button"
-                  title="Shift Closing"
-                  disabled={openingShiftPlanId === Number(row.original.id)}
-                  onClick={() => handleOpenShiftClosing(row.original)}
-                  className="p-1 rounded-lg text-slate-500 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer disabled:opacity-50"
-                >
-                  {openingShiftPlanId === Number(row.original.id) ? (
-                    <Loader2 size={15} className="animate-spin text-[#084E92]" />
-                  ) : (
-                    <Lock size={15} />
-                  )}
                 </button>
               )}
 

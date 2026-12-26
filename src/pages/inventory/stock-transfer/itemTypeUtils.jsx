@@ -1,5 +1,15 @@
 import { Filter } from 'lucide-react';
-import { normalizeStockTransferItemType } from '@/services/apiServices';
+import {
+  normalizeStockTransferItemType,
+  normalizeStockTransferReferenceType,
+} from '@/services/apiServices';
+
+export const REFERENCE_TYPE_OPTIONS = [
+  { value: 'ALL', label: 'All Types' },
+  { value: 'GENERAL', label: 'General' },
+  { value: 'PRODUCTION_PLAN', label: 'Production Plan' },
+  { value: 'LEFTOVER_TRANSFER', label: 'Leftover Transfer' },
+];
 
 export const ITEM_TYPE_OPTIONS = [
   { value: 'ALL', label: 'All Item Types' },
@@ -129,6 +139,150 @@ export function ItemTypeCell({ primaryItemType, itemTypes = [] }) {
         <span className="text-[11px] font-semibold text-gray-500 shrink-0">
           +{extraCount}
         </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Extract originating shift metadata from a stock transfer header + line items.
+ */
+export const extractTransferShiftMeta = (transfer, itemsArr = []) => {
+  const headerShiftId = Number(transfer?.originatingMealTypeId || 0) || null;
+  const headerShiftName = transfer?.originatingMealTypeName || '';
+  const summaryFromHeader = transfer?.originatingShiftsSummary || '';
+
+  const itemShiftNames = [];
+  const itemShiftIds = new Set();
+  if (headerShiftId) itemShiftIds.add(headerShiftId);
+
+  (Array.isArray(itemsArr) ? itemsArr : []).forEach((it) => {
+    const id = Number(it?.originatingMealTypeId ?? it?.sourceMealTypeId ?? 0);
+    if (id > 0) itemShiftIds.add(id);
+    const name = it?.originatingMealTypeName || it?.sourceMealTypeName || '';
+    if (name && !itemShiftNames.includes(name)) {
+      itemShiftNames.push(name);
+    }
+  });
+
+  const originatingShiftsSummary =
+    summaryFromHeader ||
+    headerShiftName ||
+    itemShiftNames.join(', ');
+
+  return {
+    originatingMealTypeId: headerShiftId,
+    originatingMealTypeName: headerShiftName,
+    originatingShiftsSummary,
+    sourceShiftClosingId: transfer?.sourceShiftClosingId || null,
+    itemOriginatingMealTypeIds: Array.from(itemShiftIds),
+  };
+};
+
+export const matchesReferenceTypeFilter = (row, referenceTypeFilter) => {
+  if (!referenceTypeFilter || referenceTypeFilter === 'ALL') return true;
+  if (!row?.referenceType) return true;
+  return normalizeStockTransferReferenceType(row.referenceType) === referenceTypeFilter;
+};
+
+export const matchesOriginatingMealTypeFilter = (row, mealTypeFilter) => {
+  if (!mealTypeFilter || mealTypeFilter === 'ALL') return true;
+  const targetId = Number(mealTypeFilter);
+  if (!targetId) return true;
+  if (
+    Array.isArray(row?.itemOriginatingMealTypeIds) &&
+    row.itemOriginatingMealTypeIds.length > 0
+  ) {
+    return row.itemOriginatingMealTypeIds.includes(targetId);
+  }
+  return true;
+};
+
+/**
+ * Dropdown filter for stock transfer referenceType (ALL | GENERAL | PRODUCTION_PLAN | LEFTOVER_TRANSFER).
+ */
+export function ReferenceTypeDropdown({ value, onChange }) {
+  return (
+    <div className="relative w-full">
+      <Filter
+        size={14}
+        className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none"
+      />
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label="Filter by Reference Type"
+        className="h-10 w-full pl-8 pr-7 rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-[#101828] appearance-none focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
+      >
+        {REFERENCE_TYPE_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/**
+ * Dropdown filter for originatingMealTypeId.
+ */
+export function OriginatingMealTypeDropdown({ value, onChange, mealTypes = [] }) {
+  return (
+    <div className="relative w-full">
+      <Filter
+        size={14}
+        className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none"
+      />
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label="Filter by Originating Shift"
+        className="h-10 w-full pl-8 pr-7 rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-[#101828] appearance-none focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
+      >
+        <option value="ALL">All Shifts</option>
+        {mealTypes.map((mt) => (
+          <option key={mt.id} value={String(mt.id)}>
+            {mt.name || mt.mealTypeName || `Shift #${mt.id}`}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/**
+ * Table cell displaying Originating Shift chip and optional "Leftover" pill.
+ */
+export function OriginatingShiftCell({
+  originatingShiftsSummary,
+  originatingMealTypeName,
+  referenceType,
+}) {
+  const shiftLabel = originatingShiftsSummary || originatingMealTypeName || '';
+  const isLeftover =
+    normalizeStockTransferReferenceType(referenceType) === 'LEFTOVER_TRANSFER';
+
+  if (!shiftLabel && !isLeftover) {
+    return <span className="text-xs text-gray-400">—</span>;
+  }
+
+  return (
+    <div className="flex items-center gap-1 flex-wrap min-w-0">
+      {isLeftover && (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+          Leftover
+        </span>
+      )}
+      {shiftLabel ? (
+        <span
+          title={shiftLabel}
+          className="text-xs font-semibold text-[#084E92] truncate max-w-full"
+        >
+          {shiftLabel}
+        </span>
+      ) : (
+        <span className="text-xs text-gray-400">—</span>
       )}
     </div>
   );

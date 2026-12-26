@@ -16,7 +16,7 @@ const getLatestImage = (images) => {
     .sort((a, b) => Number(b.id) - Number(a.id))[0]?.path || "";
 };
 
-const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
+const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData, zIndex = "z-50" }) => {
 
   const [formData, setFormData] = useState({
     name: "",
@@ -136,12 +136,14 @@ const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
     setSubmitting(true);
     setError(null);
     try {
-      if (editData) {
-        await updateKitchenMenuCategory(payload);
-      } else {
-        await addKitchenMenuCategory(payload);
-      }
-      onSuccess?.();
+      const res = editData
+        ? await updateKitchenMenuCategory(payload)
+        : await addKitchenMenuCategory(payload);
+      const saved = res?.data?.data ?? res?.data;
+      onSuccess?.({
+        ...(saved && typeof saved === "object" ? saved : {}),
+        name: saved?.nameEnglish || saved?.name || formData.name.trim(),
+      });
       onClose();
     } catch (err) {
       notify.error(err, `Failed to ${editData ? "update" : "Create"} Category`);
@@ -154,12 +156,12 @@ const KitchenCreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+    <div className={`fixed inset-0 bg-black/40 flex items-center justify-center ${zIndex}`}>
       <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 flex flex-col max-h-[90vh] p-6">
         {/* Header */}
         <div className="flex justify-between items-center border-b pb-4">
           <h2 className="text-xl font-semibold">
-            {editData ? "Edit Menu Category" : "Create New Menu Category"}
+            {editData ? "Edit Meal Item Category" : "Create New Meal Item Category"}
           </h2>
           <X className="cursor-pointer text-gray-500" onClick={onClose} />
         </div>

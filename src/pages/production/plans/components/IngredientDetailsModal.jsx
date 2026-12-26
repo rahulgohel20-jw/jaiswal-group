@@ -35,6 +35,14 @@ export const extractUsageList = (data) => {
 };
 
 export const normalizeUsageItems = (list = [], ingredient = null) => {
+  const hasTargetBudget =
+    ingredient?.issueQty !== undefined &&
+    ingredient?.issueQty !== null &&
+    ingredient?.issueQty !== '';
+  let remainingBudget = hasTargetBudget
+    ? Math.max(0, Number(ingredient.issueQty) || 0)
+    : null;
+
   return list.map((u, idx) => {
     const recipe =
       u.recipeName ||
@@ -64,21 +72,23 @@ export const normalizeUsageItems = (list = [], ingredient = null) => {
     const rateVal = Number(
       u.unitRate ?? u.rate ?? u.estimatedUnitRate ?? ingredient?.rate ?? 0
     );
-    const costVal = Number(
-      u.totalMaterialCost ??
-      u.estimatedCost ??
-      u.totalCost ??
-      u.cost ??
-      (qtyVal > 0 && rateVal > 0 ? qtyVal * rateVal : 0)
-    );
 
-    const rawIssueQty =
-      u.allocatedIssueQty !== undefined && u.allocatedIssueQty !== null
-        ? Number(u.allocatedIssueQty)
-        : u.issueQty !== undefined && u.issueQty !== null
-          ? Number(u.issueQty)
-          : qtyVal;
-    const defaultIssueQty = Number(rawIssueQty.toFixed(3));
+    let defaultIssueQty;
+    if (remainingBudget !== null) {
+      const alloc = Math.min(qtyVal, remainingBudget);
+      defaultIssueQty = Number(alloc.toFixed(3));
+      remainingBudget = Math.max(0, Number((remainingBudget - alloc).toFixed(3)));
+    } else {
+      const rawIssueQty =
+        u.allocatedIssueQty !== undefined && u.allocatedIssueQty !== null
+          ? Number(u.allocatedIssueQty)
+          : u.issueQty !== undefined && u.issueQty !== null
+            ? Number(u.issueQty)
+            : qtyVal;
+      defaultIssueQty = Number(rawIssueQty.toFixed(3));
+    }
+
+    const costVal = Number((defaultIssueQty * rateVal).toFixed(2));
 
     return {
       usageKey:
@@ -211,6 +221,11 @@ export const IngredientDetailsModal = ({
   const totalIssueSum = Number(
     usageList.reduce((sum, r) => sum + (Number(r.issueQty) || 0), 0).toFixed(3)
   );
+  const totalCostSum = Number(
+    usageList
+      .reduce((sum, r) => sum + (Number(r.issueQty) || 0) * (Number(r.rate) || 0), 0)
+      .toFixed(2)
+  );
 
   if (!isOpen) return null;
 
@@ -243,10 +258,56 @@ export const IngredientDetailsModal = ({
           </button>
         </div>
 
-        {/* Selected Ingredient */}
-        <div className="px-5 py-3 bg-slate-50 border-b border-gray-100 flex items-center gap-2">
-          <span className="text-xs text-gray-500">Ingredient Name:</span>
-          <span className="text-xs font-bold text-gray-900">{resolvedName}</span>
+        {/* Selected Ingredient & Stock Breakdown */}
+        <div className="px-5 py-3 bg-slate-50 border-b border-gray-100 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-gray-500">Ingredient Name:</span>
+              <span className="text-xs font-bold text-gray-900">{resolvedName}</span>
+            </div>
+            {ingredient?.baseUom && (
+              <span className="text-[11px] font-semibold text-gray-500">
+                UOM: <strong className="text-gray-800">{ingredient.baseUom}</strong>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="block text-[10px] font-semibold uppercase text-gray-400">Live Stock</span>
+              <span className="text-xs font-bold text-gray-800">
+                {ingredient?.liveStockQty ?? 0} {ingredient?.baseUom || ''}
+              </span>
+            </div>
+            <div className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="block text-[10px] font-semibold uppercase text-gray-400">Prior Committed</span>
+              <span className="text-xs font-bold text-amber-700">
+                {ingredient?.priorCommittedQty ?? 0} {ingredient?.baseUom || ''}
+              </span>
+            </div>
+            <div className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="block text-[10px] font-semibold uppercase text-gray-400">Available</span>
+              <span className="text-xs font-bold text-gray-900">
+                {ingredient?.availableStore ?? 0} {ingredient?.baseUom || ''}
+              </span>
+            </div>
+            <div className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="block text-[10px] font-semibold uppercase text-gray-400">Pipeline Qty</span>
+              <span className="text-xs font-bold text-[#084E92]">
+                {ingredient?.pipelineInboundQty ?? 0} {ingredient?.baseUom || ''}
+              </span>
+            </div>
+            <div className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5">
+              <span className="block text-[10px] font-semibold uppercase text-gray-400">Shortfall</span>
+              <span
+                className={`text-xs font-bold ${
+                  Number(ingredient?.shortfall || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
+                }`}
+              >
+                {ingredient?.shortfall ?? 0} {ingredient?.baseUom || ''}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Table / Body */}
@@ -318,7 +379,10 @@ export const IngredientDetailsModal = ({
                       ₹ {alloc.rate}
                     </td>
                     <td className="py-2.5 pl-3 text-right font-bold text-gray-900 whitespace-nowrap">
-                      ₹ {Number(alloc.cost || 0).toLocaleString('en-IN')}
+                      ₹{' '}
+                      {Number(
+                        ((Number(alloc.issueQty) || 0) * (Number(alloc.rate) || 0)).toFixed(2)
+                      ).toLocaleString('en-IN')}
                     </td>
                   </tr>
                 ))}
@@ -334,9 +398,14 @@ export const IngredientDetailsModal = ({
               Showing all {usageList.length} recipe usages for {resolvedName}
             </span>
             {usageList.length > 0 && (
-              <span className="font-bold text-[#084E92]">
-                Total Issue Qty: {totalIssueSum} {ingredient?.baseUom || ''}
-              </span>
+              <>
+                <span className="font-bold text-[#084E92]">
+                  Total Issue Qty: {totalIssueSum} {ingredient?.baseUom || ''}
+                </span>
+                <span className="font-bold text-gray-900">
+                  Total Cost: ₹ {totalCostSum.toLocaleString('en-IN')}
+                </span>
+              </>
             )}
           </div>
           <button

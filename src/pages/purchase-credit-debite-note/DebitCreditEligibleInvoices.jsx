@@ -22,6 +22,7 @@ import { DataGridTable } from '@/components/ui/data-grid-table';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { notify } from '@/utils/toast';
+import { filterActiveApprovedVendors } from '../vendors/vendorHelper';
 import { getAllActiveVendors, getEligibleInvoices } from '../../services/apiServices';
 import { useOrgScope } from '../../hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
@@ -126,7 +127,7 @@ const DebitCreditEligibleInvoices = () => {
             try {
                 const res = await getAllActiveVendors();
                 const raw = res?.data?.data || res?.data || [];
-                setVendors(Array.isArray(raw) ? raw : []);
+                setVendors(filterActiveApprovedVendors(Array.isArray(raw) ? raw : []));
             } catch (err) {
                 console.error('Failed to load vendors', err);
                 notify.error(err, 'Failed to load vendors.');

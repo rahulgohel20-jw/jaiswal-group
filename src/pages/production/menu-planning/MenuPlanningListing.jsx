@@ -90,6 +90,12 @@ const EDITABLE_STATUSES = ['DRAFT', 'REJECTED'];
 
 const formatDateDot = (d) => {
   if (!d) return '';
+  if (typeof d === 'string') {
+    const parts = d.split('T')[0].trim().split('-');
+    if (parts.length === 3 && parts[0].length === 4) {
+      return `${parts[2].padStart(2, '0')}.${parts[1].padStart(2, '0')}.${parts[0]}`;
+    }
+  }
   const dateObj = typeof d === 'string' ? new Date(d) : d;
   if (isNaN(dateObj.getTime())) return '';
   const day = String(dateObj.getDate()).padStart(2, '0');
@@ -358,9 +364,17 @@ const MenuPlanListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 font-bold text-xs text-slate-900 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() =>
+              navigate(`/production/menu-planning/details/${row.original.id}`, {
+                state: { planId: row.original.id },
+              })
+            }
+            className="block px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap bg-transparent border-0"
+          >
             {row.original.planCode || `#${row.original.id}`}
-          </span>
+          </button>
         ),
         size: 120,
       },

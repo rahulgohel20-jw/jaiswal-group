@@ -829,13 +829,7 @@ const AddRawMaterialItemModal = () => {
                   ? 'Edit Raw Material Item'
                   : 'Add New Raw Material Item'
             }
-            description={
-              isViewOnly
-                ? 'View material properties and supplier associations'
-                : editData
-                  ? 'Update material properties and supplier associations'
-                  : 'Configure material properties and supplier associations'
-            }
+            description=''
             actions={
               <button
                 type="button"

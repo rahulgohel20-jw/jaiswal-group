@@ -236,6 +236,12 @@ const getOrgLabel = (o) => (o ? o.companyNameEnglish || o.companyCode || String(
 
 // const nextSubUnitCode = (outletCode) => (outletCode ? `${outletCode}-SU01` : "Select a unit first");
 
+const SUB_OUTLET_TYPE_OPTIONS = [
+  { value: "LOCATION", label: "LOCATION" },
+  { value: "STORE", label: "STORE" },
+  { value: "KITCHEN", label: "KITCHEN" },
+];
+
 const emptyForm = {
   outletId: "",
   subOutletType: "LOCATION",
@@ -265,7 +271,7 @@ const mapSubUnitToForm = (subUnit) => {
         : raw.outletId
           ? String(raw.outletId)
           : "",
-    subOutletType: raw.subOutletType || raw.type || raw.locationType || "LOCATION",
+    subOutletType: String(raw.subOutletType || raw.type || raw.locationType || "LOCATION").toUpperCase(),
     subOutletName: raw.subOutletName || raw.name || "",
     contactPerson: raw.contactPerson || "",
     contactNumber: raw.contactNumber || raw.mobile || raw.mobilenumber || "",
@@ -575,6 +581,9 @@ const AddSubUnit = () => {
     const nameErr = validateRequired(form.subOutletName, "Sub Unit Name");
     if (nameErr) next.subOutletName = nameErr;
 
+    const typeErr = validateRequired(form.subOutletType, "Sub Unit Type");
+    if (typeErr) next.subOutletType = typeErr;
+
     const addressErr = validateRequired(form.addressLine1, "Address Line 1");
     if (addressErr) next.addressLine1 = addressErr;
 
@@ -602,6 +611,7 @@ const AddSubUnit = () => {
     setSaving(true);
 
     const payload = {
+      id: isEditMode ? Number(editingSubUnit?.id ?? editingSubUnit?.originalData?.id ?? form.id ?? 0) : 0,
       username: user?.email || "",
       address: form.addressLine1,
       addressline2: form.addressLine2,
@@ -618,13 +628,11 @@ const AddSubUnit = () => {
       stateId: selectedState ? Number(selectedState) : 0,
       subOutletName: form.subOutletName,
       subOutletType: form.subOutletType || "LOCATION",
-      type: "LOCATION",
-      locationType: "LOCATION",
     };
 
     try {
       if (isEditMode) {
-        await updateSubOutlet({ id: editingSubUnit.id, ...payload });
+        await updateSubOutlet(payload);
         notify.success("Sub Unit Updated Successfully");
       } else {
         await saveSubOutlet(payload);
@@ -703,19 +711,38 @@ const AddSubUnit = () => {
           />
           {openSections.info && (
             <div className="px-6 py-6 space-y-5">
-              <div>
-                <Label required>Sub Unit Name</Label>
-                <input
-                  value={form.subOutletName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    set("subOutletName", val);
-                    setErrorFor("subOutletName", validateRequired(val, "Sub Outlet Name"));
-                  }}
-                  placeholder="e.g. Maninagar - Billing Counter"
-                  className={`${inputCls} ${errors.subOutletName ? "border-red-400" : ""}`}
-                />
-                <ErrorText error={errors.subOutletName} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <Label required>Sub Unit Name</Label>
+                  <input
+                    value={form.subOutletName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      set("subOutletName", val);
+                      setErrorFor("subOutletName", validateRequired(val, "Sub Unit Name"));
+                    }}
+                    placeholder="e.g. Maninagar - Billing Counter"
+                    className={`${inputCls} ${errors.subOutletName ? "border-red-400" : ""}`}
+                  />
+                  <ErrorText error={errors.subOutletName} />
+                </div>
+
+                <div>
+                  <Label required>Sub Unit Type</Label>
+                  <SearchableSelect
+                    name="subOutletType"
+                    value={form.subOutletType}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      set("subOutletType", val);
+                      setErrorFor("subOutletType", validateRequired(val, "Sub Unit Type"));
+                    }}
+                    options={SUB_OUTLET_TYPE_OPTIONS}
+                    placeholder="Select Sub Unit Type"
+                    hasError={!!errors.subOutletType}
+                  />
+                  <ErrorText error={errors.subOutletType} />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -741,6 +768,7 @@ const AddSubUnit = () => {
                     maxLength={10}
                     className={`${inputCls} ${errors.contactNumber ? "border-red-400" : ""}`}
                   />
+                  <ErrorText error={errors.contactNumber} />
                 </div>
                 <div>
                   <Label required>Email</Label>

@@ -115,6 +115,12 @@ const toTimestamp = (d) => {
 
 const formatDateDot = (d) => {
   if (!d) return '';
+  if (typeof d === 'string') {
+    const parts = d.split('T')[0].trim().split('-');
+    if (parts.length === 3 && parts[0].length === 4) {
+      return `${parts[2].padStart(2, '0')}.${parts[1].padStart(2, '0')}.${parts[0]}`;
+    }
+  }
   const dateObj = typeof d === 'string' ? new Date(d) : d;
   if (isNaN(dateObj.getTime())) return '';
   const day = String(dateObj.getDate()).padStart(2, '0');
@@ -425,7 +431,16 @@ function MenuPlanApprovalList() {
           <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.planCode} maxWidth="max-w-[135px]" className="text-xs" />
+          <CodeCell
+            code={row.original.planCode}
+            maxWidth="max-w-[135px]"
+            className="text-xs"
+            onClick={() =>
+              navigate(`/production/menu-planning/details/${row.original.id}`, {
+                state: { planId: row.original.id, fromApproval: true },
+              })
+            }
+          />
         ),
         sortingFn: 'alphanumeric',
         size: 135,

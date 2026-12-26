@@ -13,6 +13,7 @@ import { getAuth } from '@/auth/lib/helpers';
 import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 import MealTypeModal from '../meal-type-master/MealTypeModal';
 import ProposalTypeModal from '@/pages/proposal/proposal-type-master/ProposalTypeModal';
+import KitchenCreateMenuCategory from '../../menu-item/kitchen-menu-category/KitchenCreateMenuCategory';
 
 const extractArray = (res) => {
   if (!res) return [];
@@ -63,6 +64,8 @@ export const MealStructureModal = ({
   const [kitchenCategories, setKitchenCategories] = useState([]);
   const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
   const [isAddSegmentOpen, setIsAddSegmentOpen] = useState(false);
+  const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
+  const [categoryTargetSlotIndex, setCategoryTargetSlotIndex] = useState(null);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -404,9 +407,18 @@ export const MealStructureModal = ({
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                         {/* Kitchen Category */}
                         <div className="sm:col-span-6">
-                          <label className="block text-[10px] font-semibold text-gray-600 mb-1">
-                            Category *
-                          </label>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-[10px] font-semibold text-gray-600">
+                              Category *
+                            </label>
+                            <QuickAddIcon
+                              title="Add Meal Items Category"
+                              onClick={() => {
+                                setCategoryTargetSlotIndex(index);
+                                setIsAddCategoryOpen(true);
+                              }}
+                            />
+                          </div>
                           <select
                             value={slot.kitchenMenuCategoryId}
                             onChange={(e) =>
@@ -419,7 +431,7 @@ export const MealStructureModal = ({
                             <option value="">Select Category</option>
                             {kitchenCategories.map((c) => (
                               <option key={c.id} value={c.id}>
-                                {c.name || c.categoryName}
+                                {c.nameEnglish || c.name || c.categoryName}
                               </option>
                             ))}
                           </select>
@@ -534,6 +546,32 @@ export const MealStructureModal = ({
           }
         } catch (err) {
           console.error('Failed to reload segments:', err);
+        }
+      }}
+    />
+
+    <KitchenCreateMenuCategory
+      open={isAddCategoryOpen}
+      onClose={() => {
+        setIsAddCategoryOpen(false);
+        setCategoryTargetSlotIndex(null);
+      }}
+      zIndex="z-[70]"
+      onSuccess={async (createdCategory) => {
+        try {
+          const catRes = await getAllKitchenMenuCategory();
+          const catData =
+            catRes?.data?.data?.['Menu Category Details'] ||
+            catRes?.data?.data ||
+            extractArray(catRes);
+          const list = Array.isArray(catData) ? catData : [];
+          setKitchenCategories(list);
+          const matched = findCreatedMasterItem(list, createdCategory);
+          if (matched?.id != null && categoryTargetSlotIndex != null) {
+            handleSlotChange(categoryTargetSlotIndex, 'kitchenMenuCategoryId', String(matched.id));
+          }
+        } catch (err) {
+          console.error('Failed to reload meal item categories:', err);
         }
       }}
     />

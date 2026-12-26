@@ -209,7 +209,6 @@ import DebitCreditNoteCreate from '../pages/purchase-credit-debite-note/DebitCre
 import DebitCreditNoteDetails from '../pages/purchase-credit-debite-note/DebitCreditNoteDetails';
 import DebitCreditNoteListing from '../pages/purchase-credit-debite-note/DebitCreditNoteListing';
 import {
-  ManualPurchaseListing,
   CreateManualPurchase,
   ManualPurchaseView,
 } from '../pages/manual-purchase';
@@ -804,7 +803,7 @@ export function AppRoutingSetup() {
 
           <Route
             path="/purchase/manual-purchase"
-            element={<ManualPurchaseListing />}
+            element={<Navigate to="/purchase-order-request/purchase" replace />}
           />
           <Route
             path="/purchase/manual-purchase/create"

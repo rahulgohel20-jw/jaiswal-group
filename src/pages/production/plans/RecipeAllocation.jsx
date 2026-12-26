@@ -16,6 +16,7 @@ import {
   Sparkles,
   Loader2,
   Filter,
+  PlusCircle,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -24,6 +25,7 @@ import AddKitchenItemModal from '@/pages/production/menu-planning/AddKitchenItem
 import AddStructureCategoryModal from '@/pages/production/menu-planning/AddStructureCategoryModal';
 import RightDrawerRecipeSnapshot from '@/pages/production/menu-planning/RightDrawerRecipeSnapshot';
 import { fetchMenuCategoryList } from '@/utils/finishedFoodCatalog';
+import { getUserIdFromToken, getUsernameFromToken } from '@/utils/auth';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import {
@@ -991,8 +993,12 @@ export const RecipeAllocation = () => {
           id: resolvedId,
           rawId: parsedItemId > 0 ? parsedItemId : (typeof item.id === 'number' ? item.id : 0),
           productionPlanItemId: parsedItemId > 0 ? parsedItemId : 0,
-          menuPlanDayItemId: item.menuPlanDayItemId || idx + 1,
+          menuPlanDayItemId: item.menuPlanDayItemId ?? 0,
           kitchenMenuItemId: item.kitchenMenuItemId || idx + 1,
+          isAddedFromProduction:
+            Boolean(item.isAddedFromProduction) ||
+            String(item.changeType || '').toUpperCase().includes('ADDED'),
+          changeType: item.changeType || '',
           mealSlotId: Number(item.mealSlotId || 0),
           mealStructureDetailId: Number(item.mealStructureDetailId || 0),
           recipeCategoryId:
@@ -1122,6 +1128,10 @@ export const RecipeAllocation = () => {
   }, [state.items, prefillData.items, state.destinations, organizationId, organizationName]);
 
   const [recipes, setRecipes] = useState(initialItems);
+  const [removedRecipes, setRemovedRecipes] = useState(() => {
+    const rawRemoved = state.removedItems || prefillData.removedItems || [];
+    return Array.isArray(rawRemoved) ? rawRemoved : [];
+  });
   const [expandedRecipeId, setExpandedRecipeId] = useState(initialItems[0]?.id || null);
 
   const recipesRef = useRef(recipes);
@@ -1256,6 +1266,9 @@ export const RecipeAllocation = () => {
   const [customCategorySlots, setCustomCategorySlots] = useState([]);
   const [categoryAddModal, setCategoryAddModal] = useState(null);
   const [menuCategories, setMenuCategories] = useState([]);
+  const [pendingRecipeRemoval, setPendingRecipeRemoval] = useState(null);
+  const [removalRemarksInput, setRemovalRemarksInput] = useState('');
+  const [removalRemarksError, setRemovalRemarksError] = useState('');
 
   const handleAddCategoryForProduction = ({
     kitchenMenuCategoryId,
@@ -1690,6 +1703,9 @@ export const RecipeAllocation = () => {
           const res = await getProductionPlanById(activePlanId, { includeMaterials: false });
           const data = res?.data?.data ?? res?.data;
           if (isMounted && data) {
+            if (Array.isArray(data.removedItems)) {
+              setRemovedRecipes(data.removedItems);
+            }
             if (Array.isArray(data.items) && data.items.length > 0) {
               const fetchedSlotRecipes = collectSlotRecipes(data, prefillData, state.selectedPlan, state.dayPlan);
               setRecipes((prev) => {
@@ -1716,7 +1732,14 @@ export const RecipeAllocation = () => {
                     rawId: itemId,
                     productionPlanItemId: itemId,
                     kitchenMenuItemId: it.kitchenMenuItemId || existing?.kitchenMenuItemId,
-                    menuPlanDayItemId: it.menuPlanDayItemId || existing?.menuPlanDayItemId,
+                    menuPlanDayItemId: it.menuPlanDayItemId ?? existing?.menuPlanDayItemId ?? 0,
+                    isAddedFromProduction:
+                      it.isAddedFromProduction !== undefined
+                        ? Boolean(it.isAddedFromProduction) ||
+                          String(it.changeType || '').toUpperCase().includes('ADDED')
+                        : Boolean(existing?.isAddedFromProduction) ||
+                          String(existing?.changeType || '').toUpperCase().includes('ADDED'),
+                    changeType: it.changeType || existing?.changeType || '',
                     recipeName: it.recipeName || existing?.recipeName,
                     recipeCategoryName: it.recipeCategoryName || existing?.recipeCategoryName,
                     mealTypeId: it.mealTypeId || existing?.mealTypeId,
@@ -3184,8 +3207,107 @@ export const RecipeAllocation = () => {
   };
 
   const handleDeleteRecipe = (recipeId) => {
-    setRecipes((prev) => prev.filter((r) => r.id !== recipeId));
-    notify.info('Recipe removed from production plan');
+    const target = (recipesRef.current || []).find((r) => r.id === recipeId);
+    if (!target) return;
+    setRemovalRemarksInput('');
+    setRemovalRemarksError('');
+    setPendingRecipeRemoval({
+      type: 'single',
+      recipe: target,
+    });
+  };
+
+  const confirmRecipeRemoval = () => {
+    const trimmedRemarks = removalRemarksInput.trim();
+    if (!trimmedRemarks) {
+      setRemovalRemarksError('Removal remarks are mandatory.');
+      return;
+    }
+    if (!pendingRecipeRemoval) return;
+
+    const nowIso = new Date().toISOString();
+    const currentUserId = Number(getUserIdFromToken() || prefillData?.userId || state?.userId || 0);
+    const currentUserName =
+      getUsernameFromToken() || (currentUserId ? `User #${currentUserId}` : '');
+
+    if (pendingRecipeRemoval.type === 'single') {
+      const target = pendingRecipeRemoval.recipe;
+      if (
+        target &&
+        !target.isAddedFromProduction &&
+        String(target.changeType || '').toUpperCase() !== 'ADDED_IN_PRODUCTION' &&
+        (Number(target.menuPlanDayItemId || 0) > 0 ||
+          String(target.changeType || '').toUpperCase() === 'FROM_MENU_PLAN')
+      ) {
+        setRemovedRecipes((prev) => {
+          const matchesTarget = (rem) =>
+            (target.menuPlanDayItemId &&
+              Number(rem.menuPlanDayItemId) === Number(target.menuPlanDayItemId)) ||
+            (target.kitchenMenuItemId &&
+              Number(rem.kitchenMenuItemId) === Number(target.kitchenMenuItemId));
+          if (prev.some(matchesTarget)) {
+            return prev.map((rem) =>
+              matchesTarget(rem)
+                ? {
+                  ...rem,
+                  removalRemarks: trimmedRemarks,
+                  removedAt: nowIso,
+                  removedBy: currentUserId,
+                  removedByName: currentUserName,
+                }
+                : rem
+            );
+          }
+          return [
+            ...prev,
+            {
+              ...target,
+              isRemovedInProduction: true,
+              changeType: 'REMOVED_IN_PRODUCTION',
+              removalRemarks: trimmedRemarks,
+              removedAt: nowIso,
+              removedBy: currentUserId,
+              removedByName: currentUserName,
+              menuPlanPax: target.menuPlanPax ?? target.plannedPax ?? target.actualPax ?? 0,
+              menuPlanQty: target.menuPlanQty ?? target.expectedQty ?? target.totalPlannedQty ?? 0,
+            },
+          ];
+        });
+      }
+      setRecipes((prev) => prev.filter((r) => r.id !== target.id));
+      notify.info('Recipe removed from production plan');
+    } else if (pendingRecipeRemoval.type === 'category_edit') {
+      const { categoryName, removedNow, nextRecipes, newRecipes, chosenIdSet } =
+        pendingRecipeRemoval;
+      setRecipes(nextRecipes);
+      setRemovedRecipes((prev) => {
+        const kept = prev.filter((rem) => !chosenIdSet.has(Number(rem.kitchenMenuItemId)));
+        if (!removedNow || removedNow.length === 0) return kept;
+        const seenKIds = new Set(kept.map((k) => Number(k.kitchenMenuItemId)));
+        const additions = removedNow
+          .filter((r) => !seenKIds.has(Number(r.kitchenMenuItemId)))
+          .map((r) => ({
+            ...r,
+            isRemovedInProduction: true,
+            changeType: 'REMOVED_IN_PRODUCTION',
+            removalRemarks: trimmedRemarks,
+            removedAt: nowIso,
+            removedBy: currentUserId,
+            removedByName: currentUserName,
+            menuPlanPax: r.menuPlanPax ?? r.plannedPax ?? r.actualPax ?? 0,
+            menuPlanQty: r.menuPlanQty ?? r.expectedQty ?? r.totalPlannedQty ?? 0,
+          }));
+        return [...kept, ...additions];
+      });
+      if (newRecipes?.length > 0) {
+        setExpandedRecipeId(newRecipes[0].id);
+      }
+      notify.success(`Updated recipes in ${categoryName}.`);
+    }
+
+    setPendingRecipeRemoval(null);
+    setRemovalRemarksInput('');
+    setRemovalRemarksError('');
   };
 
   const buildNewRecipesForAllocation = ({
@@ -3274,6 +3396,8 @@ export const RecipeAllocation = () => {
         productionPlanItemId: 0,
         menuPlanDayItemId: 0,
         kitchenMenuItemId: kId,
+        isAddedFromProduction: true,
+        changeType: 'ADDED_IN_PRODUCTION',
         mealSlotId: Number(mealSlotId || 0),
         mealStructureDetailId: Number(mealStructureDetailId || 0),
         recipeCategoryId: Number(item.recipeCategoryId || item.categoryId || 0) || null,
@@ -3398,6 +3522,10 @@ export const RecipeAllocation = () => {
       });
 
     if (newRecipes.length > 0) {
+      const readdedIds = new Set(newRecipes.map((nr) => Number(nr.kitchenMenuItemId)));
+      setRemovedRecipes((prev) =>
+        prev.filter((rem) => !readdedIds.has(Number(rem.kitchenMenuItemId)))
+      );
       setRecipes((prev) =>
         insertRecipesIntoCategoryOrder(prev, newRecipes, shiftOpt, targetMealTypeId)
       );
@@ -3483,13 +3611,41 @@ export const RecipeAllocation = () => {
       return;
     }
 
+    const removedItemsToConfirm = existingList.filter(
+      (r) => isInTargetCategory(r) && !chosenIdSet.has(Number(r.kitchenMenuItemId))
+    );
+    const removedNow = removedItemsToConfirm.filter(
+      (r) =>
+        !r.isAddedFromProduction &&
+        String(r.changeType || '').toUpperCase() !== 'ADDED_IN_PRODUCTION' &&
+        (Number(r.menuPlanDayItemId || 0) > 0 ||
+          String(r.changeType || '').toUpperCase() === 'FROM_MENU_PLAN')
+    );
+
     const nextRecipes = insertRecipesIntoCategoryOrder(
       retainedList,
       newRecipes,
       shiftOpt,
       targetMealTypeId
     );
+
+    if (removedItemsToConfirm.length > 0) {
+      setRemovalRemarksInput('');
+      setRemovalRemarksError('');
+      setPendingRecipeRemoval({
+        type: 'category_edit',
+        categoryName: modalState.categoryName || 'category',
+        removedItemsToConfirm,
+        removedNow,
+        nextRecipes,
+        newRecipes,
+        chosenIdSet,
+      });
+      return;
+    }
+
     setRecipes(nextRecipes);
+    setRemovedRecipes((prev) => prev.filter((rem) => !chosenIdSet.has(Number(rem.kitchenMenuItemId))));
     if (newRecipes.length > 0) {
       setExpandedRecipeId(newRecipes[0].id);
     }
@@ -3996,10 +4152,45 @@ export const RecipeAllocation = () => {
       0
     );
 
+    const currentUserId = Number(getUserIdFromToken() || prefillData?.userId || state?.userId || 0);
+    const currentUserName =
+      getUsernameFromToken() || (currentUserId ? `User #${currentUserId}` : '');
+
+    const formattedRemovedItems = removedRecipes.map((rem) => {
+      const remItemId =
+        Number(rem.rawId || (typeof rem.id === 'number' ? rem.id : 0) || rem.productionPlanItemId || 0) || 0;
+      const remMealTypeId = Number(rem.mealTypeId || primaryMealTypeId || 0);
+      const remUnitId = Number(rem.unitId || rem.portionUnitId || 0);
+      const resolvedRemovedBy = rem.removedBy != null ? Number(rem.removedBy) : currentUserId;
+      return {
+        changeType: rem.changeType || 'REMOVED_IN_PRODUCTION',
+        id: remItemId,
+        isRemovedInProduction: true,
+        kitchenMenuItemId: Number(rem.kitchenMenuItemId || 0),
+        mealSlotId: Number(rem.mealSlotId || 0),
+        mealStructureDetailId: Number(rem.mealStructureDetailId || 0),
+        mealStructureId: Number(rem.mealStructureId || 0),
+        mealTypeId: remMealTypeId,
+        menuPlanDayItemId: Number(rem.menuPlanDayItemId || 0),
+        menuPlanPax: Number(rem.menuPlanPax ?? rem.plannedPax ?? rem.actualPax ?? 0),
+        menuPlanQty: Number(rem.menuPlanQty ?? rem.expectedQty ?? rem.totalPlannedQty ?? 0),
+        removalRemarks: rem.removalRemarks || '',
+        remarks: rem.removalRemarks || rem.remarks || '',
+        removedAt: rem.removedAt || null,
+        removedBy: resolvedRemovedBy,
+        removedByName:
+          rem.removedByName ||
+          currentUserName ||
+          (resolvedRemovedBy ? `User #${resolvedRemovedBy}` : ''),
+        unitId: remUnitId,
+      };
+    });
+
     return {
       additionalMaterials: formattedAdditionalMaterials,
       ...(resolvedPlanId > 0 ? { id: resolvedPlanId } : {}),
       items: formattedItems,
+      ...(formattedRemovedItems.length > 0 ? { removedItems: formattedRemovedItems } : {}),
       mealStructureId: Number(recipes[0]?.mealStructureId || prefillData?.mealStructureId || state.mealStructureId || 0),
       mealTypeId: primaryMealTypeId,
       menuPlanDayId: Number(prefillData?.menuPlanDayId || state.selectedPlan?.menuPlanDayId || state.dayPlan?.id || 0),
@@ -4029,7 +4220,7 @@ export const RecipeAllocation = () => {
       subOutletId: Number(subOutletId || prefillData?.subOutletId || 0),
       supervisorId: Number(state.supervisorId || prefillData?.supervisorId || 0),
       supervisorName: state.supervisorName || prefillData?.supervisorName || state.supervisor || '',
-      userId: Number(prefillData?.userId || 0),
+      userId: Number(prefillData?.userId || currentUserId || 0),
     };
   };
 
@@ -4247,6 +4438,10 @@ export const RecipeAllocation = () => {
               Array.isArray(savedData?.items) && savedData.items.length > 0
                 ? savedData.items
                 : payload.items,
+            removedItems:
+              Array.isArray(savedData?.removedItems) && savedData.removedItems.length > 0
+                ? savedData.removedItems
+                : (payload.removedItems || []),
             additionalMaterials:
               Array.isArray(savedData?.additionalMaterials) &&
                 savedData.additionalMaterials.length > 0 &&
@@ -4371,7 +4566,16 @@ export const RecipeAllocation = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-extrabold text-gray-900">
-                  {new Date(productionDate).toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()} – {activeMealType} Meal Items
+                  {(() => {
+                    const ymd = String(productionDate || '').split('T')[0].split('-').map(Number);
+                    const dt =
+                      ymd.length === 3 && !ymd.some(Number.isNaN)
+                        ? new Date(ymd[0], ymd[1] - 1, ymd[2])
+                        : new Date(productionDate);
+                    return Number.isNaN(dt.getTime())
+                      ? ''
+                      : dt.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
+                  })()} – {activeMealType} Meal Items
                 </h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
                   DRAFT
@@ -4468,7 +4672,14 @@ export const RecipeAllocation = () => {
 
                     return (
                       <React.Fragment key={recipe.id}>
-                        <tr className="hover:bg-slate-50/50 transition">
+                        <tr
+                          className={`transition ${
+                            recipe.isAddedFromProduction ||
+                            String(recipe.changeType || '').toUpperCase().includes('ADDED')
+                              ? 'bg-emerald-50/35 hover:bg-emerald-50/60'
+                              : 'hover:bg-slate-50/50'
+                          }`}
+                        >
                           {/* Category Badge */}
                           <td className="py-3.5 px-3">
                             <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
@@ -4485,9 +4696,18 @@ export const RecipeAllocation = () => {
                               title="Click to view destination allocations"
                             >
                               <div className="min-w-0">
-                                <span className="font-bold text-gray-900 group-hover:text-[#084E92] transition-colors block text-xs">
-                                  {recipe.recipeName}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-gray-900 group-hover:text-[#084E92] transition-colors text-xs">
+                                    {recipe.recipeName}
+                                  </span>
+                                  {(recipe.isAddedFromProduction ||
+                                    String(recipe.changeType || '').toUpperCase().includes('ADDED')) && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                      <PlusCircle size={10} />
+                                      Added at Production
+                                    </span>
+                                  )}
+                                </div>
                                 <span className="text-[10px] text-gray-400">
                                   {isExpanded ? '[-] Hide allocations' : '[+] View allocations'}
                                 </span>
@@ -4868,14 +5088,84 @@ export const RecipeAllocation = () => {
           </div>
         </div>
 
+        {/* Deleted in Production Recipes (Audit Visibility) */}
+        {removedRecipes.length > 0 && (
+          <div className="bg-rose-50/40 border border-rose-200 rounded-2xl p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                  <Trash2 size={14} />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-rose-800 uppercase tracking-wider">
+                    Deleted from Production
+                  </h4>
+                  <p className="text-[11px] text-rose-600">
+                    Recipes from the original Menu Plan that have been deleted in this Production Plan.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {removedRecipes.map((rem, rIdx) => (
+                <div
+                  key={rem.id ?? `rem-${rIdx}`}
+                  className="flex flex-col gap-1.5 bg-white border border-rose-200/80 border-l-4 border-l-rose-500 rounded-xl px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-bold text-rose-900/80 line-through">
+                        {rem.recipeName || 'Unnamed Recipe'}
+                      </span>
+                      {rem.recipeCategoryName && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                          {rem.recipeCategoryName}
+                        </span>
+                      )}
+                      {rem.mealSlotName && (
+                        <span className="text-[11px] text-slate-500">
+                          Slot: <strong className="text-slate-700">{rem.mealSlotName}</strong>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600 shrink-0">
+                      <span>
+                        Menu Plan PAX:{' '}
+                        <strong className="text-slate-800">{rem.menuPlanPax ?? '—'}</strong>
+                      </span>
+                      <span>
+                        Menu Plan Qty:{' '}
+                        <strong className="text-slate-800">
+                          {rem.menuPlanQty ?? '—'} {rem.unitSymbol || rem.unitName || ''}
+                        </strong>
+                      </span>
+                      {rem.removedByName && (
+                        <span>
+                          By: <strong className="text-slate-800">{rem.removedByName}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {rem.removalRemarks && (
+                    <div className="pt-1 border-t border-rose-100 text-[11px] text-rose-700">
+                      <span className="font-semibold">Removal Remarks:</span> {rem.removalRemarks}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Single Unified Additional Materials Section (Buffer RM, Consumables, Capital Goods) */}
         <div className="bg-white border border-[#E7EAF0] rounded-2xl p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#084E92] flex items-center justify-center shrink-0">
                 <Package size={20} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2 flex-wrap">
                   <span>Additional Raw Materials & Consumables</span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#084E92] border border-blue-200">
@@ -4888,7 +5178,7 @@ export const RecipeAllocation = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <div className="flex items-center gap-2.5 shrink-0 flex-nowrap">
               {/* Global Shift Selection (applies to all additional raw materials after confirmation) */}
               {mealStructureOptions.length > 0 && (
                 <Select
@@ -4904,7 +5194,7 @@ export const RecipeAllocation = () => {
                     setPendingGlobalShift(chosenOpt);
                   }}
                 >
-                  <SelectTrigger className="w-[180px] h-9 border-[#C3C6D1] rounded-xl bg-white text-xs font-medium">
+                  <SelectTrigger className="w-[180px] h-9 border-[#C3C6D1] rounded-xl bg-white text-xs font-medium shrink-0">
                     <SelectValue placeholder="Select Shift" />
                   </SelectTrigger>
                   <SelectContent>
@@ -4932,7 +5222,7 @@ export const RecipeAllocation = () => {
                   }
                   setShowAddMaterial(!showAddMaterial);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold text-white bg-[#084E92] hover:bg-[#063c70] transition shadow-xs cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus size={14} />
                 Add Material / Consumable
@@ -5114,11 +5404,11 @@ export const RecipeAllocation = () => {
 
           {/* Table of Added Additional Materials */}
           {additionalMaterials.length === 0 ? (
-            <div className="py-6 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl">
+            <div className="pt-5 pb-2 text-center text-xs text-gray-400 border-t border-gray-100">
               No additional materials added yet.
             </div>
           ) : (
-            <div className="border border-gray-100 rounded-xl overflow-hidden">
+            <div className="border-t border-gray-100 pt-2 overflow-hidden">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase text-slate-400">
@@ -5557,6 +5847,128 @@ export const RecipeAllocation = () => {
             : mealStructureOptions[0]?.value || ''
         }
       />
+
+      {/* Mandatory Remarks Modal for Removing Recipe(s) */}
+      {pendingRecipeRemoval && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-2xl p-6 space-y-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-recipe-remarks-title"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-200">
+                  <Trash2 size={18} />
+                </div>
+                <div className="space-y-1">
+                  <h3 id="remove-recipe-remarks-title" className="text-sm font-bold text-slate-900">
+                    Remove Recipe from Production Plan
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {pendingRecipeRemoval.type === 'single' ? (
+                      <>
+                        Please provide mandatory remarks for removing{' '}
+                        <strong className="text-slate-900">
+                          {pendingRecipeRemoval.recipe?.recipeName || 'this recipe'}
+                        </strong>
+                        .
+                      </>
+                    ) : (
+                      <>
+                        Please provide mandatory remarks for removing{' '}
+                        <strong className="text-slate-900">
+                          {pendingRecipeRemoval.removedItemsToConfirm?.length} recipe
+                          {pendingRecipeRemoval.removedItemsToConfirm?.length === 1 ? '' : 's'}
+                        </strong>{' '}
+                        from <strong className="text-slate-900">{pendingRecipeRemoval.categoryName}</strong>.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingRecipeRemoval(null);
+                  setRemovalRemarksInput('');
+                  setRemovalRemarksError('');
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close removal confirmation"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {pendingRecipeRemoval.type === 'category_edit' &&
+              pendingRecipeRemoval.removedItemsToConfirm?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl bg-rose-50/70 border border-rose-100 max-h-24 overflow-y-auto">
+                  {pendingRecipeRemoval.removedItemsToConfirm.map((item, idx) => (
+                    <span
+                      key={item.id ?? idx}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white text-rose-700 border border-rose-200"
+                    >
+                      {item.recipeName}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="recipe-removal-remarks"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Removal Remarks <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                id="recipe-removal-remarks"
+                rows={3}
+                value={removalRemarksInput}
+                onChange={(e) => {
+                  setRemovalRemarksInput(e.target.value);
+                  if (removalRemarksError && e.target.value.trim()) {
+                    setRemovalRemarksError('');
+                  }
+                }}
+                placeholder="Enter reason for removing this recipe..."
+                autoFocus
+                className={`w-full px-3 py-2 text-xs rounded-xl border bg-white focus:outline-none transition resize-none ${
+                  removalRemarksError
+                    ? 'border-rose-400 focus:border-rose-500 ring-1 ring-rose-200'
+                    : 'border-slate-200 focus:border-[#084E92]'
+                }`}
+              />
+              {removalRemarksError && (
+                <p className="text-[11px] font-medium text-rose-600">{removalRemarksError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingRecipeRemoval(null);
+                  setRemovalRemarksInput('');
+                  setRemovalRemarksError('');
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmRecipeRemoval}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition shadow-xs cursor-pointer"
+              >
+                Remove Recipe
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Modal for Global Shift Change on Additional Raw Materials */}
       {pendingGlobalShift && (

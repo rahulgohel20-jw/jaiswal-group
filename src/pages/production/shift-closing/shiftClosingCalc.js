@@ -92,10 +92,11 @@ export const calculateRowMetrics = (actualQty, closingQtyInput) => {
  * Rows with no leftover entered are excluded from consumed totals.
  */
 export const calculateShiftClosingSummary = (items = [], pax = {}) => {
-  const paidPax = Math.max(0, Math.round(Number(pax.paidPax) || 0));
+  const regularPaidPax = Math.max(0, Math.round(Number(pax.regularPaidPax) || 0));
+  const visitorPaidPax = Math.max(0, Math.round(Number(pax.visitorPaidPax) || 0));
   const unpaidPax = Math.max(0, Math.round(Number(pax.unpaidPax) || 0));
   const staffPax = Math.max(0, Math.round(Number(pax.staffPax) || 0));
-  const totalActualPax = paidPax + unpaidPax + staffPax;
+  const totalActualPax = regularPaidPax + visitorPaidPax + unpaidPax + staffPax;
 
   let totalActualQty = 0;
   let enteredActualQty = 0;
@@ -150,7 +151,8 @@ export const calculateShiftClosingSummary = (items = [], pax = {}) => {
     totalActualPax > 0 ? roundTo(consumedKgQty / totalActualPax, 3) : 0;
 
   return {
-    paidPax,
+    regularPaidPax,
+    visitorPaidPax,
     unpaidPax,
     staffPax,
     totalActualPax,
@@ -179,12 +181,13 @@ export const validateShiftClosing = (items = [], pax = {}, isSubmit = false) => 
     return { valid: false, errors, itemErrors };
   }
 
-  const paid = Number(pax.paidPax) || 0;
+  const regularPaid = Number(pax.regularPaidPax) || 0;
+  const visitorPaid = Number(pax.visitorPaidPax) || 0;
   const unpaid = Number(pax.unpaidPax) || 0;
   const staff = Number(pax.staffPax) || 0;
-  const totalActualPax = paid + unpaid + staff;
+  const totalActualPax = regularPaid + visitorPaid + unpaid + staff;
 
-  if (paid < 0 || unpaid < 0 || staff < 0) {
+  if (regularPaid < 0 || visitorPaid < 0 || unpaid < 0 || staff < 0) {
     errors.push('Pax counts cannot be negative.');
   }
 
@@ -296,7 +299,8 @@ export const buildShiftClosingPayload = ({
     userId: Number(userId || 0),
     expectedPlannedPax: Number(expectedPlannedPax || 0),
     remarks: (remarks || '').trim(),
-    paidPax: summary.paidPax,
+    regularPaidPax: summary.regularPaidPax,
+    visitorPaidPax: summary.visitorPaidPax,
     unpaidPax: summary.unpaidPax,
     staffPax: summary.staffPax,
     totalActualPax: summary.totalActualPax,

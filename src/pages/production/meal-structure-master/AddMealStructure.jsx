@@ -27,6 +27,7 @@ import { notify } from '@/utils/toast';
 import { QuickAddIcon, findCreatedMasterItem } from '@/components/common/QuickAddIcon';
 import MealTypeModal from '../meal-type-master/MealTypeModal';
 import ProposalTypeModal from '@/pages/proposal/proposal-type-master/ProposalTypeModal';
+import KitchenCreateMenuCategory from '../../menu-item/kitchen-menu-category/KitchenCreateMenuCategory';
 import {
   getAllMealTypes,
   getAllProposalTypes,
@@ -79,6 +80,7 @@ const AddMealStructure = () => {
   const [kitchenCategories, setKitchenCategories] = useState([]);
   const [isAddMealTypeOpen, setIsAddMealTypeOpen] = useState(false);
   const [isAddSegmentOpen, setIsAddSegmentOpen] = useState(false);
+  const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
 
   // Drag and Drop tracking
   const [draggedRowIndex, setDraggedRowIndex] = useState(null);
@@ -655,7 +657,17 @@ const AddMealStructure = () => {
                 <thead>
                   <tr className="bg-gray-50/70 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
                     <th className="py-3 px-3.5 text-left w-20">Seq</th>
-                    <th className="py-3 px-3.5 text-left">Meal Items Category <span className="text-red-500">*</span></th>
+                    <th className="py-3 px-3.5 text-left">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          Meal Items Category <span className="text-red-500">*</span>
+                        </span>
+                        <QuickAddIcon
+                          title="Add Meal Items Category"
+                          onClick={() => setIsAddCategoryOpen(true)}
+                        />
+                      </div>
+                    </th>
                     <th className="py-3 px-3.5 text-left w-28">Min Items</th>
                     <th className="py-3 px-3.5 text-left w-28">Max Items</th>
                     <th className="py-3 px-3.5 text-center w-16">Actions</th>
@@ -863,6 +875,37 @@ const AddMealStructure = () => {
             }
           } catch (err) {
             console.error('Failed to reload segments:', err);
+          }
+        }}
+      />
+
+      <KitchenCreateMenuCategory
+        open={isAddCategoryOpen}
+        onClose={() => setIsAddCategoryOpen(false)}
+        zIndex="z-[60]"
+        onSuccess={async (createdCategory) => {
+          try {
+            const catRes = await getAllKitchenMenuCategory();
+            const catData =
+              catRes?.data?.data?.['Menu Category Details'] ||
+              catRes?.data?.data ||
+              extractArray(catRes);
+            const list = Array.isArray(catData) ? catData : [];
+            setKitchenCategories(list);
+            const matched = findCreatedMasterItem(list, createdCategory);
+            if (matched?.id != null) {
+              const emptyIndex = slots.findIndex((s) => !s.kitchenMenuCategoryId);
+              if (emptyIndex >= 0) {
+                handleSlotChange(emptyIndex, 'kitchenMenuCategoryId', String(matched.id));
+                setErrors((prev) => ({
+                  ...prev,
+                  [`kitchenMenuCategoryId_${emptyIndex}`]: '',
+                  [`duplicate_${emptyIndex}`]: '',
+                }));
+              }
+            }
+          } catch (err) {
+            console.error('Failed to reload meal item categories:', err);
           }
         }}
       />

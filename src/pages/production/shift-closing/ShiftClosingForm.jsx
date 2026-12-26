@@ -54,6 +54,7 @@ import {
   normalizeShiftClosingItem,
   validateShiftClosing,
 } from './shiftClosingCalc';
+import LeftoverTransferModal from '../leftover-transfer/LeftoverTransferModal';
 
 const isApiSuccess = (res) => {
   const body = res?.data;
@@ -169,7 +170,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
   });
 
   const [closingDate, setClosingDate] = useState(getTodayDateString());
-  const [pax, setPax] = useState({ paidPax: '', unpaidPax: '', staffPax: '' });
+  const [pax, setPax] = useState({
+    regularPaidPax: '',
+    visitorPaidPax: '',
+    unpaidPax: '',
+    staffPax: '',
+  });
   const [items, setItems] = useState([]);
   const [remarks, setRemarks] = useState('');
   const [itemErrors, setItemErrors] = useState({});
@@ -181,6 +187,9 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
 
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferModalItems, setTransferModalItems] = useState([]);
+  const [lastCreatedTransfer, setLastCreatedTransfer] = useState(null);
 
   const initialSnapshotRef = useRef(null);
   const fetchSeqRef = useRef(0);
@@ -325,7 +334,8 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
       };
 
       const nextPax = {
-        paidPax: formatPaxInput(uPax.paidPax ?? data.paidPax),
+        regularPaidPax: formatPaxInput(uPax.regularPaidPax ?? data.regularPaidPax),
+        visitorPaidPax: formatPaxInput(uPax.visitorPaidPax ?? data.visitorPaidPax),
         unpaidPax: formatPaxInput(uPax.unpaidPax ?? data.unpaidPax),
         staffPax: formatPaxInput(uPax.staffPax ?? data.staffPax),
       };
@@ -611,7 +621,12 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
     };
 
     setItems([]);
-    setPax({ paidPax: '', unpaidPax: '', staffPax: '' });
+    setPax({
+      regularPaidPax: '',
+      visitorPaidPax: '',
+      unpaidPax: '',
+      staffPax: '',
+    });
     setRemarks('');
     initialSnapshotRef.current = null;
 
@@ -1309,20 +1324,35 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
             {reuseItems.length > 0 && (
               <button
                 type="button"
-                onClick={() =>
-                  navigate('/production/leftover-transfer', {
-                    state: {
-                      organizationId: headerInfo.organizationId || context.organizationId,
-                      subOutletId: headerInfo.subOutletId ?? context.subOutletId,
-                    },
-                  })
-                }
+                onClick={() => {
+                  setTransferModalItems(reuseItems);
+                  setTransferModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold transition cursor-pointer shrink-0"
               >
                 <ArrowRightLeft size={13} />
-                Transfer Leftover Food
+                Transfer Leftover
               </button>
             )}
+          </div>
+        )}
+
+        {lastCreatedTransfer?.id && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs text-[#084E92] font-semibold">
+            <span>
+              Leftover transfer{' '}
+              <strong>{lastCreatedTransfer.transferCode || `#${lastCreatedTransfer.id}`}</strong>{' '}
+              created ({lastCreatedTransfer.status}).
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                navigate(`/inventory/stock-transfer-detail/${lastCreatedTransfer.id}`)
+              }
+              className="px-3 py-1 rounded-lg bg-white border border-blue-200 text-[#084E92] hover:bg-blue-100 transition cursor-pointer"
+            >
+              View Transfer
+            </button>
           </div>
         )}
 
@@ -1423,17 +1453,31 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div>
                   <label className="text-[11px] font-semibold text-gray-600 block mb-1">
-                    Paid Pax
+                    Regular Paid Pax
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     disabled={isClosed}
-                    value={pax.paidPax}
-                    onChange={(e) => handlePaxChange('paidPax', e.target.value)}
+                    value={pax.regularPaidPax}
+                    onChange={(e) => handlePaxChange('regularPaidPax', e.target.value)}
+                    placeholder="0"
+                    className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 text-xs font-bold focus:border-[#084E92] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-gray-600 block mb-1">
+                    Visitor Paid Pax
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={isClosed}
+                    value={pax.visitorPaidPax}
+                    onChange={(e) => handlePaxChange('visitorPaidPax', e.target.value)}
                     placeholder="0"
                     className="w-full h-10 px-3 rounded-xl border border-[#C3C6D1] bg-white disabled:bg-slate-50 disabled:text-slate-600 text-xs font-bold focus:border-[#084E92] focus:outline-none"
                   />
@@ -1677,34 +1721,51 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
                             </td>
 
                             <td className="py-3 px-4 whitespace-nowrap">
-                              <Select
-                                disabled={isClosed || (hasClosing && closingNum === 0)}
-                                value={row.disposition || 'NONE'}
-                                onValueChange={(val) =>
-                                  handleDispositionChange(
-                                    row.localKey,
-                                    val === 'NONE' ? '' : val
-                                  )
-                                }
-                              >
-                                <SelectTrigger className="w-40 h-8 border-slate-200 rounded-lg bg-white text-xs">
-                                  <SelectValue placeholder="Select disposition" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="NONE" className="text-xs text-slate-400">
-                                    None
-                                  </SelectItem>
-                                  {DISPOSITION_OPTIONS.map((opt) => (
-                                    <SelectItem
-                                      key={opt.value}
-                                      value={opt.value}
-                                      className="text-xs"
-                                    >
-                                      {opt.label}
+                              <div className="flex items-center gap-2">
+                                <Select
+                                  disabled={isClosed || (hasClosing && closingNum === 0)}
+                                  value={row.disposition || 'NONE'}
+                                  onValueChange={(val) =>
+                                    handleDispositionChange(
+                                      row.localKey,
+                                      val === 'NONE' ? '' : val
+                                    )
+                                  }
+                                >
+                                  <SelectTrigger className="w-40 h-8 border-slate-200 rounded-lg bg-white text-xs">
+                                    <SelectValue placeholder="Select disposition" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="NONE" className="text-xs text-slate-400">
+                                      None
                                     </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                                    {DISPOSITION_OPTIONS.map((opt) => (
+                                      <SelectItem
+                                        key={opt.value}
+                                        value={opt.value}
+                                        className="text-xs"
+                                      >
+                                        {opt.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                {isClosed &&
+                                  String(row.disposition || '').toUpperCase() === 'REUSE' &&
+                                  Number(row.closingQty || 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTransferModalItems([row]);
+                                        setTransferModalOpen(true);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#084E92] hover:bg-[#063c70] text-white text-[11px] font-semibold transition cursor-pointer shrink-0"
+                                    >
+                                      <ArrowRightLeft size={11} />
+                                      Transfer Leftover
+                                    </button>
+                                  )}
+                              </div>
                             </td>
                           </tr>
                           {isDishExpanded && (
@@ -1934,6 +1995,29 @@ export const ShiftClosingForm = ({ userId: propUserId }) => {
             </div>
           </div>
         )}
+        {/* Leftover Transfer Modal (Option A — from Shift Closing) */}
+        <LeftoverTransferModal
+          isOpen={transferModalOpen}
+          onClose={() => {
+            setTransferModalOpen(false);
+            setTransferModalItems([]);
+          }}
+          mode="SHIFT_CLOSING"
+          sourceShiftClosingId={headerInfo.shiftClosingId || headerInfo.id}
+          sourceContext={{
+            organizationId: headerInfo.organizationId || context.organizationId,
+            organizationName: headerInfo.organizationName,
+            subOutletId: headerInfo.subOutletId ?? context.subOutletId,
+            subOutletName: headerInfo.subOutletName,
+            mealTypeName: headerInfo.mealTypeName,
+            planCode: headerInfo.planCode,
+          }}
+          items={transferModalItems}
+          onSuccess={(created) => {
+            setLastCreatedTransfer(created || null);
+            loadShiftClosing();
+          }}
+        />
       </div>
     </Container>
   );

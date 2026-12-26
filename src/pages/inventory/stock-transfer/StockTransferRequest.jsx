@@ -476,6 +476,12 @@ const StockTransferRequest = () => {
 
   const [status, setStatus] = useState('Draft');
   const [referenceType, setReferenceType] = useState('GENERAL');
+  const [transferMeta, setTransferMeta] = useState({
+    itemType: '',
+    originatingMealTypeName: '',
+    originatingShiftsSummary: '',
+    sourceShiftClosingId: null,
+  });
   const [transferDate, setTransferDate] = useState(getCurrentDate());
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [driverName, setDriverName] = useState('');
@@ -1162,6 +1168,12 @@ const StockTransferRequest = () => {
           }
           if (data.status) setStatus(formatStatusLabel(data.status));
           setReferenceType(normalizeStockTransferReferenceType(data.referenceType) || 'GENERAL');
+          setTransferMeta({
+            itemType: normalizeStockTransferItemType(data.itemType) || '',
+            originatingMealTypeName: data.originatingMealTypeName || '',
+            originatingShiftsSummary: data.originatingShiftsSummary || '',
+            sourceShiftClosingId: data.sourceShiftClosingId ?? null,
+          });
 
           // Do not fetch entire raw material catalogue when opening an existing transfer
           const loadedRawItems = [];
@@ -1383,6 +1395,11 @@ const StockTransferRequest = () => {
                   selectedBatches: existingBatches,
                   brandId: readBrandId(item),
                   brandName: readBrandName(item),
+                  originatingMealTypeId: item.originatingMealTypeId ?? item.sourceMealTypeId ?? null,
+                  originatingMealTypeName: item.originatingMealTypeName || item.sourceMealTypeName || '',
+                  sourceProductionPlanId: item.sourceProductionPlanId ?? null,
+                  sourceProductionPlanCode: item.sourceProductionPlanCode || '',
+                  sourceLeftoverId: item.sourceLeftoverId ?? null,
                 };
               })
             );
@@ -2921,6 +2938,35 @@ const StockTransferRequest = () => {
       );
     }
 
+    const showPlanCol =
+      referenceType === 'LEFTOVER_TRANSFER' ||
+      transferMeta.itemType === 'FINISHED_FOOD' ||
+      manifestItems.some(
+        (m) =>
+          normalizeStockTransferItemType(m.itemType) === 'FINISHED_FOOD' ||
+          Boolean(m.sourceProductionPlanCode)
+      );
+
+    if (showPlanCol && (isReceiveMode || isDispatchMode || isViewOnly)) {
+      cols.push({
+        id: 'sourceProductionPlanCode',
+        accessorFn: (row) => row.sourceProductionPlanCode || '',
+        header: ({ column }) => (
+          <DataGridColumnHeader title="SOURCE PLAN" column={column} className="text-[#43474F] font-bold uppercase text-[11px] truncate" />
+        ),
+        cell: ({ row }) =>
+          row.original.sourceProductionPlanCode ? (
+            <span className="font-mono text-xs font-semibold text-gray-800 whitespace-nowrap">
+              {row.original.sourceProductionPlanCode}
+            </span>
+          ) : (
+            <span className="text-xs text-gray-400">—</span>
+          ),
+        enableSorting: false,
+        size: 120,
+      });
+    }
+
     // Normal Request mode action column (Delete item) in Create & Edit modes
     if (!isReceiveMode && !isDispatchMode && !isDiscrepancyApprovalMode && !isViewOnly) {
       cols.push({
@@ -2965,6 +3011,9 @@ const StockTransferRequest = () => {
     openRemarkRowIds,
     toggleRemarkInput,
     canSelectBatches,
+    referenceType,
+    transferMeta.itemType,
+    manifestItems,
   ]);
 
   const table = useReactTable({
@@ -3045,6 +3094,26 @@ const StockTransferRequest = () => {
           <>
             {/* Header Form Card */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm space-y-5">
+              {(referenceType === 'LEFTOVER_TRANSFER' ||
+                transferMeta.itemType === 'FINISHED_FOOD' ||
+                transferMeta.originatingShiftsSummary ||
+                transferMeta.originatingMealTypeName) && (
+                <div className="flex flex-wrap items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs">
+                  {referenceType === 'LEFTOVER_TRANSFER' && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                      Leftover Transfer
+                    </span>
+                  )}
+                  {(transferMeta.originatingShiftsSummary || transferMeta.originatingMealTypeName) && (
+                    <div className="flex items-center gap-1.5 text-[#084E92]">
+                      <span className="font-semibold text-gray-600">Originating Shift:</span>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-[#084E92] border border-blue-200">
+                        {transferMeta.originatingShiftsSummary || transferMeta.originatingMealTypeName}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
               {/* Row 0: Company for Group Users */}
               {isGroupUser && (
                 <div className="max-w-sm pb-1">
@@ -3363,10 +3432,15 @@ const StockTransferRequest = () => {
                 className="rounded-none border-0"
                 tableLayout={{
                   dense: true,
-                  width: 'fixed',
+                  width: 'auto',
                   cellBorder: true,
                   headerBorder: true,
                   rowBorder: true,
+                }}
+                tableClassNames={{
+                  base: 'w-full',
+                  headerRow: '[&>th]:px-2 [&>th]:whitespace-nowrap',
+                  bodyRow: '[&>td]:px-2',
                 }}
               >
                 <Card className="rounded-none border-0 shadow-none">

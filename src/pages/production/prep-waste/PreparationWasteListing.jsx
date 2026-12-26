@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   getCoreRowModel,
@@ -98,9 +98,7 @@ const PreparationWasteListing = () => {
     loading: scopeLoading,
     error: scopeError,
     subLocations,
-    units,
     effectiveOutletId,
-    isOutletUser,
     retry: retryScope,
   } = useOrgScope();
 
@@ -123,6 +121,7 @@ const PreparationWasteListing = () => {
 
   const [mealTypes, setMealTypes] = useState([]);
   const [fetchedKitchens, setFetchedKitchens] = useState([]);
+  const kitchenFetchRef = useRef({ orgId: null, promise: null, data: null });
   const [sorting, setSorting] = useState([]);
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
@@ -168,65 +167,80 @@ const PreparationWasteListing = () => {
 
   useEffect(() => {
     let isMounted = true;
+    const targetOrg = Number(effectiveOutletId || getOrgIdFromToken() || 0);
+    if (!targetOrg || scopeLoading) return undefined;
+
     const loadKitchens = async () => {
-      const orgCandidates = Array.from(
-        new Set(
-          [
-            effectiveOutletId,
-            ...(!isOutletUser && Array.isArray(units) ? units.slice(0, 5).map((u) => u?.id) : []),
-            getOrgIdFromToken(),
-          ]
-            .map((id) => Number(id))
-            .filter((id) => Number.isFinite(id) && id > 0)
-        )
-      );
-      if (orgCandidates.length === 0) return;
-
       try {
-        const requests = orgCandidates.flatMap((orgId) => [
-          GetAllStoreByOrg({ orgId, type: 'KITCHEN' }).catch(() => null),
-          GetAllStoreByOrg({ orgId, type: 'STORE' }).catch(() => null),
-        ]);
-        const responses = await Promise.all(requests);
-        if (!isMounted) return;
+        if (
+          kitchenFetchRef.current.orgId === targetOrg &&
+          Array.isArray(kitchenFetchRef.current.data)
+        ) {
+          if (isMounted) setFetchedKitchens(kitchenFetchRef.current.data);
+          return;
+        }
 
-        const map = new Map();
-        responses.forEach((res) => {
-          const raw = res?.data?.data ?? res?.data ?? [];
-          const list = Array.isArray(raw)
-            ? raw
-            : Array.isArray(raw?.content)
-              ? raw.content
-              : Array.isArray(raw?.items)
-                ? raw.items
-                : Array.isArray(raw?.stores)
-                  ? raw.stores
-                  : Array.isArray(raw?.subLocations)
-                    ? raw.subLocations
-                    : Array.isArray(raw?.subOutlets)
-                      ? raw.subOutlets
-                      : [];
-          list.forEach((k) => {
-            const id = k?.id ?? k?.subLocationId ?? k?.subOutletId ?? k?.storeId;
-            const name = k?.name || k?.subLocationName || k?.storeName || k?.subOutletName || '';
-            if (id && name && !map.has(String(id))) {
-              map.set(String(id), { id: String(id), name });
-            }
-          });
-        });
-        setFetchedKitchens(Array.from(map.values()));
+        if (
+          kitchenFetchRef.current.orgId !== targetOrg ||
+          !kitchenFetchRef.current.promise
+        ) {
+          kitchenFetchRef.current = {
+            orgId: targetOrg,
+            data: null,
+            promise: GetAllStoreByOrg({ orgId: targetOrg, type: 'KITCHEN' })
+              .then((res) => {
+                const raw = res?.data?.data ?? res?.data ?? [];
+                const list = Array.isArray(raw)
+                  ? raw
+                  : Array.isArray(raw?.content)
+                    ? raw.content
+                    : Array.isArray(raw?.items)
+                      ? raw.items
+                      : Array.isArray(raw?.stores)
+                        ? raw.stores
+                        : Array.isArray(raw?.subLocations)
+                          ? raw.subLocations
+                          : Array.isArray(raw?.subOutlets)
+                            ? raw.subOutlets
+                            : [];
+                const map = new Map();
+                list.forEach((k) => {
+                  const id = k?.id ?? k?.subLocationId ?? k?.subOutletId ?? k?.storeId;
+                  const name =
+                    k?.name || k?.subLocationName || k?.storeName || k?.subOutletName || '';
+                  if (id && name && !map.has(String(id))) {
+                    map.set(String(id), { id: String(id), name });
+                  }
+                });
+                const resolved = Array.from(map.values());
+                if (kitchenFetchRef.current.orgId === targetOrg) {
+                  kitchenFetchRef.current.data = resolved;
+                }
+                return resolved;
+              })
+              .catch((err) => {
+                if (kitchenFetchRef.current.orgId === targetOrg) {
+                  kitchenFetchRef.current.promise = null;
+                }
+                throw err;
+              }),
+          };
+        }
+
+        const resolved = await kitchenFetchRef.current.promise;
+        if (isMounted && Array.isArray(resolved)) {
+          setFetchedKitchens(resolved);
+        }
       } catch (err) {
         console.error('Failed to load kitchens:', err);
       }
     };
 
-    if (!scopeLoading) {
-      loadKitchens();
-    }
+    loadKitchens();
     return () => {
       isMounted = false;
     };
-  }, [effectiveOutletId, isOutletUser, units, scopeLoading]);
+  }, [effectiveOutletId, scopeLoading]);
 
   const kitchenOptions = useMemo(() => {
     const map = new Map();

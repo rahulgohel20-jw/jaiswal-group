@@ -291,12 +291,6 @@ export const RecipeBomModal = ({
       setLoadingOutletRecipes(true);
 
       const itemRecipeParams = { menuItemId: Number(recipeId) };
-      if (organizationId) {
-        itemRecipeParams.orgId = Number(organizationId);
-      }
-      if (subOutletId) {
-        itemRecipeParams.subOutletId = Number(subOutletId);
-      }
 
       getKitchenMenuItemRecipe(itemRecipeParams)
         .then((res) => {

@@ -29,16 +29,15 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { getOrgIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
-import { getCurrentStockListGet } from '@/services/apiServices';
+import { getAvailableLeftovers } from '@/services/apiServices';
 import {
-  expandStockRowsByBatch,
   extractCurrentStockResponse,
   normalizeCompanyOption,
-  normalizeCurrentStockRow,
   normalizeOutletOption,
   normalizeSubLocationOption,
   normalizeSubOutletOption,
 } from '@/utils/currentStockUtils';
+import LeftoverTransferModal from './LeftoverTransferModal';
 
 const formatDisplayDate = (val) => {
   if (!val) return '—';
@@ -103,8 +102,11 @@ export const LeftoverFoodTransfer = () => {
   const [error, setError] = useState(null);
   const requestSeqRef = useRef(0);
 
-  // Multi-select state: Map<rowKey, { row, transferQty, remarks }>
+  // Multi-select state: Map<rowKey, row>
   const [selectedMap, setSelectedMap] = useState(() => new Map());
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferModalItems, setTransferModalItems] = useState([]);
+  const [lastCreatedTransfer, setLastCreatedTransfer] = useState(null);
 
   // Debounce search input
   useEffect(() => {
@@ -284,31 +286,95 @@ export const LeftoverFoodTransfer = () => {
     setError(null);
 
     try {
-      const params = {
-        itemType: 'FINISHED_FOOD',
+      const payload = {
         organizationId: Number(organizationId),
-        pageNo: pagination.pageIndex + 1,
-        pageSize: pagination.pageSize,
+        page: pagination.pageIndex,
+        size: pagination.pageSize,
       };
-      if (subOutletId) params.subOutletId = Number(subOutletId);
-      if (subLocationId) params.subLocationId = Number(subLocationId);
-      if (searchQuery) params.search = searchQuery;
+      if (subOutletId) payload.subOutletId = Number(subOutletId);
+      if (subLocationId) payload.subLocationId = Number(subLocationId);
+      if (searchQuery) payload.search = searchQuery;
 
-      const res = await getCurrentStockListGet(params);
+      const res = await getAvailableLeftovers(payload);
       if (seq !== requestSeqRef.current) return;
 
       const { list } = extractCurrentStockResponse(res);
       updateFromResponse(res, list.length);
 
       const normalized = list
-        .map((raw, idx) => normalizeCurrentStockRow(raw, idx, 'FINISHED_FOOD'))
-        .filter((r) => r.itemId > 0);
-      const expanded = expandStockRowsByBatch(normalized);
-      setRows(expanded);
+        .map((raw, idx) => {
+          const kitchenMenuItemId = Number(
+            raw?.kitchenMenuItemId ?? raw?.itemId ?? raw?.menuItemId ?? 0
+          );
+          const availableQty = Number(
+            raw?.availableQty ?? raw?.availableQuantity ?? raw?.currentStock ?? 0
+          );
+          const unitId = Number(raw?.unitId ?? raw?.uomId ?? raw?.unit?.id ?? 0);
+          const batchNumber = raw?.batchNumber ?? raw?.batchNo ?? '';
+          const sourceMealTypeId = Number(
+            raw?.sourceMealTypeId ?? raw?.originatingMealTypeId ?? raw?.mealTypeId ?? 0
+          );
+          const sourceProductionPlanId = Number(
+            raw?.sourceProductionPlanId ?? raw?.productionPlanId ?? 0
+          );
+          const rowOrgId = Number(raw?.organizationId ?? organizationId ?? 0);
+          const rowSubOutletId = Number(raw?.subOutletId ?? subOutletId ?? 0);
+          const rowSubLocationId = Number(raw?.subLocationId ?? subLocationId ?? 0);
+
+          return {
+            ...raw,
+            rowKey: `${kitchenMenuItemId}-${batchNumber || 'nobatch'}-${sourceProductionPlanId}-${sourceMealTypeId}-${rowSubLocationId}-${raw?.sourceStockBatchId ?? raw?.leftoverId ?? idx}`,
+            leftoverId: Number(raw?.leftoverId ?? raw?.sourceLeftoverId ?? 0),
+            kitchenMenuItemId,
+            itemId: kitchenMenuItemId,
+            recipeName:
+              raw?.recipeName ||
+              raw?.itemName ||
+              raw?.kitchenMenuItemName ||
+              `Dish #${kitchenMenuItemId || idx + 1}`,
+            recipeCategoryName: raw?.recipeCategoryName || raw?.categoryName || '',
+            availableQty,
+            currentStock: availableQty,
+            unitId,
+            unitSymbol: raw?.unitSymbol || raw?.uomSymbol || raw?.unitName || 'kg',
+            batchNumber,
+            unitRate:
+              raw?.unitRate !== undefined && raw?.unitRate !== null
+                ? Number(raw.unitRate)
+                : null,
+            expiryDate: raw?.expiryDate || '',
+            organizationId: rowOrgId,
+            subOutletId: rowSubOutletId,
+            subOutletName: raw?.subOutletName || '',
+            subLocationId: rowSubLocationId,
+            subLocationName:
+              raw?.subLocationName ||
+              (rowSubLocationId ? subLocationMap.get(String(rowSubLocationId))?.name : '') ||
+              '',
+            sourceMealTypeId,
+            sourceMealTypeName:
+              raw?.sourceMealTypeName ||
+              raw?.originatingMealTypeName ||
+              raw?.mealTypeName ||
+              '',
+            sourceProductionPlanId,
+            sourceProductionPlanCode:
+              raw?.sourceProductionPlanCode ||
+              raw?.planCode ||
+              (sourceProductionPlanId ? `PP-${sourceProductionPlanId}` : ''),
+          };
+        })
+        .filter((r) => r.kitchenMenuItemId > 0);
+
+      setRows(normalized);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
-      console.error('Failed to load finished food leftover stock:', err);
-      setError(err?.response?.data?.message || err?.message || 'Failed to load leftover stock');
+      console.error('Failed to load available leftovers stock:', err);
+      setError(
+        err?.response?.data?.message ||
+        err?.message ||
+        'Failed to load available leftover stock'
+      );
       setRows([]);
     } finally {
       if (seq === requestSeqRef.current) {
@@ -322,6 +388,7 @@ export const LeftoverFoodTransfer = () => {
     searchQuery,
     pagination.pageIndex,
     pagination.pageSize,
+    subLocationMap,
     updateFromResponse,
   ]);
 
@@ -332,7 +399,7 @@ export const LeftoverFoodTransfer = () => {
 
   // Row selection helpers
   const selectablePageRows = useMemo(
-    () => rows.filter((r) => Number(r.currentStock) > 0),
+    () => rows.filter((r) => Number(r.availableQty) > 0),
     [rows]
   );
 
@@ -341,17 +408,13 @@ export const LeftoverFoodTransfer = () => {
     selectablePageRows.every((r) => selectedMap.has(r.rowKey));
 
   const toggleRowSelection = useCallback((row) => {
-    if (Number(row.currentStock) <= 0) return;
+    if (Number(row.availableQty) <= 0) return;
     setSelectedMap((prev) => {
       const next = new Map(prev);
       if (next.has(row.rowKey)) {
         next.delete(row.rowKey);
       } else {
-        next.set(row.rowKey, {
-          row,
-          transferQty: String(row.currentStock),
-          remarks: '',
-        });
+        next.set(row.rowKey, row);
       }
       return next;
     });
@@ -365,11 +428,7 @@ export const LeftoverFoodTransfer = () => {
       } else {
         selectablePageRows.forEach((r) => {
           if (!next.has(r.rowKey)) {
-            next.set(r.rowKey, {
-              row: r,
-              transferQty: String(r.currentStock),
-              remarks: '',
-            });
+            next.set(r.rowKey, r);
           }
         });
       }
@@ -377,119 +436,45 @@ export const LeftoverFoodTransfer = () => {
     });
   }, [allPageSelected, selectablePageRows]);
 
-  // Redirect to StockTransferRequest with prefilled leftover FINISHED_FOOD items & batch selections
-  const redirectToStockTransfer = useCallback(
-    (entries) => {
-      if (!entries || entries.length === 0) return;
+  const openTransferModalForRows = useCallback((selectedRows) => {
+    if (!selectedRows || selectedRows.length === 0) return;
 
-      const distinctLocs = new Set(
-        entries.map((e) => Number(e.row.subLocationId || 0)).filter(Boolean)
+    const distinctScopes = new Set(
+      selectedRows.map(
+        (r) =>
+          `${Number(r.organizationId || 0)}-${Number(r.subOutletId || 0)}-${Number(r.subLocationId || 0)}`
+      )
+    );
+    if (distinctScopes.size > 1) {
+      notify.warning(
+        'Selected items belong to different source locations. Please select items from one source location per transfer.'
       );
-      if (distinctLocs.size > 1) {
-        notify.warning(
-          'Selected items belong to different source locations. Please select items from one source location per transfer.'
-        );
-        return;
-      }
+      return;
+    }
 
-      const firstRow = entries[0]?.row || {};
-      const resolvedSubOutletId = Number(subOutletId || firstRow.subOutletId || 0) || undefined;
-      const resolvedSubLocationId =
-        Number(firstRow.subLocationId || subLocationId || 0) || undefined;
-      const resolvedSubLocationName =
-        firstRow.subLocationName ||
-        (resolvedSubLocationId ? subLocationMap.get(String(resolvedSubLocationId))?.name : '') ||
-        '';
-
-      // Merge multiple selected batch rows of the same dish into 1 manifest line with combined selectedBatches
-      const groupedMap = new Map();
-      entries.forEach((entry) => {
-        const r = entry.row;
-        const itemId = Number(r.kitchenMenuItemId || r.itemId);
-        const key = `${itemId}|${r.brandId != null && r.brandId > 0 ? Number(r.brandId) : 0}`;
-        const qty =
-          entry.transferQty !== undefined && entry.transferQty !== ''
-            ? Number(entry.transferQty)
-            : Number(r.currentStock || 0);
-
-        const rowBatch =
-          Number(r.sourceStockBatchId || 0) > 0 && qty > 0
-            ? {
-                sourceStockBatchId: Number(r.sourceStockBatchId),
-                batchNumber: r.batchNumber || '',
-                expiryDate: r.expiryDate || '',
-                quantity: qty,
-              }
-            : null;
-
-        const existing = groupedMap.get(key);
-        if (existing) {
-          existing.requestedQuantity += qty;
-          existing.currentStock += Number(r.currentStock || 0);
-          if (rowBatch) {
-            existing.selectedBatches.push(rowBatch);
-          }
-          if (!existing.remarks && entry.remarks) {
-            existing.remarks = entry.remarks;
-          }
-        } else {
-          groupedMap.set(key, {
-            itemId,
-            itemType: 'FINISHED_FOOD',
-            itemName: r.itemName,
-            unit: r.uomSymbol || 'kg',
-            unitId: Number(r.unitId || 0),
-            requestedQuantity: qty,
-            currentStock: Number(r.currentStock || 0),
-            brandId: r.brandId != null && r.brandId > 0 ? Number(r.brandId) : null,
-            brandName: r.brandName || '',
-            batchNumber: r.batchNumber || '',
-            expiryDate: r.expiryDate || '',
-            remarks: entry.remarks || '',
-            selectedBatches: rowBatch ? [rowBatch] : [],
-          });
-        }
-      });
-
-      navigate('/inventory/stock-transfer-request', {
-        state: {
-          from: '/production/leftover-transfer',
-          prefill: true,
-          itemType: 'FINISHED_FOOD',
-          companyId: companyId ? Number(companyId) : undefined,
-          fromOrganizationId: Number(organizationId),
-          fromSubOutletId: resolvedSubOutletId,
-          fromSubLocationId: resolvedSubLocationId,
-          fromSubLocationName: resolvedSubLocationName,
-          items: Array.from(groupedMap.values()),
-        },
-      });
-    },
-    [companyId, organizationId, subOutletId, subLocationId, subLocationMap, navigate]
-  );
+    setTransferModalItems(selectedRows);
+    setTransferModalOpen(true);
+  }, []);
 
   const handleOpenSingleTransfer = useCallback(
     (row) => {
-      if (Number(row.currentStock) <= 0) {
+      if (Number(row.availableQty) <= 0) {
         notify.warning('No available leftover stock for this item.');
         return;
       }
-      const existing = selectedMap.get(row.rowKey);
-      redirectToStockTransfer([
-        existing || { row, transferQty: String(row.currentStock), remarks: '' },
-      ]);
+      openTransferModalForRows([row]);
     },
-    [selectedMap, redirectToStockTransfer]
+    [openTransferModalForRows]
   );
 
   const handleOpenBulkTransfer = useCallback(() => {
-    const entries = Array.from(selectedMap.values());
-    if (entries.length === 0) {
+    const selectedRows = Array.from(selectedMap.values());
+    if (selectedRows.length === 0) {
       notify.warning('Select at least one leftover item to transfer.');
       return;
     }
-    redirectToStockTransfer(entries);
-  }, [selectedMap, redirectToStockTransfer]);
+    openTransferModalForRows(selectedRows);
+  }, [selectedMap, openTransferModalForRows]);
 
   const columns = useMemo(
     () => [
@@ -509,7 +494,7 @@ export const LeftoverFoodTransfer = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
-          const disabled = Number(r.currentStock) <= 0;
+          const disabled = Number(r.availableQty) <= 0;
           const checked = selectedMap.has(r.rowKey);
           return (
             <div className="flex items-center justify-center">
@@ -518,7 +503,7 @@ export const LeftoverFoodTransfer = () => {
                 checked={checked}
                 disabled={disabled}
                 onChange={() => toggleRowSelection(r)}
-                aria-label={`Select ${r.itemName}`}
+                aria-label={`Select ${r.recipeName}`}
                 className="w-4 h-4 rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer disabled:opacity-40"
               />
             </div>
@@ -541,8 +526,8 @@ export const LeftoverFoodTransfer = () => {
         size: 50,
       },
       {
-        id: 'itemName',
-        accessorFn: (row) => row.itemName,
+        id: 'recipeName',
+        accessorFn: (row) => row.recipeName,
         header: ({ column }) => (
           <DataGridColumnHeader
             title="DISH / FINISHED FOOD"
@@ -554,71 +539,81 @@ export const LeftoverFoodTransfer = () => {
           const r = row.original;
           return (
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-gray-900 truncate">{r.itemName}</div>
-              {(r.itemCode || r.categoryName) && (
-                <div className="text-[11px] text-gray-500 truncate">
-                  {[r.itemCode, r.categoryName].filter(Boolean).join(' • ')}
+              <div className="text-xs font-semibold text-gray-900 truncate" title={r.recipeName}>
+                {r.recipeName}
+              </div>
+              {r.recipeCategoryName && (
+                <div className="text-[11px] text-gray-500 truncate" title={r.recipeCategoryName}>
+                  {r.recipeCategoryName}
                 </div>
               )}
             </div>
           );
         },
-        size: 230,
+        size: 220,
       },
       {
         id: 'batchNumber',
         accessorFn: (row) => row.batchNumber,
         header: ({ column }) => (
-          <DataGridColumnHeader title="BATCH & EXPIRY" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="BATCH & COST" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => {
           const r = row.original;
           return (
             <div className="space-y-0.5">
-              <span className="text-xs font-medium text-gray-800 block">
+              <span className="text-xs font-medium text-gray-800 font-mono block">
                 {r.batchNumber || '—'}
               </span>
-              {r.expiryDate && (
-                <span className="text-[10px] text-gray-500 block">
-                  Exp: {formatDisplayDate(r.expiryDate)}
-                </span>
-              )}
+              <div className="text-[10.5px] text-gray-500 flex items-center gap-2 flex-wrap">
+                {r.unitRate != null && r.unitRate > 0 && (
+                  <span className="font-semibold text-gray-700">
+                    ₹{r.unitRate.toFixed(2)}/{r.unitSymbol}
+                  </span>
+                )}
+                {r.expiryDate && <span>Exp: {formatDisplayDate(r.expiryDate)}</span>}
+              </div>
             </div>
           );
         },
-        size: 150,
+        size: 165,
       },
       {
-        id: 'sourceContext',
+        id: 'originatingShift',
         header: ({ column }) => (
-          <DataGridColumnHeader title="SHIFT / LOCATION" column={column} className="my-2 text-xs" />
+          <DataGridColumnHeader title="ORIGINATING SHIFT" column={column} className="my-2 text-xs" />
         ),
         cell: ({ row }) => {
           const r = row.original;
+          const shiftText = [r.sourceMealTypeName, r.sourceProductionPlanCode]
+            .filter(Boolean)
+            .join(' • ');
           return (
-            <div className="space-y-0.5 min-w-0">
-              <div className="text-xs font-semibold text-gray-700 truncate">
-                {r.subLocationName || 'Kitchen'}
-              </div>
-              {(r.planCode || r.mealTypeName || r.sourceShiftClosingId > 0) && (
-                <div className="text-[11px] text-[#084E92] font-medium truncate">
-                  {[
-                    r.planCode || (r.sourceProductionPlanId ? `PP-${r.sourceProductionPlanId}` : ''),
-                    r.mealTypeName,
-                  ]
-                    .filter(Boolean)
-                    .join(' • ')}
+            <div className="space-y-1 min-w-0">
+              {shiftText ? (
+                <span
+                  title={shiftText}
+                  className="block text-xs font-semibold text-[#084E92] max-w-full truncate"
+                >
+                  {shiftText}
+                </span>
+              ) : (
+                <span className="text-xs text-gray-400">—</span>
+              )}
+              {(r.subOutletName || r.subLocationName) && (
+                <div className="text-[10.5px] text-gray-500 truncate">
+                  {[r.subOutletName, r.subLocationName].filter(Boolean).join(' • ')}
                 </div>
               )}
             </div>
           );
         },
-        size: 190,
+        size: 205,
         enableSorting: false,
       },
       {
-        id: 'currentStock',
-        accessorFn: (row) => row.currentStock,
+        id: 'availableQty',
+        accessorFn: (row) => row.availableQty,
         header: ({ column }) => (
           <DataGridColumnHeader title="AVAILABLE LEFTOVER" column={column} className="my-2 text-xs" />
         ),
@@ -626,7 +621,7 @@ export const LeftoverFoodTransfer = () => {
           const r = row.original;
           return (
             <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap">
-              {Number(r.currentStock || 0).toFixed(3)} {r.uomSymbol}
+              {Number(r.availableQty || 0).toFixed(3)} {r.unitSymbol}
             </span>
           );
         },
@@ -639,7 +634,7 @@ export const LeftoverFoodTransfer = () => {
         ),
         cell: ({ row }) => {
           const r = row.original;
-          const disabled = Number(r.currentStock) <= 0;
+          const disabled = Number(r.availableQty) <= 0;
           return (
             <div className="flex justify-end">
               <button
@@ -709,97 +704,97 @@ export const LeftoverFoodTransfer = () => {
 
         {/* Source Scope Filters (no outer border container to avoid double borders) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-flow-col lg:auto-cols-fr gap-3 items-end">
-            {isGroupUser && (
-              <div>
-                <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
-                  Company
-                </label>
-                <SearchableSelect
-                  options={companyOptions}
-                  value={companyId}
-                  onChange={(e) => {
-                    setCompanyId(e.target.value);
-                    setOrganizationId('');
-                    setSubOutletId('');
-                    setSubLocationId('');
-                    resetPage();
-                    resetSelection();
-                  }}
-                  placeholder="Select Company"
-                  isClearable={true}
-                />
-              </div>
-            )}
-
-            {!isOutletUser && (
-              <div>
-                <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
-                  Source Unit <span className="text-rose-500">*</span>
-                </label>
-                <SearchableSelect
-                  options={sourceOutletOptions}
-                  value={organizationId}
-                  onChange={(e) => {
-                    setOrganizationId(e.target.value);
-                    setSubOutletId('');
-                    setSubLocationId('');
-                    resetPage();
-                    resetSelection();
-                  }}
-                  placeholder="Select Source Unit"
-                />
-              </div>
-            )}
-
+          {isGroupUser && (
             <div>
               <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
-                Source Sub-Unit
+                Company
               </label>
               <SearchableSelect
-                options={sourceSubOutletOptions}
-                value={subOutletId}
+                options={companyOptions}
+                value={companyId}
                 onChange={(e) => {
-                  setSubOutletId(e.target.value);
+                  setCompanyId(e.target.value);
+                  setOrganizationId('');
+                  setSubOutletId('');
                   setSubLocationId('');
                   resetPage();
                   resetSelection();
                 }}
-                disabled={!organizationId}
-                placeholder={!organizationId ? 'Select Unit first' : 'All Sub-Units'}
+                placeholder="Select Company"
                 isClearable={true}
               />
             </div>
+          )}
 
+          {!isOutletUser && (
             <div>
               <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
-                Source Sub-Location
+                Source Unit <span className="text-rose-500">*</span>
               </label>
               <SearchableSelect
-                options={sourceSubLocationOptions}
-                value={subLocationId}
+                options={sourceOutletOptions}
+                value={organizationId}
                 onChange={(e) => {
-                  const nextLocId = e.target.value;
-                  setSubLocationId(nextLocId);
-                  if (nextLocId && !subOutletId) {
-                    const matchedLoc = subLocationMap.get(String(nextLocId));
-                    if (matchedLoc?.subOutletId) {
-                      setSubOutletId(String(matchedLoc.subOutletId));
-                    }
-                  }
+                  setOrganizationId(e.target.value);
+                  setSubOutletId('');
+                  setSubLocationId('');
                   resetPage();
                   resetSelection();
                 }}
-                disabled={!organizationId || sourceSubLocationOptions.length === 0}
-                placeholder={
-                  !organizationId
-                    ? 'Select Unit first'
-                    : sourceSubLocationOptions.length === 0
-                      ? 'No sub-locations'
-                      : 'All Sub-Locations'
-                }
-                isClearable={true}
+                placeholder="Select Source Unit"
               />
             </div>
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
+              Source Sub-Unit
+            </label>
+            <SearchableSelect
+              options={sourceSubOutletOptions}
+              value={subOutletId}
+              onChange={(e) => {
+                setSubOutletId(e.target.value);
+                setSubLocationId('');
+                resetPage();
+                resetSelection();
+              }}
+              disabled={!organizationId}
+              placeholder={!organizationId ? 'Select Unit first' : 'All Sub-Units'}
+              isClearable={true}
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-[#43474F] block mb-1.5">
+              Source Sub-Location
+            </label>
+            <SearchableSelect
+              options={sourceSubLocationOptions}
+              value={subLocationId}
+              onChange={(e) => {
+                const nextLocId = e.target.value;
+                setSubLocationId(nextLocId);
+                if (nextLocId && !subOutletId) {
+                  const matchedLoc = subLocationMap.get(String(nextLocId));
+                  if (matchedLoc?.subOutletId) {
+                    setSubOutletId(String(matchedLoc.subOutletId));
+                  }
+                }
+                resetPage();
+                resetSelection();
+              }}
+              disabled={!organizationId || sourceSubLocationOptions.length === 0}
+              placeholder={
+                !organizationId
+                  ? 'Select Unit first'
+                  : sourceSubLocationOptions.length === 0
+                    ? 'No sub-locations'
+                    : 'All Sub-Locations'
+              }
+              isClearable={true}
+            />
+          </div>
         </div>
 
         {/* Search Bar (100% width) */}
@@ -836,9 +831,33 @@ export const LeftoverFoodTransfer = () => {
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#084E92] hover:bg-[#063c70] text-white text-xs font-semibold cursor-pointer shadow-xs"
               >
                 <Send size={13} />
-                Transfer Selected ({selectedEntries.length})
+                Transfer ({selectedEntries.length})
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Last Created Transfer Banner */}
+        {lastCreatedTransfer?.id && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-800">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+              <span>
+                Transfer <strong>{lastCreatedTransfer.transferCode || `#${lastCreatedTransfer.id}`}</strong> created with status{' '}
+                <strong>{lastCreatedTransfer.status}</strong>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                navigate(`/inventory/stock-transfer-detail/${lastCreatedTransfer.id}`, {
+                  state: { from: '/production/leftover-transfer' },
+                })
+              }
+              className="px-3 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100 transition cursor-pointer"
+            >
+              View Transfer
+            </button>
           </div>
         )}
 
@@ -873,10 +892,15 @@ export const LeftoverFoodTransfer = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
+              }}
+              tableClassNames={{
+                base: 'w-full',
+                headerRow: '[&>th]:px-2 [&>th]:whitespace-nowrap',
+                bodyRow: '[&>td]:px-2',
               }}
             >
               <Card className="border-0 shadow-none rounded-2xl">
@@ -890,6 +914,32 @@ export const LeftoverFoodTransfer = () => {
             </DataGrid>
           )}
         </div>
+        {/* Leftover Transfer Modal (Option B — from Available Leftovers Stock) */}
+        <LeftoverTransferModal
+          isOpen={transferModalOpen}
+          onClose={() => {
+            setTransferModalOpen(false);
+            setTransferModalItems([]);
+          }}
+          mode="AVAILABLE_LEFTOVERS"
+          sourceContext={{
+            organizationId: Number(organizationId || 0),
+            organizationName:
+              allOutlets.find((o) => String(o.id) === String(organizationId))?.name || '',
+            subOutletId: subOutletId ? Number(subOutletId) : 0,
+            subOutletName:
+              (subOutletId ? sourceSubOutletMap.get(String(subOutletId))?.name : '') || '',
+            subLocationId: subLocationId ? Number(subLocationId) : 0,
+            subLocationName:
+              (subLocationId ? subLocationMap.get(String(subLocationId))?.name : '') || '',
+          }}
+          items={transferModalItems}
+          onSuccess={(created) => {
+            setLastCreatedTransfer(created || null);
+            resetSelection();
+            fetchLeftoverStock();
+          }}
+        />
       </div>
     </Container>
   );

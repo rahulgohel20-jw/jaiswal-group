@@ -136,12 +136,44 @@ export const VENDOR_STATUS_FILTER_OPTIONS = [
   { value: VENDOR_APPROVAL_STATUS.REJECTED, label: 'Rejected' },
 ];
 
+export const VENDOR_APPROVAL_FILTER_OPTIONS = [
+  { value: 'ALL', label: 'All Status' },
+  { value: VENDOR_APPROVAL_STATUS.PENDING, label: 'Pending' },
+  { value: VENDOR_APPROVAL_STATUS.REJECTED, label: 'Rejected' },
+];
+
+export const VENDOR_ACTIVE_FILTER_OPTIONS = [
+  { value: 'ALL', label: 'All Status' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'DEACTIVATED', label: 'Deactivated' },
+];
+
 export const normalizeVendorStatus = (status) => {
   const upper = String(status || VENDOR_APPROVAL_STATUS.PENDING).trim().toUpperCase();
   if (upper === VENDOR_APPROVAL_STATUS.APPROVED) return VENDOR_APPROVAL_STATUS.APPROVED;
   if (upper === VENDOR_APPROVAL_STATUS.REJECTED) return VENDOR_APPROVAL_STATUS.REJECTED;
   return VENDOR_APPROVAL_STATUS.PENDING;
 };
+
+export const isVendorActiveAndApproved = (vendor = {}) => {
+  if (!vendor || typeof vendor !== 'object') return false;
+  const rawActive = vendor.isActive ?? vendor.active;
+  if (
+    rawActive === false ||
+    String(rawActive).trim().toLowerCase() === 'false' ||
+    rawActive === 0
+  ) {
+    return false;
+  }
+  const rawStatus = vendor.status ?? vendor.approvalStatus;
+  if (rawStatus !== undefined && rawStatus !== null && String(rawStatus).trim() !== '') {
+    return normalizeVendorStatus(rawStatus) === VENDOR_APPROVAL_STATUS.APPROVED;
+  }
+  return true;
+};
+
+export const filterActiveApprovedVendors = (list = []) =>
+  Array.isArray(list) ? list.filter(isVendorActiveAndApproved) : [];
 
 export const extractPaginatedVendors = (res, fallbackPageSize = 10) => {
   const body = res?.data?.data ?? res?.data ?? res ?? {};
@@ -403,7 +435,18 @@ export const buildVendorPayload = (form, { isEditMode, editingVendor, checks }) 
 
   return {
     ...(isEditMode && vendorId ? { id: vendorId } : {}),
-    ...(!isEditMode ? { status: VENDOR_APPROVAL_STATUS.PENDING } : {}),
+    ...(!isEditMode
+      ? { status: VENDOR_APPROVAL_STATUS.PENDING }
+      : editingVendor?.status || editingVendor?.approvalStatus
+        ? { status: normalizeVendorStatus(editingVendor.status ?? editingVendor.approvalStatus) }
+        : {}),
+    ...(isEditMode && editingVendor?.isActive !== undefined && editingVendor?.isActive !== null
+      ? {
+          isActive:
+            Boolean(editingVendor.isActive) &&
+            String(editingVendor.isActive).toLowerCase() !== 'false',
+        }
+      : {}),
 
     fullName: form.vendorName,
     username: form.username?.trim() || form.email?.trim() || form.mobile?.trim() || '',
@@ -552,7 +595,10 @@ export const mapVendorToRow = (vendor = {}) => {
     status: resolvedStatus,
     approvalStatus: resolvedStatus,
     approvedBy: vendor.approvedBy ?? null,
-    isActive: vendor.isActive ?? true,
+    isActive:
+      vendor.isActive !== undefined && vendor.isActive !== null
+        ? Boolean(vendor.isActive) && String(vendor.isActive).toLowerCase() !== 'false'
+        : true,
     isGstApplicable: vendor.isGstApplicable ?? false,
     gstin: vendor.gstNumber ?? '',
     gstCompanyName: vendor.gstRegisteredName ?? '',

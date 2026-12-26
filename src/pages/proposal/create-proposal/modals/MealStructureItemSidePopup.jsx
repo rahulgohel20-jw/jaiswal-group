@@ -123,10 +123,11 @@ export const MealStructureItemSidePopup = ({
         if (!discovered[key].includes(clean)) discovered[key].push(clean);
       };
 
-      const missingIds = [];
+      const seenIds = new Set();
       itemsList.forEach((r) => {
         const mId = r.kitchenMenuItemId ?? r.menuItemId ?? r.id;
         if (!mId) return;
+        seenIds.add(Number(mId));
         const directOrg =
           r.orgName ||
           r.organizationName ||
@@ -137,12 +138,10 @@ export const MealStructureItemSidePopup = ({
           (r.organizationId ? orgNameById[Number(r.organizationId)] : '');
         if (directOrg) {
           addUnit(mId, directOrg);
-        } else {
-          missingIds.push(Number(mId));
         }
       });
 
-      if (missingIds.length > 0) {
+      if (seenIds.size > 0) {
         try {
           const filterRes = await getAllRecipesByFilter({
             page: 1,
@@ -177,7 +176,7 @@ export const MealStructureItemSidePopup = ({
         }
 
         // For any remaining items (e.g. beyond top 100 headers), check per-item recipe headers
-        const stillMissing = [...new Set(missingIds)].filter(
+        const stillMissing = [...seenIds].filter(
           (id) => !discovered[String(id)] || discovered[String(id)].length === 0
         );
         if (stillMissing.length > 0 && stillMissing.length <= 20) {
@@ -266,23 +265,25 @@ export const MealStructureItemSidePopup = ({
           kitchenMenuCategoryId: catId,
           mealTypeId: mTypeId,
         };
-        if (organizationId) {
-          params.organizationId = Number(organizationId);
-        }
-        if (subOutletId) {
-          params.subOutletId = Number(subOutletId);
-        }
 
         const res = await getEligibleSlotRecipes(params);
         if (!isMounted) return;
 
         const list = extractArray(res);
+        hydrateRecipeUnits(list, '', () => !isMounted);
+
+        const seenRecipeIds = new Set();
+        const uniqueList = [];
         list.forEach((r) => {
           const idKey = String(r.kitchenMenuItemId ?? r.menuItemId ?? r.id ?? '');
-          if (idKey) recipeCacheRef.current.set(idKey, r);
+          if (idKey) {
+            if (seenRecipeIds.has(idKey)) return;
+            seenRecipeIds.add(idKey);
+            recipeCacheRef.current.set(idKey, r);
+          }
+          uniqueList.push(r);
         });
-        setRecipes(list);
-        hydrateRecipeUnits(list, '', () => !isMounted);
+        setRecipes(uniqueList);
       } catch (err) {
         console.warn('Failed to load eligible recipes for category:', err);
         if (isMounted) setRecipes([]);
@@ -296,7 +297,7 @@ export const MealStructureItemSidePopup = ({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, showAllMenuItems, slot?.id, slot?.kitchenMenuCategoryId, shift?.mealTypeId, organizationId, subOutletId, hydrateRecipeUnits]);
+  }, [isOpen, showAllMenuItems, slot?.id, slot?.kitchenMenuCategoryId, shift?.mealTypeId, hydrateRecipeUnits]);
 
   // Load all kitchen menu items with pagination and search (when "Show all menu items" is checked)
   useEffect(() => {
@@ -529,14 +530,13 @@ export const MealStructureItemSidePopup = ({
 
         setTableItems(normalized);
         setInitialItems(normalized);
-        hydrateRecipeUnits(normalized);
       } finally {
         setLoadingItems(false);
       }
     };
 
     loadExistingItems();
-  }, [isOpen, slot, defaultSupplyDays, defaultMaterialCenterId, shift?.id, shift?.shiftId, orgNameById, hydrateRecipeUnits]);
+  }, [isOpen, slot, defaultSupplyDays, defaultMaterialCenterId, shift?.id, shift?.shiftId, orgNameById]);
 
   // Open BOM modal when user selects a recipe from the dropdown
   const handleOpenBomForRecipe = (recipeItem, isEdit = false, editIndex = null) => {
@@ -1067,7 +1067,7 @@ export const MealStructureItemSidePopup = ({
         (r.organizationId ? orgNameById[Number(r.organizationId)] : '');
 
       const mappedUnits = recipeUnitsByMenuId[String(itemVal)] || [];
-      const unitLabel = directUnit || mappedUnits.join(', ');
+      const unitLabel = mappedUnits.length > 0 ? mappedUnits.join(', ') : directUnit;
 
       const label = unitLabel
         ? `${rawName} (Unit: ${unitLabel})`
@@ -1223,11 +1223,6 @@ export const MealStructureItemSidePopup = ({
                           <div className="truncate" title={item.itemName}>
                             {item.itemName}
                           </div>
-                          {(item.recipeOrgName || (recipeUnitsByMenuId[String(item.kitchenMenuItemId)] || []).length > 0) && (
-                            <div className="text-[10px] font-medium text-[#084E92] truncate mt-0.5">
-                              Unit: {item.recipeOrgName || recipeUnitsByMenuId[String(item.kitchenMenuItemId)].join(', ')}
-                            </div>
-                          )}
                         </td>
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           <input

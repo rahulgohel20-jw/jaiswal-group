@@ -35,14 +35,14 @@ const RowMaterialItemMaster = () => {
     const [itemData, setItemData] = useState([]);
     const [pagination, setPagination] = useState({
         pageIndex: 0,
-        pageSize: 5,
+        pageSize: 10,
     });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [searchTerm, setSearchTerm] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const debouncedSearchRef = useRef("");
-    const [statusFilter, setStatusFilter] = useState("All Status");
+    const [statusFilter, setStatusFilter] = useState("Active");
     const [categoryList, setCategoryList] = useState([]);
     const [typeFilter, setTypeFilter] = useState("");
     const [showStatusConfirm, setShowStatusConfirm] = useState(false);
@@ -59,33 +59,6 @@ const RowMaterialItemMaster = () => {
     const [totalItems, setTotalItems] = useState(0);
     const [showExportModal, setShowExportModal] = useState(false);
     const [sorting, setSorting] = useState([]);
-    const fetchStats = useCallback(async () => {
-        try {
-            const res = await getAllRawMaterialItems(
-                0,
-                0,
-                "",
-                ""
-            );
-
-            const responseData = res?.data?.data || {};
-
-            const list = responseData["Raw Material Details"] || [];
-
-            setStats({
-                total: responseData.totalItems || 0,
-                active: list.filter(item => item.isActive).length,
-                inactive: list.filter(item => !item.isActive).length,
-            });
-        } catch (err) {
-            console.error(err);
-        }
-    }, []);
-
-    useEffect(() => {
-        fetchStats();
-    }, [fetchStats]);
-
 
     const fetchCategories = useCallback(async () => {
         try {
@@ -185,8 +158,35 @@ const RowMaterialItemMaster = () => {
                 };
             });
 
+            const serverTotal = Number(responseData.totalItems || 0);
             setItemData(mapped);
-            setTotalItems(responseData.totalItems || 0);
+            setTotalItems(serverTotal);
+
+            const activeFromServer = responseData.activeCount ?? responseData.activeItems;
+            const inactiveFromServer = responseData.inactiveCount ?? responseData.inactiveItems;
+            const totalFromServer = responseData.totalAllItems ?? responseData.totalCount;
+
+            if (statusFilter === "Active") {
+                setStats({
+                    total: totalFromServer ?? serverTotal,
+                    active: activeFromServer ?? serverTotal,
+                    inactive: inactiveFromServer ?? 0,
+                });
+            } else if (statusFilter === "Inactive") {
+                setStats({
+                    total: totalFromServer ?? serverTotal,
+                    active: activeFromServer ?? 0,
+                    inactive: inactiveFromServer ?? serverTotal,
+                });
+            } else {
+                const pageActive = mapped.filter((i) => i.status === "Active").length;
+                const pageInactive = mapped.length - pageActive;
+                setStats({
+                    total: totalFromServer ?? serverTotal,
+                    active: activeFromServer ?? pageActive,
+                    inactive: inactiveFromServer ?? pageInactive,
+                });
+            }
 
         } catch (err) {
             console.error("Failed to load raw materials:", err);
@@ -232,7 +232,6 @@ const RowMaterialItemMaster = () => {
             await deleteRawMaterialItemById(deleteTarget.id);
             closeDeleteConfirm();
             fetchRawMaterialList();
-            fetchStats();
         } catch (err) {
             console.error(err);
         } finally {
@@ -264,7 +263,6 @@ const RowMaterialItemMaster = () => {
             await updateRawMaterialItemStatusById(statusTarget.id, statusTarget.nextActive);
             closeStatusConfirm();
             fetchRawMaterialList();
-            fetchStats();
         } catch (err) {
             console.error(err);
         } finally {
@@ -562,7 +560,10 @@ const RowMaterialItemMaster = () => {
                         {/* Status */}
                         <Select
                             value={statusFilter}
-                            onValueChange={(value) => setStatusFilter(value)}
+                            onValueChange={(value) => {
+                                setStatusFilter(value);
+                                setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+                            }}
                         >
                             <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl">
                                 <SelectValue placeholder="All Status" />
@@ -589,6 +590,7 @@ const RowMaterialItemMaster = () => {
                             value={typeFilter || "all"}
                             onValueChange={(value) => {
                                 setTypeFilter(value === "all" ? "" : value);
+                                setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
                             }}
                         >
                             <SelectTrigger className="w-full h-10 border-[#C3C6D1] rounded-xl">

@@ -397,7 +397,7 @@ const filteredRecords = useMemo(() => {
         <Container>
             <div className="pt-2 pb-6 space-y-4">
                 <PageHeader
-                    title="Menu Item Per-Person Consumption"
+                    title="Menu Item Consumption"
                     description=""
                     actions={
                         canAdd && (

@@ -134,7 +134,7 @@ const CreateMenuCategory = ({ open, onClose, onSuccess, editData }) => {
         {/* Header */}
         <div className="flex justify-between items-center border-b pb-4">
           <h2 className="text-xl font-semibold">
-            {editData ? "Edit Menu Category" : "Create New Menu Category"}
+            {editData ? "Edit Meal Item Category" : "Create New Meal Item Category"}
           </h2>
 
           <X className="cursor-pointer text-gray-500" onClick={onClose} />

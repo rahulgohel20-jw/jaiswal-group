@@ -354,7 +354,7 @@ const MenuCategory = () => {
         <div className="flex items-center justify-between flex-wrap gap-4 mb-2">
           <div>
             <h1 className="font-bold text-[#101828] text-xl sm:text-2xl text-start">
-              Menu Category Master
+             Meal Items Categories
             </h1>
           </div>
 

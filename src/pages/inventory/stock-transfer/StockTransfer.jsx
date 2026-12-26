@@ -49,14 +49,20 @@ import {
   dispatchTransfer,
   saveTransfer,
   updateDraftTransfer,
+  getAllMealTypes,
   normalizeStockTransferReferenceType,
 } from '@/services/apiServices';
 import FifoBatchVisualizerModal from './FifoBatchVisualizerModal';
 import {
   ItemTypeDropdown,
   ItemTypeCell,
+  ReferenceTypeDropdown,
+  OriginatingMealTypeDropdown,
   extractTransferItemTypes,
+  extractTransferShiftMeta,
   matchesItemTypeFilter,
+  matchesReferenceTypeFilter,
+  matchesOriginatingMealTypeFilter,
 } from './itemTypeUtils';
 
 /* -------------------------------------------------------------------------
@@ -182,31 +188,6 @@ function StatCard({ label, value, icon: Icon, iconBg, iconColor }) {
   );
 }
 
-const REFERENCE_TYPE_OPTIONS = [
-  { value: 'GENERAL', label: 'ALL' },
-  { value: 'PRODUCTION_PLAN', label: 'Production Plan' },
-];
-
-function ReferenceTypeDropdown({ value, onChange }) {
-  return (
-    <div className="relative w-full">
-      <Filter size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98A2B3] pointer-events-none" />
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label="Filter by Reference Type"
-        className="h-10 w-full pl-8 pr-7 rounded-xl border border-[#C3C6D1] bg-white text-xs font-semibold text-[#101828] appearance-none focus:outline-none focus:ring-2 focus:ring-[#084E92]/15 focus:border-[#084E92]"
-      >
-        {REFERENCE_TYPE_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 function StatusDropdown({ value, onChange }) {
   const options = [
     { value: 'ALL', label: 'All Status' },
@@ -238,24 +219,15 @@ function StatusDropdown({ value, onChange }) {
 
 const PAGE_SIZE = 10;
 
-/* Date timestamp parser for accurate ascending/descending date sorting */
-const parseDateToTimestamp = (dateStr) => {
-  if (!dateStr || dateStr === '—') return 0;
-  if (/^\d{2}\/\d{2}\/\d{4}/.test(dateStr)) {
-    const parts = dateStr.split('/');
-    return new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0])).getTime() || 0;
-  }
-  const t = new Date(dateStr).getTime();
-  return isNaN(t) ? 0 : t;
-};
-
 const StockTransfer = () => {
   const navigate = useNavigate();
   const [transfers, setTransfers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
-  const [referenceTypeFilter, setReferenceTypeFilter] = useState('GENERAL');
+  const [referenceTypeFilter, setReferenceTypeFilter] = useState('ALL');
+  const [originatingMealTypeFilter, setOriginatingMealTypeFilter] = useState('ALL');
+  const [mealTypes, setMealTypes] = useState([]);
   const [itemTypeFilter, setItemTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const {
@@ -356,6 +328,21 @@ const StockTransfer = () => {
     }));
   }, [getSubOutlets, selectedToOutletId]);
 
+  // Load Meal Types for originatingMealTypeId filter
+  useEffect(() => {
+    let isMounted = true;
+    getAllMealTypes()
+      .then((res) => {
+        if (!isMounted) return;
+        const data = res?.data?.data ?? res?.data ?? [];
+        setMealTypes(Array.isArray(data) ? data : data?.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // Fetch Transfers from API
   const fetchTransfers = useCallback(async () => {
     if (scopeLoading || scopeError) return;
@@ -388,13 +375,14 @@ const StockTransfer = () => {
       if (itemTypeFilter !== 'ALL') {
         params.itemType = itemTypeFilter;
       }
-      if (referenceTypeFilter) {
+      if (referenceTypeFilter && referenceTypeFilter !== 'ALL') {
         params.referenceType = referenceTypeFilter;
       }
-      if (pagination.pageIndex > 0) {
-        params.page = pagination.pageIndex;
-        params.size = pagination.pageSize;
+      if (originatingMealTypeFilter && originatingMealTypeFilter !== 'ALL') {
+        params.originatingMealTypeId = Number(originatingMealTypeFilter);
       }
+      params.page = pagination.pageIndex;
+      params.size = pagination.pageSize;
 
       const res = await getTransferList(params);
       const rawList = res?.data?.data || res?.data?.content || res?.data || [];
@@ -470,6 +458,7 @@ const StockTransfer = () => {
           '';
 
         const { itemTypes, primaryItemType } = extractTransferItemTypes(item, itemsArr);
+        const shiftMeta = extractTransferShiftMeta(item, itemsArr);
 
         return {
           id: item.id,
@@ -488,6 +477,7 @@ const StockTransfer = () => {
           toSubLocation: toSubLocationName,
           status: item.isDraft ? 'Draft' : item.status || 'Draft',
           referenceType: normalizeStockTransferReferenceType(item.referenceType) || '',
+          ...shiftMeta,
           isDraft: Boolean(item.isDraft),
           transferDate: item.transferDate || item.createdAt || '—',
           createdAt: item.createdAt || item.transferDate || '—',
@@ -537,6 +527,7 @@ const StockTransfer = () => {
     selectedToSubOutletId,
     statusFilter,
     referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     search,
     pagination.pageIndex,
@@ -551,6 +542,7 @@ const StockTransfer = () => {
   }, [
     search,
     referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     statusFilter,
     selectedFromOutletId,
@@ -630,8 +622,13 @@ const StockTransfer = () => {
     }
 
     // 5. Reference Type filter
-    if (referenceTypeFilter) {
-      rows = rows.filter((r) => !r.referenceType || r.referenceType === referenceTypeFilter);
+    if (referenceTypeFilter && referenceTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesReferenceTypeFilter(r, referenceTypeFilter));
+    }
+
+    // 5b. Originating Shift filter
+    if (originatingMealTypeFilter && originatingMealTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesOriginatingMealTypeFilter(r, originatingMealTypeFilter));
     }
 
     // 6. Item Type filter
@@ -691,6 +688,7 @@ const StockTransfer = () => {
     selectedToSubOutletId,
     selectedUnitId,
     referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     statusFilter,
     search,
@@ -750,7 +748,7 @@ const StockTransfer = () => {
         cell: ({ row }) => (
           <CodeCell
             code={row.original.transferCode}
-            maxWidth="max-w-full"
+            maxWidth="max-w-[125px]"
             className="text-xs"
             onClick={() => navigate(`/inventory/stock-transfer-detail/${row.original.id}`)}
           />
@@ -775,7 +773,7 @@ const StockTransfer = () => {
           <DataGridColumnHeader title="FROM UNIT" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0 max-w-[115px]">
             <div className="font-semibold text-xs text-gray-900 truncate" title={row.original.fromOutlet}>{row.original.fromOutlet}</div>
             {row.original.fromSubOutlet && (
               <div className="text-[11px] text-gray-500 font-medium truncate" title={row.original.fromSubOutlet}>{row.original.fromSubOutlet}</div>
@@ -795,7 +793,7 @@ const StockTransfer = () => {
           <DataGridColumnHeader title="TO UNIT" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0 max-w-[115px]">
             <div className="font-semibold text-xs text-gray-900 truncate" title={row.original.toOutlet}>{row.original.toOutlet}</div>
             {row.original.toSubOutlet && (
               <div className="text-[11px] text-gray-500 font-medium truncate" title={row.original.toSubOutlet}>{row.original.toSubOutlet}</div>
@@ -821,7 +819,7 @@ const StockTransfer = () => {
           />
         ),
         enableSorting: false,
-        size: 120,
+        size: 115,
       },
       {
         id: 'items',
@@ -830,7 +828,7 @@ const StockTransfer = () => {
           <DataGridColumnHeader title="ITEMS" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 max-w-[110px]">
             <span
               className="font-semibold text-xs text-gray-800 truncate"
               title={row.original.primaryItemName}
@@ -1030,8 +1028,8 @@ const StockTransfer = () => {
 
         {/* Filter Bar */}
         <div className="space-y-3">
-          {/* Row 1: Search Bar, Reference Type, Item Type & Status Filter */}
-          <div className="flex flex-wrap md:flex-nowrap items-center gap-2.5">
+          {/* Row 1: Search Bar, Reference Type, Originating Shift, Item Type & Status Filter */}
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5">
             <div className="flex-1 min-w-[200px]">
               <SearchBar
                 value={search}
@@ -1043,10 +1041,17 @@ const StockTransfer = () => {
             <div className="w-full sm:w-[155px] shrink-0">
               <ReferenceTypeDropdown value={referenceTypeFilter} onChange={setReferenceTypeFilter} />
             </div>
-            <div className="w-full sm:w-[175px] shrink-0">
-              <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
+            <div className="w-full sm:w-[145px] shrink-0">
+              <OriginatingMealTypeDropdown
+                value={originatingMealTypeFilter}
+                onChange={setOriginatingMealTypeFilter}
+                mealTypes={mealTypes}
+              />
             </div>
             <div className="w-full sm:w-[160px] shrink-0">
+              <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
+            </div>
+            <div className="w-full sm:w-[155px] shrink-0">
               <StatusDropdown value={statusFilter} onChange={setStatusFilter} />
             </div>
           </div>
@@ -1115,10 +1120,15 @@ const StockTransfer = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
+              }}
+              tableClassNames={{
+                base: 'w-full',
+                headerRow: '[&>th]:px-1.5 [&>th]:whitespace-nowrap',
+                bodyRow: '[&>td]:px-1.5',
               }}
             >
               <Card className="rounded-2xl border-0 shadow-none">

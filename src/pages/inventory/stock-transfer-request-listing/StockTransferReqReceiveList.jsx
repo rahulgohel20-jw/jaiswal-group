@@ -29,7 +29,11 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
-import { getTransferList } from '@/services/apiServices';
+import {
+  getTransferList,
+  getAllMealTypes,
+  normalizeStockTransferReferenceType,
+} from '@/services/apiServices';
 import FifoBatchVisualizerModal from '../stock-transfer/FifoBatchVisualizerModal';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -41,8 +45,13 @@ import { readBrandId } from '@/components/common/BrandDropdown';
 import {
   ItemTypeDropdown,
   ItemTypeCell,
+  ReferenceTypeDropdown,
+  OriginatingMealTypeDropdown,
   extractTransferItemTypes,
+  extractTransferShiftMeta,
   matchesItemTypeFilter,
+  matchesReferenceTypeFilter,
+  matchesOriginatingMealTypeFilter,
 } from '../stock-transfer/itemTypeUtils';
 
 /* -------------------------------------------------------------------------
@@ -227,6 +236,9 @@ const StockTransferReqReceiveList = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
+  const [referenceTypeFilter, setReferenceTypeFilter] = useState('ALL');
+  const [originatingMealTypeFilter, setOriginatingMealTypeFilter] = useState('ALL');
+  const [mealTypes, setMealTypes] = useState([]);
   const [itemTypeFilter, setItemTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const {
@@ -323,6 +335,21 @@ const StockTransferReqReceiveList = () => {
     }));
   }, [getSubOutlets, isOutletUser, effectiveOutletId, selectedToOutletId, selectedUnitId]);
 
+  // Load Meal Types for originatingMealTypeId filter
+  useEffect(() => {
+    let isMounted = true;
+    getAllMealTypes()
+      .then((res) => {
+        if (!isMounted) return;
+        const data = res?.data?.data ?? res?.data ?? [];
+        setMealTypes(Array.isArray(data) ? data : data?.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // Fetch Receive Transfers from API
   const fetchReceiveTransfers = useCallback(async () => {
     if (scopeLoading || scopeError) return;
@@ -358,10 +385,16 @@ const StockTransferReqReceiveList = () => {
         params.itemType = itemTypeFilter;
       }
 
-      if (pagination.pageIndex > 0) {
-        params.page = pagination.pageIndex;
-        params.size = pagination.pageSize;
+      if (referenceTypeFilter && referenceTypeFilter !== 'ALL') {
+        params.referenceType = referenceTypeFilter;
       }
+
+      if (originatingMealTypeFilter && originatingMealTypeFilter !== 'ALL') {
+        params.originatingMealTypeId = Number(originatingMealTypeFilter);
+      }
+
+      params.page = pagination.pageIndex;
+      params.size = pagination.pageSize;
 
       const res = await getTransferList(params);
       const rawList = res?.data?.data || res?.data?.content || res?.data || [];
@@ -456,6 +489,7 @@ const StockTransferReqReceiveList = () => {
           '';
 
         const { itemTypes, primaryItemType } = extractTransferItemTypes(item, itemsArr);
+        const shiftMeta = extractTransferShiftMeta(item, itemsArr);
 
         return {
           id: item.id,
@@ -473,6 +507,8 @@ const StockTransferReqReceiveList = () => {
           toSubOutlet: toSubOutletName,
           toSubLocation: toSubLocationName,
           status: item.status || 'In Transit',
+          referenceType: normalizeStockTransferReferenceType(item.referenceType) || '',
+          ...shiftMeta,
           transferDate: item.transferDate || item.createdAt || '—',
           vehicleNumber: item.vehicleNumber || '—',
           driverName: item.driverName || '—',
@@ -520,6 +556,8 @@ const StockTransferReqReceiveList = () => {
     selectedFromOutletId,
     selectedFromSubOutletId,
     selectedUnitId,
+    referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     pagination.pageIndex,
     pagination.pageSize,
@@ -533,6 +571,8 @@ const StockTransferReqReceiveList = () => {
     resetPage();
   }, [
     search,
+    referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     statusFilter,
     selectedFromOutletId,
@@ -611,7 +651,17 @@ const StockTransferReqReceiveList = () => {
       );
     }
 
-    // 5. Item Type filter
+    // 5. Reference Type filter
+    if (referenceTypeFilter && referenceTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesReferenceTypeFilter(r, referenceTypeFilter));
+    }
+
+    // 5b. Originating Shift filter
+    if (originatingMealTypeFilter && originatingMealTypeFilter !== 'ALL') {
+      rows = rows.filter((r) => matchesOriginatingMealTypeFilter(r, originatingMealTypeFilter));
+    }
+
+    // 5c. Item Type filter
     if (itemTypeFilter !== 'ALL') {
       rows = rows.filter((r) => matchesItemTypeFilter(r, itemTypeFilter));
     }
@@ -663,6 +713,8 @@ const StockTransferReqReceiveList = () => {
     selectedFromOutletId,
     selectedFromSubOutletId,
     selectedUnitId,
+    referenceTypeFilter,
+    originatingMealTypeFilter,
     itemTypeFilter,
     statusFilter,
     search,
@@ -719,7 +771,7 @@ const StockTransferReqReceiveList = () => {
         cell: ({ row }) => (
           <CodeCell
             code={row.original.transferCode}
-            maxWidth="max-w-full"
+            maxWidth="max-w-[125px]"
             onClick={() => navigate(`/inventory/stock-transfer-detail/${row.original.id}`)}
             className="font-semibold text-[#084E92] text-xs cursor-pointer hover:underline"
           />
@@ -744,7 +796,7 @@ const StockTransferReqReceiveList = () => {
           <DataGridColumnHeader title="FROM UNIT" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0 max-w-[105px]">
             <div className="font-semibold text-xs text-gray-900 truncate" title={row.original.fromOutlet}>{row.original.fromOutlet}</div>
             {row.original.fromSubOutlet && (
               <div className="text-[11px] text-gray-500 font-medium truncate" title={row.original.fromSubOutlet}>{row.original.fromSubOutlet}</div>
@@ -768,7 +820,7 @@ const StockTransferReqReceiveList = () => {
           <DataGridColumnHeader title="TO UNIT" column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0 max-w-[105px]">
             <div className="font-semibold text-xs text-gray-900 truncate" title={row.original.toOutlet}>{row.original.toOutlet}</div>
             {row.original.toSubOutlet && (
               <div className="text-[11px] text-gray-500 font-medium truncate" title={row.original.toSubOutlet}>{row.original.toSubOutlet}</div>
@@ -797,16 +849,16 @@ const StockTransferReqReceiveList = () => {
           />
         ),
         enableSorting: false,
-        size: 120,
+        size: 115,
       },
       {
         id: 'itemName',
         accessorFn: (row) => row.primaryItemName,
         header: ({ column }) => (
-          <DataGridColumnHeader title="ITEM DESCRIPTION" column={column} className="text-xs font-bold" />
+          <DataGridColumnHeader title="ITEM DESC." column={column} className="text-xs font-bold" />
         ),
         cell: ({ row }) => (
-          <div className="min-w-0">
+          <div className="min-w-0 max-w-[105px]">
             <span className="text-xs font-bold text-[#0F172A] block truncate" title={row.original.primaryItemName}>
               {row.original.primaryItemName}
             </span>
@@ -991,8 +1043,8 @@ const StockTransferReqReceiveList = () => {
 
         {/* Filter Bar */}
         <div className="space-y-3">
-          {/* Row 1: Search Bar, Item Type Filter & Status Filter */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+          {/* Row 1: Search Bar, Reference Type, Originating Shift, Item Type & Status Filter */}
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5">
             <div className="flex-1 min-w-[200px]">
               <SearchBar
                 value={search}
@@ -1001,10 +1053,20 @@ const StockTransferReqReceiveList = () => {
                 placeholder="Search by transfer code, item, unit, vehicle..."
               />
             </div>
-            <div className="w-full sm:w-[175px] shrink-0">
-              <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
+            <div className="w-full sm:w-[155px] shrink-0">
+              <ReferenceTypeDropdown value={referenceTypeFilter} onChange={setReferenceTypeFilter} />
+            </div>
+            <div className="w-full sm:w-[145px] shrink-0">
+              <OriginatingMealTypeDropdown
+                value={originatingMealTypeFilter}
+                onChange={setOriginatingMealTypeFilter}
+                mealTypes={mealTypes}
+              />
             </div>
             <div className="w-full sm:w-[160px] shrink-0">
+              <ItemTypeDropdown value={itemTypeFilter} onChange={setItemTypeFilter} />
+            </div>
+            <div className="w-full sm:w-[155px] shrink-0">
               <StatusDropdown value={statusFilter} onChange={setStatusFilter} />
             </div>
           </div>
@@ -1073,10 +1135,15 @@ const StockTransferReqReceiveList = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
-                width: 'fixed',
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,
+              }}
+              tableClassNames={{
+                base: 'w-full',
+                headerRow: '[&>th]:px-1.5 [&>th]:whitespace-nowrap',
+                bodyRow: '[&>td]:px-1.5',
               }}
             >
               <Card className="rounded-2xl border-0 shadow-none">

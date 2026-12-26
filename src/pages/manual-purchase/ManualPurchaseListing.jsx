@@ -47,7 +47,11 @@ import {
 } from '@/services/apiServices';
 import {
   formatDisplayDate,
+  getManualPurchaseStatusLabel,
   getPurchaseTypeLabel,
+  MANUAL_PURCHASE_STATUS,
+  MANUAL_PURCHASE_STATUS_OPTIONS,
+  normalizeManualPurchaseStatus,
   PURCHASE_TYPES,
   STATUS_COLORS,
 } from './manualPurchaseUtils';
@@ -166,7 +170,8 @@ const ManualPurchaseListing = () => {
         params.outletId = resolvedOutletFilterId;
         params.organizationId = resolvedOutletFilterId;
       }
-      if (statusFilter !== 'ALL') params.status = statusFilter;
+      params.status =
+        statusFilter === 'ALL' || statusFilter === 'DRAFT' ? 'PENDING' : statusFilter;
       if (purchaseTypeFilter !== 'ALL') params.purchaseType = purchaseTypeFilter;
       if (debouncedSearch) params.search = debouncedSearch;
 
@@ -208,7 +213,7 @@ const ManualPurchaseListing = () => {
             (item.outletId || item.organizationId
               ? `Unit #${item.outletId || item.organizationId}`
               : '—'),
-          displayStatus: String(item.status || 'DRAFT').toUpperCase(),
+          displayStatus: normalizeManualPurchaseStatus(item.status),
           displayNetAmount: Number(net) || 0,
           displayPaidAmount: Number(item.paidAmount) || 0,
         };
@@ -272,8 +277,13 @@ const ManualPurchaseListing = () => {
     let draftCount = 0;
     let approvedCount = 0;
     rows.forEach((r) => {
-      if (r.displayStatus === 'APPROVED') approvedCount += 1;
-      else draftCount += 1;
+      if (r.displayStatus === MANUAL_PURCHASE_STATUS.APPROVED) approvedCount += 1;
+      else if (
+        r.displayStatus === MANUAL_PURCHASE_STATUS.PENDING ||
+        r.displayStatus === MANUAL_PURCHASE_STATUS.IN_PROGRESS
+      ) {
+        draftCount += 1;
+      }
     });
     return {
       total: pageInfo.totalElements || rows.length,
@@ -419,7 +429,7 @@ const ManualPurchaseListing = () => {
           const color = STATUS_COLORS[status]?.text || 'text-gray-600';
           return (
             <span className={`text-xs font-semibold whitespace-nowrap ${color}`}>
-              {status === 'APPROVED' ? 'Approved' : status === 'DRAFT' ? 'Draft' : status}
+              {getManualPurchaseStatusLabel(status)}
             </span>
           );
         },
@@ -435,7 +445,11 @@ const ManualPurchaseListing = () => {
         size: 95,
         cell: ({ row }) => {
           const item = row.original;
-          const isDraft = item.displayStatus === 'DRAFT';
+          const isDraft = item.displayStatus === MANUAL_PURCHASE_STATUS.PENDING;
+          const isEditable =
+            isDraft ||
+            item.displayStatus === MANUAL_PURCHASE_STATUS.IN_PROGRESS ||
+            item.displayStatus === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL;
           return (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
               <Link
@@ -445,7 +459,7 @@ const ManualPurchaseListing = () => {
               >
                 <Eye size={16} />
               </Link>
-              {canEdit && isDraft && (
+              {canEdit && isEditable && (
                 <Link
                   to={`/purchase/manual-purchase/edit/${item.id}`}
                   className="text-gray-500 hover:text-[#084E92] p-1 rounded hover:bg-blue-50 transition"
@@ -589,15 +603,18 @@ const ManualPurchaseListing = () => {
             </Select>
           </div>
 
-          <div className="w-full sm:w-36 shrink-0">
+          <div className="w-full sm:w-44 shrink-0">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="h-10 w-full rounded-xl border border-[#C3C6D1] bg-white text-sm">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Status</SelectItem>
-                <SelectItem value="DRAFT">Draft</SelectItem>
-                <SelectItem value="APPROVED">Approved</SelectItem>
+                {MANUAL_PURCHASE_STATUS_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

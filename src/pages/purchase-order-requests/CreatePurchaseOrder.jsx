@@ -26,6 +26,11 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import VendorPriceComparisonModal from './VendorPriceComparisonModal';
 import VendorChangeConfirmModal from './VendorChangeConfirmModal';
+import {
+  VENDOR_APPROVAL_STATUS,
+  filterActiveApprovedVendors,
+  normalizeVendorStatus,
+} from '../vendors/vendorHelper';
 import { GenerateStockTransferModal } from './GenerateStockTransferModal';
 import { usePurchaseRequisitions } from '../purchase-requisition/utils/usePurchaseRequisitions';
 import { usePurchaseOrders } from './utils/usePurchaseOrders';
@@ -691,7 +696,7 @@ const CreatePurchaseOrder = () => {
       try {
         const res = await getAllActiveVendors();
         const raw = res?.data?.data ?? res?.data ?? res ?? [];
-        const list = (Array.isArray(raw) ? raw : []).map((v) => {
+        const list = filterActiveApprovedVendors(Array.isArray(raw) ? raw : []).map((v) => {
           const personName = (v.fullName || v.vendorName || v.name || '').trim();
           const companyName = (v.companyName || v.companyNameEnglish || v.tradeName || v.gstRegisteredName || '').trim();
 
@@ -1261,15 +1266,32 @@ const CreatePurchaseOrder = () => {
           .filter((m) => String(m.outletId) === String(activeOutletId))
           .map((m) => Number(m.vendorId)),
       );
-      const list = (Array.isArray(raw) ? raw : []).map((c) => ({
-        id: c.id,
-        vendorId: c.vendorId,
-        vendorName: c.vendorName ?? `Vendor #${c.vendorId}`,
-        vendorCode: c.vendorCode ?? null,
-        vendorCompanyName: c.vendorCompanyName ?? null,
-        price: c.price ?? 0,
-        isMapped: !!c.isMapped || mappedVendorIds.has(Number(c.vendorId)),
-      }));
+      const activeVendorIds = new Set(vendors.map((v) => Number(v.id)));
+      const list = (Array.isArray(raw) ? raw : [])
+        .filter((c) => {
+          if (c?.isActive === false || c?.vendorIsActive === false || c?.active === false) {
+            return false;
+          }
+          if (
+            c?.vendorStatus &&
+            normalizeVendorStatus(c.vendorStatus) !== VENDOR_APPROVAL_STATUS.APPROVED
+          ) {
+            return false;
+          }
+          if (!vendorsLoading && vendors.length > 0 && c?.vendorId != null) {
+            return activeVendorIds.has(Number(c.vendorId));
+          }
+          return true;
+        })
+        .map((c) => ({
+          id: c.id,
+          vendorId: c.vendorId,
+          vendorName: c.vendorName ?? `Vendor #${c.vendorId}`,
+          vendorCode: c.vendorCode ?? null,
+          vendorCompanyName: c.vendorCompanyName ?? null,
+          price: c.price ?? 0,
+          isMapped: !!c.isMapped || mappedVendorIds.has(Number(c.vendorId)),
+        }));
       setQuotations(list);
     } catch (err) {
       console.error('Failed to load vendor price configs', err);
@@ -1846,6 +1868,15 @@ const CreatePurchaseOrder = () => {
       const vendorId = vendorMap[item.rawMaterialId] || (isSingleVendorPo ? commonVendorId : '');
       if (!vendorId) {
         return failValidation(`Please select a valid vendor for "${item.itemName}".`);
+      }
+      if (
+        !vendorsLoading &&
+        vendors.length > 0 &&
+        !vendors.some((v) => String(v.id) === String(vendorId))
+      ) {
+        return failValidation(
+          `Vendor for "${item.itemName}" is deactivated or unapproved. Please select an active vendor.`,
+        );
       }
       const price = priceMap[item.rawMaterialId];
       if (price === '' || price === undefined || price === null || isNaN(Number(price)) || Number(price) <= 0) {

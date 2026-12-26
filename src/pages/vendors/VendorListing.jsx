@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import StatusConfirmModal from '@/utils/StatusConfirmModal';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
+import { notify } from '@/utils/toast';
+import { getUserIdFromToken } from '@/utils/auth';
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -13,7 +16,7 @@ import {
   SquarePen,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { getVendorsPaginated } from '@/services/apiServices';
+import { getVendorsPaginated, updateVendorApprovalStatus } from '@/services/apiServices';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
@@ -26,6 +29,7 @@ import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
 import {
+  VENDOR_ACTIVE_FILTER_OPTIONS,
   VENDOR_APPROVAL_STATUS,
   extractPaginatedVendors,
   mapVendorToRow,
@@ -51,11 +55,14 @@ const VendorList = () => {
   const [error, setError] = useState('');
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [activeFilter, setActiveFilter] = useState('ALL');
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
   const [sorting, setSorting] = useState([]);
 
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showStatusConfirm, setShowStatusConfirm] = useState(false);
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [statusSaving, setStatusSaving] = useState(false);
 
   const fetchVendors = useCallback(async () => {
     setLoading(true);
@@ -64,14 +71,22 @@ const VendorList = () => {
       const params = {
         page: pagination.pageIndex,
         pageSize: pagination.pageSize,
-        ...(statusFilter && statusFilter !== 'ALL' ? { status: statusFilter } : {}),
+        status: VENDOR_APPROVAL_STATUS.APPROVED,
+        ...(activeFilter === 'ACTIVE'
+          ? { isActive: true }
+          : activeFilter === 'DEACTIVATED'
+            ? { isActive: false }
+            : {}),
       };
       const res = await getVendorsPaginated(params);
       const { list, totalElements: total, totalPages: pages } = extractPaginatedVendors(
         res,
         pagination.pageSize,
       );
-      setVendors(list.map(mapVendorToRow));
+      const mapped = list
+        .map(mapVendorToRow)
+        .filter((v) => v.status === VENDOR_APPROVAL_STATUS.APPROVED);
+      setVendors(mapped);
       setTotalElements(total);
       setTotalPages(pages);
     } catch (err) {
@@ -83,7 +98,7 @@ const VendorList = () => {
     } finally {
       setLoading(false);
     }
-  }, [pagination.pageIndex, pagination.pageSize, statusFilter]);
+  }, [pagination.pageIndex, pagination.pageSize, activeFilter]);
 
   useEffect(() => {
     fetchVendors();
@@ -91,25 +106,70 @@ const VendorList = () => {
 
   const term = search.trim().toLowerCase();
 
-  const filteredVendors = useMemo(
-    () =>
-      term
-        ? vendors.filter((v) =>
-            [v.name, v.vendorCode, v.emailid, v.company, v.mobile].some((field) =>
-              str(field).toLowerCase().includes(term),
-            ),
-          )
-        : vendors,
-    [vendors, term],
-  );
+  const filteredVendors = useMemo(() => {
+    return vendors.filter((v) => {
+      if (v.status !== VENDOR_APPROVAL_STATUS.APPROVED) return false;
+      if (activeFilter === 'ACTIVE' && !v.isActive) return false;
+      if (activeFilter === 'DEACTIVATED' && v.isActive) return false;
+      if (!term) return true;
+      return [v.name, v.vendorCode, v.emailid, v.company, v.mobile].some((field) =>
+        str(field).toLowerCase().includes(term),
+      );
+    });
+  }, [vendors, activeFilter, term]);
 
   const handleSearchChange = (e) => {
     setSearch(e.target.value);
   };
 
-  const handleStatusChange = (val) => {
-    setStatusFilter(val);
+  const handleActiveFilterChange = (val) => {
+    setActiveFilter(val);
     setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+  };
+
+  const openStatusConfirm = useCallback((vendor) => {
+    const currentActive = Boolean(vendor?.isActive);
+    setStatusTarget({
+      id: vendor.id,
+      status: vendor.status || VENDOR_APPROVAL_STATUS.APPROVED,
+      itemLabel: vendor.name || vendor.company || vendor.vendorCode,
+      nextActive: !currentActive,
+    });
+    setShowStatusConfirm(true);
+  }, []);
+
+  const closeStatusConfirm = useCallback(() => {
+    if (statusSaving) return;
+    setShowStatusConfirm(false);
+    setStatusTarget(null);
+  }, [statusSaving]);
+
+  const confirmStatusChange = async () => {
+    if (!statusTarget?.id) return;
+    setStatusSaving(true);
+    try {
+      await updateVendorApprovalStatus(statusTarget.id, {
+        approvedBy: getUserIdFromToken(),
+        status: statusTarget.status || VENDOR_APPROVAL_STATUS.APPROVED,
+        isActive: statusTarget.nextActive,
+      });
+      notify.success(
+        `Vendor ${statusTarget.nextActive ? 'activated' : 'deactivated'} successfully.`,
+      );
+      setShowStatusConfirm(false);
+      setStatusTarget(null);
+      await fetchVendors();
+    } catch (err) {
+      console.error('Failed to update vendor active status:', err);
+      const msg =
+        err?.response?.data?.message ||
+        err?.response?.data?.msg ||
+        err?.message ||
+        'Failed to update vendor status. Please try again.';
+      notify.error(msg);
+    } finally {
+      setStatusSaving(false);
+    }
   };
 
   const handleEdit = (vendor) => {
@@ -236,6 +296,52 @@ const VendorList = () => {
         enableSorting: false,
       },
       {
+        id: 'isActive',
+        accessorFn: (row) => (row.isActive ? 'Active' : 'Deactivated'),
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Active Status" column={column} className="text-[11px]! whitespace-nowrap" />
+        ),
+        cell: ({ row }) => {
+          const isActive = Boolean(row.original.isActive);
+          return (
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <label
+                className={`relative inline-flex items-center ${
+                  canEdit ? 'cursor-pointer' : 'cursor-not-allowed'
+                }`}
+                title={
+                  canEdit
+                    ? isActive
+                      ? 'Click to deactivate vendor'
+                      : 'Click to activate vendor'
+                    : isActive
+                      ? 'Active'
+                      : 'Deactivated'
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  disabled={!canEdit}
+                  onChange={() => openStatusConfirm(row.original)}
+                  className="sr-only peer"
+                />
+                <div className="w-10 h-5 bg-gray-300 rounded-full peer peer-checked:bg-[#084E92] after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:bg-white after:rounded-full after:transition-all peer-checked:after:translate-x-5 peer-disabled:opacity-60 peer-disabled:cursor-not-allowed" />
+              </label>
+              <span
+                className={`text-xs font-semibold ${
+                  isActive ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+              >
+                {isActive ? 'Active' : 'Deactivated'}
+              </span>
+            </div>
+          );
+        },
+        size: 135,
+        enableSorting: false,
+      },
+      {
         id: 'actions',
         header: () => (
           <span className="text-[11px] font-bold text-[#43474F] uppercase tracking-wide whitespace-nowrap">
@@ -256,7 +362,7 @@ const VendorList = () => {
             >
               <Eye size={17} />
             </button>
-            {canEdit && row.original.status !== VENDOR_APPROVAL_STATUS.APPROVED && (
+            {canEdit && (
               <button
                 type="button"
                 onClick={() => handleEdit(row.original)}
@@ -273,7 +379,7 @@ const VendorList = () => {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canEdit, pagination.pageIndex, pagination.pageSize],
+    [canEdit, openStatusConfirm, pagination.pageIndex, pagination.pageSize],
   );
 
   const table = useReactTable({
@@ -329,7 +435,11 @@ const VendorList = () => {
               placeholder="Search by vendor name, code, email..."
             />
           </div>
-          <VendorStatusFilter value={statusFilter} onChange={handleStatusChange} />
+          <VendorStatusFilter
+            value={activeFilter}
+            onChange={handleActiveFilterChange}
+            options={VENDOR_ACTIVE_FILTER_OPTIONS}
+          />
         </div>
 
         {/* Table */}
@@ -374,6 +484,15 @@ const VendorList = () => {
         onClose={() => setShowExportModal(false)}
         tableName="vendors"
         title="Export Vendors Report"
+      />
+      <StatusConfirmModal
+        isOpen={showStatusConfirm}
+        onClose={closeStatusConfirm}
+        onConfirm={confirmStatusChange}
+        itemLabel={statusTarget?.itemLabel}
+        nextStatusLabel={statusTarget?.nextActive ? 'Active' : 'Deactivated'}
+        title={statusTarget?.nextActive ? 'Activate Vendor?' : 'Deactivate Vendor?'}
+        saving={statusSaving}
       />
     </Container>
   );

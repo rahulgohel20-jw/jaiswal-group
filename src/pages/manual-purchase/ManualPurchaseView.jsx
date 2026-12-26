@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Building2,
@@ -11,10 +11,12 @@ import {
   FileText,
   Loader2,
   Package,
+  Send,
   SquarePen,
   Store,
   Trash2,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -37,9 +39,11 @@ import {
   formatDisplayDate,
   formatEnumLabel,
   getItemTypeLabel,
+  getManualPurchaseStatusLabel,
   getPaymentStatusLabel,
   getPurchaseTypeLabel,
-  ITEM_TYPE_BADGE_COLORS,
+  MANUAL_PURCHASE_STATUS,
+  normalizeManualPurchaseStatus,
   PAYMENT_STATUS_COLORS,
   parseDateToInput,
   STATUS_COLORS,
@@ -80,19 +84,26 @@ const InfoTile = ({ label, value, icon: Icon }) => (
 const ManualPurchaseView = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const backPath = location.state?.from || '/purchase-order-request/purchase';
 
-  const { canEdit, canDelete, canView } = usePagePermissions([
+  const mpPerms = usePagePermissions([
     'Manual Purchase',
     'Manual Purchases',
     'Manual Purchase List',
   ]);
+  const poReqPerms = usePagePermissions('Generate Purchase Order');
+  const poAppPerms = usePagePermissions('Approve Purchase Order');
+  const canEdit = mpPerms.canEdit || poReqPerms.canEdit || poAppPerms.canEdit || poAppPerms.canView;
+  const canDelete = mpPerms.canDelete || poReqPerms.canDelete;
+  const canView = mpPerms.canView || poReqPerms.canView || poAppPerms.canView;
 
   const [record, setRecord] = useState(null);
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [approving, setApproving] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -189,13 +200,14 @@ const ManualPurchaseView = () => {
   const paidAmount = Number(record?.paidAmount) || 0;
   const balanceDue = Math.max(0, Number((Number(displayNetAmount || 0) - paidAmount).toFixed(2)));
 
-  const handleApprove = async () => {
+  const handleStatusUpdate = async (targetStatus) => {
     if (!record) return;
-    setApproving(true);
+    setStatusUpdating(targetStatus);
     try {
       const userId = Number(getUserIdFromToken()) || record.userId || 0;
+      const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
       const payload = {
-        autoApprove: true,
+        autoApprove: resolvedStatus === MANUAL_PURCHASE_STATUS.APPROVED,
         companyId: Number(record.companyId || 0),
         discountAmount: Number(record.discountAmount ?? totals.totalDiscount) || 0,
         discountPercentage: Number(record.discountPercentage ?? totals.effectiveDiscountPercentage) || 0,
@@ -239,6 +251,7 @@ const ManualPurchaseView = () => {
         purchaseType: record.purchaseType || 'CREDIT_PURCHASE',
         remarks: record.remarks || '',
         roundOff: Number(record.roundOff ?? totals.roundOff) || 0,
+        status: resolvedStatus,
         subLocationId: record.subLocationId ? Number(record.subLocationId) : null,
         subOutletId: record.subOutletId ? Number(record.subOutletId) : null,
         userId,
@@ -253,10 +266,10 @@ const ManualPurchaseView = () => {
       await updateManualPurchase(id, payload);
       await loadData();
     } catch (err) {
-      console.error('Failed to approve manual purchase:', err);
-      notify.error(err, 'Failed to approve manual purchase.');
+      console.error('Failed to update manual purchase status:', err);
+      notify.error(err, 'Failed to update manual purchase status.');
     } finally {
-      setApproving(false);
+      setStatusUpdating(null);
     }
   };
 
@@ -266,7 +279,7 @@ const ManualPurchaseView = () => {
       const userId = getUserIdFromToken();
       await deleteManualPurchase(id, userId ? { userId } : {});
       setShowDeleteModal(false);
-      navigate('/purchase/manual-purchase');
+      navigate('/purchase-order-request/purchase');
     } catch (err) {
       console.error('Failed to delete manual purchase:', err);
       notify.error(err, 'Failed to delete manual purchase.');
@@ -312,22 +325,31 @@ const ManualPurchaseView = () => {
           <p className="text-sm text-red-600 font-medium">{error || 'Manual purchase not found.'}</p>
           <button
             type="button"
-            onClick={() => navigate('/purchase/manual-purchase')}
+            onClick={() => navigate(backPath)}
             className="mt-4 px-5 py-2.5 rounded-lg border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
           >
-            Back to Manual Purchase
+            Back to Purchase Orders
           </button>
         </SectionCard>
       </Container>
     );
   }
 
-  const statusUpper = String(record.status || 'DRAFT').toUpperCase();
-  const isDraft = statusUpper === 'DRAFT';
+  const statusUpper = normalizeManualPurchaseStatus(record.status);
+  const isDraft = statusUpper === MANUAL_PURCHASE_STATUS.PENDING;
+  const isEditableStatus =
+    isDraft ||
+    statusUpper === MANUAL_PURCHASE_STATUS.IN_PROGRESS ||
+    statusUpper === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL;
+  const isApprovableStatus =
+    statusUpper === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ||
+    statusUpper === MANUAL_PURCHASE_STATUS.IN_PROGRESS;
+  const canApprove = poAppPerms.canEdit || poAppPerms.canView || canEdit;
   const statusStyle = STATUS_COLORS[statusUpper] || {
     badge: 'bg-gray-100 text-gray-700 border-gray-200',
     dot: 'bg-gray-400',
   };
+  const statusLabel = getManualPurchaseStatusLabel(statusUpper);
   const paymentStatusUpper = String(record.paymentStatus || 'UNPAID').toUpperCase();
   const paymentBadgeCls =
     PAYMENT_STATUS_COLORS[paymentStatusUpper] || 'bg-gray-100 text-gray-700 border-gray-200';
@@ -342,8 +364,8 @@ const ManualPurchaseView = () => {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => navigate('/purchase/manual-purchase')}
-              title="Back to Manual Purchases"
+              onClick={() => navigate(backPath)}
+              title="Back to Purchase Orders"
               className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center text-white hover:bg-white/25 transition cursor-pointer border-0 shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -363,31 +385,63 @@ const ManualPurchaseView = () => {
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-semibold ${statusStyle.badge}`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
-              {statusUpper === 'APPROVED' ? 'Approved' : 'Draft'}
+              {statusLabel}
             </span>
 
+            {isEditableStatus && canEdit && (
+              <button
+                type="button"
+                onClick={() => navigate(`/purchase/manual-purchase/edit/${id}`)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-sm font-semibold text-[#084E92] hover:bg-white transition cursor-pointer border-0 shadow-sm"
+              >
+                <SquarePen className="w-4 h-4" />
+                Edit
+              </button>
+            )}
+
             {isDraft && canEdit && (
+              <button
+                type="button"
+                disabled={Boolean(statusUpdating)}
+                onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-[#084E92] text-sm font-semibold hover:bg-white transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
+              >
+                {statusUpdating === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                Send for Approval
+              </button>
+            )}
+
+            {isApprovableStatus && canApprove && (
               <>
                 <button
                   type="button"
-                  onClick={() => navigate(`/purchase/manual-purchase/edit/${id}`)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/95 text-sm font-semibold text-[#084E92] hover:bg-white transition cursor-pointer border-0 shadow-sm"
-                >
-                  <SquarePen className="w-4 h-4" />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  disabled={approving}
-                  onClick={handleApprove}
+                  disabled={Boolean(statusUpdating)}
+                  onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.APPROVED)}
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#14804A] text-white text-sm font-semibold hover:bg-[#106b3d] transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
                 >
-                  {approving ? (
+                  {statusUpdating === MANUAL_PURCHASE_STATUS.APPROVED ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <CheckCircle2 className="w-4 h-4" />
                   )}
                   Approve
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(statusUpdating)}
+                  onClick={() => handleStatusUpdate(MANUAL_PURCHASE_STATUS.REJECTED)}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition cursor-pointer border-0 shadow-sm disabled:opacity-60"
+                >
+                  {statusUpdating === MANUAL_PURCHASE_STATUS.REJECTED ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <XCircle className="w-4 h-4" />
+                  )}
+                  Reject
                 </button>
               </>
             )}
@@ -515,15 +569,15 @@ const ManualPurchaseView = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse min-w-[960px]">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-gray-200 text-gray-500 font-semibold uppercase text-[11px]">
+                <tr className="bg-[#F8FAFC] border-b border-gray-200 text-gray-500 font-semibold uppercase text-[11px] whitespace-nowrap">
                   <th className="py-2.5 px-3 text-center w-10">#</th>
                   <th className="py-2.5 px-3 text-left">Item &amp; Type</th>
                   <th className="py-2.5 px-3 text-left">Brand</th>
-                  <th className="py-2.5 px-3 text-center">Unit</th>
                   <th className="py-2.5 px-3 text-right">Qty</th>
+                  <th className="py-2.5 px-3 text-center">Unit</th>
                   <th className="py-2.5 px-3 text-right">Rate</th>
                   <th className="py-2.5 px-3 text-right">Disc</th>
-                  <th className="py-2.5 px-3 text-left">Batch / Serial / Expiry</th>
+                  <th className="py-2.5 px-3 text-left">Batch / Expiry</th>
                   {isGstApplicable && (
                     <>
                       <th className="py-2.5 px-3 text-left">HSN</th>
@@ -543,9 +597,6 @@ const ManualPurchaseView = () => {
                     lineTotal: 0,
                     taxableAmount: 0,
                   };
-                  const badgeCls =
-                    ITEM_TYPE_BADGE_COLORS[item.itemType] ||
-                    'bg-gray-100 text-gray-700 border-gray-200';
                   return (
                     <tr key={item.rowKey} className="hover:bg-gray-50/70">
                       <td className="py-2.5 px-3 text-center text-gray-400">
@@ -554,9 +605,7 @@ const ManualPurchaseView = () => {
                       <td className="py-2.5 px-3">
                         <p className="font-semibold text-gray-900">{item.itemName}</p>
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                          <span
-                            className={`inline-flex px-1.5 py-0.5 rounded border text-[9px] font-semibold ${badgeCls}`}
-                          >
+                          <span className="text-[10px] font-medium text-slate-500">
                             {getItemTypeLabel(item.itemType)}
                           </span>
                           {item.remarks && (
@@ -567,13 +616,13 @@ const ManualPurchaseView = () => {
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-gray-700">{item.brandName}</td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-gray-900">
+                        {item.quantity}
+                      </td>
                       <td className="py-2.5 px-3 text-center">
                         <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-medium">
                           {item.unitName}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-semibold text-gray-900">
-                        {item.quantity}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono">
                         {formatCurrency(item.unitPrice)}
@@ -586,11 +635,10 @@ const ManualPurchaseView = () => {
                       <td className="py-2.5 px-3 text-[11px] text-gray-600">
                         <div className="space-y-0.5">
                           {item.batchNumber && <div>Batch: {item.batchNumber}</div>}
-                          {item.serialNumber && <div>Serial: {item.serialNumber}</div>}
                           {item.expiryDate && (
                             <div>Exp: {formatDisplayDate(item.expiryDate)}</div>
                           )}
-                          {!item.batchNumber && !item.serialNumber && !item.expiryDate && '—'}
+                          {!item.batchNumber && !item.expiryDate && '—'}
                         </div>
                       </td>
                       {isGstApplicable && (

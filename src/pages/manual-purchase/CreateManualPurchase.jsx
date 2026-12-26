@@ -3,7 +3,6 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Building2,
-  CheckCircle2,
   Copy,
   CreditCard,
   Download,
@@ -15,6 +14,7 @@ import {
   Plus,
   Save,
   Search,
+  Send,
   Store,
   Trash2,
   Upload,
@@ -41,13 +41,14 @@ import { formatRemarks } from '@/utils/textUtils';
 import { notify, getApiErrorMessage } from '@/utils/toast';
 import { formatBytes } from '@/hooks/use-file-upload';
 import { checkIsInterState, formatCurrency } from '@/pages/purchase-order-requests/utils/taxUtils';
+import { filterActiveApprovedVendors } from '../vendors/vendorHelper';
 import {
   createManualPurchase,
   deleteManualPurchaseFile,
   getActiveAssetUnits,
   getAssetUnits,
   getAllActiveVendors,
-  getAllAssets,
+  getAllActiveWithSearchPaginated,
   getAllKitchenMenuItem,
   getAllRawMaterialItems,
   getAllRawMaterialUnits,
@@ -67,11 +68,11 @@ import {
   extractArrayEnvelope,
   extractFilesList,
   getItemTypeLabel,
-  ITEM_TYPE_BADGE_COLORS,
   MANUAL_PURCHASE_ITEM_TYPES,
+  MANUAL_PURCHASE_STATUS,
   normalizeLookupItems,
+  normalizeManualPurchaseStatus,
   parseDateToInput,
-  PAYMENT_STATUSES,
   PURCHASE_TYPES,
   todayISODate,
 } from './manualPurchaseUtils';
@@ -112,9 +113,9 @@ const CreateManualPurchase = () => {
   const navigate = useNavigate();
 
   const { canAdd, canEdit, canView } = usePagePermissions([
-    'Manual Purchase',
-    'Manual Purchase',
-    'Manual Purchase List',
+    'Generate Purchase Order',
+    'Edit Purchase Order',
+    'View Purchase Order'
   ]);
 
   const {
@@ -130,7 +131,8 @@ const CreateManualPurchase = () => {
 
   const [initialLoading, setInitialLoading] = useState(isEditMode);
   const [submitting, setSubmitting] = useState(false);
-  const [submitAction, setSubmitAction] = useState(null); // 'DRAFT' | 'APPROVE'
+  const [submittingAction, setSubmittingAction] = useState(null);
+  const [currentStatus, setCurrentStatus] = useState(MANUAL_PURCHASE_STATUS.PENDING);
 
   // Organization / Location
   const [outletId, setOutletId] = useState('');
@@ -236,7 +238,7 @@ const CreateManualPurchase = () => {
         ]);
 
         if (vRes.status === 'fulfilled') {
-          const raw = extractArrayEnvelope(vRes.value);
+          const raw = filterActiveApprovedVendors(extractArrayEnvelope(vRes.value));
           setVendors(
             raw.map((v) => {
               const person = (v.fullName || v.vendorName || v.name || '').trim();
@@ -392,13 +394,18 @@ const CreateManualPurchase = () => {
         const record = recRes.value?.data?.data ?? recRes.value?.data ?? recRes.value;
         if (!record) {
           notify.warning('Manual purchase not found.');
-          navigate('/purchase/manual-purchase');
+          navigate('/purchase-order-request/purchase');
           return;
         }
 
-        const statusUpper = String(record.status || 'DRAFT').toUpperCase();
-        if (statusUpper === 'APPROVED') {
-          notify.info('Approved manual purchases are read-only.');
+        const statusUpper = normalizeManualPurchaseStatus(record.status);
+        setCurrentStatus(statusUpper);
+        if (
+          statusUpper === MANUAL_PURCHASE_STATUS.APPROVED ||
+          statusUpper === MANUAL_PURCHASE_STATUS.REJECTED ||
+          statusUpper === MANUAL_PURCHASE_STATUS.CANCELLED
+        ) {
+          notify.info('Completed manual purchases are read-only.');
           navigate(`/purchase/manual-purchase/view/${id}`);
           return;
         }
@@ -520,7 +527,7 @@ const CreateManualPurchase = () => {
       } catch (err) {
         console.error('Failed to load manual purchase:', err);
         notify.error(err, 'Failed to load manual purchase details.');
-        navigate('/purchase/manual-purchase');
+        navigate('/purchase-order-request/purchase');
       } finally {
         if (!cancelled) setInitialLoading(false);
       }
@@ -630,19 +637,13 @@ const CreateManualPurchase = () => {
             if (seq !== lookupSeqRef.current) return;
             setLookupResults(normalizeLookupItems(rmRes, itemTypeArg));
           } else if (itemTypeArg === 'ASSET') {
-            const aRes = await getAllAssets();
+            const aRes = await getAllActiveWithSearchPaginated({
+              page: 0,
+              size: 50,
+              search: (searchArg || '').trim() || undefined,
+            });
             if (seq !== lookupSeqRef.current) return;
-            const normalized = normalizeLookupItems(aRes, 'ASSET');
-            const q = (searchArg || '').trim().toLowerCase();
-            setLookupResults(
-              q
-                ? normalized.filter(
-                    (it) =>
-                      it.itemName.toLowerCase().includes(q) ||
-                      it.itemCode.toLowerCase().includes(q)
-                  )
-                : normalized
-            );
+            setLookupResults(normalizeLookupItems(aRes, 'ASSET'));
           } else if (itemTypeArg === 'MENU_ITEM' || itemTypeArg === 'FINISHED_FOOD') {
             const mRes = await getAllKitchenMenuItem({
               page: 1,
@@ -878,7 +879,7 @@ const CreateManualPurchase = () => {
     );
   }, [units, outletId, userCompanyId]);
 
-  const validateAndBuildPayload = (autoApprove) => {
+  const validateAndBuildPayload = (targetStatus = MANUAL_PURCHASE_STATUS.PENDING) => {
     if (!outletId) {
       notify.warning('Please select a Unit.');
       return null;
@@ -894,6 +895,13 @@ const CreateManualPurchase = () => {
       }
     } else if (!vendorId) {
       notify.warning('Please select a Vendor.');
+      return null;
+    } else if (
+      !vendorsLoading &&
+      vendors.length > 0 &&
+      !vendors.some((v) => String(v.id) === String(vendorId))
+    ) {
+      notify.warning('Selected vendor is deactivated or unapproved. Please select an active vendor.');
       return null;
     }
     if (rows.length === 0) {
@@ -970,8 +978,9 @@ const CreateManualPurchase = () => {
         moduleName: c.moduleName || 'PO',
       }));
 
+    const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
     return {
-      autoApprove: Boolean(autoApprove),
+      autoApprove: resolvedStatus === MANUAL_PURCHASE_STATUS.APPROVED,
       companyId: resolvedCompanyId,
       discountAmount: Number(totals.totalDiscount.toFixed(2)),
       discountPercentage: Number(
@@ -994,6 +1003,7 @@ const CreateManualPurchase = () => {
       purchaseType,
       remarks: formatRemarks(remarks || ''),
       roundOff: Number(totals.roundOff || 0),
+      status: resolvedStatus,
       subLocationId: subLocationId ? Number(subLocationId) : null,
       subOutletId: subOutletId ? Number(subOutletId) : null,
       userId,
@@ -1006,12 +1016,15 @@ const CreateManualPurchase = () => {
     };
   };
 
-  const handleSubmit = async (autoApprove) => {
-    const payload = validateAndBuildPayload(autoApprove);
+  const handleSubmit = async (targetStatus = MANUAL_PURCHASE_STATUS.PENDING) => {
+    const resolvedStatus = normalizeManualPurchaseStatus(targetStatus);
+    const payload = validateAndBuildPayload(resolvedStatus);
     if (!payload) return;
 
     setSubmitting(true);
-    setSubmitAction(autoApprove ? 'APPROVE' : 'DRAFT');
+    setSubmittingAction(
+      resolvedStatus === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL ? 'SEND_FOR_APPROVAL' : 'DRAFT'
+    );
     try {
       const res = isEditMode
         ? await updateManualPurchase(id, payload)
@@ -1037,13 +1050,17 @@ const CreateManualPurchase = () => {
       }
 
       navigate(
-        recordId ? `/purchase/manual-purchase/view/${recordId}` : '/purchase/manual-purchase'
+        resolvedStatus === MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL
+          ? '/purchase-order-request/purchase'
+          : recordId
+            ? `/purchase/manual-purchase/view/${recordId}`
+            : '/purchase-order-request/purchase'
       );
     } catch (err) {
       console.error('Failed to save manual purchase:', err);
     } finally {
       setSubmitting(false);
-      setSubmitAction(null);
+      setSubmittingAction(null);
     }
   };
 
@@ -1077,11 +1094,11 @@ const CreateManualPurchase = () => {
           actions={
             <button
               type="button"
-              onClick={() => navigate('/purchase/manual-purchase')}
+              onClick={() => navigate('/purchase-order-request/purchase')}
               className="flex items-center gap-1.5 text-sm font-semibold text-[#084E92] hover:text-[#063b6f] cursor-pointer bg-transparent border-0 p-0 shrink-0 whitespace-nowrap"
             >
               <ArrowLeft className="w-4 h-4" />
-              Back to Manual Purchase
+              Back to Purchase Orders
             </button>
           }
         />
@@ -1511,20 +1528,19 @@ const CreateManualPurchase = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse min-w-[1120px]">
               <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] font-semibold uppercase text-[11px]">
+                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] font-semibold uppercase text-[11px] whitespace-nowrap">
                   <th className="py-2.5 px-2 text-center w-9">#</th>
                   <th className="py-2.5 px-2 text-left min-w-[180px]">Item &amp; Type</th>
-                  <th className="py-2.5 px-2 text-left w-32">Brand</th>
-                  <th className="py-2.5 px-2 text-left w-24">Unit</th>
-                  <th className="py-2.5 px-2 text-right w-20">Qty</th>
-                  <th className="py-2.5 px-2 text-right w-24">Rate (₹)</th>
+                  <th className="py-2.5 px-2 text-left w-40 min-w-[160px]">Brand</th>
+                  <th className="py-2.5 px-2 text-right w-20 min-w-[76px]">Qty</th>
+                  <th className="py-2.5 px-2 text-left w-20 min-w-[68px]">Unit</th>
+                  <th className="py-2.5 px-2 text-right w-24 min-w-[84px]">Rate (₹)</th>
                   <th className="py-2.5 px-2 text-center w-16">Disc %</th>
-                  <th className="py-2.5 px-2 text-left w-24">Batch No.</th>
-                  <th className="py-2.5 px-2 text-left w-24">Serial No.</th>
+                  <th className="py-2.5 px-2 text-left w-24 min-w-[84px]">Batch No.</th>
                   <th className="py-2.5 px-2 text-left w-32">Expiry Date</th>
                   {isGstApplicable && (
                     <>
-                      <th className="py-2.5 px-2 text-left w-20">HSN</th>
+                      <th className="py-2.5 px-2 text-left w-24 min-w-[84px]">HSN</th>
                       <th className="py-2.5 px-2 text-center w-16">GST %</th>
                       <th className="py-2.5 px-2 text-center w-16">CESS %</th>
                       <th className="py-2.5 px-2 text-right w-20">Tax (₹)</th>
@@ -1538,7 +1554,7 @@ const CreateManualPurchase = () => {
                 {rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={isGstApplicable ? 16 : 12}
+                      colSpan={isGstApplicable ? 15 : 11}
                       className="py-10 text-center text-gray-400 text-sm"
                     >
                       No items added yet. Use the Item Type &amp; Lookup bar above to add items.
@@ -1562,9 +1578,6 @@ const CreateManualPurchase = () => {
                       matchedMasterUnit?.symbolEnglish ||
                       (row.unitId ? `Unit #${row.unitId}` : '—');
 
-                    const badgeColor =
-                      ITEM_TYPE_BADGE_COLORS[row.itemType] ||
-                      'bg-gray-100 text-gray-700 border-gray-200';
                     const isBrandCapable = BRAND_CAPABLE_TYPES.has(row.itemType);
 
                     return (
@@ -1575,7 +1588,7 @@ const CreateManualPurchase = () => {
 
                         <td className="py-2 px-2">
                           <div className="flex flex-col gap-1">
-                            <div className="flex items-start justify-between gap-1">
+                            <div className="inline-flex items-center gap-1.5 flex-wrap">
                               <span className="font-semibold text-gray-900 leading-snug">
                                 {row.itemName}
                               </span>
@@ -1596,9 +1609,7 @@ const CreateManualPurchase = () => {
                               </button>
                             </div>
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={`inline-flex px-1.5 py-0.5 rounded border text-[9px] font-semibold ${badgeColor}`}
-                              >
+                              <span className="text-[10px] font-medium text-slate-500">
                                 {getItemTypeLabel(row.itemType)}
                               </span>
                               {row.itemCode && (
@@ -1642,35 +1653,28 @@ const CreateManualPurchase = () => {
 
                         <td className="py-2 px-2">
                           {isBrandCapable ? (
-                            <BrandDropdown
-                              rawMaterialId={row.itemId}
-                              outletId={outletId ? Number(outletId) : undefined}
-                              subOutletId={subOutletId ? Number(subOutletId) : undefined}
-                              value={row.brandId}
-                              savedBrandName={row.brandName}
-                              onChange={(bId, bObj) => {
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.rowKey === row.rowKey
-                                      ? { ...r, brandId: bId, brandName: bObj?.name || '' }
-                                      : r
-                                  )
-                                );
-                              }}
-                              className="!h-8 !py-1 !pl-2 !pr-7 !text-xs"
-                            />
+                            <div className="min-w-[152px]">
+                              <BrandDropdown
+                                rawMaterialId={row.itemId}
+                                outletId={outletId ? Number(outletId) : undefined}
+                                subOutletId={subOutletId ? Number(subOutletId) : undefined}
+                                value={row.brandId}
+                                savedBrandName={row.brandName}
+                                onChange={(bId, bObj) => {
+                                  setRows((prev) =>
+                                    prev.map((r) =>
+                                      r.rowKey === row.rowKey
+                                        ? { ...r, brandId: bId, brandName: bObj?.name || '' }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                className="!h-8 !py-1 !pl-2.5 !pr-8 !text-xs"
+                              />
+                            </div>
                           ) : (
                             <span className="text-gray-400 inline-block pt-1.5">—</span>
                           )}
-                        </td>
-
-                        <td className="py-2 px-2 pt-3">
-                          <span
-                            className="inline-flex items-center px-2 py-1 rounded-md bg-gray-100 text-gray-700 font-semibold text-xs whitespace-nowrap"
-                            title={displayUnitLabel}
-                          >
-                            {displayUnitLabel}
-                          </span>
                         </td>
 
                         <td className="py-2 px-2">
@@ -1685,6 +1689,15 @@ const CreateManualPurchase = () => {
                             onWheel={(e) => e.currentTarget.blur()}
                             className="w-full h-8 border border-[#E2E8F0] rounded-lg px-1.5 text-right font-semibold outline-none focus:border-[#084E92]"
                           />
+                        </td>
+
+                        <td className="py-2 px-2 pt-3">
+                          <span
+                            className="inline-flex items-center px-2 py-1 rounded-md bg-gray-100 text-gray-700 font-semibold text-xs whitespace-nowrap"
+                            title={displayUnitLabel}
+                          >
+                            {displayUnitLabel}
+                          </span>
                         </td>
 
                         <td className="py-2 px-2">
@@ -1727,22 +1740,6 @@ const CreateManualPurchase = () => {
                             placeholder="Batch"
                             className="w-full h-8 border border-[#E2E8F0] rounded-lg px-1.5 text-xs outline-none focus:border-[#084E92]"
                           />
-                        </td>
-
-                        <td className="py-2 px-2">
-                          {row.supportsSerialNumber === false ? (
-                            <span className="text-gray-400 inline-block pt-1.5 px-1">—</span>
-                          ) : (
-                            <input
-                              type="text"
-                              value={row.serialNumber}
-                              onChange={(e) =>
-                                updateRowField(row.rowKey, 'serialNumber', e.target.value)
-                              }
-                              placeholder="Serial"
-                              className="w-full h-8 border border-[#E2E8F0] rounded-lg px-1.5 text-xs outline-none focus:border-[#084E92]"
-                            />
-                          )}
                         </td>
 
                         <td className="py-2 px-2">
@@ -2328,38 +2325,46 @@ const CreateManualPurchase = () => {
           <button
             type="button"
             disabled={submitting}
-            onClick={() => navigate('/purchase/manual-purchase')}
+            onClick={() => navigate('/purchase-order-request/purchase')}
             className="px-5 py-2.5 border border-[#E2E8F0] rounded-lg text-sm font-medium text-[#475569] hover:bg-gray-50 bg-white cursor-pointer disabled:opacity-50"
           >
             Cancel
           </button>
 
-          <div className="flex items-center gap-3 ml-auto">
+          <div className="flex items-center gap-3 ml-auto flex-wrap">
             <button
               type="button"
               disabled={submitting}
-              onClick={() => handleSubmit(false)}
+              onClick={() =>
+                handleSubmit(
+                  currentStatus === MANUAL_PURCHASE_STATUS.IN_PROGRESS
+                    ? MANUAL_PURCHASE_STATUS.IN_PROGRESS
+                    : MANUAL_PURCHASE_STATUS.PENDING
+                )
+              }
               className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#084E92] text-[#084E92] rounded-lg hover:bg-[#EFF6FF] cursor-pointer disabled:opacity-50 font-semibold text-sm transition bg-white"
             >
-              {submitting && submitAction === 'DRAFT' ? (
+              {submitting && submittingAction === 'DRAFT' ? (
                 <Loader2 size={15} className="animate-spin" />
               ) : (
                 <Save size={15} />
               )}
-              Save as Draft
+              {submitting && submittingAction === 'DRAFT' ? 'Saving...' : 'Save as Draft'}
             </button>
             <button
               type="button"
               disabled={submitting}
-              onClick={() => handleSubmit(true)}
+              onClick={() => handleSubmit(MANUAL_PURCHASE_STATUS.SENT_FOR_APPROVAL)}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#084E92] text-white rounded-lg hover:bg-[#063d73] cursor-pointer disabled:opacity-50 font-semibold text-sm transition shadow-sm"
             >
-              {submitting && submitAction === 'APPROVE' ? (
+              {submitting && submittingAction === 'SEND_FOR_APPROVAL' ? (
                 <Loader2 size={15} className="animate-spin" />
               ) : (
-                <CheckCircle2 size={15} />
+                <Send size={15} />
               )}
-              Save &amp; Approve
+              {submitting && submittingAction === 'SEND_FOR_APPROVAL'
+                ? 'Sending...'
+                : 'Send for Approval'}
             </button>
           </div>
         </div>

@@ -46,7 +46,7 @@ import KitchenCreateMenuCategory from './KitchenCreateMenuCategory';
 import MasterExportModal from '../../../utils/MasterExportModal';
 
 const KitchenMenuCategory = () => {
-  const { canView, canAdd, canEdit, canDelete, canExport } = usePagePermissions('Menu Categories');
+  const { canView, canAdd, canEdit, canDelete, canExport } = usePagePermissions('Meal Items Categories');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [categories, setCategories] = useState([]);
@@ -353,13 +353,13 @@ const KitchenMenuCategory = () => {
     getSortedRowModel: getSortedRowModel(),
   });
   if (!canView) {
-    return <AccessDenied pageTitle="Categories" />;
+    return <AccessDenied pageTitle="Meal Items Categories" />;
   }
   return (
     <Container>
       <div className='pt-2 pb-6 mx-auto space-y-4'>
         <PageHeader
-          title="Menu Category Master"
+          title="Meal Items Categories"
           actions={
             <div className="flex items-center gap-3">
               {canExport && <HeaderActionButton

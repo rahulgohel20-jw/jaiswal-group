@@ -27,8 +27,8 @@ import { SearchBar } from '@/components/common/SearchBar';
 import { usePagePermissions } from '@/utils/permissions';
 import { getUserIdFromToken } from '@/utils/auth';
 import {
+  VENDOR_APPROVAL_FILTER_OPTIONS,
   VENDOR_APPROVAL_STATUS,
-  VENDOR_STATUS_FILTER_OPTIONS,
   extractPaginatedVendors,
   mapVendorToRow,
 } from './vendorHelper';
@@ -75,19 +75,60 @@ const VendorApproval = () => {
     setLoading(true);
     setError('');
     try {
-      const params = {
-        page: pagination.pageIndex,
-        pageSize: pagination.pageSize,
-        ...(statusFilter && statusFilter !== 'ALL' ? { status: statusFilter } : {}),
-      };
-      const res = await getVendorsPaginated(params);
-      const { list, totalElements: total, totalPages: pages } = extractPaginatedVendors(
-        res,
-        pagination.pageSize,
-      );
-      setVendors(list.map(mapVendorToRow));
-      setTotalElements(total);
-      setTotalPages(pages);
+      if (statusFilter === 'ALL') {
+        const [pendingRes, rejectedRes] = await Promise.all([
+          getVendorsPaginated({
+            page: 0,
+            pageSize: 500,
+            status: VENDOR_APPROVAL_STATUS.PENDING,
+          }),
+          getVendorsPaginated({
+            page: 0,
+            pageSize: 500,
+            status: VENDOR_APPROVAL_STATUS.REJECTED,
+          }),
+        ]);
+        const pendingList = extractPaginatedVendors(pendingRes, 500).list;
+        const rejectedList = extractPaginatedVendors(rejectedRes, 500).list;
+        const mergedMap = new Map();
+        [...pendingList, ...rejectedList].forEach((raw) => {
+          const mapped = mapVendorToRow(raw);
+          if (
+            mapped.id != null &&
+            (mapped.status === VENDOR_APPROVAL_STATUS.PENDING ||
+              mapped.status === VENDOR_APPROVAL_STATUS.REJECTED)
+          ) {
+            mergedMap.set(mapped.id, mapped);
+          }
+        });
+        const combined = Array.from(mergedMap.values()).sort(
+          (a, b) => Number(b.id || 0) - Number(a.id || 0),
+        );
+        setVendors(combined);
+        setTotalElements(combined.length);
+        setTotalPages(Math.max(1, Math.ceil(combined.length / (pagination.pageSize || 10))));
+      } else {
+        const params = {
+          page: pagination.pageIndex,
+          pageSize: pagination.pageSize,
+          status: statusFilter,
+        };
+        const res = await getVendorsPaginated(params);
+        const { list, totalElements: total, totalPages: pages } = extractPaginatedVendors(
+          res,
+          pagination.pageSize,
+        );
+        const onlyApprovalRows = list
+          .map(mapVendorToRow)
+          .filter(
+            (v) =>
+              v.status === VENDOR_APPROVAL_STATUS.PENDING ||
+              v.status === VENDOR_APPROVAL_STATUS.REJECTED,
+          );
+        setVendors(onlyApprovalRows);
+        setTotalElements(total);
+        setTotalPages(pages);
+      }
     } catch (err) {
       console.error(err);
       setError('Failed to load vendor approval list. Please try again.');
@@ -106,17 +147,33 @@ const VendorApproval = () => {
 
   const term = search.trim().toLowerCase();
 
-  const filteredVendors = useMemo(
-    () =>
-      term
-        ? vendors.filter((v) =>
-            [v.name, v.vendorCode, v.emailid, v.company, v.mobile].some((field) =>
-              str(field).toLowerCase().includes(term),
-            ),
-          )
-        : vendors,
-    [vendors, term],
-  );
+  const filteredVendors = useMemo(() => {
+    const base = vendors.filter(
+      (v) =>
+        v.status === VENDOR_APPROVAL_STATUS.PENDING ||
+        v.status === VENDOR_APPROVAL_STATUS.REJECTED,
+    );
+    return term
+      ? base.filter((v) =>
+          [v.name, v.vendorCode, v.emailid, v.company, v.mobile].some((field) =>
+            str(field).toLowerCase().includes(term),
+          ),
+        )
+      : base;
+  }, [vendors, term]);
+
+  const displayedVendors = useMemo(() => {
+    if (statusFilter !== 'ALL') return filteredVendors;
+    const start = pagination.pageIndex * pagination.pageSize;
+    return filteredVendors.slice(start, start + pagination.pageSize);
+  }, [filteredVendors, statusFilter, pagination.pageIndex, pagination.pageSize]);
+
+  const effectiveTotalElements =
+    statusFilter === 'ALL' ? filteredVendors.length : totalElements;
+  const effectiveTotalPages =
+    statusFilter === 'ALL'
+      ? Math.max(1, Math.ceil(filteredVendors.length / (pagination.pageSize || 10)))
+      : totalPages;
 
   const handleStatusChange = (val) => {
     setStatusFilter(val);
@@ -195,10 +252,11 @@ const VendorApproval = () => {
         approvedBy: userId,
         status: targetStatus,
         remarks,
+        ...(targetStatus === VENDOR_APPROVAL_STATUS.APPROVED ? { isActive: true } : {}),
       });
       notify.success(
         targetStatus === VENDOR_APPROVAL_STATUS.APPROVED
-          ? 'Vendor approved successfully.'
+          ? 'Vendor approved and moved to Vendors List.'
           : 'Vendor rejected successfully.',
       );
       setApprovalModal({ isOpen: false, vendor: null, targetStatus: null, saving: false });
@@ -426,11 +484,11 @@ const VendorApproval = () => {
   );
 
   const table = useReactTable({
-    data: filteredVendors,
+    data: displayedVendors,
     columns,
     state: { pagination, sorting },
     manualPagination: true,
-    pageCount: totalPages,
+    pageCount: effectiveTotalPages,
     onPaginationChange: setPagination,
     getCoreRowModel: getCoreRowModel(),
     onSortingChange: setSorting,
@@ -467,15 +525,21 @@ const VendorApproval = () => {
             <SearchBar
               isStandalone={false}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onClear={() => setSearch('')}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+              }}
+              onClear={() => {
+                setSearch('');
+                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+              }}
               placeholder="Search by vendor name, code, email..."
             />
           </div>
           <VendorStatusFilter
             value={statusFilter}
             onChange={handleStatusChange}
-            options={VENDOR_STATUS_FILTER_OPTIONS}
+            options={VENDOR_APPROVAL_FILTER_OPTIONS}
           />
         </div>
 
@@ -489,7 +553,7 @@ const VendorApproval = () => {
           ) : (
             <DataGrid
               table={table}
-              recordCount={totalElements}
+              recordCount={effectiveTotalElements}
               className="w-full"
               tableLayout={{
                 dense: true,

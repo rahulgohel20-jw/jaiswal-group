@@ -1,10 +1,9 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Barcode,
   Loader2,
   AlertCircle,
   X,
-  ChevronDown,
   ListFilter,
   Printer,
 } from "lucide-react";
@@ -25,19 +24,23 @@ import { HeaderActionButton } from "@/components/common/HeaderActionButton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { SearchBar } from "@/components/common/SearchBar";
+import { MultiSelectFilter } from "@/components/common/MultiSelectFilter";
 import SearchableSelect from "../../../utils/SearchableSelect";
 import { BrandFilterSelect, toBrandFilterParam } from "@/components/common/BrandDropdown";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { notify } from "@/utils/toast";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+  extractRawMaterialPage,
+  mergePaginatedItems,
+  RAW_MATERIAL_PAGE_SIZE,
+  RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
+} from "@/utils/rawMaterialPagination";
 import {
   getAllSubOutletsByOrganization,
   getAllSubLocationsByOrganizationId,
-  getAllRawMaterial,
+  getAllRawMaterialCategory,
+  getAllSubCategoryByCategoryId,
+  getAllRawMaterialItems,
   listBatchesForBarcode,
   generateBarcodeForBatch,
 } from "../../../services/apiServices";
@@ -64,204 +67,6 @@ const TruncatedCell = ({
 );
 
 /* -----------------------------------------------------------------------
- * Multi-Select Component for Raw Materials
- * -------------------------------------------------------------------- */
-const RawMaterialMultiSelect = ({
-  options = [],
-  selected = [],
-  onChange,
-  disabled = false,
-  hasError = false,
-  loading = false,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-
-  const filteredOptions = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return options;
-    return options.filter((o) =>
-      (o.nameEnglish ?? o.name ?? o.label ?? "").toLowerCase().includes(term)
-    );
-  }, [options, query]);
-
-  const isSelected = (id) => selected.includes(Number(id));
-
-  const toggleOption = (id) => {
-    const numId = Number(id);
-    if (isSelected(numId)) {
-      onChange(selected.filter((s) => s !== numId));
-    } else {
-      onChange([...selected, numId]);
-    }
-  };
-
-  const isAllSelected =
-    options.length > 0 && selected.length === options.length;
-
-  const toggleSelectAll = () => {
-    if (isAllSelected) {
-      onChange([]);
-    } else {
-      onChange(options.map((o) => Number(o.id ?? o.value)));
-    }
-  };
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <div
-          role="button"
-          tabIndex={disabled ? -1 : 0}
-          className={`min-h-10 w-full border rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-1.5 transition-all ${
-            disabled
-            ? "bg-gray-100 text-gray-400 cursor-not-allowed pointer-events-none"
-            : "bg-white cursor-pointer hover:border-gray-400 focus-within:border-[#084E92] focus-within:ring-2 focus-within:ring-[#084E92]/15"
-            } ${hasError ? "border-red-500! bg-red-50/20" : "border-[#C3C6D1]"}`}
-        >
-          {selected.length > 2 ? (
-            <span className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-semibold px-2 py-0.5 rounded">
-              {isAllSelected
-                ? `All Materials (${options.length})`
-                : `Selected Materials (${selected.length})`}
-              {!disabled && (
-                <X
-                  size={12}
-                  className="cursor-pointer hover:text-red-500 ml-1"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange([]);
-                  }}
-                />
-              )}
-            </span>
-          ) : (
-            selected.map((selectedId) => {
-              const matObj = options.find(
-                (o) => Number(o.id ?? o.value) === Number(selectedId)
-              );
-              const matName =
-                matObj?.nameEnglish ||
-                matObj?.name ||
-                matObj?.label ||
-                `Material #${selectedId}`;
-
-              return (
-                <span
-                  key={selectedId}
-                  className="flex items-center gap-1 bg-[#EFF4FF] text-[#084E92] text-xs font-medium px-2 py-0.5 rounded"
-                >
-                  <span className="truncate max-w-28">{matName}</span>
-                  {!disabled && (
-                    <X
-                      size={12}
-                      className="cursor-pointer hover:text-red-500 shrink-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onChange(selected.filter((s) => s !== selectedId));
-                      }}
-                    />
-                  )}
-                </span>
-              );
-            })
-          )}
-
-          <input
-            type="text"
-            value={query}
-            disabled={disabled}
-            placeholder={
-              selected.length === 0
-                ? loading
-                  ? "Loading raw materials..."
-                  : "Select Raw Materials *"
-                : ""
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!open) setOpen(true);
-            }}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              if (!open) setOpen(true);
-            }}
-            className="flex-1 min-w-24 bg-transparent text-sm text-gray-800 outline-none border-none p-0.5 placeholder:text-gray-400 cursor-text"
-          />
-
-          <div className="flex items-center gap-1 ml-auto shrink-0">
-            {selected.length > 0 && !disabled && (
-              <X
-                size={14}
-                className="text-gray-400 hover:text-red-500 cursor-pointer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChange([]);
-                  setQuery("");
-                }}
-              />
-            )}
-            <ChevronDown
-              size={16}
-              className={`text-gray-400 transition-transform ${
-                open ? "rotate-180" : ""
-                }`}
-            />
-          </div>
-        </div>
-      </PopoverTrigger>
-
-      <PopoverContent
-        align="start"
-        sideOffset={4}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        className="p-1 w-(--radix-popover-trigger-width) min-w-64 max-h-60 overflow-y-auto bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs"
-      >
-        {filteredOptions.length === 0 ? (
-          <p className="px-3 py-3 text-gray-400 text-center">
-            No raw materials found.
-          </p>
-        ) : (
-          <>
-            {options.length > 0 && !query.trim() && (
-              <label className="flex items-center gap-2 px-3 py-2 font-semibold text-[#00376C] hover:bg-blue-50/70 rounded cursor-pointer border-b border-gray-100 mb-1">
-                <input
-                  type="checkbox"
-                  checked={isAllSelected}
-                  onChange={toggleSelectAll}
-                  className="accent-[#00376C] rounded"
-                />
-                All Materials ({options.length})
-              </label>
-            )}
-
-            {filteredOptions.map((opt) => {
-              const optId = Number(opt.id ?? opt.value);
-              return (
-                <label
-                  key={optId}
-                  className="flex items-center gap-2 px-3 py-1.5 text-gray-700 hover:bg-blue-50/70 rounded cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={isSelected(optId)}
-                    onChange={() => toggleOption(optId)}
-                    className="accent-[#00376C] rounded"
-                  />
-                  <span className="truncate">
-                    {opt.nameEnglish || opt.name || opt.label}
-                  </span>
-                </label>
-              );
-            })}
-          </>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-};
-
-/* -----------------------------------------------------------------------
  * Main RawMaterialBarcode Screen
  * -------------------------------------------------------------------- */
 const RawMaterialBarcode = () => {
@@ -282,14 +87,29 @@ const RawMaterialBarcode = () => {
   const [outletId, setOutletId] = useState("");
   const [subOutletId, setSubOutletId] = useState("");
   const [subLocationId, setSubLocationId] = useState("");
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
+  const [selectedSubCategoryIds, setSelectedSubCategoryIds] = useState([]);
   const [selectedMaterialIds, setSelectedMaterialIds] = useState([]);
   const [brandFilter, setBrandFilter] = useState("");
 
   // Option states
   const [subOutlets, setSubOutlets] = useState([]);
   const [subLocations, setSubLocations] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [subCategories, setSubCategories] = useState([]);
+  const [loadingCategories, setLoadingCategories] = useState(false);
+  const [loadingSubCategories, setLoadingSubCategories] = useState(false);
   const [rawMaterials, setRawMaterials] = useState([]);
+  const [materialPage, setMaterialPage] = useState(1);
+  const [hasMoreMaterials, setHasMoreMaterials] = useState(false);
+  const [loadingMoreMaterials, setLoadingMoreMaterials] = useState(false);
+  const [materialSearch, setMaterialSearch] = useState("");
   const [loadingMaterials, setLoadingMaterials] = useState(false);
+  const rawMaterialsMapRef = useRef(new Map());
+  const loadingMoreMaterialsRef = useRef(false);
+  const materialCategoryKeyRef = useRef("");
+  const materialSearchRef = useRef("");
+  const materialSearchTimerRef = useRef(null);
 
   // Table & Data States
   const [batches, setBatches] = useState([]);
@@ -401,25 +221,229 @@ const RawMaterialBarcode = () => {
     };
   }, [outletId, subOutletId, showUnitDropdown]);
 
-  // Load Raw Materials
+  // Load Active Raw Material Categories
   useEffect(() => {
+    let cancelled = false;
+    const fetchCategories = async () => {
+      try {
+        setLoadingCategories(true);
+        const res = await getAllRawMaterialCategory();
+        if (cancelled) return;
+        const catData =
+          res?.data?.data?.["Raw Material Category Details"] ||
+          res?.data?.data ||
+          extractArray(res);
+        setCategories(catData.filter((c) => c.isActive === true));
+      } catch (err) {
+        console.error("Failed to load raw material categories:", err);
+      } finally {
+        if (!cancelled) setLoadingCategories(false);
+      }
+    };
+    fetchCategories();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load Sub Categories when Categories change
+  useEffect(() => {
+    if (selectedCategoryIds.length === 0) {
+      setSubCategories([]);
+      setSelectedSubCategoryIds([]);
+      setLoadingSubCategories(false);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchSubCategories = async () => {
+      try {
+        setLoadingSubCategories(true);
+        const responses = await Promise.all(
+          selectedCategoryIds.map((catId) =>
+            getAllSubCategoryByCategoryId(catId).catch((err) => {
+              console.error(`Failed to fetch subcategories for category ${catId}:`, err);
+              return null;
+            })
+          )
+        );
+        if (cancelled) return;
+
+        const subMap = new Map();
+        responses.forEach((res) => {
+          if (!res) return;
+          const subData = Array.isArray(res?.data) ? res.data : res?.data?.data || [];
+          subData
+            .filter((i) => i.isActive === true)
+            .forEach((sub) => {
+              if (sub.id == null) return;
+              const key = String(sub.id);
+              if (!subMap.has(key)) subMap.set(key, sub);
+            });
+        });
+
+        const mergedSubs = Array.from(subMap.values());
+        const validSubIds = new Set(mergedSubs.map((s) => String(s.id)));
+        setSubCategories(mergedSubs);
+        setSelectedSubCategoryIds((prev) => {
+          const next = prev.filter((id) => validSubIds.has(String(id)));
+          return next.length === prev.length ? prev : next;
+        });
+      } catch (err) {
+        console.error("Failed to load subcategories:", err);
+        if (!cancelled) {
+          setSubCategories([]);
+          setSelectedSubCategoryIds([]);
+        }
+      } finally {
+        if (!cancelled) setLoadingSubCategories(false);
+      }
+    };
+    fetchSubCategories();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCategoryIds]);
+
+  // Load Raw Materials (filtered by Category when chosen, paginated & searchable)
+  useEffect(() => {
+    let cancelled = false;
+
+    const categoryKey = selectedCategoryIds.map(String).join(",");
+    const searchTerm = materialSearch.trim();
+    const requestKey = `${categoryKey}::${searchTerm}`;
+    materialCategoryKeyRef.current = requestKey;
+    loadingMoreMaterialsRef.current = false;
+    setMaterialPage(1);
+    setHasMoreMaterials(false);
+    setLoadingMoreMaterials(false);
+
     const fetchMaterials = async () => {
       try {
         setLoadingMaterials(true);
-        const res = await getAllRawMaterial();
-        const list =
-          res?.data?.data?.["Raw Material Details"] ||
-          res?.data?.data ||
-          extractArray(res);
-        setRawMaterials(list);
+        const catParam = selectedCategoryIds.length > 0 ? selectedCategoryIds : 0;
+        const res = await getAllRawMaterialItems(
+          catParam,
+          0,
+          true,
+          searchTerm,
+          1,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        const { items: list, hasMore } = extractRawMaterialPage(
+          res,
+          1,
+          RAW_MATERIAL_PAGE_SIZE
+        );
+        if (cancelled || materialCategoryKeyRef.current !== requestKey) return;
+
+        list.forEach((m) => {
+          if (m?.id != null) {
+            rawMaterialsMapRef.current.set(String(m.id), m);
+          }
+        });
+
+        setRawMaterials(mergePaginatedItems([], list, 1));
+        setMaterialPage(1);
+        setHasMoreMaterials(hasMore);
       } catch (err) {
         console.error("Failed to load raw materials:", err);
+        if (!cancelled) {
+          setRawMaterials([]);
+          setHasMoreMaterials(false);
+        }
       } finally {
-        setLoadingMaterials(false);
+        if (!cancelled) setLoadingMaterials(false);
       }
     };
     fetchMaterials();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCategoryIds, materialSearch]);
+
+  useEffect(() => {
+    return () => {
+      if (materialSearchTimerRef.current) {
+        clearTimeout(materialSearchTimerRef.current);
+      }
+    };
   }, []);
+
+  const handleMaterialSearch = useCallback((term) => {
+    const trimmed = (term ?? "").trim();
+    if (materialSearchTimerRef.current) {
+      clearTimeout(materialSearchTimerRef.current);
+    }
+    if (trimmed === materialSearchRef.current) return;
+    materialSearchTimerRef.current = setTimeout(() => {
+      materialSearchRef.current = trimmed;
+      setMaterialSearch(trimmed);
+    }, RAW_MATERIAL_SEARCH_DEBOUNCE_MS);
+  }, []);
+
+  const handleLoadMoreMaterials = useCallback(async () => {
+    if (!hasMoreMaterials || loadingMoreMaterialsRef.current || loadingMaterials) {
+      return;
+    }
+
+    const requestKey = materialCategoryKeyRef.current;
+    const activeSearch = materialSearchRef.current;
+    const nextPage = materialPage + 1;
+    loadingMoreMaterialsRef.current = true;
+    setLoadingMoreMaterials(true);
+
+    try {
+      const catParam = selectedCategoryIds.length > 0 ? selectedCategoryIds : 0;
+      const res = await getAllRawMaterialItems(
+        catParam,
+        0,
+        true,
+        activeSearch,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      if (materialCategoryKeyRef.current !== requestKey) return;
+
+      const { items: list, hasMore } = extractRawMaterialPage(
+        res,
+        nextPage,
+        RAW_MATERIAL_PAGE_SIZE
+      );
+      list.forEach((m) => {
+        if (m?.id != null) {
+          rawMaterialsMapRef.current.set(String(m.id), m);
+        }
+      });
+
+      setRawMaterials((prev) => mergePaginatedItems(prev, list, nextPage));
+      setMaterialPage(nextPage);
+      setHasMoreMaterials(hasMore);
+    } catch (err) {
+      console.error("Failed to load more raw materials:", err);
+    } finally {
+      loadingMoreMaterialsRef.current = false;
+      setLoadingMoreMaterials(false);
+    }
+  }, [hasMoreMaterials, loadingMaterials, materialPage, selectedCategoryIds]);
+
+  const filteredRawMaterials = useMemo(() => {
+    if (selectedSubCategoryIds.length === 0) return rawMaterials;
+    const subIdSet = new Set(selectedSubCategoryIds.map(String));
+    return rawMaterials.filter((m) =>
+      subIdSet.has(
+        String(
+          m.subCategoryId ||
+          m.rawMaterialSubCatId ||
+          m.rawMaterialSubCat?.id ||
+          m.subCategory?.id ||
+          ""
+        )
+      )
+    );
+  }, [rawMaterials, selectedSubCategoryIds]);
 
   // Fetch Barcode Batches
   const fetchBatches = useCallback(
@@ -515,12 +539,66 @@ const RawMaterialBarcode = () => {
   };
 
   const handleRawMaterialChange = (ids) => {
-    setSelectedMaterialIds(ids);
+    setSelectedMaterialIds((ids || []).map(Number));
     setBrandFilter("");
     setBatches([]);
     setTotalRecords(0);
     setHasQueried(false);
     setRowSelection({});
+  };
+
+  const handleCategoryChange = (newCatIds) => {
+    setSelectedCategoryIds(newCatIds);
+    setBrandFilter("");
+    setBatches([]);
+    setTotalRecords(0);
+    setHasQueried(false);
+    setRowSelection({});
+
+    if (newCatIds.length > 0) {
+      const catIdSet = new Set(newCatIds.map(String));
+      setSelectedMaterialIds((prev) =>
+        prev.filter((matId) => {
+          const item = rawMaterialsMapRef.current.get(String(matId));
+          if (!item) return true;
+          const catId = String(
+            item.rawMaterialCatId ??
+            item.rawMaterialCat?.id ??
+            item.rawMaterialCategory?.id ??
+            item.categoryId ??
+            ""
+          );
+          return !catId || catIdSet.has(catId);
+        })
+      );
+    }
+  };
+
+  const handleSubCategoryChange = (newSubIds) => {
+    setSelectedSubCategoryIds(newSubIds);
+    setBrandFilter("");
+    setBatches([]);
+    setTotalRecords(0);
+    setHasQueried(false);
+    setRowSelection({});
+
+    if (newSubIds.length > 0) {
+      const subIdSet = new Set(newSubIds.map(String));
+      setSelectedMaterialIds((prev) =>
+        prev.filter((matId) => {
+          const item = rawMaterialsMapRef.current.get(String(matId));
+          if (!item) return true;
+          const subId = String(
+            item.subCategoryId ||
+            item.rawMaterialSubCatId ||
+            item.rawMaterialSubCat?.id ||
+            item.subCategory?.id ||
+            ""
+          );
+          return !subId || subIdSet.has(subId);
+        })
+      );
+    }
   };
 
   const selectedRowsList = useMemo(() => {
@@ -840,11 +918,12 @@ const RawMaterialBarcode = () => {
 
         <PageErrorAlert error={error} onRetry={() => fetchBatches(pagination.pageIndex, pagination.pageSize)} />
 
-        {/* First Row: 4 Cascading Searchable Fields + List Button */}
-        <div>
+        {/* Filter Controls */}
+        <div className="space-y-3">
+          {/* Row 1: Unit, Sub Unit, Sub Location */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
             {/* 1. Unit (Required) */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-4">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Unit <span className="text-red-500">*</span>
               </label>
@@ -859,7 +938,7 @@ const RawMaterialBarcode = () => {
             </div>
 
             {/* 2. Sub Unit */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-4">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Sub Unit
               </label>
@@ -877,7 +956,7 @@ const RawMaterialBarcode = () => {
             </div>
 
             {/* 3. Sub Location */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-4">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Sub Location
               </label>
@@ -893,17 +972,80 @@ const RawMaterialBarcode = () => {
                 placeholder="All Sub Locations"
               />
             </div>
+          </div>
 
-            {/* 4. Raw Material (Multi-select, Required) */}
+          {/* Row 2: Category, Sub Category, Raw Material, Brand, List */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            {/* Category Filter */}
+            <div className="lg:col-span-3">
+              <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                Category Filter
+              </label>
+              <MultiSelectFilter
+                options={categories}
+                selected={selectedCategoryIds}
+                loading={loadingCategories}
+                placeholder="All Categories"
+                loadingPlaceholder="Loading categories..."
+                allLabel="All Categories"
+                allSelectedLabel={`All Categories (${categories.length})`}
+                emptyText="No categories found."
+                fallbackLabelPrefix="Category"
+                onChange={handleCategoryChange}
+              />
+            </div>
+
+            {/* Sub Category Filter */}
+            <div className="lg:col-span-3">
+              <label className="text-xs font-semibold text-gray-700 block mb-1.5">
+                Sub Category Filter
+              </label>
+              <MultiSelectFilter
+                options={subCategories}
+                selected={selectedSubCategoryIds}
+                disabled={selectedCategoryIds.length === 0}
+                loading={loadingSubCategories}
+                placeholder={
+                  selectedCategoryIds.length === 0
+                    ? "Select Category first"
+                    : "All Sub Categories"
+                }
+                loadingPlaceholder="Loading subcategories..."
+                allLabel="All Sub Categories"
+                allSelectedLabel={`All Sub Categories (${subCategories.length})`}
+                emptyText="No subcategories found."
+                fallbackLabelPrefix="Sub Category"
+                onChange={handleSubCategoryChange}
+              />
+            </div>
+
+            {/* Raw Material (Multi-select, Required) */}
             <div className="lg:col-span-3">
               <label className="text-xs font-semibold text-gray-700 block mb-1.5">
                 Raw Material <span className="text-red-500">*</span>
               </label>
-              <RawMaterialMultiSelect
-                options={rawMaterials}
-                selected={selectedMaterialIds}
+              <MultiSelectFilter
+                options={filteredRawMaterials}
+                selected={selectedMaterialIds.map(String)}
                 loading={loadingMaterials}
+                hasMore={hasMoreMaterials}
+                loadingMore={loadingMoreMaterials}
+                onLoadMore={handleLoadMoreMaterials}
+                onSearch={handleMaterialSearch}
                 hasError={Boolean(outletId && selectedMaterialIds.length === 0)}
+                placeholder="Select Raw Materials *"
+                loadingPlaceholder="Loading materials..."
+                allLabel="All Materials"
+                allSelectedLabel={`All Materials (${filteredRawMaterials.length})`}
+                emptyText={
+                  selectedSubCategoryIds.length > 0
+                    ? "No materials found for selected subcategories."
+                    : "No raw materials found."
+                }
+                resolveFallbackName={(id) =>
+                  rawMaterialsMapRef.current.get(String(id))?.nameEnglish || ""
+                }
+                fallbackLabelPrefix="Material"
                 onChange={handleRawMaterialChange}
               />
             </div>
@@ -914,7 +1056,7 @@ const RawMaterialBarcode = () => {
                 Brand
               </label>
               <BrandFilterSelect
-                rawMaterialId={selectedMaterialIds.length === 1 ? selectedMaterialIds[0] : undefined}
+                rawMaterialIds={selectedMaterialIds}
                 outletId={outletId || undefined}
                 subOutletId={subOutletId || undefined}
                 value={brandFilter}
@@ -928,7 +1070,7 @@ const RawMaterialBarcode = () => {
               />
             </div>
 
-            {/* 5. List Button */}
+            {/* List Button */}
             <div className="lg:col-span-1">
               <button
                 type="button"

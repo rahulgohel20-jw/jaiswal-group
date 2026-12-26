@@ -571,7 +571,7 @@ const DebitCreditNoteCreate = () => {
             return;
         }
 
-        // Validation: In a Debit Note for Rate Difference, revisedRate must be > 0 and less than invoicedRate
+        // Validation: At least one item must have revisedRate lower than invoicedRate, and all rates must be > 0 and <= invoicedRate
         for (const r of rows) {
             const invRate = Number(r.invoicedRate) || 0;
             const revRate = Number(r.revisedRate);
@@ -581,15 +581,16 @@ const DebitCreditNoteCreate = () => {
                 return;
             }
 
-            if (revRate === invRate) {
-                notify.warning(`Please adjust the revised rate for "${r.itemName}"`);
-                return;
-            }
-
             if (revRate > invRate) {
                 notify.warning(`Revised rate for "${r.itemName}" cannot exceed invoiced rate in a Debit Note`);
                 return;
             }
+        }
+
+        const changedRows = rows.filter((r) => Number(r.revisedRate) < (Number(r.invoicedRate) || 0));
+        if (changedRows.length === 0) {
+            notify.warning('Please adjust the revised rate (lower than invoiced rate) for at least one item.');
+            return;
         }
 
         if (!refDocInfo.vendorId) {
@@ -605,7 +606,7 @@ const DebitCreditNoteCreate = () => {
         setIsSubmitting(true);
 
         try {
-            const details = rows.map(r => {
+            const details = changedRows.map(r => {
                 const calc = rowCalculation(r);
 
                 return {

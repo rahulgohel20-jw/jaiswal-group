@@ -360,7 +360,16 @@ export function StoreIndentListView() {
           <DataGridColumnHeader title="PLAN CODE" column={column} className="my-2 text-xs whitespace-nowrap" />
         ),
         cell: ({ row }) => (
-          <CodeCell code={row.original.planCode} maxWidth="max-w-[120px]" className="text-xs" />
+          <CodeCell
+            code={row.original.planCode}
+            maxWidth="max-w-[120px]"
+            className="text-xs"
+            onClick={() =>
+              navigate(`/production/menu-planning/details/${row.original.id}`, {
+                state: { planId: row.original.id },
+              })
+            }
+          />
         ),
         enableSorting: false,
         size: 120,
