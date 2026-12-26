@@ -64,6 +64,7 @@ import RightDrawerRecipeSnapshot from '../menu-planning/RightDrawerRecipeSnapsho
 import {
   PRICING_BASIS_OPTIONS,
   REQUIRES_DATE_BASIS,
+  buildRawMaterialBrandMap,
   buildShiftSlotSaveEntry,
   buildShiftSnapshot,
   extractPortionUnitId,
@@ -84,6 +85,7 @@ import {
   normalizeToIsoDate,
   parsePortion,
   resolveItemImage,
+  setRawMaterialBrand,
   validateMenuPlanApprovalRecipes,
 } from '../menu-planning/menuPlanUtils';
 
@@ -1245,6 +1247,7 @@ const MenuPlanApprovalReviewContent = () => {
           destinations: builtDestinations,
           rawMaterials: r.rawMaterials || [],
           captainRecipes: r.captainRecipes || r.captainReceipes || [],
+          rawMaterialBrands: buildRawMaterialBrandMap(r),
         };
       });
     });
@@ -2301,6 +2304,30 @@ const MenuPlanApprovalReviewContent = () => {
     });
   }, []);
 
+  // Brand per raw-material row, kept on the planned recipe row (recipe vs captain recipe lists are separate)
+  const handleUpdateRawMaterialBrand = useCallback((targetKey, selection) => {
+    setSlotRecipes((prev) => {
+      let changed = false;
+      const updated = {};
+      for (const [sKey, list] of Object.entries(prev)) {
+        updated[sKey] = list.map((it) => {
+          if (
+            it.rowKey === targetKey ||
+            String(it.id) === String(targetKey) ||
+            String(it.kitchenMenuItemId) === String(targetKey)
+          ) {
+            const nextBrands = setRawMaterialBrand(it.rawMaterialBrands, selection);
+            if (nextBrands === it.rawMaterialBrands) return it;
+            changed = true;
+            return { ...it, rawMaterialBrands: nextBrands };
+          }
+          return it;
+        });
+      }
+      return changed ? updated : prev;
+    });
+  }, []);
+
   const handleUpdateRecipeRawMaterials = useCallback(
     (targetKey, updatedMaterials, meta = {}) => {
       setSlotRecipes((prev) => {
@@ -2549,8 +2576,18 @@ const MenuPlanApprovalReviewContent = () => {
           portionSize: headerPortionSize || 150,
           portionUnitId: resolvedPortionUnitId || 0,
           rateSource,
-          rawMaterials: mapRawMaterials(rawMaterialsToSave, rateSource, pax),
-          captainRecipes: mapCaptainRecipes(captainRecipesList, rateSource, pax),
+          rawMaterials: mapRawMaterials(
+            rawMaterialsToSave,
+            rateSource,
+            pax,
+            r.rawMaterialBrands?.direct
+          ),
+          captainRecipes: mapCaptainRecipes(
+            captainRecipesList,
+            rateSource,
+            pax,
+            r.rawMaterialBrands?.captain
+          ),
           remarks: r.remarks || '',
           sequenceOrder: idx + 1,
           unitId: resolvedItemUnitId || 0,
@@ -4432,6 +4469,8 @@ const MenuPlanApprovalReviewContent = () => {
           }
           onCostingCalculated={handleCostingCalculatedFromSidebar}
           onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
+          showBrand
+          onUpdateRawMaterialBrand={handleUpdateRawMaterialBrand}
         />
 
         {/* Decision Confirmation Modal */}

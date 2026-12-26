@@ -30,7 +30,11 @@ import { getOrgIdFromToken, getUserIdFromToken, getUsernameFromToken } from '@/u
 import { getTodayInputDate } from '@/utils/GetCurrentToday';
 import { formatRemarks } from '@/utils/textUtils';
 import { PR_STATUS } from '@/pages/purchase-requisition/utils/prStatus';
-import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
+import BrandDropdown, {
+  readBrandId,
+  readBrandName,
+  toBrandIdPayload,
+} from '@/components/common/BrandDropdown';
 import {
   getAllMenuPlans,
   getMenuPlanById,
@@ -116,6 +120,14 @@ const isRowStockSufficient = (row) => {
   const netAvailable = Number((live - committed + pipeline).toFixed(6));
   const roundedRequired = Number(required.toFixed(6));
   return netAvailable >= roundedRequired;
+};
+
+// Display label for a brand returned by the store indent API.
+const getBrandLabel = (entry) => {
+  const name = readBrandName(entry);
+  if (name) return name;
+  const id = readBrandId(entry);
+  return id ? `Brand #${id}` : 'Without Brand';
 };
 
 // Net shortage: max(0, Required - Live + Committed - Pipeline)
@@ -1020,11 +1032,18 @@ const StoreIndent = () => {
             selectedStores[idx % selectedStores.length]?.name ??
             selectedStores[0]?.name ??
             'Central Store',
+          brandId: readBrandId(item),
+          brandName: readBrandName(item),
+          availableBrandStocks: Array.isArray(item.availableBrandStocks)
+            ? item.availableBrandStocks
+            : [],
           breakdown,
         };
       });
 
       setGeneratedRows(mappedRows);
+      // rowKeys are index-based, so brand picks from a previous generation must not carry over.
+      setPrBrandMap({});
       setIndentSummary(apiSummary);
       setResponseStores(apiSelectedStores);
       setHasGenerated(true);
@@ -1335,7 +1354,9 @@ const StoreIndent = () => {
           quantity: Number(item.shortageQty),
           rawMaterialId: Number(item.rawMaterialId),
           rawMaterialName: item.rawMaterialName,
-          brandId: toBrandIdPayload(prBrandMap[item.rowKey]?.brandId ?? item.brandId),
+          brandId: toBrandIdPayload(
+            item.rowKey in prBrandMap ? prBrandMap[item.rowKey].brandId : item.brandId
+          ),
           uomId: Number(item.uomId),
           uomName: item.uomName || item.uom,
         })),
@@ -2119,6 +2140,16 @@ const StoreIndent = () => {
                                 )}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                <span
+                                  title="Brand"
+                                  className={`text-[10px] font-semibold px-1.5 py-0.2 rounded ${
+                                    row.brandId || row.brandName
+                                      ? 'bg-blue-50 text-[#084E92]'
+                                      : 'bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  {getBrandLabel(row)}
+                                </span>
                                 {row.rawMaterialCode && (
                                   <span className="text-[10px] font-medium text-slate-400">
                                     {row.rawMaterialCode}
@@ -2139,6 +2170,15 @@ const StoreIndent = () => {
                             </td>
                             <td className="py-2.5 px-2 text-right font-semibold text-slate-700 whitespace-nowrap">
                               {formatQty(row.availableStock)} {row.uom}
+                              {row.availableBrandStocks.length > 0 && (
+                                <div className="mt-0.5 space-y-0.5 text-[10px] font-medium text-slate-400">
+                                  {row.availableBrandStocks.map((bs, bsIdx) => (
+                                    <div key={`${readBrandId(bs) ?? 'none'}-${bsIdx}`}>
+                                      {getBrandLabel(bs)}: {formatQty(bs.availableQty)} {row.uom}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </td>
                             <td
                               className={`py-2.5 px-2 text-right font-semibold whitespace-nowrap ${
@@ -2387,8 +2427,16 @@ const StoreIndent = () => {
                                 rawMaterialId={item.rawMaterialId}
                                 outletId={planOrgId}
                                 subOutletId={planSubOutletId || undefined}
-                                value={prBrandMap[item.rowKey]?.brandId}
-                                savedBrandName={prBrandMap[item.rowKey]?.brandName}
+                                value={
+                                  item.rowKey in prBrandMap
+                                    ? prBrandMap[item.rowKey].brandId
+                                    : item.brandId ?? undefined
+                                }
+                                savedBrandName={
+                                  item.rowKey in prBrandMap
+                                    ? prBrandMap[item.rowKey].brandName
+                                    : item.brandName
+                                }
                                 className="h-8 text-xs"
                                 onChange={(brandId, brand) =>
                                   setPrBrandMap((prev) => ({
@@ -2477,7 +2525,8 @@ const StoreIndent = () => {
                       {viewingMaterial.rawMaterialName} – Stock & Requirement Details
                     </h3>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Category: {viewingMaterial.category} • Unit: {viewingMaterial.uom}
+                      Brand: {getBrandLabel(viewingMaterial)} • Category: {viewingMaterial.category} •
+                      Unit: {viewingMaterial.uom}
                       {viewingMaterial.estimatedUnitRate > 0
                         ? ` • Est. Rate: ${formatCurrencyINR(viewingMaterial.estimatedUnitRate)}/${viewingMaterial.uom}`
                         : ''}
@@ -2516,6 +2565,15 @@ const StoreIndent = () => {
                       Live: {formatQty(viewingMaterial.liveStockQty)} • Comm:{' '}
                       {formatQty(viewingMaterial.priorCommittedQty)}
                     </span>
+                    {Array.isArray(viewingMaterial.availableBrandStocks) &&
+                      viewingMaterial.availableBrandStocks.map((bs, bsIdx) => (
+                        <span
+                          key={`${readBrandId(bs) ?? 'none'}-${bsIdx}`}
+                          className="text-[10px] text-slate-500 block"
+                        >
+                          {getBrandLabel(bs)}: {formatQty(bs.availableQty)} {viewingMaterial.uom}
+                        </span>
+                      ))}
                   </div>
                   <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
                     <span className="text-[10px] text-slate-400 font-semibold block">
@@ -2633,6 +2691,7 @@ const StoreIndent = () => {
                               <th className="py-2 px-3">Menu Plan</th>
                               <th className="py-2 px-3">Date & Shift</th>
                               <th className="py-2 px-3">Recipe / Dish</th>
+                              <th className="py-2 px-3">Brand</th>
                               <th className="py-2 px-3 text-right">PAX</th>
                               <th className="py-2 px-3 text-right">Contributing Qty</th>
                             </tr>
@@ -2650,6 +2709,7 @@ const StoreIndent = () => {
                                 <td className="py-2 px-3 font-medium text-slate-900">
                                   {b.recipeName || b.kitchenMenuItemName || '—'}
                                 </td>
+                                <td className="py-2 px-3 text-slate-600">{getBrandLabel(b)}</td>
                                 <td className="py-2 px-3 text-right text-slate-600">
                                   {b.pax ?? '—'}
                                 </td>

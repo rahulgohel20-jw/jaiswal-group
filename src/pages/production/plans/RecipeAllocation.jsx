@@ -42,6 +42,7 @@ import {
 import {
   saveProductionPlan,
   getProductionPlanById,
+  getProductionPlanRawMaterials,
   generateProductionPlanStoreIndent,
   GetAllStoreByOrg,
   getAllRawMaterialItems,
@@ -55,6 +56,16 @@ import {
   calculatePortion,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
+import BrandDropdown, {
+  toBrandIdPayload,
+  readBrandId,
+  readBrandName,
+  fetchDefaultBrandId,
+} from '@/components/common/BrandDropdown';
+import BrandSplitEditor, {
+  validateBrandSplits,
+  toBrandSplitsPayload,
+} from '@/components/common/BrandSplitEditor';
 
 const RATE_SOURCES = [
   { value: 'LAST_PURCHASE', label: 'Last Purchase' },
@@ -513,6 +524,260 @@ const findMatchingSlotRecipe = (item, slotRecipes = []) => {
 };
 
 const EMPTY_ARRAY = [];
+
+// ---- Brand helpers for raw-material rows (recipe, captain recipe, additional material) ----
+// brandSplits[] use the same qty field as the parent row in the save payload: `requiredQty`.
+const BRAND_SPLIT_QTY_KEY = 'requiredQty';
+const BRAND_FIELD_KEYS = ['brandId', 'brandName', 'brandSplits', 'brandSplitMode'];
+const CLEARED_BRAND_FIELDS = {
+  brandId: undefined,
+  brandName: '',
+  brandSplits: [],
+  brandSplitMode: false,
+};
+
+/** Splits in UI shape: { brandId, brandName, requiredQty } (reads other qty names from the API too). */
+const getRowBrandSplits = (row) =>
+  (Array.isArray(row?.brandSplits) ? row.brandSplits : []).map((s) => ({
+    ...s,
+    brandId: s?.brandId === undefined && !s?.brand ? undefined : readBrandId(s),
+    brandName: readBrandName(s),
+    [BRAND_SPLIT_QTY_KEY]:
+      s?.[BRAND_SPLIT_QTY_KEY] ?? s?.quantity ?? s?.qty ?? s?.allocatedQty ?? '',
+  }));
+
+/** Split mode is explicit once toggled; on load it opens when more than one split is saved. */
+const isRowBrandSplit = (row) =>
+  row?.brandSplitMode ?? getRowBrandSplits(row).length > 1;
+
+/** BrandDropdown value: undefined (not chosen yet), null (Without Brand) or brand id. */
+const getRowBrandValue = (row) => {
+  if (row?.brandId === undefined && !row?.brand) {
+    if (!isRowBrandSplit(row)) {
+      const single = getRowBrandSplits(row)[0];
+      if (single && single.brandId !== undefined) return single.brandId;
+    }
+    return undefined;
+  }
+  return readBrandId(row);
+};
+
+/** Row qty that brand splits must add up to. */
+const getRowBrandTotalQty = (row) => Number(row?.requiredQty ?? row?.quantity ?? 0) || 0;
+
+/**
+ * brandId + brandSplits for the save payload. With splits, brandId = first split's brandId
+ * (null if none). brandId stays undefined when the row never had a brand chosen; those are
+ * filled with the raw material's default brand right before saving (applyDefaultBrandsToPayload).
+ */
+const buildRowBrandPayload = (row) => {
+  if (isRowBrandSplit(row)) {
+    const brandSplits = toBrandSplitsPayload(getRowBrandSplits(row), BRAND_SPLIT_QTY_KEY).map(
+      (s) => ({
+        ...(Number(s.id) > 0 ? { id: Number(s.id) } : {}),
+        brandId: s.brandId,
+        [BRAND_SPLIT_QTY_KEY]: s[BRAND_SPLIT_QTY_KEY],
+      })
+    );
+    return { brandId: brandSplits[0]?.brandId ?? null, brandSplits };
+  }
+  const value = getRowBrandValue(row);
+  return {
+    brandId: value === undefined ? undefined : toBrandIdPayload(value),
+    brandSplits: [],
+  };
+};
+
+/** Keeps a row's brand fields when the same raw material is still on it; resets them otherwise. */
+const carryBrandFields = (nextRow, prevRow) => {
+  if (!prevRow) return nextRow;
+  if (Number(prevRow.rawMaterialId || 0) === Number(nextRow?.rawMaterialId || 0)) {
+    const carried = {};
+    BRAND_FIELD_KEYS.forEach((k) => {
+      if (prevRow[k] !== undefined) carried[k] = prevRow[k];
+    });
+    return { ...nextRow, ...carried };
+  }
+  return { ...nextRow, ...CLEARED_BRAND_FIELDS };
+};
+
+/** Finds the previous row for the same raw material (by row id first, then rawMaterialId). */
+const findPrevBrandRow = (prevRows, row, idx) => {
+  const list = Array.isArray(prevRows) ? prevRows : [];
+  const rowId = Number(row?.id || 0);
+  const rmId = Number(row?.rawMaterialId || 0);
+  return (
+    (rowId > 0 && list.find((p) => Number(p?.id || 0) === rowId)) ||
+    list.find((p) => rmId > 0 && Number(p?.rawMaterialId || 0) === rmId) ||
+    list[idx] ||
+    null
+  );
+};
+
+/** Patch for a single-brand selection. */
+const brandSelectPatch = (brandId, brand) => () => ({
+  brandId,
+  brandName: brand?.name || '',
+});
+
+/** Patch for the "Split by brand" toggle. Turning it off clears brandSplits. */
+const brandSplitTogglePatch = (row) => {
+  if (isRowBrandSplit(row)) {
+    return { brandSplitMode: false, brandSplits: [] };
+  }
+  const existing = getRowBrandSplits(row);
+  const total = getRowBrandTotalQty(row);
+  return {
+    brandSplitMode: true,
+    brandSplits:
+      existing.length > 0
+        ? existing
+        : [
+          {
+            brandId: getRowBrandValue(row),
+            brandName: row?.brandName || '',
+            [BRAND_SPLIT_QTY_KEY]: total > 0 ? String(total) : '',
+          },
+        ],
+  };
+};
+
+/** Patch for split edits: the row's brandId follows the first split (null if none). */
+const brandSplitsChangePatch = (splits) => () => {
+  const first = (splits || [])[0];
+  return {
+    brandSplits: splits || [],
+    brandId: !first ? null : first.brandId === undefined ? undefined : toBrandIdPayload(first.brandId),
+    brandName: first?.brandName || '',
+  };
+};
+
+/** Returns the first brand-split validation error across all rows, or null. */
+/**
+ * Merges /production-plan/raw-materials (list of plan items) into Step 2 recipes. A recipe is matched by
+ * productionPlanItemId, else by kitchenMenuItemId (+ mealTypeId). Rows the recipe already holds are kept
+ * (only missing saved brand fields are filled); empty lists are taken from the response.
+ */
+const mergePlanRawMaterials = (recipes = [], planItems = []) => {
+  if (!Array.isArray(planItems) || planItems.length === 0) return recipes;
+  const findEntry = (r) => {
+    const ppItemId = Number(r.productionPlanItemId || r.rawId || 0);
+    if (ppItemId > 0) {
+      const byId = planItems.find((e) => Number(e?.productionPlanItemId || 0) === ppItemId);
+      if (byId) return byId;
+    }
+    const kmi = Number(r.kitchenMenuItemId || 0);
+    if (!(kmi > 0)) return null;
+    return (
+      planItems.find(
+        (e) =>
+          Number(e?.kitchenMenuItemId || 0) === kmi &&
+          (!r.mealTypeId || !e?.mealTypeId || Number(e.mealTypeId) === Number(r.mealTypeId))
+      ) || null
+    );
+  };
+  const fillBrands = (rows, savedRows) => {
+    if (!Array.isArray(savedRows) || savedRows.length === 0) return rows;
+    return rows.map((rm) => {
+      if (rm.brandId !== undefined || Array.isArray(rm.brandSplits)) return rm;
+      const saved = savedRows.find((s) => Number(s?.rawMaterialId || 0) === Number(rm.rawMaterialId || 0));
+      if (!saved) return rm;
+      return {
+        ...rm,
+        ...(saved.brandId !== undefined ? { brandId: saved.brandId } : {}),
+        ...(saved.brandName ? { brandName: saved.brandName } : {}),
+        ...(Array.isArray(saved.brandSplits) ? { brandSplits: saved.brandSplits } : {}),
+        ...(Array.isArray(saved.brandMappings) ? { brandMappings: saved.brandMappings } : {}),
+      };
+    });
+  };
+  let changed = false;
+  const next = recipes.map((r) => {
+    const e = findEntry(r);
+    if (!e) return r;
+    changed = true;
+    const savedRms = Array.isArray(e.rawMaterials) ? e.rawMaterials : [];
+    const savedCrs = Array.isArray(e.captainRecipes) ? e.captainRecipes : [];
+    const hasRms = Array.isArray(r.rawMaterials) && r.rawMaterials.length > 0;
+    const hasCrs = Array.isArray(r.captainRecipes) && r.captainRecipes.length > 0;
+    return {
+      ...r,
+      productionPlanItemId: Number(r.productionPlanItemId || e.productionPlanItemId || 0) || r.productionPlanItemId,
+      rawMaterials: hasRms ? fillBrands(r.rawMaterials, savedRms) : savedRms,
+      captainRecipes: hasCrs
+        ? r.captainRecipes.map((cr) => {
+          const savedCr = savedCrs.find(
+            (s) =>
+              (cr.id && Number(s?.id) === Number(cr.id)) ||
+              (cr.captainRecipeId && Number(s?.captainRecipeId) === Number(cr.captainRecipeId))
+          );
+          const crRows = Array.isArray(cr.rawMaterials) ? cr.rawMaterials : [];
+          return savedCr ? { ...cr, rawMaterials: fillBrands(crRows, savedCr.rawMaterials) } : cr;
+        })
+        : savedCrs,
+    };
+  });
+  return changed ? next : recipes;
+};
+
+const findBrandSplitError = (recipes = [], additionalMaterials = []) => {
+  const check = (row, label) => {
+    if (!isRowBrandSplit(row)) return null;
+    const err = validateBrandSplits(
+      getRowBrandSplits(row),
+      getRowBrandTotalQty(row),
+      BRAND_SPLIT_QTY_KEY
+    );
+    return err ? `${label}: ${err}` : null;
+  };
+  for (const r of recipes) {
+    for (const rm of r.rawMaterials || []) {
+      const err = check(rm, `"${r.recipeName}" - ${rm.rawMaterialName || 'Raw material'}`);
+      if (err) return err;
+    }
+    for (const cr of r.captainRecipes || []) {
+      for (const crm of cr.rawMaterials || []) {
+        const err = check(
+          crm,
+          `"${r.recipeName}" / ${cr.captainRecipeName || 'Captain recipe'} - ${crm.rawMaterialName || 'Raw material'}`
+        );
+        if (err) return err;
+      }
+    }
+  }
+  for (const m of additionalMaterials) {
+    const err = check(m, `"${m.materialName || m.rawMaterialName || 'Additional material'}"`);
+    if (err) return err;
+  }
+  return null;
+};
+
+/**
+ * Rows with no brand chosen yet (brandId undefined, not split) get the raw material's
+ * default brand in scope, or null ("Without Brand"). Mutates and returns the payload.
+ */
+const applyDefaultBrandsToPayload = async (payload, outletId, subOutletId) => {
+  const rows = [];
+  (payload.items || []).forEach((it) => {
+    (it.rawMaterials || []).forEach((rm) => rows.push(rm));
+    (it.captainRecipes || []).forEach((cr) => (cr.rawMaterials || []).forEach((rm) => rows.push(rm)));
+  });
+  (payload.additionalMaterials || []).forEach((m) => rows.push(m));
+  await Promise.all(
+    rows
+      .filter((row) => row.brandId === undefined)
+      .map(async (row) => {
+        try {
+          row.brandId = toBrandIdPayload(
+            await fetchDefaultBrandId(row.rawMaterialId, outletId, subOutletId)
+          );
+        } catch {
+          row.brandId = null;
+        }
+      })
+  );
+  return payload;
+};
 
 export const RecipeAllocation = () => {
   const navigate = useNavigate();
@@ -1237,7 +1502,12 @@ export const RecipeAllocation = () => {
         if (!match) return r;
         return {
           ...r,
-          rawMaterials: updatedRawMaterials,
+          // Keep brand choices for unchanged raw materials; a changed raw material resets its brand.
+          rawMaterials: Array.isArray(updatedRawMaterials)
+            ? updatedRawMaterials.map((rm, idx) =>
+              carryBrandFields(rm, findPrevBrandRow(r.rawMaterials, rm, idx))
+            )
+            : updatedRawMaterials,
         };
       })
     );
@@ -1254,6 +1524,65 @@ export const RecipeAllocation = () => {
         rawMaterials: updatedRawMaterials,
       };
     });
+  };
+
+  // Applies a brand patch (fn of the current row) to a recipe raw material
+  // (captainIdx === null) or to a captain recipe's raw material.
+  const updateRecipeRawMaterialBrand = (recipeId, captainIdx, rmIdx, patchFn) => {
+    const patchList = (list) =>
+      (list || []).map((rm, i) => (i === rmIdx ? { ...rm, ...patchFn(rm) } : rm));
+    setRecipes((prev) =>
+      prev.map((r) => {
+        if (r.id !== recipeId) return r;
+        if (captainIdx === null) return { ...r, rawMaterials: patchList(r.rawMaterials) };
+        return {
+          ...r,
+          captainRecipes: (r.captainRecipes || []).map((cr, ci) =>
+            ci === captainIdx ? { ...cr, rawMaterials: patchList(cr.rawMaterials) } : cr
+          ),
+        };
+      })
+    );
+  };
+
+  // Brand selector (or brand split editor) for one raw-material row.
+  const renderBrandControl = (row, applyPatch, unitSymbol = '') => {
+    const splitMode = isRowBrandSplit(row);
+    const rmId = Number(row?.rawMaterialId || 0);
+    return (
+      <div className="space-y-1 min-w-45">
+        {splitMode ? (
+          <BrandSplitEditor
+            rawMaterialId={rmId}
+            outletId={organizationId}
+            subOutletId={subOutletId}
+            splits={getRowBrandSplits(row)}
+            onChange={(splits) => applyPatch(brandSplitsChangePatch(splits))}
+            totalQty={getRowBrandTotalQty(row)}
+            qtyKey={BRAND_SPLIT_QTY_KEY}
+            unitSymbol={unitSymbol}
+          />
+        ) : (
+          <BrandDropdown
+            rawMaterialId={rmId}
+            outletId={organizationId}
+            subOutletId={subOutletId}
+            value={getRowBrandValue(row)}
+            savedBrandName={readBrandName(row)}
+            onChange={(brandId, brand) => applyPatch(brandSelectPatch(brandId, brand))}
+          />
+        )}
+        {rmId > 0 && (
+          <button
+            type="button"
+            onClick={() => applyPatch(brandSplitTogglePatch)}
+            className="text-[10px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+          >
+            {splitMode ? 'Use single brand' : 'Split by brand'}
+          </button>
+        )}
+      </div>
+    );
   };
 
   const activeSnapshotRecipe = useMemo(() => {
@@ -1332,13 +1661,33 @@ export const RecipeAllocation = () => {
     return Number(found?.id || found?.unitId || found?.uomId || 0);
   }, []);
 
-  // If editing an existing plan, fetch latest plan from backend to ensure all IDs (items, allocations, rawMaterials, additionalMaterials, uomId) are populated
+  // True while raw materials load on demand after the light plan load; save waits for it.
+  const [planMaterialsLoading, setPlanMaterialsLoading] = useState(false);
+
+  // If editing an existing plan, fetch latest plan from backend to ensure all IDs (items, allocations, additionalMaterials, uomId) are populated.
+  // Step A: light load without raw materials. Step B: raw materials + captain recipes for the whole plan
+  // from /production-plan/raw-materials, merged into the recipes.
   useEffect(() => {
     let isMounted = true;
     if (activePlanId > 0) {
+      const fetchPlanRawMaterials = async () => {
+        setPlanMaterialsLoading(true);
+        try {
+          const rmRes = await getProductionPlanRawMaterials({ productionPlanId: activePlanId });
+          const list = rmRes?.data?.data ?? rmRes?.data;
+          if (isMounted && Array.isArray(list)) {
+            setRecipes((prev) => mergePlanRawMaterials(prev, list));
+          }
+        } catch (e) {
+          console.warn('production-plan/raw-materials note in RecipeAllocation:', e);
+          if (isMounted) notify.error(e, 'Failed to load raw materials for this plan');
+        } finally {
+          if (isMounted) setPlanMaterialsLoading(false);
+        }
+      };
       const fetchPlan = async () => {
         try {
-          const res = await getProductionPlanById(activePlanId);
+          const res = await getProductionPlanById(activePlanId, { includeMaterials: false });
           const data = res?.data?.data ?? res?.data;
           if (isMounted && data) {
             if (Array.isArray(data.items) && data.items.length > 0) {
@@ -1513,6 +1862,17 @@ export const RecipeAllocation = () => {
                     unitId: savedUomId,
                     mealTypeId: Number(m.mealTypeId || saved?.mealTypeId || 0),
                     allocations: resolvedAllocs,
+                    // Saved brand (get/{id}) when the row carries none yet
+                    ...(saved &&
+                      m.brandId === undefined &&
+                      !Array.isArray(m.brandSplits) &&
+                      Number(saved.rawMaterialId || 0) === Number(m.rawMaterialId || 0)
+                      ? {
+                        ...(saved.brandId !== undefined ? { brandId: saved.brandId } : {}),
+                        ...(saved.brandName ? { brandName: saved.brandName } : {}),
+                        ...(Array.isArray(saved.brandSplits) ? { brandSplits: saved.brandSplits } : {}),
+                      }
+                      : {}),
                   };
                 });
               });
@@ -1521,6 +1881,7 @@ export const RecipeAllocation = () => {
         } catch (e) {
           console.warn('getProductionPlanById note in RecipeAllocation:', e);
         }
+        await fetchPlanRawMaterials();
       };
       fetchPlan();
     }
@@ -2240,6 +2601,14 @@ export const RecipeAllocation = () => {
     if (expandedAdditionalMatKey === matKey) {
       setExpandedAdditionalMatKey(null);
     }
+  };
+
+  const updateAdditionalMaterialBrand = (matKey, patchFn) => {
+    setAdditionalMaterials((prev) =>
+      prev.map((m, idx) =>
+        getAdditionalMatKey(m, idx) === matKey ? { ...m, ...patchFn(m) } : m
+      )
+    );
   };
 
   const handleAdditionalTotalQtyChange = (matKey, val) => {
@@ -3303,11 +3672,27 @@ export const RecipeAllocation = () => {
             id: savedItemId > 0 ? savedItemId : r.id,
             rawId: savedItemId,
             productionPlanItemId: savedItemId,
+            // The just-saved brand choices (incl. split mode) stay on the rows the response replaces.
             captainRecipes: Array.isArray(savedItem.captainRecipes) && savedItem.captainRecipes.length > 0
-              ? savedItem.captainRecipes
+              ? savedItem.captainRecipes.map((scr, ci) => {
+                const prevCr =
+                  (r.captainRecipes || []).find(
+                    (pc) => Number(pc.captainRecipeId || 0) === Number(scr.captainRecipeId || 0)
+                  ) || (r.captainRecipes || [])[ci];
+                return Array.isArray(scr.rawMaterials)
+                  ? {
+                    ...scr,
+                    rawMaterials: scr.rawMaterials.map((srm, si) =>
+                      carryBrandFields(srm, findPrevBrandRow(prevCr?.rawMaterials, srm, si))
+                    ),
+                  }
+                  : scr;
+              })
               : r.captainRecipes,
             rawMaterials: Array.isArray(savedItem.rawMaterials) && savedItem.rawMaterials.length > 0
-              ? savedItem.rawMaterials
+              ? savedItem.rawMaterials.map((srm, si) =>
+                carryBrandFields(srm, findPrevBrandRow(r.rawMaterials, srm, si))
+              )
               : r.rawMaterials,
             allocations: Array.isArray(savedItem.allocations) && savedItem.allocations.length > 0
               ? r.allocations.map((a, aIdx) => {
@@ -3410,6 +3795,7 @@ export const RecipeAllocation = () => {
             totalMaterialCost: Number(rm.totalMaterialCost || 0),
             unitRate: Number(rm.unitRate || 0),
             uomId: rmUomId,
+            ...buildRowBrandPayload(rm),
           };
         })
         : [];
@@ -3445,6 +3831,7 @@ export const RecipeAllocation = () => {
                 totalMaterialCost: Number(crm.totalMaterialCost || 0),
                 unitRate: Number(crm.unitRate || 0),
                 uomId: crmUomId,
+                ...buildRowBrandPayload(crm),
               };
             })
             : [],
@@ -3539,6 +3926,7 @@ export const RecipeAllocation = () => {
         totalMaterialCost: cost,
         unitRate: rate,
         uomId: resolvedUomId,
+        ...buildRowBrandPayload(m),
       };
     });
 
@@ -3578,11 +3966,17 @@ export const RecipeAllocation = () => {
             storeSubLocationId: Number(sa.storeSubLocationId || 0),
             storeSubOutletId: Number(sa.storeSubOutletId || subOutletId || 0),
             storeType: sa.storeType || 'STORE',
+            // Step 3 owns this structure; only keep brand fields already present.
+            ...(sa.brandId !== undefined ? { brandId: sa.brandId } : {}),
+            ...(Array.isArray(sa.brandSplits) ? { brandSplits: sa.brandSplits } : {}),
           }))
           : [],
         totalAllocatedIssueQty: Number(si.totalAllocatedIssueQty || si.issueQty || 0),
         totalAvailableQty: Number(si.totalAvailableQty || si.availableStore || si.availableQty || 0),
         totalRequiredQty: Number(si.totalRequiredQty || si.requiredQty || 0),
+        // Step 3 owns this structure; only keep brand fields already present.
+        ...(si.brandId !== undefined ? { brandId: si.brandId } : {}),
+        ...(Array.isArray(si.brandSplits) ? { brandSplits: si.brandSplits } : {}),
       };
     });
 
@@ -3672,10 +4066,23 @@ export const RecipeAllocation = () => {
       }
     }
     if (!validateAdditionalAllocations()) return;
+    if (planMaterialsLoading) {
+      notify.warning('Raw materials are still loading. Please wait a moment and try again.');
+      return;
+    }
+    const brandSplitError = findBrandSplitError(recipes, additionalMaterials);
+    if (brandSplitError) {
+      notify.error(`Cannot save: ${brandSplitError}`);
+      return;
+    }
 
     setSaving(true);
     try {
-      const payload = buildSavePayload('DRAFT');
+      const payload = await applyDefaultBrandsToPayload(
+        buildSavePayload('DRAFT'),
+        organizationId,
+        subOutletId
+      );
       const res = await saveProductionPlan(payload);
       const savedData = res?.data?.data ?? res?.data;
       if (savedData) {
@@ -3711,10 +4118,23 @@ export const RecipeAllocation = () => {
       }
     }
     if (!validateAdditionalAllocations()) return;
+    if (planMaterialsLoading) {
+      notify.warning('Raw materials are still loading. Please wait a moment and try again.');
+      return;
+    }
+    const brandSplitError = findBrandSplitError(recipes, additionalMaterials);
+    if (brandSplitError) {
+      notify.error(`Cannot save: ${brandSplitError}`);
+      return;
+    }
 
     setSaving(true);
     try {
-      const payload = buildSavePayload('DRAFT');
+      const payload = await applyDefaultBrandsToPayload(
+        buildSavePayload('DRAFT'),
+        organizationId,
+        subOutletId
+      );
       const res = await saveProductionPlan(payload);
       const savedData = res?.data?.data ?? res?.data ?? payload;
       const resolvedPlanId = savedData?.id || activePlanId || payload.id || planId;
@@ -4319,6 +4739,73 @@ export const RecipeAllocation = () => {
                                     </table>
                                   )}
                                 </div>
+
+                                {/* Raw Material Brands (recipe + captain recipe raw materials) */}
+                                {((recipe.rawMaterials || []).length > 0 ||
+                                  (recipe.captainRecipes || []).some((cr) => (cr.rawMaterials || []).length > 0)) && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-xs font-bold text-[#084E92]">
+                                      Raw Material Brands for {recipe.recipeName}
+                                    </div>
+                                    <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
+                                      <table className="w-full text-xs">
+                                        <thead>
+                                          <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
+                                            <th className="py-2 px-3 text-left">Raw Material</th>
+                                            <th className="py-2 px-3 text-center">Required Qty</th>
+                                            <th className="py-2 px-3 text-left">Brand</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-100">
+                                          {[
+                                            ...(recipe.rawMaterials || []).map((rm, rmIdx) => ({
+                                              rm,
+                                              rmIdx,
+                                              captainIdx: null,
+                                              captainName: '',
+                                            })),
+                                            ...(recipe.captainRecipes || []).flatMap((cr, crIdx) =>
+                                              (cr.rawMaterials || []).map((rm, rmIdx) => ({
+                                                rm,
+                                                rmIdx,
+                                                captainIdx: crIdx,
+                                                captainName: cr.captainRecipeName || 'Captain Recipe',
+                                              }))
+                                            ),
+                                          ].map(({ rm, rmIdx, captainIdx, captainName }) => {
+                                            const rmUnit = getShortUnit(rm.uomSymbol || rm.uomName || rm.unitName || '');
+                                            return (
+                                              <tr
+                                                key={`brand-${captainIdx ?? 'r'}-${rmIdx}-${rm.rawMaterialId || rm.id || ''}`}
+                                                className="hover:bg-slate-50/50 align-top"
+                                              >
+                                                <td className="py-2.5 px-3">
+                                                  <span className="font-semibold text-gray-900 block">
+                                                    {rm.rawMaterialName || rm.name || '—'}
+                                                  </span>
+                                                  {captainName && (
+                                                    <span className="text-[10px] text-gray-400">{captainName}</span>
+                                                  )}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center text-gray-800">
+                                                  {Number(rm.requiredQty || 0).toFixed(3)} {rmUnit}
+                                                </td>
+                                                <td className="py-2.5 px-3">
+                                                  {renderBrandControl(
+                                                    rm,
+                                                    (patchFn) =>
+                                                      updateRecipeRawMaterialBrand(recipe.id, captainIdx, rmIdx, patchFn),
+                                                    rmUnit
+                                                  )}
+                                                </td>
+                                              </tr>
+                                            );
+                                          })}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -4638,6 +5125,7 @@ export const RecipeAllocation = () => {
                     <th className="py-2.5 px-3">Material Name</th>
                     <th className="py-2.5 px-3">Type</th>
                     <th className="py-2.5 px-3">Shift</th>
+                    <th className="py-2.5 px-3">Brand</th>
                     <th className="py-2.5 px-3 text-center">Total Qty</th>
                     <th className="py-2.5 px-3 text-center">Allocated Qty</th>
                     <th className="py-2.5 px-3 text-center w-12">Action</th>
@@ -4761,6 +5249,15 @@ export const RecipeAllocation = () => {
                               </span>
                             )}
                           </td>
+                          <td className="py-2.5 px-3 align-top">
+                            {Number(mat.rawMaterialId || 0) > 0
+                              ? renderBrandControl(
+                                mat,
+                                (patchFn) => updateAdditionalMaterialBrand(matKey, patchFn),
+                                resolvedUnit !== '—' ? resolvedUnit : ''
+                              )
+                              : <span className="text-[11px] text-slate-400">—</span>}
+                          </td>
                           <td className="py-2.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1">
                               <input
@@ -4803,7 +5300,7 @@ export const RecipeAllocation = () => {
 
                         {isMatExpanded && (
                           <tr className="bg-slate-50/50">
-                            <td colSpan={6} className="px-4 py-3.5 border-b border-gray-100">
+                            <td colSpan={7} className="px-4 py-3.5 border-b border-gray-100">
                               <div className="space-y-2.5">
                                 <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
                                   <span className="flex items-center gap-1.5">
@@ -5008,6 +5505,17 @@ export const RecipeAllocation = () => {
           subUnitName={matchedStore?.name || ''}
           targetPax={Number(activeSnapshotRecipe.actualPax || activeSnapshotRecipe.plannedPax || 1)}
           productionPlanId={Number(prefillData?.id || state.selectedPlan?.id || state.productionPlanId || 0)}
+          productionPlanContext={
+            activePlanId > 0
+              ? {
+                productionPlanId: activePlanId,
+                productionPlanItemId: Number(
+                  activeSnapshotRecipe.productionPlanItemId || activeSnapshotRecipe.rawId || 0
+                ),
+              }
+              : null
+          }
+          showBrand
           onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
           categoryTypes={categoryTypes}
           allRawMaterials={allRawMaterials}

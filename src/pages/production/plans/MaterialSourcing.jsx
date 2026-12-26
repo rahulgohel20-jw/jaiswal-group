@@ -21,6 +21,8 @@ import {
   ChevronDown,
   Pencil,
   Utensils,
+  Tag,
+  Trash2,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -37,6 +39,15 @@ import {
 } from '@/services/apiServices';
 import { getUserIdFromToken } from '@/utils/auth';
 import { notify } from '@/utils/toast';
+import BrandDropdown, {
+  toBrandIdPayload,
+  readBrandId,
+  readBrandName,
+} from '@/components/common/BrandDropdown';
+import BrandSplitEditor, {
+  validateBrandSplits,
+  toBrandSplitsPayload,
+} from '@/components/common/BrandSplitEditor';
 
 export const MaterialSourcing = () => {
   const navigate = useNavigate();
@@ -118,6 +129,60 @@ export const MaterialSourcing = () => {
     const fulfilledFromStock = Math.min(avail, issue);
     return Math.max(0, Number((demandQty - fulfilledFromStock).toFixed(3)));
   };
+
+  // ── Brand helpers (store-indent generate / save responses) ──
+  // brandId: undefined = not chosen yet (BrandDropdown may auto-select default), null = Without Brand.
+  const readOptionalBrandId = (obj) =>
+    obj && (Object.prototype.hasOwnProperty.call(obj, 'brandId') || obj.brand)
+      ? readBrandId(obj)
+      : undefined;
+
+  const mapRecipeAllocation = (ra) => ({
+    ...ra,
+    brandId: readOptionalBrandId(ra),
+    brandName: readBrandName(ra),
+    brandSplits: Array.isArray(ra?.brandSplits)
+      ? ra.brandSplits.map((bs) => ({
+        ...bs,
+        brandId: readBrandId(bs),
+        brandName: readBrandName(bs),
+        allocatedQty: bs?.allocatedQty ?? '',
+      }))
+      : [],
+  });
+
+  const mapStoreSplit = (sp) => ({
+    ...sp,
+    brandId: readOptionalBrandId(sp),
+    brandName: readBrandName(sp),
+  });
+
+  const pickBrandFields = (it) => ({
+    brandId: readOptionalBrandId(it),
+    brandName: readBrandName(it),
+    availableBrandStocks: Array.isArray(it?.availableBrandStocks) ? it.availableBrandStocks : [],
+    recipeAllocations: Array.isArray(it?.recipeAllocations)
+      ? it.recipeAllocations.map(mapRecipeAllocation)
+      : [],
+  });
+
+  const recipeAllocQty = (ra) =>
+    Number(
+      ra?.allocatedQty ??
+      ra?.allocatedIssueQty ??
+      ra?.issueQty ??
+      ra?.requiredQty ??
+      ra?.quantity ??
+      0
+    );
+
+  const recipeAllocName = (ra, idx) =>
+    ra?.recipeName ||
+    ra?.kitchenMenuItemName ||
+    ra?.captainRecipeName ||
+    ra?.menuItemName ||
+    ra?.itemName ||
+    `Recipe ${idx + 1}`;
 
   // Helper to map an indent item from the API response
   const mapIndentItem = (it, idx) => {
@@ -212,8 +277,9 @@ export const MaterialSourcing = () => {
       openProcurementReferences: Array.isArray(it.openProcurementReferences)
         ? it.openProcurementReferences
         : [],
-      storeSplits: it.storeSplits || [],
+      storeSplits: (it.storeSplits || []).map(mapStoreSplit),
       batches: Array.isArray(it.batches) ? it.batches : [],
+      ...pickBrandFields(it),
     };
   };
 
@@ -440,8 +506,9 @@ export const MaterialSourcing = () => {
                 isShortfall: isShortfall,
                 status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
                 storeSplits: Array.isArray(matchedApiItem.storeSplits)
-                  ? matchedApiItem.storeSplits
+                  ? matchedApiItem.storeSplits.map(mapStoreSplit)
                   : (existingItem.storeSplits || []),
+                ...pickBrandFields(matchedApiItem),
                 batches:
                   Array.isArray(matchedApiItem.batches) && matchedApiItem.batches.length > 0
                     ? matchedApiItem.batches
@@ -457,6 +524,7 @@ export const MaterialSourcing = () => {
                 shortfall: reqQty,
                 isShortfall: reqQty > 0,
                 status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+                availableBrandStocks: [],
                 batches: [],
               };
             }
@@ -816,6 +884,7 @@ export const MaterialSourcing = () => {
               shortfall: reqQty,
               isShortfall: reqQty > 0,
               status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
+              availableBrandStocks: [],
             };
           }
           const availStock =
@@ -842,8 +911,9 @@ export const MaterialSourcing = () => {
             isShortfall: shortfall > 0,
             status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
             storeSplits: Array.isArray(matchedApiItem.storeSplits)
-              ? matchedApiItem.storeSplits
+              ? matchedApiItem.storeSplits.map(mapStoreSplit)
               : (item.storeSplits || []),
+            ...pickBrandFields(matchedApiItem),
           };
         })
       );
@@ -946,6 +1016,252 @@ export const MaterialSourcing = () => {
     }));
 
     syncIngredientIssueFromUsages(itemId, updatedUsages);
+  };
+
+  // ── Brand-wise store allocation & recipe allocation ──
+  const [expandedBrandItemIds, setExpandedBrandItemIds] = useState(() => new Set());
+  const isSubOutletPlan = Number(subOutletId || savedPlan?.subOutletId) > 0;
+
+  // Store ids for a store option, using the same unit / sub-unit rule as the save payload.
+  const storeIdsForOption = (st) =>
+    isSubOutletPlan
+      ? {
+        storeSubOutletId: 0,
+        storeSubLocationId: Number(st?.subLocationId || (st?.isSubUnit ? (st?.storeId || st?.id) : 0) || 0),
+      }
+      : {
+        storeSubOutletId: Number(st?.subOutletId || (!st?.isSubUnit ? (st?.storeId || st?.id) : 0) || 0),
+        storeSubLocationId: 0,
+      };
+
+  const storeIdsForName = (name) => {
+    const st = storeOptions.find((s) => s.name === name);
+    return st ? storeIdsForOption(st) : null;
+  };
+
+  const storeNameForSplit = (sp) => {
+    const so = Number(sp?.storeSubOutletId || 0);
+    const sl = Number(sp?.storeSubLocationId || 0);
+    const match = (so || sl)
+      ? storeOptions.find((st) => {
+        const ids = storeIdsForOption(st);
+        return ids.storeSubOutletId === so && ids.storeSubLocationId === sl;
+      })
+      : null;
+    return match?.name || sp?.storeName || sp?.storeSubOutletName || sp?.storeSubLocationName || '';
+  };
+
+  // Row identity in store allocation = (store, brandId). Row 0 always uses the ingredient's Issue Store.
+  const splitStoreKey = (item, sp, idx) => {
+    const ids = idx === 0 ? (storeIdsForName(item.issueStore) || sp) : sp;
+    const so = Number(ids?.storeSubOutletId || 0);
+    const sl = Number(ids?.storeSubLocationId || 0);
+    if (so || sl) return `${so}|${sl}`;
+    return `name:${idx === 0 ? item.issueStore || '' : storeNameForSplit(sp)}`;
+  };
+  const splitPairKey = (item, sp, idx) =>
+    `${splitStoreKey(item, sp, idx)}#${String(toBrandIdPayload(sp?.brandId))}`;
+
+  const findDuplicateSplitPair = (item, splits) => {
+    const seen = new Set();
+    for (let i = 0; i < splits.length; i += 1) {
+      const key = splitPairKey(item, splits[i], i);
+      if (seen.has(key)) return i;
+      seen.add(key);
+    }
+    return -1;
+  };
+
+  const splitRowQty = (item, sp, splits) =>
+    splits.length > 1 ? Number(sp?.allocatedIssueQty || 0) : Number(item.issueQty || 0);
+
+  const brandStockFor = (item, brandId) =>
+    (item.availableBrandStocks || []).find(
+      (bs) => String(readBrandId(bs)) === String(toBrandIdPayload(brandId))
+    ) || null;
+
+  // Non-blocking: allocated qty per brand vs availableBrandStocks[].availableQty
+  const getBrandOverAllocations = (item) => {
+    const stocks = Array.isArray(item.availableBrandStocks) ? item.availableBrandStocks : [];
+    if (stocks.length === 0) return [];
+    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
+    const totals = new Map();
+    splits.forEach((sp) => {
+      const k = String(toBrandIdPayload(sp.brandId));
+      totals.set(k, (totals.get(k) || 0) + splitRowQty(item, sp, splits));
+    });
+    const out = [];
+    totals.forEach((qty, k) => {
+      if (!(qty > 0)) return;
+      const stock = stocks.find((bs) => String(readBrandId(bs)) === k);
+      const avail = Number(stock?.availableQty ?? 0);
+      if (qty > avail + 1e-6) {
+        out.push({
+          brandName:
+            (stock && readBrandName(stock)) ||
+            splits.find((sp) => String(toBrandIdPayload(sp.brandId)) === k)?.brandName ||
+            (k === 'null' ? 'Without Brand' : `Brand #${k}`),
+          qty: Number(qty.toFixed(3)),
+          avail,
+        });
+      }
+    });
+    return out;
+  };
+
+  const updateIngredientById = (itemId, updater) =>
+    setIngredients((prev) => prev.map((it) => (it.id === itemId ? updater(it) : it)));
+
+  const toggleBrandPanel = (item) => {
+    setExpandedBrandItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      return next;
+    });
+    // Materialize the default single allocation row so a brand can be chosen on it.
+    if (!Array.isArray(item.storeSplits) || item.storeSplits.length === 0) {
+      updateIngredientById(item.id, (it) =>
+        Array.isArray(it.storeSplits) && it.storeSplits.length > 0
+          ? it
+          : {
+            ...it,
+            storeSplits: [
+              {
+                id: 0,
+                allocatedIssueQty: Number(it.issueQty || 0),
+                availableQtySnapshot: Number(it.availableStore || 0),
+                remarks: String(it.allocationRemarks || ''),
+                storeType: 'STORE',
+                storeName: it.issueStore,
+                brandId: undefined,
+                brandName: '',
+              },
+            ],
+          }
+      );
+    }
+  };
+
+  const handleStoreSplitChange = (itemId, splitIdx, patch) => {
+    const item = ingredients.find((it) => it.id === itemId);
+    if (!item) return;
+    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
+    const nextSplits = splits.map((sp, i) => (i === splitIdx ? { ...sp, ...patch } : sp));
+    if (('brandId' in patch || 'storeName' in patch) && findDuplicateSplitPair(item, nextSplits) >= 0) {
+      notify.warning('This store and brand combination is already allocated for this ingredient.');
+      return;
+    }
+    updateIngredientById(itemId, (it) => ({ ...it, storeSplits: nextSplits }));
+  };
+
+  const handleStoreSplitStoreChange = (itemId, splitIdx, storeName) => {
+    const ids = storeIdsForName(storeName) || { storeSubOutletId: 0, storeSubLocationId: 0 };
+    handleStoreSplitChange(itemId, splitIdx, { storeName, ...ids });
+  };
+
+  const handleAddStoreSplit = (itemId) => {
+    updateIngredientById(itemId, (it) => {
+      const splits = Array.isArray(it.storeSplits) ? it.storeSplits : [];
+      // Going from one row to many: row 0 keeps the current issue qty as its own allocation.
+      const base =
+        splits.length === 1
+          ? [{ ...splits[0], allocatedIssueQty: Number(it.issueQty || 0) }]
+          : splits;
+      const allocated = base.reduce((sum, sp) => sum + Number(sp.allocatedIssueQty || 0), 0);
+      const remaining = Math.max(0, Number((Number(it.issueQty || 0) - allocated).toFixed(3)));
+      const ids = storeIdsForName(it.issueStore) || { storeSubOutletId: 0, storeSubLocationId: 0 };
+      return {
+        ...it,
+        storeSplits: [
+          ...base,
+          {
+            id: 0,
+            allocatedIssueQty: remaining,
+            availableQtySnapshot: 0,
+            remarks: '',
+            storeOrganizationId: Number(organizationId || 0),
+            storeType: 'STORE',
+            storeName: it.issueStore,
+            ...ids,
+            brandId: null,
+            brandName: '',
+          },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveStoreSplit = (itemId, splitIdx) => {
+    if (splitIdx === 0) return;
+    updateIngredientById(itemId, (it) => ({
+      ...it,
+      storeSplits: (it.storeSplits || []).filter((_, i) => i !== splitIdx),
+    }));
+  };
+
+  const handleRecipeAllocationChange = (itemId, raIdx, patch) =>
+    updateIngredientById(itemId, (it) => ({
+      ...it,
+      recipeAllocations: (it.recipeAllocations || []).map((ra, i) =>
+        i === raIdx ? { ...ra, ...patch } : ra
+      ),
+    }));
+
+  const handleRecipeSplitToggle = (itemId, raIdx, enable) =>
+    updateIngredientById(itemId, (it) => ({
+      ...it,
+      recipeAllocations: (it.recipeAllocations || []).map((ra, i) => {
+        if (i !== raIdx) return ra;
+        if (enable) {
+          return {
+            ...ra,
+            brandSplits: [
+              {
+                brandId: ra.brandId,
+                brandName: ra.brandName || '',
+                allocatedQty: String(recipeAllocQty(ra)),
+              },
+            ],
+          };
+        }
+        const first = (ra.brandSplits || [])[0];
+        return {
+          ...ra,
+          brandId: first ? first.brandId : ra.brandId,
+          brandName: first ? first.brandName || '' : ra.brandName,
+          brandSplits: [],
+        };
+      }),
+    }));
+
+  // Returns an error message that blocks saving, or null.
+  const validateBrandAllocations = () => {
+    for (const ing of ingredients) {
+      const name = ing.ingredient || ing.rawMaterialName || 'Ingredient';
+      const splits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
+      if (findDuplicateSplitPair(ing, splits) >= 0) {
+        return `${name}: the same store and brand is allocated more than once.`;
+      }
+      if (splits.length > 1) {
+        const sum = Number(
+          splits.reduce((acc, sp) => acc + Number(sp.allocatedIssueQty || 0), 0).toFixed(3)
+        );
+        const issue = Number(Number(ing.issueQty || 0).toFixed(3));
+        if (Math.abs(sum - issue) > 1e-6) {
+          return `${name}: store/brand allocation total (${sum}) must equal issue qty (${issue}).`;
+        }
+      }
+      const ras = Array.isArray(ing.recipeAllocations) ? ing.recipeAllocations : [];
+      for (let i = 0; i < ras.length; i += 1) {
+        const ra = ras[i];
+        if (Array.isArray(ra.brandSplits) && ra.brandSplits.length > 0) {
+          const err = validateBrandSplits(ra.brandSplits, recipeAllocQty(ra), 'allocatedQty');
+          if (err) return `${name} – ${recipeAllocName(ra, i)}: ${err}`;
+        }
+      }
+    }
+    return null;
   };
 
   const shiftOptions = useMemo(() => {
@@ -1053,6 +1369,19 @@ export const MaterialSourcing = () => {
 
   // Save Store Indents / Confirm & Execute Production
   const handleSaveStoreIndent = async (isConfirm = false) => {
+    const brandError = validateBrandAllocations();
+    if (brandError) {
+      notify.error(brandError);
+      return;
+    }
+    const overAllocated = ingredients.flatMap((ing) =>
+      getBrandOverAllocations(ing).map(
+        (o) => `${ing.ingredient}: ${o.brandName} ${o.qty} > ${o.avail}`
+      )
+    );
+    if (overAllocated.length > 0) {
+      notify.warning(`Allocated qty exceeds available brand stock — ${overAllocated.join('; ')}`);
+    }
     setSaving(true);
     try {
       const isSubOutletMenuPlan = Number(subOutletId || savedPlan?.subOutletId) > 0;
@@ -1118,25 +1447,40 @@ export const MaterialSourcing = () => {
         );
 
         const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
+        // One row per (store, brandId); with several rows each keeps its own allocatedIssueQty.
+        const hasMultipleSplits = existingSplits.length > 1;
         const resolvedStoreSplits =
           existingSplits.length > 0
             ? existingSplits.map((sp, spIdx) =>
               spIdx === 0
                 ? {
                   ...sp,
-                  allocatedIssueQty: issueQty,
+                  allocatedIssueQty: hasMultipleSplits ? Number(sp.allocatedIssueQty || 0) : issueQty,
                   availableQtySnapshot: availQty,
                   storeOrganizationId: Number(organizationId || sp.storeOrganizationId || 0),
                   storeSubLocationId: Number(itemSubLocationId || 0),
                   storeSubOutletId: Number(itemSubOutletId || 0),
                   storeType: sp.storeType || 'STORE',
+                  brandId: toBrandIdPayload(sp.brandId),
                 }
-                : sp
+                : {
+                  ...sp,
+                  allocatedIssueQty: Number(sp.allocatedIssueQty || 0),
+                  availableQtySnapshot: Number(sp.availableQtySnapshot || 0),
+                  id: Number(sp.id || 0),
+                  remarks: String(sp.remarks || ''),
+                  storeOrganizationId: Number(sp.storeOrganizationId || organizationId || 0),
+                  storeSubLocationId: Number(sp.storeSubLocationId || 0),
+                  storeSubOutletId: Number(sp.storeSubOutletId || 0),
+                  storeType: sp.storeType || 'STORE',
+                  brandId: toBrandIdPayload(sp.brandId),
+                }
             )
             : [
               {
                 allocatedIssueQty: issueQty,
                 availableQtySnapshot: availQty,
+                brandId: null,
                 id: 0,
                 remarks: String(ing.allocationRemarks || ''),
                 storeOrganizationId: Number(organizationId || 0),
@@ -1146,8 +1490,20 @@ export const MaterialSourcing = () => {
               },
             ];
 
+        const recipeAllocationsPayload = (Array.isArray(ing.recipeAllocations) ? ing.recipeAllocations : [])
+          .map((ra) => {
+            const splits = Array.isArray(ra.brandSplits) ? ra.brandSplits : [];
+            const isSplit = splits.length > 0;
+            return {
+              ...ra,
+              brandId: isSplit ? null : toBrandIdPayload(ra.brandId),
+              brandSplits: isSplit ? toBrandSplitsPayload(splits, 'allocatedQty') : [],
+            };
+          });
+
         return {
           additionalRequiredQty: Number(ing.additionalRequiredQty || 0),
+          brandId: toBrandIdPayload(ing.brandId),
           canonicalUomId: Number(ing.canonicalUomId || 1),
           disposableRequiredQty: Number(ing.disposableRequiredQty || 0),
           estimatedShortfallCost: shortfallCost,
@@ -1163,6 +1519,7 @@ export const MaterialSourcing = () => {
             1
           ),
           rawMaterialId: Number(ing.rawMaterialId || 0),
+          ...(recipeAllocationsPayload.length > 0 && { recipeAllocations: recipeAllocationsPayload }),
           recipeRequiredQty: Number(ing.recipeRequiredQty || reqQty),
           remarks: String(ing.remarks || ''),
           shortfallQty: shortfall,
@@ -1274,6 +1631,214 @@ export const MaterialSourcing = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const renderBrandPanel = (item, overAllocations) => {
+    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
+    const recipeAllocations = Array.isArray(item.recipeAllocations) ? item.recipeAllocations : [];
+    const brandStocks = Array.isArray(item.availableBrandStocks) ? item.availableBrandStocks : [];
+    const rawMaterialId = Number(item.rawMaterialId || 0);
+    const allocatedSum = Number(
+      splits.reduce((acc, sp) => acc + splitRowQty(item, sp, splits), 0).toFixed(3)
+    );
+    const sumMismatch =
+      splits.length > 1 && Math.abs(allocatedSum - Number(item.issueQty || 0)) > 1e-6;
+    const seenPairs = new Set();
+
+    return (
+      <tr className="bg-slate-50/60">
+        <td colSpan={13} className="px-4 py-3">
+          <div className="space-y-3">
+            {brandStocks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-semibold text-gray-600">Available by brand:</span>
+                {brandStocks.map((bs, bIdx) => (
+                  <span
+                    key={`${readBrandId(bs)}-${bIdx}`}
+                    className="px-1.5 py-0.5 rounded border border-gray-200 bg-white text-gray-700"
+                  >
+                    {readBrandName(bs) || 'Without Brand'}: <strong>{Number(bs.availableQty ?? 0)}</strong> {item.baseUom}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Store allocation: one row per (store, brand) */}
+            <div>
+              <div className="text-[11px] font-bold text-gray-700 mb-1.5">Store / Brand Allocation</div>
+              <div className="space-y-1.5">
+                {splits.map((sp, spIdx) => {
+                  const pairKey = splitPairKey(item, sp, spIdx);
+                  const isDuplicate = seenPairs.has(pairKey);
+                  seenPairs.add(pairKey);
+                  const stock = brandStockFor(item, sp.brandId);
+                  const rowStoreName = spIdx === 0 ? item.issueStore : storeNameForSplit(sp);
+                  return (
+                    <div key={spIdx} className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {spIdx === 0 ? (
+                        <span className="w-36 truncate font-semibold text-gray-800" title={rowStoreName}>
+                          {rowStoreName || '—'}
+                        </span>
+                      ) : (
+                        <select
+                          value={rowStoreName}
+                          onChange={(e) => handleStoreSplitStoreChange(item.id, spIdx, e.target.value)}
+                          className="h-7 w-36 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer"
+                        >
+                          {!storeOptions.some((st) => st.name === rowStoreName) && (
+                            <option value={rowStoreName}>{rowStoreName || 'Select store'}</option>
+                          )}
+                          {storeOptions.map((st) => (
+                            <option key={st.id || st.name} value={st.name}>
+                              {st.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="w-48">
+                        <BrandDropdown
+                          rawMaterialId={rawMaterialId}
+                          outletId={Number(organizationId) || undefined}
+                          subOutletId={Number(subOutletId) || undefined}
+                          value={sp.brandId}
+                          savedBrandName={sp.brandName || ''}
+                          autoSelectDefault={spIdx === 0}
+                          hasError={isDuplicate}
+                          onChange={(brandId, brand) =>
+                            handleStoreSplitChange(item.id, spIdx, {
+                              brandId,
+                              brandName: brand?.name || '',
+                            })
+                          }
+                        />
+                      </div>
+                      {splits.length > 1 ? (
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={sp.allocatedIssueQty ?? ''}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) =>
+                            handleStoreSplitChange(item.id, spIdx, { allocatedIssueQty: e.target.value })
+                          }
+                          className="w-20 h-7 px-2 text-[11px] border border-gray-200 rounded-lg"
+                          placeholder="Qty"
+                        />
+                      ) : (
+                        <span className="w-20 font-bold text-gray-900">{item.issueQty}</span>
+                      )}
+                      <span className="text-gray-500">
+                        Avail ({sp.brandName || readBrandName(stock) || (toBrandIdPayload(sp.brandId) ? `Brand #${toBrandIdPayload(sp.brandId)}` : 'Without Brand')}):{' '}
+                        {stock ? Number(stock.availableQty ?? 0) : brandStocks.length > 0 ? 0 : '—'} {item.baseUom}
+                      </span>
+                      {isDuplicate && (
+                        <span className="text-rose-600 font-semibold">Duplicate store + brand</span>
+                      )}
+                      {spIdx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveStoreSplit(item.id, spIdx)}
+                          className="p-1 text-red-500 hover:bg-red-50 rounded"
+                          title="Remove allocation row"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleAddStoreSplit(item.id)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00376C] hover:underline cursor-pointer"
+                >
+                  <PlusCircle size={12} /> Add store / brand row
+                </button>
+                {splits.length > 1 && (
+                  <span className={`text-[11px] ${sumMismatch ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
+                    {allocatedSum} / {item.issueQty} {item.baseUom}
+                  </span>
+                )}
+              </div>
+              {overAllocations.length > 0 && (
+                <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-amber-700">
+                  <AlertTriangle size={13} className="shrink-0 mt-px" />
+                  <span>
+                    Allocated qty exceeds available brand stock:{' '}
+                    {overAllocations.map((o) => `${o.brandName} (${o.qty} > ${o.avail})`).join(', ')}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Recipe allocations: single brand or brand splits */}
+            {recipeAllocations.length > 0 && (
+              <div>
+                <div className="text-[11px] font-bold text-gray-700 mb-1.5">Recipe Brand Allocation</div>
+                <div className="space-y-2">
+                  {recipeAllocations.map((ra, raIdx) => {
+                    const qty = recipeAllocQty(ra);
+                    const isSplit = Array.isArray(ra.brandSplits) && ra.brandSplits.length > 0;
+                    return (
+                      <div key={raIdx} className="flex flex-wrap items-start gap-2 text-[11px]">
+                        <span className="w-44 truncate font-semibold text-gray-800 pt-1.5" title={recipeAllocName(ra, raIdx)}>
+                          {recipeAllocName(ra, raIdx)}
+                        </span>
+                        <span className="w-20 text-gray-700 pt-1.5">
+                          {qty} {item.baseUom}
+                        </span>
+                        <div className="w-72">
+                          {isSplit ? (
+                            <BrandSplitEditor
+                              rawMaterialId={rawMaterialId}
+                              outletId={Number(organizationId) || undefined}
+                              subOutletId={Number(subOutletId) || undefined}
+                              splits={ra.brandSplits}
+                              onChange={(next) =>
+                                handleRecipeAllocationChange(item.id, raIdx, { brandSplits: next })
+                              }
+                              totalQty={qty}
+                              qtyKey="allocatedQty"
+                              unitSymbol={item.baseUom}
+                            />
+                          ) : (
+                            <BrandDropdown
+                              rawMaterialId={rawMaterialId}
+                              outletId={Number(organizationId) || undefined}
+                              subOutletId={Number(subOutletId) || undefined}
+                              value={ra.brandId}
+                              savedBrandName={ra.brandName || ''}
+                              onChange={(brandId, brand) =>
+                                handleRecipeAllocationChange(item.id, raIdx, {
+                                  brandId,
+                                  brandName: brand?.name || '',
+                                })
+                              }
+                            />
+                          )}
+                        </div>
+                        <label className="inline-flex items-center gap-1 pt-1.5 text-gray-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isSplit}
+                            onChange={(e) => handleRecipeSplitToggle(item.id, raIdx, e.target.checked)}
+                            className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
+                          />
+                          Split by brand
+                        </label>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </td>
+      </tr>
+    );
   };
 
   return (
@@ -1563,9 +2128,15 @@ export const MaterialSourcing = () => {
                               ? issueStore
                               : '';
 
+                      const isBrandPanelOpen = expandedBrandItemIds.has(item.id);
+                      const brandOverAllocations = getBrandOverAllocations(item);
+                      const brandStockTitle = (item.availableBrandStocks || [])
+                        .map((bs) => `${readBrandName(bs) || 'Without Brand'}: ${Number(bs.availableQty ?? 0)}`)
+                        .join('\n');
+
                       return (
+                        <React.Fragment key={item.id}>
                         <tr
-                          key={item.id}
                           className={`group hover:bg-slate-50/50 transition ${!isSelected ? 'opacity-60 bg-gray-50/30' : ''
                             }`}
                         >
@@ -1579,6 +2150,9 @@ export const MaterialSourcing = () => {
                           </td>
                           <td className="sticky left-8 bg-white group-hover:bg-slate-50 z-10 py-2 px-2.5 font-bold text-gray-900 whitespace-nowrap border-r border-slate-100 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
                             {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
+                            {item.brandName && (
+                              <div className="text-[10px] font-medium text-gray-500">{item.brandName}</div>
+                            )}
                           </td>
                           <td className="py-2 px-1.5 text-gray-600 font-medium whitespace-nowrap text-[11px]">
                             {item.category}
@@ -1609,7 +2183,10 @@ export const MaterialSourcing = () => {
                           <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
                             {item.baseUom}
                           </td>
-                          <td className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap">
+                          <td
+                            className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap"
+                            title={brandStockTitle || undefined}
+                          >
                             {item.availableStore}
                           </td>
                           <td className="py-2 px-2 text-right whitespace-nowrap">
@@ -1659,8 +2236,18 @@ export const MaterialSourcing = () => {
                             >
                               <Eye size={15} />
                             </button>
+                            <button
+                              type="button"
+                              title="Store / brand allocation"
+                              onClick={() => toggleBrandPanel(item)}
+                              className={`p-1 rounded-lg transition cursor-pointer hover:bg-blue-50 ${isBrandPanelOpen ? 'text-[#084E92]' : brandOverAllocations.length > 0 ? 'text-amber-500' : 'text-gray-400 hover:text-[#084E92]'}`}
+                            >
+                              <Tag size={15} />
+                            </button>
                           </td>
                         </tr>
+                        {isBrandPanelOpen && renderBrandPanel(item, brandOverAllocations)}
+                        </React.Fragment>
                       );
                     })
                   )}

@@ -1077,7 +1077,8 @@ export const CreateProductionPlan = () => {
     setPrefillLoading(true);
     setPrefillError(null);
     try {
-      const res = await getProductionPlanById(editPlanId);
+      // Light load: Step 2 fetches raw materials on demand (/production-plan/raw-materials).
+      const res = await getProductionPlanById(editPlanId, { includeMaterials: false });
       const planData = res?.data?.data ?? res?.data;
       if (planData && (planData.id || planData.planCode)) {
         const combinedPlan = {

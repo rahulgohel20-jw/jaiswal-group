@@ -54,10 +54,14 @@ import AddKitchenItemModal from './AddKitchenItemModal';
 import AddStructureCategoryModal from './AddStructureCategoryModal';
 import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
 import {
+    buildRawMaterialBrandMap,
     buildShiftSlotSaveEntry,
+    getCaptainRecipeBrandKey,
     getItemTotalRecipeCost,
     getSlotKey,
     mergeShiftSlotsWithItemsAndCustom,
+    resolveRawMaterialBrandId,
+    setRawMaterialBrand,
     validateMenuPlanApprovalRecipes,
 } from './menuPlanUtils';
 
@@ -1281,6 +1285,7 @@ const MenuRecipeCosting = () => {
                     destinations: builtDestinations,
                     rawMaterials: r.rawMaterials || [],
                     captainRecipes: r.captainRecipes || r.captainReceipes || [],
+                    rawMaterialBrands: buildRawMaterialBrandMap(r),
                 };
             });
         });
@@ -1355,6 +1360,30 @@ const MenuRecipeCosting = () => {
                             plannedQty: nextPlannedQty,
                             destinations: updatedDestinations,
                         };
+                    }
+                    return it;
+                });
+            }
+            return changed ? updated : prev;
+        });
+    }, []);
+
+    // Brand per raw-material row, kept on the planned recipe row (recipe vs captain recipe lists are separate)
+    const handleUpdateRawMaterialBrand = useCallback((targetKey, selection) => {
+        setSlotRecipes((prev) => {
+            let changed = false;
+            const updated = {};
+            for (const [sKey, list] of Object.entries(prev)) {
+                updated[sKey] = list.map((it) => {
+                    if (
+                        it.rowKey === targetKey ||
+                        String(it.id) === String(targetKey) ||
+                        String(it.kitchenMenuItemId) === String(targetKey)
+                    ) {
+                        const nextBrands = setRawMaterialBrand(it.rawMaterialBrands, selection);
+                        if (nextBrands === it.rawMaterialBrands) return it;
+                        changed = true;
+                        return { ...it, rawMaterialBrands: nextBrands };
                     }
                     return it;
                 });
@@ -2681,7 +2710,7 @@ const MenuRecipeCosting = () => {
         );
     };
 
-    const mapRawMaterials = (ingredients, rateSource, targetPax) => {
+    const mapRawMaterials = (ingredients, rateSource, targetPax, brandSelections) => {
         if (!Array.isArray(ingredients)) return [];
         const pax = Number(targetPax) || 1;
 
@@ -2708,11 +2737,12 @@ const MenuRecipeCosting = () => {
                 totalMaterialCost: Number(ing.totalMaterialCost ?? ing.amount ?? ing.totalIngredientCost ?? 0) || 0,
                 rateSource: ing.rateSource || rateSource || 'LAST_PURCHASE',
                 remarks: ing.remarks || '',
+                brandId: resolveRawMaterialBrandId(ing, brandSelections),
             };
         });
     };
 
-    const mapCaptainRecipes = (captainRecipes, rateSource, targetPax) => {
+    const mapCaptainRecipes = (captainRecipes, rateSource, targetPax, captainBrandSelections) => {
         if (!Array.isArray(captainRecipes)) return [];
         const pax = Number(targetPax) || 1;
 
@@ -2741,7 +2771,12 @@ const MenuRecipeCosting = () => {
                 costPerPortion: crRate,
                 totalCost: crTotalCost,
                 rateSource: crRateSource,
-                rawMaterials: mapRawMaterials(cr.ingredients || cr.rawMaterials, crRateSource, pax),
+                rawMaterials: mapRawMaterials(
+                    cr.ingredients || cr.rawMaterials,
+                    crRateSource,
+                    pax,
+                    captainBrandSelections?.[getCaptainRecipeBrandKey(cr)]
+                ),
                 remarks: cr.remarks || '',
                 sequenceOrder: crIdx + 1,
             };
@@ -2941,8 +2976,8 @@ const MenuRecipeCosting = () => {
                     portionSize: headerPortionSize || 150,
                     portionUnitId: resolvedPortionUnitId || 0,
                     rateSource,
-                    rawMaterials: mapRawMaterials(rawMaterialsToSave, rateSource, pax),
-                    captainRecipes: mapCaptainRecipes(captainRecipesList, rateSource, pax),
+                    rawMaterials: mapRawMaterials(rawMaterialsToSave, rateSource, pax, r.rawMaterialBrands?.direct),
+                    captainRecipes: mapCaptainRecipes(captainRecipesList, rateSource, pax, r.rawMaterialBrands?.captain),
                     remarks: r.remarks || '',
                     sequenceOrder: idx + 1,
                     unitId: resolvedItemUnitId || 0,
@@ -4690,6 +4725,13 @@ const MenuRecipeCosting = () => {
                     }
                     onCostingCalculated={handleCostingCalculatedFromSidebar}
                     onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
+                    showBrand
+                    onUpdateRawMaterialBrand={handleUpdateRawMaterialBrand}
+                    menuPlanContext={{
+                        dayId: Number(activeDay?.id) || 0,
+                        shiftId: Number(activeShift?.id ?? activeShift?.menuPlanShiftId) || 0,
+                        mealTypeId: Number(activeShift?.mealTypeId) || 0,
+                    }}
                 />
 
                 {isDestinationInfoOpen && (
