@@ -1,3 +1,5 @@
+import { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
+
 export const PRICING_BASIS_OPTIONS = [
   { value: 'LAST_PURCHASE', label: 'Last Purchase' },
   { value: 'WEIGHTED_AVERAGE', label: 'Weighted Average' },
@@ -235,7 +237,90 @@ export const buildShiftSnapshot = (recipesMap) => {
   return JSON.stringify(normalized);
 };
 
-export const mapRawMaterials = (ingredients, rateSource, targetPax) => {
+/**
+ * Brand selections for one planned recipe row, kept per list so the same raw material
+ * in the recipe and in a captain recipe can carry different brands:
+ *   { direct: { [rawMaterialId]: { brandId, brandName } },
+ *     captain: { [captainRecipeKey]: { [rawMaterialId]: { brandId, brandName } } } }
+ * brandId follows the BrandDropdown contract (null = Without Brand, number = brand id).
+ */
+export const getCaptainRecipeBrandKey = (cr) => String(cr?.captainRecipeId || cr?.id || 0);
+
+const hasSavedBrand = (rm) =>
+  Boolean(rm) && (rm.brandId !== undefined || Boolean(rm.brand));
+
+/** Builds the brand selections from saved rows (GET /menu-plan/day/get/{dayId}). */
+export const buildRawMaterialBrandMap = (item) => {
+  const toEntry = (rm) => ({ brandId: readBrandId(rm), brandName: readBrandName(rm) });
+  const direct = {};
+  (Array.isArray(item?.rawMaterials) ? item.rawMaterials : []).forEach((rm) => {
+    const rmId = Number(rm?.rawMaterialId) || 0;
+    if (rmId > 0 && hasSavedBrand(rm)) direct[rmId] = toEntry(rm);
+  });
+  const captain = {};
+  const crList = Array.isArray(item?.captainRecipes)
+    ? item.captainRecipes
+    : Array.isArray(item?.captainReceipes)
+      ? item.captainReceipes
+      : [];
+  crList.forEach((cr) => {
+    const crKey = getCaptainRecipeBrandKey(cr);
+    const list = Array.isArray(cr?.rawMaterials)
+      ? cr.rawMaterials
+      : Array.isArray(cr?.ingredients)
+        ? cr.ingredients
+        : [];
+    list.forEach((rm) => {
+      const rmId = Number(rm?.rawMaterialId) || 0;
+      if (rmId > 0 && hasSavedBrand(rm)) {
+        captain[crKey] = { ...(captain[crKey] || {}), [rmId]: toEntry(rm) };
+      }
+    });
+  });
+  return { direct, captain };
+};
+
+/** Returns the brand selection { brandId, brandName } for a row, or undefined if none chosen yet. */
+export const getRawMaterialBrand = (brandMap, rawMaterialId, captainRecipeKey) => {
+  const rmId = Number(rawMaterialId) || 0;
+  if (!brandMap || !(rmId > 0)) return undefined;
+  if (captainRecipeKey !== undefined && captainRecipeKey !== null) {
+    return brandMap.captain?.[String(captainRecipeKey)]?.[rmId];
+  }
+  return brandMap.direct?.[rmId];
+};
+
+/** Immutably sets (or clears, when brandId is undefined) a row's brand selection. */
+export const setRawMaterialBrand = (brandMap, { rawMaterialId, captainRecipeKey, brandId, brandName }) => {
+  const rmId = Number(rawMaterialId) || 0;
+  if (!(rmId > 0)) return brandMap;
+  const current = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+  const unchanged =
+    brandId === undefined
+      ? current === undefined
+      : Boolean(current) && current.brandId === brandId && current.brandName === (brandName || '');
+  if (unchanged) return brandMap;
+  const applyTo = (list = {}) => {
+    const next = { ...list };
+    if (brandId === undefined) delete next[rmId];
+    else next[rmId] = { brandId, brandName: brandName || '' };
+    return next;
+  };
+  const base = { direct: brandMap?.direct || {}, captain: brandMap?.captain || {} };
+  if (captainRecipeKey !== undefined && captainRecipeKey !== null) {
+    const crKey = String(captainRecipeKey);
+    return { ...base, captain: { ...base.captain, [crKey]: applyTo(base.captain[crKey]) } };
+  }
+  return { ...base, direct: applyTo(base.direct) };
+};
+
+/** Resolves the payload brandId for a row: the chosen brand if any, else the row's saved brand. */
+export const resolveRawMaterialBrandId = (ing, brandSelections) => {
+  const sel = brandSelections?.[Number(ing?.rawMaterialId) || 0];
+  return sel ? toBrandIdPayload(sel.brandId) : readBrandId(ing);
+};
+
+export const mapRawMaterials = (ingredients, rateSource, targetPax, brandSelections) => {
   if (!Array.isArray(ingredients)) return [];
   const pax = Number(targetPax) || 1;
 
@@ -269,11 +354,12 @@ export const mapRawMaterials = (ingredients, rateSource, targetPax) => {
         Number(ing.totalMaterialCost ?? ing.amount ?? ing.totalIngredientCost ?? 0) || 0,
       rateSource: ing.rateSource || rateSource || 'LAST_PURCHASE',
       remarks: ing.remarks || '',
+      brandId: resolveRawMaterialBrandId(ing, brandSelections),
     };
   });
 };
 
-export const mapCaptainRecipes = (captainRecipes, rateSource, targetPax) => {
+export const mapCaptainRecipes = (captainRecipes, rateSource, targetPax, captainBrandSelections) => {
   if (!Array.isArray(captainRecipes)) return [];
   const pax = Number(targetPax) || 1;
 
@@ -306,7 +392,12 @@ export const mapCaptainRecipes = (captainRecipes, rateSource, targetPax) => {
       costPerPortion: crRate,
       totalCost: crTotalCost,
       rateSource: crRateSource,
-      rawMaterials: mapRawMaterials(cr.ingredients || cr.rawMaterials, crRateSource, pax),
+      rawMaterials: mapRawMaterials(
+        cr.ingredients || cr.rawMaterials,
+        crRateSource,
+        pax,
+        captainBrandSelections?.[getCaptainRecipeBrandKey(cr)]
+      ),
       remarks: cr.remarks || '',
       sequenceOrder: crIdx + 1,
     };

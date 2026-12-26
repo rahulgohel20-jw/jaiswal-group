@@ -297,7 +297,8 @@ export const ProductionPlanListing = () => {
       try {
         let fullPlan = rowItem.raw || {};
         try {
-          const res = await getProductionPlanById(planId);
+          // Light load: Step 2 fetches raw materials on demand (/production-plan/raw-materials).
+          const res = await getProductionPlanById(planId, { includeMaterials: false });
           const fetched = res?.data?.data ?? res?.data;
           if (fetched && (fetched.id || fetched.planCode)) {
             fullPlan = { ...fullPlan, ...fetched };

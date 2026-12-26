@@ -3329,6 +3329,29 @@ export const getRecipeCosting = (menuItemId, params) => {
   return GET(`/recipe-costing/${menuItemId}`, params);
 };
 
+const dropEmptyParams = (params = {}) =>
+  Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+  );
+
+/** GET /menu-plan/raw-materials — recipe raw materials (and captain recipes) for a menu-plan day item. */
+export const getMenuPlanRecipeRawMaterials = (params = {}) => {
+  return GET('/menu-plan/raw-materials', dropEmptyParams({ includeBrandMappings: true, ...params }));
+};
+
+/**
+ * POST /material-costing/raw-materials/effective-prices — rates for many raw materials in one call.
+ * Body: { items: [{ rawMaterialId, brandId }], rawMaterialIds, organizationId, subOutletId,
+ * subLocationId, pricingBasis, fromDate, toDate, brandId }. Empty top-level fields are dropped;
+ * items keep brandId: null for "Without Brand".
+ */
+export const getRawMaterialEffectivePrices = (body = {}) => {
+  // Background price lookup: don't block the screen with the global loader.
+  return POST('/material-costing/raw-materials/effective-prices', dropEmptyParams(body), {
+    skipGlobalLoader: true,
+  });
+};
+
 export const calculatePortion = (payload) => {
   return POST('/recipe-costing/portion-calculator', payload);
 };
@@ -3635,8 +3658,23 @@ export const getRawMaterialUsage = (payload) => {
 
 export const GetRawMaterialUsage = getRawMaterialUsage;
 
-export const getProductionPlanById = (id) => {
-  return GET(`/production-plan/get/${id}`);
+/** GET /production-plan/get/{id}. Pass { includeMaterials: false } to skip raw materials / captain recipes. */
+export const getProductionPlanById = (id, params = {}) => {
+  return GET(`/production-plan/get/${id}`, dropEmptyParams(params));
+};
+
+/** POST /production-plan/detail — body { id, includeMaterials }. */
+export const getProductionPlanDetail = (body = {}) => {
+  return POST('/production-plan/detail', body, { skipGlobalLoader: true });
+};
+
+/**
+ * GET /production-plan/raw-materials — raw materials + captain recipes (+ light brandMappings) on demand.
+ * Needs productionPlanItemId or productionPlanId; optional mealTypeId, kitchenMenuItemId,
+ * includeBrandMappings (default true). Response data: list of plan items with rawMaterials / captainRecipes.
+ */
+export const getProductionPlanRawMaterials = (params = {}) => {
+  return GET('/production-plan/raw-materials', dropEmptyParams({ includeBrandMappings: true, ...params }));
 };
 
 export const GetProductionPlanById = getProductionPlanById;

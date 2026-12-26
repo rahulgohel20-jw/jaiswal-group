@@ -23,6 +23,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import SearchableSelect from '@/utils/SearchableSelect';
+import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import {
   getRecipeCosting,
   calculateRecipeCosting,
@@ -33,6 +34,9 @@ import {
   getRawMaterialByCategory,
   getRawMaterialById,
   getAllRawMaterialUnits,
+  getMenuPlanRecipeRawMaterials,
+  getProductionPlanRawMaterials,
+  getRawMaterialEffectivePrices,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { QuickAddIcon } from '@/components/common/QuickAddIcon';
@@ -43,6 +47,11 @@ import {
   RAW_MATERIAL_PAGE_SIZE,
   RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
 } from '@/utils/rawMaterialPagination';
+import {
+  buildRawMaterialBrandMap,
+  getCaptainRecipeBrandKey,
+  getRawMaterialBrand,
+} from './menuPlanUtils';
 
 const resolveItemImage = (item) => {
   if (Array.isArray(item?.files) && item.files.length > 0) {
@@ -81,6 +90,167 @@ const formatForBackend = (dateStr) => {
   return dateStr;
 };
 
+// ---- Menu-plan raw materials (/menu-plan/raw-materials) + brand pricing (effective-price) ----
+// Rate methods that use a From / To date range (same list as Menu Planning's costing).
+const DATE_BASED_PRICING = ['WEIGHTED_AVERAGE', 'HIGHEST_PRICE', 'LOWEST_PRICE'];
+
+const localTodayDmy = () => {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+};
+
+const positiveOrUndefined = (v) => (Number(v) > 0 ? Number(v) : undefined);
+
+/** Any supported date string → dd/MM/yyyy (what the effective-prices API expects), or ''. */
+const toDmyDate = (v) => {
+  if (!v) return '';
+  const str = String(v).trim();
+  let m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  m = str.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (m) return `${m[1]}/${m[2]}/${m[3]}`;
+  return '';
+};
+
+const firstArray = (obj, keys) => {
+  for (const k of keys) if (Array.isArray(obj?.[k])) return obj[k];
+  return null;
+};
+const RM_LIST_KEYS = ['rawMaterials', 'ingredients', 'materials', 'recipeRawMaterials'];
+const CR_LIST_KEYS = ['captainRecipes', 'captainReceipes', 'captainRecipeList', 'captainRecipeResponses'];
+const firstNumber = (...vals) => {
+  for (const v of vals) {
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+};
+
+/** Raw-material row from /menu-plan/raw-materials → the field names this drawer renders. */
+const normalizeMenuPlanRmRow = (rm) => {
+  const qty = firstNumber(
+    rm?.convertedIngredientWeight,
+    rm?.requiredQty,
+    rm?.quantity,
+    rm?.displayQty,
+    rm?.baseIngredientWeight
+  ) ?? 0;
+  const rate = firstNumber(rm?.baseUomRate, rm?.unitRate, rm?.rate, rm?.effectiveUnitRate, rm?.displayUnitRate);
+  const amount = firstNumber(rm?.amount, rm?.totalMaterialCost, rm?.totalIngredientCost) ??
+    (rate !== null ? Number((qty * rate).toFixed(2)) : 0);
+  return {
+    ...rm,
+    rawMaterialId: rm?.rawMaterialId ?? rm?.id,
+    rawMaterialName: rm?.rawMaterialName || rm?.name || rm?.nameEnglish || 'Ingredient',
+    convertedIngredientWeight: qty,
+    requiredQty: qty,
+    ...(rate !== null ? { baseUomRate: rate, unitRate: rate, rate } : {}),
+    amount,
+    totalIngredientCost: amount,
+    uomSymbol: rm?.uomSymbol || rm?.unitSymbol || rm?.displayUomSymbol || rm?.uomName || 'kg',
+    hasApiRate: rate !== null,
+  };
+};
+
+/**
+ * Reads the /menu-plan/raw-materials response into { ingredients, rawMaterials, captainRecipes }.
+ * Accepts the data object, a list of day items (picks the one for this item) or a plain RM list.
+ */
+const normalizeMenuPlanRawMaterials = (payload, item) => {
+  let src = payload?.data ?? payload;
+  if (Array.isArray(src)) {
+    const isItemList = src.some((e) => e && (firstArray(e, RM_LIST_KEYS) || firstArray(e, CR_LIST_KEYS)));
+    if (isItemList) {
+      const dayItemId = Number(item?.dayItemId) || 0;
+      const kmiId = Number(item?.kitchenMenuItemId) || 0;
+      const ppItemId = Number(item?.productionPlanItemId) || 0;
+      src =
+        (ppItemId > 0 && src.find((e) => Number(e?.productionPlanItemId) === ppItemId)) ||
+        (dayItemId > 0 &&
+          src.find((e) => Number(e?.menuPlanDayItemId ?? e?.dayItemId ?? e?.id) === dayItemId)) ||
+        (kmiId > 0 && src.find((e) => Number(e?.kitchenMenuItemId) === kmiId)) ||
+        src[0];
+    } else {
+      src = { rawMaterials: src };
+    }
+  } else if (src && typeof src === 'object' && !firstArray(src, RM_LIST_KEYS) && !firstArray(src, CR_LIST_KEYS)) {
+    const nested = Object.values(src).find((v) => Array.isArray(v) || (v && typeof v === 'object'));
+    if (nested) return normalizeMenuPlanRawMaterials(nested, item);
+  }
+  const rows = (firstArray(src, RM_LIST_KEYS) || []).map(normalizeMenuPlanRmRow);
+  const captainRecipes = (firstArray(src, CR_LIST_KEYS) || []).map((cr) => {
+    const subs = (firstArray(cr, ['ingredients', 'rawMaterials', 'materials']) || []).map(normalizeMenuPlanRmRow);
+    const subTotal = subs.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+    return {
+      ...cr,
+      captainRecipeName: cr?.captainRecipeName || cr?.name || cr?.recipeName || cr?.itemName,
+      ingredients: subs,
+      totalCost: firstNumber(cr?.totalCost, cr?.amount) ?? Number(subTotal.toFixed(2)),
+    };
+  });
+  return {
+    ...(src && typeof src === 'object' ? src : {}),
+    ingredients: rows,
+    rawMaterials: rows,
+    captainRecipes,
+    isMenuPlanRawMaterials: true,
+  };
+};
+
+/** Rate from one effective-price entry (number or object). Returns null when none. */
+const extractEffectivePrice = (payload) => {
+  const d = payload?.data ?? payload;
+  if (typeof d === 'number' || typeof d === 'string') return firstNumber(d);
+  if (!d || typeof d !== 'object') return null;
+  return firstNumber(
+    d.effectivePrice,
+    d.effectiveRate,
+    d.effectiveUnitRate,
+    d.price,
+    d.rate,
+    d.unitRate,
+    d.baseUomRate,
+    d.ratePerUnit,
+    d.data?.effectivePrice,
+    d.data?.rate
+  );
+};
+
+const PRICE_LIST_KEYS = ['items', 'prices', 'effectivePrices', 'results', 'rawMaterials', 'content', 'data'];
+
+/** Entries of the effective-prices (bulk) response: a list, a wrapped list, or a map keyed by rawMaterialId. */
+const extractEffectivePriceEntries = (payload) => {
+  let d = payload;
+  for (let i = 0; i < 3 && d && !Array.isArray(d); i += 1) {
+    const list = PRICE_LIST_KEYS.map((k) => d?.[k]).find(Array.isArray);
+    if (list) return list;
+    if (d?.data && typeof d.data === 'object') d = d.data;
+    else break;
+  }
+  if (Array.isArray(d)) return d;
+  if (d && typeof d === 'object') {
+    return Object.entries(d)
+      .filter(([k]) => Number(k) > 0)
+      .map(([k, v]) => (v && typeof v === 'object' ? { rawMaterialId: Number(k), ...v } : { rawMaterialId: Number(k), effectivePrice: v }));
+  }
+  return [];
+};
+
+/** Rate for (rawMaterialId, brandId) from the bulk response entries; null brand = Without Brand. */
+const findEffectivePrice = (entries, rawMaterialId, brandId) => {
+  const rmId = Number(rawMaterialId) || 0;
+  const want = toBrandIdPayload(brandId);
+  const sameRm = entries.filter((e) => Number(e?.rawMaterialId ?? e?.id) === rmId);
+  if (sameRm.length === 0) return null;
+  const exact = sameRm.find((e) => {
+    if (e?.brandId === undefined) return false;
+    return toBrandIdPayload(e.brandId) === want;
+  });
+  const hit = exact || (sameRm.length === 1 && sameRm[0]?.brandId === undefined ? sameRm[0] : null);
+  return hit ? extractEffectivePrice(hit) : null;
+};
+
 const RightDrawerRecipeSnapshot = ({
   isOpen,
   onClose,
@@ -97,12 +267,28 @@ const RightDrawerRecipeSnapshot = ({
   allRawMaterials = [],
   materialsByType = {},
   readOnly = false,
+  showBrand = false,
+  onUpdateRawMaterialBrand,
+  // Menu Planning: { dayId, shiftId, mealTypeId }. When set, View loads rows from
+  // /menu-plan/raw-materials (not recipe costing) and a brand selection re-prices the row.
+  menuPlanContext = null,
+  // Production Plan: { productionPlanId, productionPlanItemId }. When set (saved plan), View loads rows
+  // from /production-plan/raw-materials instead of recipe costing.
+  productionPlanContext = null,
 }) => {
   const [loadingCosting, setLoadingCosting] = useState(false);
   const [costingData, setCostingData] = useState(() => item?.recipeCostingData || null);
   const [imageError, setImageError] = useState(false);
   const [expandedCaptainRecipes, setExpandedCaptainRecipes] = useState({});
   const lastCostingKeyRef = useRef('');
+  const isProductionPlanMode =
+    !menuPlanContext &&
+    (Number(productionPlanContext?.productionPlanItemId) > 0 || Number(productionPlanContext?.productionPlanId) > 0);
+  // Rows come from a raw-materials API (menu plan or production plan), not recipe costing.
+  const isMenuPlanMode = Boolean(menuPlanContext) || isProductionPlanMode;
+  // Captain-recipe raw-material rates from effective-price, keyed `${captainKey}|${rawMaterialId}`.
+  const [captainPriceOverrides, setCaptainPriceOverrides] = useState({});
+  const priceReqSeqRef = useRef({});
 
   // Local state for recipe raw materials (master recipe + additional RM)
   const [recipeRawMaterials, setRecipeRawMaterials] = useState(() => {
@@ -296,7 +482,8 @@ const RightDrawerRecipeSnapshot = ({
     setEditingRMId(null);
 
     const currentAdditionals = updatedList.filter((m) => m.materialSource === 'ADDITIONAL_RM');
-    if (currentAdditionals.length > 0) {
+    // Menu Planning prices rows by brand (effective-prices), so it skips the full recipe re-costing.
+    if (!isMenuPlanMode && currentAdditionals.length > 0) {
       recalculateWithAddons(currentAdditionals);
     }
   };
@@ -561,6 +748,14 @@ const RightDrawerRecipeSnapshot = ({
     setRmSearch('');
     setShowAddRM(false);
 
+    // Menu Planning: no full recipe re-costing (slow, blocks the screen and overwrites brand rates).
+    // The new row keeps the master rate; its brand dropdown auto-selects the default brand, which
+    // re-prices it through effective-prices.
+    if (isMenuPlanMode) {
+      const sel = getRawMaterialBrand(brandMapRef.current, newRM.rawMaterialId, undefined);
+      if (sel) applyBrandPrices([{ rawMaterialId: newRM.rawMaterialId, brandId: sel.brandId }]);
+      return;
+    }
     recalculateWithAddons(allAdditionals);
   };
 
@@ -571,6 +766,13 @@ const RightDrawerRecipeSnapshot = ({
     removedIdsRef.current = nextRemovedSet;
     const nextRemovedList = Array.from(nextRemovedSet);
     setRemovedMaterialIds(nextRemovedList);
+    if (rmId != null && typeof onUpdateRawMaterialBrand === 'function') {
+      // Row removed: drop its brand so a re-added material starts from its default brand
+      onUpdateRawMaterialBrand(item.rowKey || item.id || item.kitchenMenuItemId, {
+        rawMaterialId: rmId,
+        brandId: undefined,
+      });
+    }
 
     const updated = displayIngredients.filter((m, idx) => {
       if (rmId != null && (m.rawMaterialId != null || m.id != null)) {
@@ -1086,7 +1288,7 @@ const RightDrawerRecipeSnapshot = ({
       setRecipeRawMaterials(Array.isArray(item?.rawMaterials) ? item.rawMaterials : []);
     }
 
-    if (item?.recipeCostingData) {
+    if (item?.recipeCostingData && !isMenuPlanMode) {
       setCostingData(item.recipeCostingData);
     }
   }, [currentItemId, item?.rawMaterials, item?.hasModifiedRawMaterials, item?.removedRawMaterialIds]);
@@ -1219,6 +1421,22 @@ const RightDrawerRecipeSnapshot = ({
                 isEdited: true,
               };
             }
+            if (prevItem.isBrandPriced) {
+              const r = Number(prevItem.unitRate) || 0;
+              const q = Number(ret.requiredQty) || 0;
+              const c = Number((q * r).toFixed(2));
+              return {
+                ...ret,
+                materialSource: prevItem.materialSource === 'ADDITIONAL_RM' ? 'ADDITIONAL_RM' : ret.materialSource,
+                remarks: prevItem.remarks || ret.remarks,
+                unitRate: r,
+                baseUomRate: r,
+                rate: r,
+                totalMaterialCost: c,
+                amount: c,
+                isBrandPriced: true,
+              };
+            }
             return {
               ...ret,
               materialSource: prevItem.materialSource === 'ADDITIONAL_RM' ? 'ADDITIONAL_RM' : ret.materialSource,
@@ -1252,19 +1470,61 @@ const RightDrawerRecipeSnapshot = ({
   useEffect(() => {
     if (!isOpen || !item) {
       setCostingData(null);
+      setCaptainPriceOverrides({});
       lastCostingKeyRef.current = '';
       return;
     }
 
     if (!itemId) return;
 
-    const currentKey = `${itemId}_${effectiveOrgId}_${subUnitId || 0}_${effectivePax}_${portionQty}_${rateBasis}_${portionUnitIdVal || 0}_${fromDateStr}_${toDateStr}`;
+    const currentKey = `${isMenuPlanMode ? `mp_${menuPlanContext?.dayId || 0}_${menuPlanContext?.shiftId || 0}_${item?.dayItemId || 0}_pp_${productionPlanContext?.productionPlanId || 0}_${productionPlanContext?.productionPlanItemId || 0}_` : ''}${itemId}_${effectiveOrgId}_${subUnitId || 0}_${effectivePax}_${portionQty}_${rateBasis}_${portionUnitIdVal || 0}_${fromDateStr}_${toDateStr}`;
 
     // If already calculated or fetched for this exact key, prevent duplicate calls
     if (lastCostingKeyRef.current === currentKey) {
       return;
     }
     lastCostingKeyRef.current = currentKey;
+
+    // Menu Planning: rows come from /menu-plan/raw-materials; recipe costing is not called on View.
+    if (isMenuPlanMode) {
+      setCaptainPriceOverrides({});
+      const loadMenuPlanRawMaterials = async () => {
+        setLoadingCosting(true);
+        try {
+          const ppItemId = positiveOrUndefined(productionPlanContext?.productionPlanItemId);
+          const res = isProductionPlanMode
+            ? await getProductionPlanRawMaterials(
+              ppItemId
+                ? { productionPlanItemId: ppItemId, includeBrandMappings: true }
+                : {
+                  productionPlanId: positiveOrUndefined(productionPlanContext?.productionPlanId),
+                  mealTypeId: positiveOrUndefined(item?.mealTypeId),
+                  kitchenMenuItemId: positiveOrUndefined(item?.kitchenMenuItemId) ?? positiveOrUndefined(itemId),
+                  includeBrandMappings: true,
+                }
+            )
+            : await getMenuPlanRecipeRawMaterials({
+              dayId: positiveOrUndefined(menuPlanContext?.dayId),
+              shiftId: positiveOrUndefined(menuPlanContext?.shiftId),
+              mealTypeId: positiveOrUndefined(item?.mealTypeId) ?? positiveOrUndefined(menuPlanContext?.mealTypeId),
+              kitchenMenuItemId: positiveOrUndefined(item?.kitchenMenuItemId) ?? positiveOrUndefined(itemId),
+              menuPlanDayItemId: positiveOrUndefined(item?.dayItemId),
+              includeBrandMappings: true,
+            });
+          if (lastCostingKeyRef.current !== currentKey) return;
+          const normalized = normalizeMenuPlanRawMaterials(res?.data, item);
+          setCostingData(normalized);
+          seedSavedBrandsAndPrices(normalized);
+        } catch (err) {
+          console.error('Failed to load recipe raw materials:', err);
+          notify.error(err, 'Failed to load raw materials for this recipe');
+        } finally {
+          setLoadingCosting(false);
+        }
+      };
+      loadMenuPlanRawMaterials();
+      return;
+    }
 
     // If item already has valid recipeCostingData, prime state and return without API call
     if (item.recipeCostingData) {
@@ -1332,6 +1592,11 @@ const RightDrawerRecipeSnapshot = ({
     unitId,
     subUnitId,
     targetPax,
+    item?.dayItemId,
+    menuPlanContext?.dayId,
+    menuPlanContext?.shiftId,
+    productionPlanContext?.productionPlanId,
+    productionPlanContext?.productionPlanItemId,
   ]);
 
   const activeCostData = costingData || item?.recipeCostingData || null;
@@ -1399,6 +1664,173 @@ const RightDrawerRecipeSnapshot = ({
       }));
   }, [hasModifiedMaterials, recipeRawMaterials, ingredientsList, removedMaterialIds]);
 
+  // Brand per raw-material row: recipe rows by rawMaterialId, captain rows by captain recipe + rawMaterialId
+  const brandMap = useMemo(
+    () => item?.rawMaterialBrands || buildRawMaterialBrandMap(item),
+    [item]
+  );
+  const canEditBrand = !readOnly && typeof onUpdateRawMaterialBrand === 'function';
+  const brandMapRef = useRef(brandMap);
+  brandMapRef.current = brandMap;
+  const itemKey = item?.rowKey || item?.id || item?.kitchenMenuItemId;
+
+  // Sets a direct recipe row's rate from effective-price and recomputes its amount.
+  const applyDirectRate = (rawMaterialId, rate) => {
+    setRecipeRawMaterials((prev) => {
+      let changed = false;
+      const updated = prev.map((rm) => {
+        if (String(rm.rawMaterialId || rm.id) !== String(rawMaterialId)) return rm;
+        const q = Number(rm.convertedIngredientWeight ?? rm.requiredQty ?? 0);
+        const c = Number((q * rate).toFixed(2));
+        if (rm.isBrandPriced && Number(rm.unitRate) === rate && Number(rm.totalMaterialCost) === c) return rm;
+        changed = true;
+        return { ...rm, unitRate: rate, baseUomRate: rate, rate, totalMaterialCost: c, amount: c, isBrandPriced: true };
+      });
+      if (!changed) return prev;
+      if (typeof onUpdateRecipeRawMaterials === 'function') {
+        const directSum = Number(
+          updated.reduce((sum, r) => sum + (Number(r.totalMaterialCost) || 0), 0).toFixed(2)
+        );
+        const capSum = Number(totalCaptainRecipeCost) || 0;
+        const nextPerPerson =
+          effectivePax > 0 ? Number(((directSum + capSum) / effectivePax).toFixed(2)) : 0;
+        onUpdateRecipeRawMaterials(itemKey, updated, {
+          removedRawMaterialIds: Array.from(removedIdsRef.current),
+          directCost: directSum,
+          costPerPortion: nextPerPerson,
+        });
+      }
+      return updated;
+    });
+  };
+
+  // Menu Planning: POST effective-prices for one or more (raw material, brand) rows in a single call,
+  // using the page's unit, sub-unit, rate source and date range, then update each row's rate and amount.
+  // entries: [{ rawMaterialId, captainRecipeKey, brandId }]
+  const applyBrandPrices = async (entries) => {
+    if (!isMenuPlanMode) return;
+    const rows = (entries || [])
+      .map((e) => {
+        const rmId = Number(e?.rawMaterialId) || 0;
+        const isCaptain = e?.captainRecipeKey !== undefined && e?.captainRecipeKey !== null;
+        return {
+          rmId,
+          isCaptain,
+          brandId: toBrandIdPayload(e?.brandId),
+          reqKey: `${isCaptain ? e.captainRecipeKey : 'rm'}|${rmId}`,
+        };
+      })
+      .filter((r) => r.rmId > 0);
+    if (rows.length === 0) return;
+    rows.forEach((r) => {
+      r.seq = (priceReqSeqRef.current[r.reqKey] || 0) + 1;
+      priceReqSeqRef.current[r.reqKey] = r.seq;
+    });
+    // pricingBasis = the rate method chosen for this recipe. Date-based methods also send the
+    // chosen From / To dates (To defaults to today when only From is set), as the page's costing does.
+    const pricingBasis = rateBasis || 'LAST_PURCHASE';
+    const fromDmy = toDmyDate(fromDateStr);
+    const useDates = DATE_BASED_PRICING.includes(pricingBasis) && Boolean(fromDmy);
+    const seen = new Set();
+    const items = [];
+    rows.forEach((r) => {
+      const k = `${r.rmId}|${r.brandId ?? 'null'}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      items.push({ rawMaterialId: r.rmId, brandId: r.brandId });
+    });
+    try {
+      const res = await getRawMaterialEffectivePrices({
+        items,
+        rawMaterialIds: Array.from(new Set(rows.map((r) => r.rmId))),
+        organizationId: positiveOrUndefined(effectiveOrgId),
+        subOutletId: positiveOrUndefined(subUnitId),
+        pricingBasis,
+        ...(useDates
+          ? { fromDate: fromDmy, toDate: toDmyDate(toDateStr) || localTodayDmy() }
+          : {}),
+      });
+      const priceEntries = extractEffectivePriceEntries(res?.data);
+      const captainUpdates = {};
+      rows.forEach((r) => {
+        if (priceReqSeqRef.current[r.reqKey] !== r.seq) return;
+        const rate = findEffectivePrice(priceEntries, r.rmId, r.brandId);
+        if (rate === null) {
+          console.warn('effective-prices returned no rate for raw material', r.rmId, 'brand', r.brandId, res?.data);
+          return;
+        }
+        if (r.isCaptain) captainUpdates[r.reqKey] = rate;
+        else applyDirectRate(r.rmId, rate);
+      });
+      if (Object.keys(captainUpdates).length > 0) {
+        setCaptainPriceOverrides((prev) => {
+          const changed = Object.entries(captainUpdates).some(([k, v]) => prev[k] !== v);
+          return changed ? { ...prev, ...captainUpdates } : prev;
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to load effective prices', items, err);
+    }
+  };
+
+  // After /menu-plan/raw-materials loads: adopt brands saved on the rows (if none chosen yet) and
+  // price every row that already has a brand in one effective-prices call. Rows without one are
+  // priced when their dropdown auto-selects the default brand.
+  const seedSavedBrandsAndPrices = (data) => {
+    const map = brandMapRef.current;
+    const toPrice = [];
+    const visit = (rm, crKey) => {
+      const rmId = Number(rm?.rawMaterialId) || 0;
+      if (!(rmId > 0)) return;
+      let sel = getRawMaterialBrand(map, rmId, crKey);
+      if (!sel && rm?.brandId !== undefined) {
+        sel = { brandId: toBrandIdPayload(rm.brandId), brandName: rm.brandName || '' };
+        if (canEditBrand) {
+          onUpdateRawMaterialBrand(itemKey, {
+            rawMaterialId: rmId,
+            captainRecipeKey: crKey,
+            brandId: sel.brandId,
+            brandName: sel.brandName,
+          });
+        }
+      }
+      if (sel) toPrice.push({ rawMaterialId: rmId, captainRecipeKey: crKey, brandId: sel.brandId });
+    };
+    (data?.rawMaterials || []).forEach((rm) => visit(rm, undefined));
+    (data?.captainRecipes || []).forEach((cr) => {
+      const crKey = getCaptainRecipeBrandKey(cr);
+      (cr.ingredients || []).forEach((rm) => visit(rm, crKey));
+    });
+    applyBrandPrices(toPrice);
+  };
+
+  const renderBrandSelect = (rawMaterialId, captainRecipeKey) => {
+    const rmId = Number(rawMaterialId) || 0;
+    const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+    return (
+      <BrandDropdown
+        name={`brand-${captainRecipeKey ?? 'rm'}-${rmId}`}
+        rawMaterialId={rmId}
+        outletId={effectiveOrgId || undefined}
+        subOutletId={Number(subUnitId) || undefined}
+        value={sel ? sel.brandId : undefined}
+        savedBrandName={sel?.brandName || ''}
+        onChange={(brandId, brand) => {
+          onUpdateRawMaterialBrand?.(item.rowKey || item.id || item.kitchenMenuItemId, {
+            rawMaterialId: rmId,
+            captainRecipeKey,
+            brandId,
+            brandName: brand?.name || (sel && sel.brandId === brandId ? sel.brandName : ''),
+          });
+          if (canEditBrand) applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId }]);
+        }}
+        autoSelectDefault={canEditBrand}
+        readOnly={!canEditBrand}
+        className="w-full min-w-[170px]"
+      />
+    );
+  };
+
   const effectiveDirectCost = useMemo(() => {
     if (hasModifiedMaterials || (recipeRawMaterials && recipeRawMaterials.length > 0)) {
       return recipeRawMaterials
@@ -1408,11 +1840,42 @@ const RightDrawerRecipeSnapshot = ({
     return totalIngredientCost;
   }, [hasModifiedMaterials, recipeRawMaterials, totalIngredientCost]);
 
+  // Captain recipes with brand rates (effective-price) applied. The captain total is scaled by the
+  // change in its raw-material amounts, so it stays the "used" cost rather than the batch cost.
+  const hasCaptainOverrides = Object.keys(captainPriceOverrides).length > 0;
+  const pricedCaptainRecipes = !hasCaptainOverrides
+    ? captainRecipesList
+    : captainRecipesList.map((cr) => {
+      const crKey = getCaptainRecipeBrandKey(cr);
+      const subs = Array.isArray(cr.ingredients) ? cr.ingredients : [];
+      let touched = false;
+      let oldSum = 0;
+      let newSum = 0;
+      const ingredients = subs.map((sub) => {
+        const oldAmt = Number(sub.amount ?? sub.totalIngredientCost ?? 0) || 0;
+        oldSum += oldAmt;
+        const r = captainPriceOverrides[`${crKey}|${Number(sub.rawMaterialId) || 0}`];
+        if (r === undefined) {
+          newSum += oldAmt;
+          return sub;
+        }
+        touched = true;
+        const q = firstNumber(sub.convertedIngredientWeight, sub.baseIngredientWeight, sub.displayQty) ?? 0;
+        const a = Number((q * r).toFixed(2));
+        newSum += a;
+        return { ...sub, baseUomRate: r, amount: a, totalIngredientCost: a };
+      });
+      if (!touched) return cr;
+      const oldTotal = Number(cr.totalCost ?? 0) || 0;
+      const totalCost = oldSum > 0 ? Number(((oldTotal * newSum) / oldSum).toFixed(2)) : Number(newSum.toFixed(2));
+      return { ...cr, ingredients, totalCost };
+    });
+
   // Uses totalCost (used amount), not the batch cost
   const totalCaptainRecipeCost =
-    activeCostData?.totalCaptainRecipeCost != null
+    !hasCaptainOverrides && activeCostData?.totalCaptainRecipeCost != null
       ? Number(activeCostData.totalCaptainRecipeCost).toFixed(2)
-      : captainRecipesList.reduce((acc, cr) => acc + (Number(cr.totalCost) || 0), 0).toFixed(2);
+      : pricedCaptainRecipes.reduce((acc, cr) => acc + (Number(cr.totalCost) || 0), 0).toFixed(2);
 
   const totalRecipeCost =
     !hasModifiedMaterials &&
@@ -1496,7 +1959,7 @@ const RightDrawerRecipeSnapshot = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end">
-      <div className="w-full max-w-xl bg-white h-full shadow-2xl flex flex-col justify-between animate-in slide-in-from-right duration-200">
+      <div className={`w-full ${showBrand ? 'max-w-5xl' : 'max-w-3xl'} bg-white h-full shadow-2xl flex flex-col justify-between animate-in slide-in-from-right duration-200`}>
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
           <div className="flex items-center gap-2">
@@ -1814,21 +2277,22 @@ const RightDrawerRecipeSnapshot = ({
                 </div>
               )}
 
-              <div className="border border-gray-200 rounded-xl overflow-hidden">
+              <div className="border border-gray-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-[11px]">
                   <thead className="bg-gray-50 text-gray-500 font-semibold border-b border-gray-200">
                     <tr>
-                      <th className="py-2 px-3 text-left">Ingredient</th>
-                      <th className="py-2 px-3 text-left">Gross Qty</th>
-                      <th className="py-2 px-3 text-left">Base UOM Rate</th>
-                      <th className="py-2 px-3 text-right">Amount</th>
+                      <th className="py-2 px-3 text-left min-w-[180px]">Ingredient</th>
+                      {showBrand && <th className="py-2 px-3 text-left w-[200px] min-w-[190px]">Brand</th>}
+                      <th className="py-2 px-3 text-left whitespace-nowrap">Gross Qty</th>
+                      <th className="py-2 px-3 text-left whitespace-nowrap">Base UOM Rate</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Amount</th>
                       <th className="py-2 px-3 text-center w-24">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {displayIngredients.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center text-gray-400 text-xs">
+                        <td colSpan={showBrand ? 6 : 5} className="py-8 text-center text-gray-400 text-xs">
                           {loadingCosting ? 'Fetching ingredient costs...' : 'No ingredients found for this recipe.'}
                         </td>
                       </tr>
@@ -1868,7 +2332,12 @@ const RightDrawerRecipeSnapshot = ({
                                 )}
                               </div>
                             </td>
-                            <td className="py-2 px-3 text-gray-500">
+                            {showBrand && (
+                              <td className="py-2 px-3">
+                                {renderBrandSelect(ing.rawMaterialId || ing.id)}
+                              </td>
+                            )}
+                            <td className="py-2 px-3 text-gray-500 whitespace-nowrap">
                               {isEditing ? (
                                 <div className="flex items-center gap-1">
                                   <input
@@ -1886,7 +2355,7 @@ const RightDrawerRecipeSnapshot = ({
                                 `${grossQtyVal.toFixed(3)} ${ing.uomSymbol || 'kg'}`
                               )}
                             </td>
-                            <td className="py-2 px-3 text-gray-500">
+                            <td className="py-2 px-3 text-gray-500 whitespace-nowrap">
                               {isEditing ? (
                                 <div className="flex items-center gap-1">
                                   <span className="text-xs text-gray-400">₹</span>
@@ -1904,7 +2373,7 @@ const RightDrawerRecipeSnapshot = ({
                                 `₹${unitRateVal.toFixed(2)} / ${ing.uomSymbol || 'kg'}`
                               )}
                             </td>
-                            <td className="py-2 px-3 text-right font-bold text-gray-800">
+                            <td className="py-2 px-3 text-right font-bold text-gray-800 whitespace-nowrap">
                               {isEditing ? (
                                 `₹${((Number(editQty) || 0) * (Number(editRate) || 0)).toFixed(2)}`
                               ) : (
@@ -1970,7 +2439,7 @@ const RightDrawerRecipeSnapshot = ({
                     )}
 
                     <tr className="bg-blue-50/50 font-bold text-[#084E92]">
-                      <td colSpan={3} className="py-2.5 px-3">
+                      <td colSpan={showBrand ? 4 : 3} className="py-2.5 px-3">
                         Total {captainRecipesList.length > 0 ? 'Direct ' : ''}Ingredient Cost
                       </td>
                       <td className="py-2.5 px-3 text-right">
@@ -2007,7 +2476,7 @@ const RightDrawerRecipeSnapshot = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-purple-50">
-                      {captainRecipesList.map((cr, idx) => {
+                      {pricedCaptainRecipes.map((cr, idx) => {
                         const crKey = cr.captainRecipeId || cr.id || idx;
                         const isExpanded = Boolean(expandedCaptainRecipes[crKey]);
                         const subIngredients = Array.isArray(cr.ingredients) ? cr.ingredients : [];
@@ -2103,13 +2572,17 @@ const RightDrawerRecipeSnapshot = ({
                                         </span>
                                       )}
                                     </div>
+                                    <div className="overflow-x-auto">
                                     <table className="w-full text-[10px]">
                                       <thead className="text-slate-400 border-b border-slate-100">
                                         <tr>
-                                          <th className="py-1 px-1.5 text-left font-semibold">Raw Material</th>
-                                          <th className="py-1 px-1.5 text-left font-semibold">Gross Qty</th>
-                                          <th className="py-1 px-1.5 text-left font-semibold">Rate</th>
-                                          <th className="py-1 px-1.5 text-right font-semibold">Amount</th>
+                                          <th className="py-1 px-1.5 text-left font-semibold min-w-[150px]">Raw Material</th>
+                                          {showBrand && (
+                                            <th className="py-1 px-1.5 text-left font-semibold w-[200px] min-w-[190px]">Brand</th>
+                                          )}
+                                          <th className="py-1 px-1.5 text-left font-semibold whitespace-nowrap">Gross Qty</th>
+                                          <th className="py-1 px-1.5 text-left font-semibold whitespace-nowrap">Rate</th>
+                                          <th className="py-1 px-1.5 text-right font-semibold whitespace-nowrap">Amount</th>
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-slate-50">
@@ -2133,13 +2606,21 @@ const RightDrawerRecipeSnapshot = ({
                                               <td className="py-1 px-1.5 font-medium text-slate-800">
                                                 {sub.rawMaterialName}
                                               </td>
-                                              <td className="py-1 px-1.5 text-slate-500">
+                                              {showBrand && (
+                                                <td className="py-1 px-1.5">
+                                                  {renderBrandSelect(
+                                                    sub.rawMaterialId,
+                                                    getCaptainRecipeBrandKey(cr)
+                                                  )}
+                                                </td>
+                                              )}
+                                              <td className="py-1 px-1.5 text-slate-500 whitespace-nowrap">
                                                 {Number(subQty).toFixed(3)} {sub.uomSymbol || 'kg'}
                                               </td>
-                                              <td className="py-1 px-1.5 text-slate-500">
+                                              <td className="py-1 px-1.5 text-slate-500 whitespace-nowrap">
                                                 ₹{Number(subRate).toFixed(2)} / {sub.uomSymbol || 'kg'}
                                               </td>
-                                              <td className="py-1 px-1.5 text-right font-semibold text-slate-700">
+                                              <td className="py-1 px-1.5 text-right font-semibold text-slate-700 whitespace-nowrap">
                                                 ₹{Number(subAmt).toFixed(2)}
                                               </td>
                                             </tr>
@@ -2147,6 +2628,7 @@ const RightDrawerRecipeSnapshot = ({
                                         })}
                                       </tbody>
                                     </table>
+                                    </div>
                                   </div>
                                 </td>
                               </tr>

@@ -1278,6 +1278,7 @@ const MenuPlanDetails = () => {
           1
         }
         readOnly={true}
+        showBrand
       />
 
       {/* Info Modal */}
