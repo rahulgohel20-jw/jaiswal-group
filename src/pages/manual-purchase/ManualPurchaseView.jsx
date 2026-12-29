@@ -481,6 +481,22 @@ const ManualPurchaseView = () => {
               value={formatDisplayDate(record.vendorBillDate)}
               icon={Calendar}
             />
+            {record.isJobWork && (
+              <InfoTile
+                label="Job Work Order / Asset"
+                value={
+                  <span>
+                    <a
+                      href={`/assets/job-work-orders/view/${record.jobWorkOrderId}`}
+                      className="text-[#084E92] hover:underline font-bold"
+                    >
+                      {record.jwoNumber || `JWO #${record.jobWorkOrderId}`}
+                    </a>
+                    {record.assetName ? ` • ${record.assetCode} (${record.assetName})` : ''}
+                  </span>
+                }
+              />
+            )}
             <InfoTile
               label="Unit"
               value={

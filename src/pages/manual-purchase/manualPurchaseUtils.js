@@ -58,6 +58,7 @@ export const MANUAL_PURCHASE_ITEM_TYPES = [
   { value: 'ASSET', label: 'Asset' },
   { value: 'MENU_ITEM', label: 'Menu Item' },
   { value: 'FINISHED_FOOD', label: 'Finished Food' },
+  { value: 'JOB_WORK_SERVICE', label: 'Job Work / Repair Line' },
 ];
 
 export const DEFAULT_PAYMENT_MODES = [
@@ -77,6 +78,7 @@ export const ITEM_TYPE_BADGE_COLORS = {
   KITCHEN_CONSUMABLE: 'bg-orange-50 text-orange-700 border-orange-200',
   MENU_ITEM: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   FINISHED_FOOD: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  JOB_WORK_SERVICE: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 export const STATUS_COLORS = {

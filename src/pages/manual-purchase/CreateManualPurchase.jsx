@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Building2,
@@ -19,6 +19,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { Container } from '@/components/common/container';
@@ -54,6 +55,8 @@ import {
   getAllRawMaterialUnits,
   getAllVendorOutletMappings,
   getCompanyById,
+  getEligibleJwosForPurchase,
+  getJobWorkOrderById,
   getManualPurchaseById,
   getManualPurchaseFiles,
   getPaymentModesLookup,
@@ -109,6 +112,8 @@ const SectionHeader = ({ icon: Icon, title, right }) => (
 
 const CreateManualPurchase = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const initialJwoId = searchParams.get('jwoId');
   const isEditMode = Boolean(id);
   const navigate = useNavigate();
 
@@ -179,6 +184,13 @@ const CreateManualPurchase = () => {
   // Line items
   const [rows, setRows] = useState([]);
   const [openRemarksMap, setOpenRemarksMap] = useState({});
+
+  // Job Work Purchase integration
+  const [isJobWork, setIsJobWork] = useState(Boolean(initialJwoId));
+  const [jobWorkOrderId, setJobWorkOrderId] = useState(initialJwoId || '');
+  const [eligibleJwos, setEligibleJwos] = useState([]);
+  const [selectedJwo, setSelectedJwo] = useState(null);
+  const [jobWorkLineDesc, setJobWorkLineDesc] = useState('');
 
   // Other costs & discounts
   const [otherCosts, setOtherCosts] = useState([{ id: Date.now(), label: '', cost: '' }]);
@@ -879,7 +891,47 @@ const CreateManualPurchase = () => {
     );
   }, [units, outletId, userCompanyId]);
 
+  useEffect(() => {
+    if (!isJobWork) return;
+    let cancelled = false;
+    getEligibleJwosForPurchase({ organizationId: outletId || undefined })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.data?.data ?? res?.data ?? [];
+        setEligibleJwos(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isJobWork, outletId]);
+
+  useEffect(() => {
+    if (!initialJwoId) return;
+    setIsJobWork(true);
+    setJobWorkOrderId(String(initialJwoId));
+    setLookupItemType('JOB_WORK_SERVICE');
+    getJobWorkOrderById(initialJwoId)
+      .then((res) => {
+        const jwo = res?.data?.data ?? res?.data;
+        if (jwo) {
+          setSelectedJwo(jwo);
+          if (jwo.organizationId) setOutletId(String(jwo.organizationId));
+          if (jwo.subOutletId) setSubOutletId(String(jwo.subOutletId));
+          if (jwo.vendorId) {
+            setIsWalkInVendor(false);
+            setVendorId(String(jwo.vendorId));
+          }
+        }
+      })
+      .catch(() => {});
+  }, [initialJwoId]);
+
   const validateAndBuildPayload = (targetStatus = MANUAL_PURCHASE_STATUS.PENDING) => {
+    if (isJobWork && !jobWorkOrderId) {
+      notify.warning('Please select a Job Work Order.');
+      return null;
+    }
     if (!outletId) {
       notify.warning('Please select a Unit.');
       return null;
@@ -958,7 +1010,8 @@ const CreateManualPurchase = () => {
         expiryDate: row.expiryDate || null,
         hsnCode: isGstApplicable ? (row.hsnCode || '').trim() : '',
         igstRate: isGstApplicable ? Number(calc.igstRate || 0) : 0,
-        itemId: Number(row.itemId),
+        itemId: Number(row.itemId || 0),
+        itemName: row.itemName || '',
         itemType: row.itemType,
         quantity: Number(row.quantity),
         remarks: formatRemarks(row.remarks || ''),
@@ -990,6 +1043,9 @@ const CreateManualPurchase = () => {
       ) || 0,
       dueDate: dueDate || null,
       isGstApplicable: Boolean(isGstApplicable),
+      isJobWork: Boolean(isJobWork),
+      jobWorkOrderId: isJobWork && jobWorkOrderId ? Number(jobWorkOrderId) : null,
+      assetReturned: true,
       isWalkInVendor: Boolean(isWalkInVendor),
       items: itemsPayload,
       organizationId: outletNum,
@@ -1102,6 +1158,93 @@ const CreateManualPurchase = () => {
             </button>
           }
         />
+
+        {/* Job Work Order Integration Toggle & Picker */}
+        <SectionCard>
+          <SectionHeader
+            icon={Wrench}
+            title="Purchase Mode & Job Work Order Link"
+            right={
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#084E92] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isJobWork}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsJobWork(checked);
+                    if (checked) {
+                      setIsWalkInVendor(false);
+                      setLookupItemType('JOB_WORK_SERVICE');
+                    } else {
+                      setJobWorkOrderId('');
+                      setSelectedJwo(null);
+                      setLookupItemType('RAW_MATERIAL');
+                    }
+                  }}
+                  className="w-4 h-4 rounded accent-[#084E92] cursor-pointer"
+                />
+                Job Work Purchase (Asset Repair Bill)
+              </label>
+            }
+          />
+          {isJobWork && (
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                <div>
+                  <label className="text-xs font-medium text-[#475569] mb-1 block">
+                    Select Job Work Order (JWO) <span className="text-red-500">*</span>
+                  </label>
+                  <SearchableSelect
+                    name="jobWorkOrderId"
+                    value={jobWorkOrderId}
+                    onChange={async (e) => {
+                      const val = e.target.value;
+                      setJobWorkOrderId(val);
+                      if (!val) {
+                        setSelectedJwo(null);
+                        return;
+                      }
+                      try {
+                        const res = await getJobWorkOrderById(val);
+                        const jwo = res?.data?.data ?? res?.data;
+                        if (jwo) {
+                          setSelectedJwo(jwo);
+                          if (jwo.organizationId) setOutletId(String(jwo.organizationId));
+                          if (jwo.subOutletId) setSubOutletId(String(jwo.subOutletId));
+                          if (jwo.vendorId) {
+                            setIsWalkInVendor(false);
+                            setVendorId(String(jwo.vendorId));
+                          }
+                        }
+                      } catch {
+                        // handled silently
+                      }
+                    }}
+                    options={eligibleJwos.map((j) => ({
+                      value: String(j.id),
+                      label: `${j.jwoNumber} — ${j.assetCode} (${j.assetName}) • ${j.vendorName}`,
+                    }))}
+                    placeholder="Select issued Job Work Order..."
+                  />
+                </div>
+                {selectedJwo && (
+                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs space-y-1">
+                    <div className="font-bold text-[#084E92]">
+                      Asset: {selectedJwo.assetCode} — {selectedJwo.assetName}
+                    </div>
+                    <div className="text-gray-700">
+                      Supplier: <span className="font-semibold">{selectedJwo.vendorName}</span> • Site:{' '}
+                      <span className="font-semibold">{selectedJwo.subOutletName || selectedJwo.organizationName}</span>
+                    </div>
+                    <div className="text-gray-600 truncate" title={selectedJwo.faultDescription}>
+                      Fault: {selectedJwo.faultDescription}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </SectionCard>
 
         {/* Section 1: Location & Purchase Information */}
         <SectionCard>
@@ -1424,6 +1567,59 @@ const CreateManualPurchase = () => {
               </div>
 
               <div className="md:col-span-8 relative" ref={pickerRef}>
+                {lookupItemType === 'JOB_WORK_SERVICE' ? (
+                  <div className="flex gap-2 items-end">
+                    <div className="flex-1">
+                      <label className="text-xs font-medium text-[#475569] mb-1 block">
+                        Repair Charge / Spare Part / Service Description
+                      </label>
+                      <input
+                        type="text"
+                        value={jobWorkLineDesc}
+                        onChange={(e) => setJobWorkLineDesc(e.target.value)}
+                        placeholder="e.g. Repair Charges, Compressor Spare Part, Additional Service..."
+                        className="w-full h-10 px-3 rounded-lg border border-gray-200 bg-white text-sm text-gray-800 outline-none focus:border-[#084E92]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const desc = jobWorkLineDesc.trim();
+                        if (!desc) return notify.warning('Enter a repair/service line description.');
+                        const defaultUnit = assetUnits?.[0] || rmUnits?.[0];
+                        setRows((prev) => [
+                          ...prev,
+                          {
+                            rowKey: nextRowKey(),
+                            itemType: 'JOB_WORK_SERVICE',
+                            itemId: 0,
+                            itemName: desc,
+                            itemCode: 'JWS',
+                            hsnCode: '9987',
+                            unitId: defaultUnit ? String(defaultUnit.id) : '1',
+                            quantity: '1',
+                            unitPrice: '0',
+                            discountPercentage: '0',
+                            cgstRate: '9',
+                            sgstRate: '9',
+                            igstRate: '0',
+                            cessRate: '0',
+                            brandId: '',
+                            batchNumber: '',
+                            expiryDate: '',
+                            serialNumber: '',
+                            remarks: '',
+                          },
+                        ]);
+                        setJobWorkLineDesc('');
+                      }}
+                      className="h-10 px-4 rounded-lg bg-[#084E92] text-white text-xs font-semibold hover:bg-[#063a6e] inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Plus size={14} /> Add Line
+                    </button>
+                  </div>
+                ) : (
+                <>
                 <label className="text-xs font-medium text-[#475569] mb-1 block">
                   Lookup &amp; Add {getItemTypeLabel(lookupItemType)}
                 </label>
@@ -1519,6 +1715,8 @@ const CreateManualPurchase = () => {
                       </div>
                     )}
                   </div>
+                )}
+                </>
                 )}
               </div>
             </div>
