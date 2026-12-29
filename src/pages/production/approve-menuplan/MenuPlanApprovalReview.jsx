@@ -43,7 +43,6 @@ import {
 import { notify } from '@/utils/toast';
 import {
   calculatePortion,
-  getAllRawMaterialUnits,
   getMealStructureById,
   getMenuPlanById,
   getMenuPlanDayById,
@@ -67,6 +66,7 @@ import {
   buildRawMaterialBrandMap,
   buildShiftSlotSaveEntry,
   buildShiftSnapshot,
+  extractCalculatedPortionPatch,
   extractPortionUnitId,
   extractWeightUnitId,
   extractWeightUnitSymbol,
@@ -85,6 +85,7 @@ import {
   normalizeToIsoDate,
   parsePortion,
   resolveItemImage,
+  resolveRawMaterialUnitIdBySymbol,
   setRawMaterialBrand,
   validateMenuPlanApprovalRecipes,
 } from '../menu-planning/menuPlanUtils';
@@ -201,6 +202,7 @@ const MenuPlanApprovalReviewContent = () => {
   const [customSlotsByShift, setCustomSlotsByShift] = useState({});
   const [modalPreselectedSlotId, setModalPreselectedSlotId] = useState(null);
   const [modalInitialItemIds, setModalInitialItemIds] = useState([]);
+  const [modalInitialSelectedItems, setModalInitialSelectedItems] = useState([]);
   const [modalMode, setModalMode] = useState('add');
   const [modalExcludeItemIds, setModalExcludeItemIds] = useState([]);
   const [selectedSnapshotItem, setSelectedSnapshotItem] = useState(null);
@@ -227,7 +229,6 @@ const MenuPlanApprovalReviewContent = () => {
   const destPaxTimersRef = useRef({});
   const lastLoadedShiftKeyRef = useRef('');
   const initialShiftSnapshotRef = useRef(null);
-  const unitMasterListRef = useRef(null);
 
   useEffect(() => {
     return () => {
@@ -430,6 +431,29 @@ const MenuPlanApprovalReviewContent = () => {
     };
   }, []);
 
+  const findDefaultDestinationIndex = useCallback(
+    (destList = []) => {
+      if (!Array.isArray(destList) || destList.length === 0) return -1;
+      let idx = destList.findIndex((d) => d.isDefault === true);
+      if (idx !== -1) return idx;
+
+      const planOrgId = Number(planData?.organizationId || selectedOrgUnitId || 0);
+      const planSubId = Number(planData?.subOutletId || subUnitId || 0);
+      if (planOrgId > 0) {
+        idx = destList.findIndex(
+          (d) =>
+            Number(d.destinationOutletId) === planOrgId &&
+            Number(d.destinationSubOutletId || 0) === planSubId
+        );
+        if (idx !== -1) return idx;
+        idx = destList.findIndex((d) => Number(d.destinationOutletId) === planOrgId);
+        if (idx !== -1) return idx;
+      }
+      return 0;
+    },
+    [planData?.organizationId, planData?.subOutletId, selectedOrgUnitId, subUnitId]
+  );
+
   // Build destination list for an item merging saved backend destinations + current plan destinations
   const buildDestinationsForItem = useCallback(
     (rawDestinations = [], { defaultPax = '', defaultQty = '' } = {}) => {
@@ -466,16 +490,16 @@ const MenuPlanApprovalReviewContent = () => {
         return destList.map((d, idx) =>
           idx === defaultIdx
             ? {
-                ...d,
-                plannedPax: String(defaultPax),
-                plannedQty:
-                  targetQtyNum > 0
-                    ? String(defaultQty)
-                    : d.plannedQty !== undefined && d.plannedQty !== null
-                      ? String(d.plannedQty)
-                      : '',
-                isAutoDefaultPax: true,
-              }
+              ...d,
+              plannedPax: String(defaultPax),
+              plannedQty:
+                targetQtyNum > 0
+                  ? String(defaultQty)
+                  : d.plannedQty !== undefined && d.plannedQty !== null
+                    ? String(d.plannedQty)
+                    : '',
+              isAutoDefaultPax: true,
+            }
             : d
         );
       };
@@ -706,7 +730,7 @@ const MenuPlanApprovalReviewContent = () => {
       shiftData.bufferPax !== undefined && shiftData.bufferPax !== ''
         ? Number(shiftData.bufferPax) || 0
         : shiftData.bufferPercentage !== undefined &&
-            shiftData.bufferPercentage !== ''
+          shiftData.bufferPercentage !== ''
           ? Math.round((expected * (Number(shiftData.bufferPercentage) || 0)) / 100)
           : 0;
 
@@ -808,7 +832,7 @@ const MenuPlanApprovalReviewContent = () => {
       (d) =>
         Number(d.destinationOutletId) === Number(destData.destinationOutletId) &&
         Number(d.destinationSubOutletId || 0) ===
-          Number(destData.destinationSubOutletId || 0)
+        Number(destData.destinationSubOutletId || 0)
     );
 
     if (isDuplicate) {
@@ -829,9 +853,9 @@ const MenuPlanApprovalReviewContent = () => {
           const alreadyHasDest = existingDests.some(
             (d) =>
               Number(d.destinationOutletId) ===
-                Number(destData.destinationOutletId) &&
+              Number(destData.destinationOutletId) &&
               Number(d.destinationSubOutletId || 0) ===
-                Number(destData.destinationSubOutletId || 0)
+              Number(destData.destinationSubOutletId || 0)
           );
           if (alreadyHasDest) return it;
           const appendedDest = {
@@ -1125,7 +1149,7 @@ const MenuPlanApprovalReviewContent = () => {
           return (
             !(Number(it.mealStructureDetailId) > 0) &&
             Number(it.kitchenMenuCategoryId || it.recipeCategoryId) ===
-              Number(slot.kitchenMenuCategoryId)
+            Number(slot.kitchenMenuCategoryId)
           );
         }
         return false;
@@ -1182,11 +1206,11 @@ const MenuPlanApprovalReviewContent = () => {
           (r.unitName && r.unitId && Number(r.unitId) > 0 ? Number(r.unitId) : null);
         const resolvedWeightUnitSym = getShortUnit(
           r.scaledWeightUnitSymbol ||
-            r.displayScaledWeightUnitSymbol ||
-            r.uomSymbol ||
-            r.unitSymbol ||
-            r.unitName ||
-            ''
+          r.displayScaledWeightUnitSymbol ||
+          r.uomSymbol ||
+          r.unitSymbol ||
+          r.unitName ||
+          ''
         );
 
         const normalizedFromDate = normalizeToIsoDate(
@@ -1204,6 +1228,22 @@ const MenuPlanApprovalReviewContent = () => {
           defaultPax: resolvedActualPax,
           defaultQty: resolvedPlannedQtyStr,
         });
+        const initialDestQtySum = Number(
+          builtDestinations
+            .filter((d) => d.selected !== false)
+            .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0)
+            .toFixed(3)
+        );
+        const resolvedQtyNum =
+          r.plannedQty !== undefined && r.plannedQty !== null ? Number(r.plannedQty) || 0 : 0;
+        const effectivePlannedQtyNum =
+          resolvedQtyNum > 0 ? resolvedQtyNum : initialDestQtySum > 0 ? initialDestQtySum : 0;
+        const effectivePlannedQtyStr =
+          resolvedQtyNum > 0
+            ? resolvedPlannedQtyStr
+            : initialDestQtySum > 0
+              ? String(initialDestQtySum)
+              : resolvedPlannedQtyStr;
 
         return {
           ...r,
@@ -1220,10 +1260,9 @@ const MenuPlanApprovalReviewContent = () => {
             r.costPerPortion !== undefined && r.costPerPortion !== null
               ? r.costPerPortion
               : 0,
-          totalPlannedQty: resolvedPlannedQtyStr,
+          totalPlannedQty: effectivePlannedQtyStr,
           actualPax: resolvedActualPax,
-          plannedQty:
-            r.plannedQty !== undefined && r.plannedQty !== null ? r.plannedQty : 0,
+          plannedQty: effectivePlannedQtyNum,
           portionQuantity: quantity,
           perPersonConsumptionUnitSymbol: shortUnit,
           portionUnitSymbol: shortUnit,
@@ -1342,55 +1381,63 @@ const MenuPlanApprovalReviewContent = () => {
       if (!dest.destinationOutletId) return;
       if (source === 'plannedQty' ? qtyNum <= 0 : paxNum <= 0) return;
 
-      const weightUnitId = extractWeightUnitId(item);
       const weightUnitSymbol = extractWeightUnitSymbol(item);
       const portionQty = Number(item.portionQuantity) || Number(item.portionSize) || 0;
-      const portionUnitId = extractPortionUnitId(item);
       const portionUnitSymbol = getShortUnit(
         item.perPersonConsumptionUnitSymbol ||
-          item.portionUnitSymbol ||
-          item.portionUnitName ||
-          'g'
+        item.portionUnitSymbol ||
+        item.portionUnitName ||
+        'g'
       );
+      const [portionUnitId, weightUnitId] = await Promise.all([
+        extractPortionUnitId(item) ||
+        (portionQty > 0 ? resolveRawMaterialUnitIdBySymbol(portionUnitSymbol) : null),
+        extractWeightUnitId(item) ||
+        (source === 'plannedQty' ? resolveRawMaterialUnitIdBySymbol(weightUnitSymbol) : null),
+      ]);
 
       const payload = {
         kitchenMenuItemId: Number(item.kitchenMenuItemId),
+        ...(item.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
         organizationId: Number(dest.destinationOutletId),
         ...(dest.destinationSubOutletId && Number(dest.destinationSubOutletId) > 0
           ? { subOutletId: Number(dest.destinationSubOutletId) }
           : {}),
         ...(portionQty > 0
           ? {
-              portionQuantity: portionQty,
-              ...(portionUnitId ? { portionUnitId } : {}),
-              portionUnitSymbol,
-            }
+            portionQuantity: portionQty,
+            ...(portionUnitId ? { portionUnitId } : {}),
+            portionUnitSymbol,
+          }
           : {}),
         ...(source === 'plannedQty'
           ? {
-              totalWeight: qtyNum,
-              ...(weightUnitId
-                ? { totalWeightUnitId: weightUnitId, targetWeightUnitId: weightUnitId }
-                : {}),
-              totalWeightUnitSymbol: weightUnitSymbol,
-              targetWeightUnitSymbol: weightUnitSymbol,
-            }
+            totalWeight: qtyNum,
+            ...(weightUnitId
+              ? { totalWeightUnitId: weightUnitId, targetWeightUnitId: weightUnitId }
+              : {}),
+            totalWeightUnitSymbol: weightUnitSymbol,
+            targetWeightUnitSymbol: weightUnitSymbol,
+          }
           : { pax: paxNum }),
       };
 
-      const patchDest = (patch) =>
+      const patchDest = (patchOrFn) =>
         setSlotRecipes((prev) => ({
           ...prev,
-          [slotKey]: (prev[slotKey] || []).map((it) =>
-            it.rowKey !== targetRowKey
-              ? it
-              : {
-                  ...it,
-                  destinations: (it.destinations || []).map((d) =>
-                    d.destKey === dest.destKey ? { ...d, ...patch } : d
-                  ),
-                }
-          ),
+          [slotKey]: (prev[slotKey] || []).map((it) => {
+            if (it.rowKey !== targetRowKey) return it;
+            const result = typeof patchOrFn === 'function' ? patchOrFn(it) : patchOrFn;
+            const destPatch = result?._destPatch ?? result;
+            const itemPatch = result?._itemPatch ?? {};
+            return {
+              ...it,
+              ...itemPatch,
+              destinations: (it.destinations || []).map((d) =>
+                d.destKey === dest.destKey ? { ...d, ...destPatch } : d
+              ),
+            };
+          }),
         }));
 
       patchDest({ loadingCost: true });
@@ -1399,42 +1446,40 @@ const MenuPlanApprovalReviewContent = () => {
         const r = res?.data?.data ?? res?.data;
         if (!r) return patchDest({ loadingCost: false });
 
-        const respPax = r.pax;
         const respQty = r.totalWeight?.quantity;
-        const patch = { loadingCost: false };
 
-        if (source === 'plannedQty' && respPax != null) {
-          const itemTotalPax = Number(item.actualPax) || Number(item.plannedPax) || 0;
-          const otherPaxSum = (item.destinations || [])
-            .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
-            .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
-          const maxAllowedPax =
-            itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
-          const finalPax =
-            maxAllowedPax != null && Number(respPax) > maxAllowedPax
-              ? maxAllowedPax
-              : Number(respPax);
-          patch.plannedPax = String(finalPax);
-        }
+        patchDest((currentIt) => {
+          const destPatch = { loadingCost: false };
+          const itemPatch = {};
 
-        if (source !== 'plannedQty' && respQty != null) {
-          const itemTotalQty =
-            Number(item.totalPlannedQty) || Number(item.plannedQty) || 0;
-          const otherQtySum = (item.destinations || [])
-            .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
-            .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
-          const maxAllowedQty =
-            itemTotalQty > 0
-              ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)))
-              : null;
-          const finalQty =
-            maxAllowedQty != null && Number(respQty) > maxAllowedQty
-              ? maxAllowedQty
-              : Number(respQty);
-          patch.plannedQty = String(finalQty);
-        }
+          if (source !== 'plannedQty' && respQty != null) {
+            const itemTotalQty =
+              Number(currentIt.totalPlannedQty) || Number(currentIt.plannedQty) || 0;
+            const otherQtySum = (currentIt.destinations || [])
+              .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
+              .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+            const maxAllowedQty =
+              itemTotalQty > 0
+                ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)))
+                : null;
+            const finalQty =
+              maxAllowedQty != null && Number(respQty) > maxAllowedQty
+                ? maxAllowedQty
+                : Number(respQty);
+            const finalQtyNum = Number(finalQty.toFixed(3));
+            destPatch.plannedQty = String(finalQtyNum);
 
-        patchDest(patch);
+            if (itemTotalQty <= 0) {
+              const nextAllocatedTotal = Number((otherQtySum + finalQtyNum).toFixed(3));
+              if (nextAllocatedTotal > 0) {
+                itemPatch.totalPlannedQty = String(nextAllocatedTotal);
+                itemPatch.plannedQty = nextAllocatedTotal;
+              }
+            }
+          }
+
+          return { _destPatch: destPatch, _itemPatch: itemPatch };
+        });
       } catch (err) {
         console.error('Failed to calculate portion:', err);
         patchDest({ loadingCost: false });
@@ -1546,13 +1591,13 @@ const MenuPlanApprovalReviewContent = () => {
         it.rowKey !== targetRowKey
           ? it
           : {
-              ...it,
-              destinations: (it.destinations || []).map((d) =>
-                d.destKey === dest.destKey
-                  ? { ...d, [field]: value, isAutoDefaultPax: false }
-                  : d
-              ),
-            }
+            ...it,
+            destinations: (it.destinations || []).map((d) =>
+              d.destKey === dest.destKey
+                ? { ...d, [field]: value, isAutoDefaultPax: false }
+                : d
+            ),
+          }
       ),
     }));
 
@@ -1561,7 +1606,7 @@ const MenuPlanApprovalReviewContent = () => {
       clearTimeout(destPaxTimersRef.current[timerKey]);
     }
 
-    if (value && Number(value) > 0) {
+    if (field === 'plannedPax' && value && Number(value) > 0) {
       destPaxTimersRef.current[timerKey] = setTimeout(() => {
         fetchDestinationPortion(
           slotKey,
@@ -1580,112 +1625,130 @@ const MenuPlanApprovalReviewContent = () => {
       if (!num || num <= 0) return;
 
       try {
-        const pricingBasisParam = item.rateSource || 'LAST_PURCHASE';
-        const rFrom = item.rateFromDate || '';
-        const rTo = item.rateToDate || (rFrom ? getTodayDateString() : '');
-        const portionVal = Number(item.portionQuantity) || 0;
-        const unitIdParam = extractPortionUnitId(item);
-        const weightUnitId = extractWeightUnitId(item);
+        const portionVal = Number(item.portionQuantity) || Number(item.portionSize) || 0;
+        const portionSymbol = getShortUnit(
+          item.perPersonConsumptionUnitSymbol ||
+          item.portionUnitSymbol ||
+          item.portionUnitName ||
+          'g'
+        );
+        const weightSymbol = extractWeightUnitSymbol(item);
+        const [unitIdParam, weightUnitId] = await Promise.all([
+          extractPortionUnitId(item) ||
+          (portionVal > 0 ? resolveRawMaterialUnitIdBySymbol(portionSymbol) : null),
+          extractWeightUnitId(item) ||
+          (source !== 'pax' ? resolveRawMaterialUnitIdBySymbol(weightSymbol) : null),
+        ]);
 
-        const queryParams = {
-          isLpgRequired: false,
-          isOtherCostRequired: false,
-          isPerPersonConsumptionBasedCalculate: true,
-          materialCenterOrgId: Number(selectedOrgUnitId),
-          organizationId: Number(selectedOrgUnitId),
-          pricingBasis: pricingBasisParam,
-          ...(portionVal > 0
-            ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
-            : {}),
-          ...(unitIdParam ? { perPersonPortionUnitId: Number(unitIdParam) } : {}),
-          ...(source === 'pax'
-            ? { targetPax: num }
-            : {
-                targetWeight: num,
-                ...(weightUnitId ? { targetWeightUnitId: weightUnitId } : {}),
-              }),
+        const orgId = Number(
+          selectedOrgUnitId ||
+          planData?.organizationId ||
+          item.destinations?.[0]?.destinationOutletId ||
+          0
+        );
+        const resolvedPax =
+          source === 'pax'
+            ? num
+            : Number(item.actualPax) ||
+            Number(item.plannedPax) ||
+            Number(activeShift?.plannedPax) ||
+            0;
+
+        const payload = {
+          kitchenMenuItemId: Number(item.kitchenMenuItemId),
+          ...(item.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
+          ...(orgId > 0 ? { organizationId: orgId } : {}),
           ...(subUnitId && Number(subUnitId) > 0
-            ? {
-                subOutletId: Number(subUnitId),
-                materialCenterSubOutletId: Number(subUnitId),
+            ? { subOutletId: Number(subUnitId) }
+            : {}),
+          ...(resolvedPax > 0 ? { pax: resolvedPax } : {}),
+          ...(source === 'pax'
+            ? portionVal > 0
+              ? {
+                portionQuantity: portionVal,
+                ...(unitIdParam ? { portionUnitId: Number(unitIdParam) } : {}),
+                portionUnitSymbol: portionSymbol,
               }
-            : {}),
-          ...(REQUIRES_DATE_BASIS.includes(pricingBasisParam) && rFrom
-            ? { fromDate: formatForBackend(rFrom), toDate: formatForBackend(rTo) }
-            : {}),
+              : {}
+            : {
+              totalWeight: num,
+              ...(weightUnitId ? { totalWeightUnitId: Number(weightUnitId) } : {}),
+              totalWeightUnitSymbol: weightSymbol,
+            }),
         };
 
-        const res = await getRecipeCosting(item.kitchenMenuItemId, queryParams);
-        const cData = res?.data?.data ?? res?.data;
-        if (!cData) return;
+        const res = await calculatePortion(payload);
+        const rData = res?.data?.data ?? res?.data;
+        if (!rData) return;
+
+        const respQty = rData.totalWeight?.quantity ?? rData.scaledWeight;
+        const respUnitId =
+          rData.totalWeight?.unitId ||
+          rData.scaledWeightUnitId ||
+          extractWeightUnitId(rData);
+        const respUnitSym = getShortUnit(
+          rData.totalWeight?.unitSymbol ||
+          rData.scaledWeightUnitSymbol ||
+          rData.displayScaledWeightUnitSymbol ||
+          rData.uomSymbol ||
+          ''
+        );
 
         setSlotRecipes((prev) => ({
           ...prev,
           [slotKey]: (prev[slotKey] || []).map((it) => {
             if (it.rowKey !== targetRowKey) return it;
-            const updatedWeightUnitId =
-              extractWeightUnitId(cData) || extractWeightUnitId(it);
-            const updatedWeightSymbol =
-              cData.scaledWeightUnitSymbol ||
-              cData.displayScaledWeightUnitSymbol ||
-              cData.uomSymbol ||
-              it.uomSymbol;
+            const updatedWeightUnitId = respUnitId || extractWeightUnitId(it);
+            const updatedWeightSymbol = respUnitSym || it.uomSymbol;
             const patch = {
-              recipeCostingData: cData,
-              captainRecipes:
-                cData.captainRecipes || cData.captainReceipes || it.captainRecipes || [],
-              ...(updatedWeightUnitId
-                ? { scaledWeightUnitId: updatedWeightUnitId }
-                : {}),
+              ...(updatedWeightUnitId ? { scaledWeightUnitId: updatedWeightUnitId } : {}),
               ...(updatedWeightSymbol ? { uomSymbol: updatedWeightSymbol } : {}),
             };
 
-            if (cData.costPerPerson !== undefined && cData.costPerPerson !== null) {
-              patch.costPerPortion = cData.costPerPerson;
-            }
-            if (source === 'pax' && cData.scaledWeight != null) {
-              patch.totalPlannedQty = String(cData.scaledWeight);
-              patch.plannedQty = Number(cData.scaledWeight) || 0;
-            }
-            if (source === 'weight' && cData.scaledPax != null) {
-              patch.actualPax = String(cData.scaledPax);
+            const respCost = rData.costPerPerson ?? rData.costPerPortion;
+            if (respCost !== undefined && respCost !== null) {
+              patch.costPerPortion = respCost;
             }
 
-            if (
-              Array.isArray(it.destinations) &&
-              it.destinations.some((d) => d.isAutoDefaultPax)
-            ) {
-              const activeAllocated = it.destinations.filter(
-                (d) =>
-                  d.selected !== false &&
-                  (Number(d.plannedPax) > 0 || d.isAutoDefaultPax)
-              );
-              if (activeAllocated.length === 1 && activeAllocated[0].isAutoDefaultPax) {
-                const autoKey = activeAllocated[0].destKey;
-                patch.destinations = it.destinations.map((d) =>
-                  d.destKey === autoKey
-                    ? {
-                        ...d,
-                        ...(source === 'pax' && cData.scaledWeight != null
-                          ? { plannedQty: String(cData.scaledWeight) }
-                          : {}),
-                        ...(source === 'weight' && cData.scaledPax != null
-                          ? { plannedPax: String(cData.scaledPax) }
-                          : {}),
-                      }
-                    : d
-                );
+            if (source === 'pax' && respQty != null) {
+              const nextTotalQty = Number(Number(respQty).toFixed(3));
+              patch.totalPlannedQty = String(nextTotalQty);
+              patch.plannedQty = nextTotalQty;
+
+              if (Array.isArray(it.destinations) && it.destinations.length > 0) {
+                const defIdx = findDefaultDestinationIndex(it.destinations);
+                const defDest = defIdx >= 0 ? it.destinations[defIdx] : null;
+                if (defDest && defDest.selected !== false) {
+                  const otherQtySum = it.destinations
+                    .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+                    .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+                  const nextDefQty = Math.max(
+                    0,
+                    Number((nextTotalQty - otherQtySum).toFixed(3))
+                  );
+                  patch.destinations = it.destinations.map((d, idx) =>
+                    idx === defIdx ? { ...d, plannedQty: String(nextDefQty) } : d
+                  );
+                }
               }
+            } else if (source !== 'pax') {
+              Object.assign(
+                patch,
+                extractCalculatedPortionPatch(
+                  rData,
+                  it.perPersonConsumptionUnitSymbol || it.portionUnitSymbol || portionSymbol
+                )
+              );
             }
 
             return { ...it, ...patch };
           }),
         }));
       } catch (err) {
-        console.error('Failed to scale recipe costing:', err);
+        console.error('Failed to calculate portion:', err);
       }
     },
-    [selectedOrgUnitId, subUnitId]
+    [selectedOrgUnitId, subUnitId, planData?.organizationId, activeShift?.plannedPax, findDefaultDestinationIndex]
   );
 
   const recalculateRecipeCost = useCallback(
@@ -1707,7 +1770,15 @@ const MenuPlanApprovalReviewContent = () => {
           Number(activeShift?.plannedPax) ||
           Number(activeShift?.expectedPax) ||
           1;
-        const unitIdParam = extractPortionUnitId(item);
+        const portionSymbol = getShortUnit(
+          item.perPersonConsumptionUnitSymbol ||
+          item.portionUnitSymbol ||
+          item.portionUnitName ||
+          'g'
+        );
+        const unitIdParam =
+          extractPortionUnitId(item) ||
+          (await resolveRawMaterialUnitIdBySymbol(portionSymbol));
         const pricingBasisParam = updatedRateSource || item.rateSource || 'LAST_PURCHASE';
         const effectiveFromDate = customDates
           ? customDates.fromDate
@@ -1732,18 +1803,19 @@ const MenuPlanApprovalReviewContent = () => {
           portionSize: 1,
           pricingBasis: pricingBasisParam,
           targetPax: targetPaxVal,
+          ...(item.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
           ...(subUnitId && Number(subUnitId) > 0
             ? {
-                subOutletId: Number(subUnitId),
-                materialCenterSubOutletId: Number(subUnitId),
-              }
+              subOutletId: Number(subUnitId),
+              materialCenterSubOutletId: Number(subUnitId),
+            }
             : {}),
           ...(unitIdParam ? { perPersonPortionUnitId: Number(unitIdParam) } : {}),
           ...(REQUIRES_DATE_BASIS.includes(pricingBasisParam) && effectiveFromDate
             ? {
-                fromDate: formatForBackend(effectiveFromDate),
-                toDate: formatForBackend(effectiveToDate || getTodayDateString()),
-              }
+              fromDate: formatForBackend(effectiveFromDate),
+              toDate: formatForBackend(effectiveToDate || getTodayDateString()),
+            }
             : {}),
         };
 
@@ -1757,10 +1829,10 @@ const MenuPlanApprovalReviewContent = () => {
         ) {
           const updatedUnit = getShortUnit(
             cData.perPersonConsumptionUnitSymbol ||
-              cData.uomSymbol ||
-              cData.baseRecipeUnitSymbol ||
-              item.perPersonConsumptionUnitSymbol ||
-              'g'
+            cData.uomSymbol ||
+            cData.baseRecipeUnitSymbol ||
+            item.perPersonConsumptionUnitSymbol ||
+            'g'
           );
           const updatedUnitId = extractPortionUnitId(cData) || unitIdParam;
           const updatedWeightUnitId =
@@ -1776,38 +1848,38 @@ const MenuPlanApprovalReviewContent = () => {
             [slotKey]: (prev[slotKey] || []).map((it) =>
               it.rowKey === targetRowKey
                 ? {
-                    ...it,
-                    costPerPortion: cData.costPerPerson,
-                    totalPlannedQty:
-                      cData.scaledWeight != null
-                        ? String(cData.scaledWeight)
-                        : it.totalPlannedQty,
-                    plannedQty:
-                      cData.scaledWeight != null
-                        ? Number(cData.scaledWeight) || 0
-                        : it.plannedQty,
-                    rateSource: pricingBasisParam,
-                    perPersonConsumptionUnitSymbol: updatedUnit,
-                    portionUnitSymbol: updatedUnit,
-                    portionUnitName: updatedUnit,
-                    perPersonConsumptionUnitId: updatedUnitId,
-                    perPersonPortionUnitId: updatedUnitId,
-                    portionUnitId: updatedUnitId,
-                    ...(updatedWeightUnitId
-                      ? { scaledWeightUnitId: updatedWeightUnitId }
-                      : {}),
-                    ...(updatedWeightSymbol ? { uomSymbol: updatedWeightSymbol } : {}),
-                    rateFromDate: effectiveFromDate,
-                    rateToDate: effectiveToDate,
-                    fromDate: effectiveFromDate,
-                    toDate: effectiveToDate,
-                    recipeCostingData: cData,
-                    captainRecipes:
-                      cData.captainRecipes ||
-                      cData.captainReceipes ||
-                      it.captainRecipes ||
-                      [],
-                  }
+                  ...it,
+                  costPerPortion: cData.costPerPerson,
+                  totalPlannedQty:
+                    cData.scaledWeight != null
+                      ? String(cData.scaledWeight)
+                      : it.totalPlannedQty,
+                  plannedQty:
+                    cData.scaledWeight != null
+                      ? Number(cData.scaledWeight) || 0
+                      : it.plannedQty,
+                  rateSource: pricingBasisParam,
+                  perPersonConsumptionUnitSymbol: updatedUnit,
+                  portionUnitSymbol: updatedUnit,
+                  portionUnitName: updatedUnit,
+                  perPersonConsumptionUnitId: updatedUnitId,
+                  perPersonPortionUnitId: updatedUnitId,
+                  portionUnitId: updatedUnitId,
+                  ...(updatedWeightUnitId
+                    ? { scaledWeightUnitId: updatedWeightUnitId }
+                    : {}),
+                  ...(updatedWeightSymbol ? { uomSymbol: updatedWeightSymbol } : {}),
+                  rateFromDate: effectiveFromDate,
+                  rateToDate: effectiveToDate,
+                  fromDate: effectiveFromDate,
+                  toDate: effectiveToDate,
+                  recipeCostingData: cData,
+                  captainRecipes:
+                    cData.captainRecipes ||
+                    cData.captainReceipes ||
+                    it.captainRecipes ||
+                    [],
+                }
                 : it
             ),
           }));
@@ -1860,28 +1932,32 @@ const MenuPlanApprovalReviewContent = () => {
 
   const handleTotalPlannedQtyChange = (slotKey, targetRowKey, value, item) => {
     if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
+    const newTotalQtyNum = value === '' ? 0 : Number(value) || 0;
     setSlotRecipes((prev) => ({
       ...prev,
       [slotKey]: (prev[slotKey] || []).map((it) => {
         if (it.rowKey !== targetRowKey) return it;
-        const activeDests = (it.destinations || []).filter((d) => d.selected !== false);
-        const autoDefaultDest =
-          activeDests.length === 1 && activeDests[0].isAutoDefaultPax
-            ? activeDests[0]
-            : null;
+        const dests = it.destinations || [];
+        const defIdx = findDefaultDestinationIndex(dests);
+        const defDest = defIdx >= 0 ? dests[defIdx] : null;
+        let nextDests = dests;
+        if (defDest && defDest.selected !== false) {
+          const otherQtySum = dests
+            .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+            .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+          const nextDefQty = Math.max(
+            0,
+            Number((newTotalQtyNum - otherQtySum).toFixed(3))
+          );
+          nextDests = dests.map((d, idx) =>
+            idx === defIdx ? { ...d, plannedQty: String(nextDefQty) } : d
+          );
+        }
         return {
           ...it,
           totalPlannedQty: value,
           plannedQty: value !== '' ? Number(value) : 0,
-          ...(autoDefaultDest
-            ? {
-                destinations: (it.destinations || []).map((d) =>
-                  d.destKey === autoDefaultDest.destKey
-                    ? { ...d, plannedQty: value }
-                    : d
-                ),
-              }
-            : {}),
+          destinations: nextDests,
         };
       }),
     }));
@@ -1897,55 +1973,35 @@ const MenuPlanApprovalReviewContent = () => {
 
   const handleActualPaxChange = (slotKey, targetRowKey, value, item) => {
     if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
-
-    const currentSlotItem =
-      (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
-    const currentDests = currentSlotItem.destinations || item.destinations || [];
-    const allocatedDests = currentDests.filter(
-      (d) => d.selected !== false && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax)
-    );
-    const singleAutoDefaultDest =
-      allocatedDests.length === 1 && allocatedDests[0].isAutoDefaultPax
-        ? allocatedDests[0]
-        : null;
-
-    if (value !== '' && Number(value) >= 0 && !singleAutoDefaultDest) {
-      const valNum = Number(value);
-      const allocatedPaxSum = currentDests
-        .filter((d) => d.selected !== false)
-        .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
-      if (allocatedPaxSum > 0 && valNum < allocatedPaxSum) {
-        notify.error(
-          `Actual PAX (${value}) cannot be less than total allocated destination PAX (${allocatedPaxSum}).`
-        );
-        return;
-      }
-    }
+    const newGlobalPaxNum = Math.max(0, Math.round(Number(value) || 0));
 
     setSlotRecipes((prev) => ({
       ...prev,
       [slotKey]: (prev[slotKey] || []).map((it) => {
         if (it.rowKey !== targetRowKey) return it;
         const itDests = it.destinations || [];
-        const itAllocated = itDests.filter(
-          (d) => d.selected !== false && (Number(d.plannedPax) > 0 || d.isAutoDefaultPax)
-        );
-        const itAutoDefault =
-          itAllocated.length === 1 && itAllocated[0].isAutoDefaultPax
-            ? itAllocated[0]
-            : null;
+        const defIdx = findDefaultDestinationIndex(itDests);
+        const defDest = defIdx >= 0 ? itDests[defIdx] : null;
+        let nextDests = itDests;
+        if (defDest && defDest.selected !== false) {
+          const otherPaxSum = itDests
+            .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+            .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+          const nextDefPax = Math.max(0, newGlobalPaxNum - otherPaxSum);
+          nextDests = itDests.map((d, idx) =>
+            idx === defIdx
+              ? {
+                ...d,
+                plannedPax: String(nextDefPax),
+                isAutoDefaultPax: otherPaxSum === 0,
+              }
+              : d
+          );
+        }
         return {
           ...it,
           actualPax: value,
-          ...(itAutoDefault
-            ? {
-                destinations: itDests.map((d) =>
-                  d.destKey === itAutoDefault.destKey
-                    ? { ...d, plannedPax: value }
-                    : d
-                ),
-              }
-            : {}),
+          destinations: nextDests,
         };
       }),
     }));
@@ -2004,13 +2060,13 @@ const MenuPlanApprovalReviewContent = () => {
         [slotKey]: (prev[slotKey] || []).map((it) =>
           it.rowKey === targetRowKey
             ? {
-                ...it,
-                rateSource: newSource,
-                rateFromDate: '',
-                rateToDate: '',
-                fromDate: '',
-                toDate: '',
-              }
+              ...it,
+              rateSource: newSource,
+              rateFromDate: '',
+              rateToDate: '',
+              fromDate: '',
+              toDate: '',
+            }
             : it
         ),
       }));
@@ -2043,13 +2099,13 @@ const MenuPlanApprovalReviewContent = () => {
       [slotKey]: (prev[slotKey] || []).map((it) =>
         it.rowKey === targetRowKey
           ? {
-              ...it,
-              rateSource: newSource,
-              rateFromDate: rFrom,
-              rateToDate: finalToDate,
-              fromDate: rFrom,
-              toDate: finalToDate,
-            }
+            ...it,
+            rateSource: newSource,
+            rateFromDate: rFrom,
+            rateToDate: finalToDate,
+            fromDate: rFrom,
+            toDate: finalToDate,
+          }
           : it
       ),
     }));
@@ -2104,6 +2160,7 @@ const MenuPlanApprovalReviewContent = () => {
     setModalMode('add');
     setModalPreselectedSlotId(slotDetailId);
     setModalInitialItemIds([]);
+    setModalInitialSelectedItems([]);
     setModalExcludeItemIds(
       existingInSlot.map((r) => r.kitchenMenuItemId).filter(Boolean)
     );
@@ -2119,6 +2176,9 @@ const MenuPlanApprovalReviewContent = () => {
     setModalInitialItemIds(
       allIds.length > 0 ? allIds : item?.kitchenMenuItemId ? [item.kitchenMenuItemId] : []
     );
+    setModalInitialSelectedItems(
+      existingInSlot.length > 0 ? existingInSlot : item ? [item] : []
+    );
     setIsAddModalOpen(true);
   };
 
@@ -2131,20 +2191,25 @@ const MenuPlanApprovalReviewContent = () => {
         item.recipeName || item.itemName || item.nameEnglish || item.name;
       const unitSym = getShortUnit(
         item.perPersonConsumptionUnitSymbol ||
-          item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
-          item.recipeCostingData?.uomSymbol ||
-          item.recipeCostingData?.baseRecipeUnitSymbol ||
-          item.portionUnitSymbol ||
-          item.portionUnitName ||
-          item.uomSymbol ||
-          'g'
+        item.recipeCostingData?.perPersonConsumptionUnitSymbol ||
+        item.recipeCostingData?.uomSymbol ||
+        item.recipeCostingData?.baseRecipeUnitSymbol ||
+        item.portionUnitSymbol ||
+        item.portionUnitName ||
+        item.uomSymbol ||
+        'g'
       );
       const unitIdVal = extractPortionUnitId(item);
+      const rawPortionQty =
+        item.portionQuantity !== undefined &&
+          item.portionQuantity !== null &&
+          item.portionQuantity !== ''
+          ? item.portionQuantity
+          : item.recipeCostingData?.perPersonConsumptionQuantity;
       const portionQty =
-        item.portionQuantity ||
-        (item.recipeCostingData?.perPersonConsumptionQuantity
-          ? String(item.recipeCostingData.perPersonConsumptionQuantity)
-          : '150');
+        rawPortionQty !== undefined && rawPortionQty !== null && rawPortionQty !== ''
+          ? String(rawPortionQty)
+          : '0';
       const resolvedImg = resolveItemImage(item);
       const normalizedFromDate = normalizeToIsoDate(
         item.fromDate || item.rateFromDate || ''
@@ -2174,6 +2239,7 @@ const MenuPlanApprovalReviewContent = () => {
         id: item.dayItemId || 0,
         rowKey: `${menuItemId}-${slotDetailId}-${Date.now()}-${suffixIdx}`,
         kitchenMenuItemId: menuItemId,
+        recipeHeaderId: item.recipeHeaderId ? Number(item.recipeHeaderId) : null,
         mealStructureDetailId: resolvedStructureDetailId,
         ...(matchedSlot?.kitchenMenuCategoryId
           ? { kitchenMenuCategoryId: Number(matchedSlot.kitchenMenuCategoryId) }
@@ -2185,7 +2251,7 @@ const MenuPlanApprovalReviewContent = () => {
         totalPlannedQty: defaultPlannedQtyStr,
         plannedQty:
           Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
-        portionSize: Number(portionQty) || 150,
+        portionSize: Number(portionQty) || 0,
         portionUnitId: unitIdVal,
         perPersonConsumptionUnitId: unitIdVal,
         perPersonPortionUnitId: unitIdVal,
@@ -2238,7 +2304,27 @@ const MenuPlanApprovalReviewContent = () => {
         const menuItemId = Number(item.kitchenMenuItemId || item.id);
         const existing = existingByMenuItemId.get(menuItemId);
         if (existing) {
-          return { ...existing, sequenceOrder: idx + 1 };
+          const nextHeaderId = item.recipeHeaderId ? Number(item.recipeHeaderId) : null;
+          const prevHeaderId = existing.recipeHeaderId ? Number(existing.recipeHeaderId) : null;
+          if (nextHeaderId && nextHeaderId !== prevHeaderId) {
+            const freshEntry = buildNewRecipeEntry(item, idx + 1, idx);
+            return {
+              ...existing,
+              ...freshEntry,
+              id: existing.id,
+              dayItemId: existing.dayItemId,
+              rowKey: existing.rowKey,
+              hasModifiedRawMaterials: false,
+              rawMaterials: [],
+              removedRawMaterialIds: [],
+              rawMaterialBrands: undefined,
+            };
+          }
+          return {
+            ...existing,
+            ...(nextHeaderId ? { recipeHeaderId: nextHeaderId } : {}),
+            sequenceOrder: idx + 1,
+          };
         }
         return buildNewRecipeEntry(item, idx + 1, idx);
       });
@@ -2355,22 +2441,22 @@ const MenuPlanApprovalReviewContent = () => {
                 costPerPortion: nextCostPerPortion,
                 ...(it.recipeCostingData
                   ? {
-                      recipeCostingData: {
-                        ...it.recipeCostingData,
-                        ingredients: updatedMaterials.filter(
-                          (m) => m.materialSource !== 'ADDITIONAL_RM'
-                        ),
-                        addOnIngredients: updatedMaterials.filter(
-                          (m) => m.materialSource === 'ADDITIONAL_RM'
-                        ),
-                        ...(meta.directCost !== undefined
-                          ? { totalIngredientCost: meta.directCost }
-                          : {}),
-                        ...(meta.costPerPortion !== undefined
-                          ? { costPerPerson: meta.costPerPortion }
-                          : {}),
-                      },
-                    }
+                    recipeCostingData: {
+                      ...it.recipeCostingData,
+                      ingredients: updatedMaterials.filter(
+                        (m) => m.materialSource !== 'ADDITIONAL_RM'
+                      ),
+                      addOnIngredients: updatedMaterials.filter(
+                        (m) => m.materialSource === 'ADDITIONAL_RM'
+                      ),
+                      ...(meta.directCost !== undefined
+                        ? { totalIngredientCost: meta.directCost }
+                        : {}),
+                      ...(meta.costPerPortion !== undefined
+                        ? { costPerPerson: meta.costPerPortion }
+                        : {}),
+                    },
+                  }
                   : {}),
               };
             }
@@ -2425,30 +2511,6 @@ const MenuPlanApprovalReviewContent = () => {
     return true;
   };
 
-  const resolveUnitIdFromSymbol = async (symbol) => {
-    const target = getShortUnit(symbol).toLowerCase();
-    if (!target) return null;
-
-    if (!Array.isArray(unitMasterListRef.current)) {
-      try {
-        const res = await getAllRawMaterialUnits();
-        const list = res?.data?.data?.['Unit Details'] ?? res?.data?.data ?? [];
-        unitMasterListRef.current = Array.isArray(list) ? list : [];
-      } catch (err) {
-        console.error('Failed to fetch unit master list:', err);
-        unitMasterListRef.current = [];
-      }
-    }
-
-    const matched = (unitMasterListRef.current || []).find((u) => {
-      const sym = getShortUnit(u.symbolEnglish || u.unitSymbol || '').toLowerCase();
-      const name = getShortUnit(u.nameEnglish || u.unitName || '').toLowerCase();
-      return sym === target || name === target;
-    });
-
-    return matched?.id && Number(matched.id) > 0 ? Number(matched.id) : null;
-  };
-
   const saveShiftRecipesInternal = async () => {
     const slotGroups = [];
 
@@ -2460,7 +2522,15 @@ const MenuPlanApprovalReviewContent = () => {
 
       for (let idx = 0; idx < slotRecipesList.length; idx++) {
         const r = slotRecipesList[idx];
-        const resolvedPortionUnitId = extractPortionUnitId(r);
+        const portionSymbol = getShortUnit(
+          r.perPersonConsumptionUnitSymbol ||
+          r.portionUnitSymbol ||
+          r.portionUnitName ||
+          'g'
+        );
+        const resolvedPortionUnitId =
+          extractPortionUnitId(r) ||
+          (await resolveRawMaterialUnitIdBySymbol(portionSymbol));
         const pax = Number(r.actualPax) || Number(activeShift?.plannedPax) || 0;
         const rateSource = r.rateSource || 'LAST_PURCHASE';
 
@@ -2485,6 +2555,7 @@ const MenuPlanApprovalReviewContent = () => {
               organizationId: Number(selectedOrgUnitId),
               pricingBasis: rateSource,
               targetPax: pax || 1,
+              ...(r.recipeHeaderId ? { recipeHeaderId: Number(r.recipeHeaderId) } : {}),
               ...(portionVal > 0
                 ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
                 : {}),
@@ -2493,15 +2564,15 @@ const MenuPlanApprovalReviewContent = () => {
                 : {}),
               ...(subUnitId && Number(subUnitId) > 0
                 ? {
-                    subOutletId: Number(subUnitId),
-                    materialCenterSubOutletId: Number(subUnitId),
-                  }
+                  subOutletId: Number(subUnitId),
+                  materialCenterSubOutletId: Number(subUnitId),
+                }
                 : {}),
               ...(REQUIRES_DATE_BASIS.includes(rateSource) && rFrom
                 ? {
-                    fromDate: formatForBackend(rFrom),
-                    toDate: formatForBackend(rTo),
-                  }
+                  fromDate: formatForBackend(rFrom),
+                  toDate: formatForBackend(rTo),
+                }
                 : {}),
             });
             costingData = res?.data?.data ?? res?.data;
@@ -2513,8 +2584,8 @@ const MenuPlanApprovalReviewContent = () => {
         const costingWeightUnitId =
           extractWeightUnitId(costingData) ||
           (costingData?.unitId &&
-          !isNaN(Number(costingData.unitId)) &&
-          Number(costingData.unitId) > 0
+            !isNaN(Number(costingData.unitId)) &&
+            Number(costingData.unitId) > 0
             ? Number(costingData.unitId)
             : null);
         let resolvedItemUnitId = costingWeightUnitId || extractWeightUnitId(r);
@@ -2531,7 +2602,7 @@ const MenuPlanApprovalReviewContent = () => {
             r.uomSymbol ||
             '';
           if (weightSym) {
-            resolvedItemUnitId = await resolveUnitIdFromSymbol(weightSym);
+            resolvedItemUnitId = await resolveRawMaterialUnitIdBySymbol(weightSym);
           }
         }
         if (!resolvedItemUnitId) resolvedItemUnitId = resolvedPortionUnitId || 0;
@@ -2571,9 +2642,10 @@ const MenuPlanApprovalReviewContent = () => {
           costPerPortion: Number(r.costPerPortion) || 0,
           destinations: mappedDestinations,
           kitchenMenuItemId: Number(r.kitchenMenuItemId),
+          ...(Number(r.recipeHeaderId) > 0 ? { recipeHeaderId: Number(r.recipeHeaderId) } : {}),
           plannedPax: pax,
           plannedQty: Number(r.totalPlannedQty || r.plannedQty) || 0,
-          portionSize: headerPortionSize || 150,
+          portionSize: headerPortionSize || 0,
           portionUnitId: resolvedPortionUnitId || 0,
           rateSource,
           rawMaterials: mapRawMaterials(
@@ -2710,9 +2782,8 @@ const MenuPlanApprovalReviewContent = () => {
       subtitle = `${activeDay?.dayOfWeekName || 'Day'} — ${activeShift?.mealTypeName || 'Shift'}`;
     } else if (scope === 'DAYS') {
       title = `${isReject ? 'Reject' : 'Approve'} Selected Days`;
-      subtitle = `${selectedDayIdsForApproval.length} day(s) selected in ${
-        planData?.planCode || `MPL-${passedPlanId}`
-      }`;
+      subtitle = `${selectedDayIdsForApproval.length} day(s) selected in ${planData?.planCode || `MPL-${passedPlanId}`
+        }`;
     } else {
       title = `${isReject ? 'Reject' : 'Approve'} Menu Plan`;
       subtitle = `Whole Plan: ${planData?.planCode || `MPL-${passedPlanId}`}`;
@@ -2977,7 +3048,7 @@ const MenuPlanApprovalReviewContent = () => {
                   <SearchableSelect
                     name="unit"
                     value={selectedOrgUnitId}
-                    onChange={() => {}}
+                    onChange={() => { }}
                     options={units.map((u) => ({
                       value: String(u.id),
                       label: getUnitDisplayName(u, u.id),
@@ -2995,7 +3066,7 @@ const MenuPlanApprovalReviewContent = () => {
                   <SearchableSelect
                     name="subUnit"
                     value={subUnitId}
-                    onChange={() => {}}
+                    onChange={() => { }}
                     options={filteredSubUnits.map((su) => ({
                       value: String(su.id),
                       label: getSubUnitDisplayName(su, su.id),
@@ -3255,20 +3326,20 @@ const MenuPlanApprovalReviewContent = () => {
                             dest.unitName && !dest.unitName.startsWith('Unit #')
                               ? dest.unitName
                               : getUnitDisplayName(
-                                  units.find(
-                                    (u) => String(u.id) === String(dest.destinationOutletId)
-                                  ),
-                                  dest.destinationOutletId
-                                );
+                                units.find(
+                                  (u) => String(u.id) === String(dest.destinationOutletId)
+                                ),
+                                dest.destinationOutletId
+                              );
                           const resolvedSub =
                             dest.subUnitName && !dest.subUnitName.startsWith('Sub-Unit #')
                               ? dest.subUnitName
                               : getSubUnitDisplayName(
-                                  subUnits.find(
-                                    (su) =>
-                                      String(su.id) === String(dest.destinationSubOutletId)
-                                  )
-                                );
+                                subUnits.find(
+                                  (su) =>
+                                    String(su.id) === String(dest.destinationSubOutletId)
+                                )
+                              );
 
                           return (
                             <tr
@@ -3339,18 +3410,16 @@ const MenuPlanApprovalReviewContent = () => {
                                       !dest.isTransferRequired
                                     )
                                   }
-                                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                    dest.isTransferRequired
-                                      ? 'bg-[#084E92]'
-                                      : 'bg-slate-200'
-                                  }`}
+                                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${dest.isTransferRequired
+                                    ? 'bg-[#084E92]'
+                                    : 'bg-slate-200'
+                                    }`}
                                 >
                                   <span
-                                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
-                                      dest.isTransferRequired
-                                        ? 'translate-x-4'
-                                        : 'translate-x-0'
-                                    }`}
+                                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${dest.isTransferRequired
+                                      ? 'translate-x-4'
+                                      : 'translate-x-0'
+                                      }`}
                                   />
                                 </button>
                               </td>
@@ -3359,11 +3428,10 @@ const MenuPlanApprovalReviewContent = () => {
                                   type="button"
                                   disabled={isDefault}
                                   onClick={() => handleRemovePlanDestination(idx)}
-                                  className={`p-1.5 rounded-lg transition ${
-                                    isDefault
-                                      ? 'text-slate-300 cursor-not-allowed'
-                                      : 'text-rose-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
-                                  }`}
+                                  className={`p-1.5 rounded-lg transition ${isDefault
+                                    ? 'text-slate-300 cursor-not-allowed'
+                                    : 'text-rose-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
+                                    }`}
                                   title={
                                     isDefault
                                       ? 'Default unit destination cannot be removed'
@@ -3456,11 +3524,10 @@ const MenuPlanApprovalReviewContent = () => {
                               key={w}
                               type="button"
                               onClick={() => handleSelectWeek(w)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${
-                                isActiveWeek
-                                  ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
-                                  : 'bg-slate-50 text-slate-600 border-[#E7EAF0] hover:bg-white hover:text-[#084E92]'
-                              }`}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${isActiveWeek
+                                ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
+                                : 'bg-slate-50 text-slate-600 border-[#E7EAF0] hover:bg-white hover:text-[#084E92]'
+                                }`}
                             >
                               <span>Week {w}</span>
                               <span
@@ -3545,10 +3612,10 @@ const MenuPlanApprovalReviewContent = () => {
                     : fullDayLabel;
                   const formattedDisplay = !isNaN(dateObj.getTime())
                     ? dateObj.toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        ...(isCompactWeek ? {} : { year: 'numeric' }),
-                      })
+                      month: 'short',
+                      day: 'numeric',
+                      ...(isCompactWeek ? {} : { year: 'numeric' }),
+                    })
                     : day.planDate;
 
                   return (
@@ -3557,13 +3624,11 @@ const MenuPlanApprovalReviewContent = () => {
                       role="button"
                       tabIndex={0}
                       onClick={() => handleSelectDay(day.id)}
-                      className={`${
-                        isCompactWeek ? 'w-full px-2.5 py-2' : 'px-3 py-2'
-                      } rounded-xl border text-left transition-all cursor-pointer ${
-                        isSelected
+                      className={`${isCompactWeek ? 'w-full px-2.5 py-2' : 'px-3 py-2'
+                        } rounded-xl border text-left transition-all cursor-pointer ${isSelected
                           ? 'bg-[#084E92] text-white border-[#084E92] shadow-xs'
                           : 'bg-slate-50/60 hover:bg-white text-slate-700 border-[#E7EAF0] hover:border-slate-300'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         {isDaySubmitted && (
@@ -3594,9 +3659,8 @@ const MenuPlanApprovalReviewContent = () => {
                             )}
                           </div>
                           <div
-                            className={`flex items-center gap-1 text-[11px] font-medium mt-0.5 ${
-                              isSelected ? 'text-white/85' : 'text-slate-500'
-                            }`}
+                            className={`flex items-center gap-1 text-[11px] font-medium mt-0.5 ${isSelected ? 'text-white/85' : 'text-slate-500'
+                              }`}
                           >
                             <CalendarIcon size={11} className="shrink-0 opacity-80" />
                             <span className="truncate">{formattedDisplay}</span>
@@ -3644,11 +3708,10 @@ const MenuPlanApprovalReviewContent = () => {
                         key={s.mealTypeId}
                         type="button"
                         onClick={() => handleSelectShift(s.mealTypeId)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer flex items-center gap-1.5 ${
-                          isActive
-                            ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
-                            : 'bg-slate-50 text-slate-700 border-[#E7EAF0] hover:bg-white'
-                        }`}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer flex items-center gap-1.5 ${isActive
+                          ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
+                          : 'bg-slate-50 text-slate-700 border-[#E7EAF0] hover:bg-white'
+                          }`}
                       >
                         <span>{s.mealTypeName}</span>
                         {sStatus && sStatus !== 'DRAFT' && (
@@ -3938,9 +4001,9 @@ const MenuPlanApprovalReviewContent = () => {
                                       <span className="text-[11px] font-medium text-slate-600 shrink-0">
                                         {getShortUnit(
                                           item.perPersonConsumptionUnitSymbol ||
-                                            item.portionUnitSymbol ||
-                                            item.portionUnitName ||
-                                            'g'
+                                          item.portionUnitSymbol ||
+                                          item.portionUnitName ||
+                                          'g'
                                         )}
                                       </span>
                                     </div>
@@ -3997,22 +4060,20 @@ const MenuPlanApprovalReviewContent = () => {
                                                 getTodayDateString(),
                                             })
                                           }
-                                          className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition text-left w-full cursor-pointer ${
-                                            item.rateFromDate
-                                              ? 'bg-blue-50 text-[#084E92] border-blue-200'
-                                              : 'bg-amber-50 text-amber-700 border-amber-200'
-                                          }`}
+                                          className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition text-left w-full cursor-pointer ${item.rateFromDate
+                                            ? 'bg-blue-50 text-[#084E92] border-blue-200'
+                                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                                            }`}
                                         >
                                           <div className="flex items-center gap-1 truncate min-w-0">
                                             <CalendarIcon size={10} className="shrink-0" />
                                             <span className="truncate">
                                               {item.rateFromDate
                                                 ? `${formatDateDisplay(
-                                                    item.rateFromDate
-                                                  )} - ${
-                                                    formatDateDisplay(item.rateToDate) ||
-                                                    'Today'
-                                                  }`
+                                                  item.rateFromDate
+                                                )} - ${formatDateDisplay(item.rateToDate) ||
+                                                'Today'
+                                                }`
                                                 : 'Set Dates *'}
                                             </span>
                                           </div>
@@ -4077,12 +4138,11 @@ const MenuPlanApprovalReviewContent = () => {
                                             {hasDestinations && (
                                               <div className="flex items-center gap-2.5 text-xs font-medium flex-wrap">
                                                 <div
-                                                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white border ${
-                                                    allocatedPaxSum > itemTotalPax &&
+                                                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white border ${allocatedPaxSum > itemTotalPax &&
                                                     itemTotalPax > 0
-                                                      ? 'border-rose-300 text-rose-700 bg-rose-50/70'
-                                                      : 'border-slate-200 text-slate-600'
-                                                  }`}
+                                                    ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                    : 'border-slate-200 text-slate-600'
+                                                    }`}
                                                 >
                                                   <span className="text-[11px] font-bold uppercase text-slate-400">
                                                     PAX
@@ -4095,12 +4155,11 @@ const MenuPlanApprovalReviewContent = () => {
                                                   </span>
                                                 </div>
                                                 <div
-                                                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white border ${
-                                                    allocatedQtySum > itemTotalQty &&
+                                                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white border ${allocatedQtySum > itemTotalQty &&
                                                     itemTotalQty > 0
-                                                      ? 'border-rose-300 text-rose-700 bg-rose-50/70'
-                                                      : 'border-slate-200 text-slate-600'
-                                                  }`}
+                                                    ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                    : 'border-slate-200 text-slate-600'
+                                                    }`}
                                                 >
                                                   <span className="text-[11px] font-bold uppercase text-slate-400">
                                                     Qty
@@ -4443,6 +4502,7 @@ const MenuPlanApprovalReviewContent = () => {
           activeDay={activeDay}
           preselectedSlotDetailId={modalPreselectedSlotId}
           initialSelectedMenuItemIds={modalInitialItemIds}
+          initialSelectedItems={modalInitialSelectedItems}
           mode={modalMode}
           excludeMenuItemIds={modalExcludeItemIds}
         />
@@ -4484,11 +4544,10 @@ const MenuPlanApprovalReviewContent = () => {
               <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
                   <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      decisionModal.action === 'REJECTED'
-                        ? 'bg-rose-50 text-rose-600'
-                        : 'bg-emerald-50 text-emerald-600'
-                    }`}
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${decisionModal.action === 'REJECTED'
+                      ? 'bg-rose-50 text-rose-600'
+                      : 'bg-emerald-50 text-emerald-600'
+                      }`}
                   >
                     {decisionModal.action === 'REJECTED' ? (
                       <XCircle size={16} />
@@ -4600,11 +4659,10 @@ const MenuPlanApprovalReviewContent = () => {
                   type="button"
                   disabled={decisionModal.submitting}
                   onClick={handleConfirmDecision}
-                  className={`px-5 py-2 text-xs font-semibold text-white rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60 ${
-                    decisionModal.action === 'REJECTED'
-                      ? 'bg-rose-600 hover:bg-rose-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700'
-                  }`}
+                  className={`px-5 py-2 text-xs font-semibold text-white rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60 ${decisionModal.action === 'REJECTED'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
                 >
                   {decisionModal.submitting ? (
                     <>

@@ -9,7 +9,7 @@ export const PlanSummaryStrip = ({
   totalPax = '1,200 Pax',
   destinations = '4 Centers',
   mealType = 'Lunch',
-  issueStore = 'Maruti Main Store',
+  issueStore = 'Maruti Main Mess',
   storeOptions = [],
   showPlanCode = false,
   showCards = true,
@@ -104,7 +104,7 @@ export const PlanSummaryStrip = ({
               ) : (
                 <>
                   <option value={issueStore}>{issueStore}</option>
-                  <option value="Main Store">Main Store</option>
+                  <option value="Main Mess">Main Mess</option>
                   <option value="Central Cold Storage">Central Cold Storage</option>
                   <option value="Dry Provision Store">Dry Provision Store</option>
                 </>

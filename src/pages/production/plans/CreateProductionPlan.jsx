@@ -1663,7 +1663,7 @@ export const CreateProductionPlan = () => {
                   ))
                 ) : (
                   <>
-                    <option value="Main Store">Main Store</option>
+                    <option value="Main Mess">Main Mess</option>
                     <option value="Central Cold Storage">Central Cold Storage</option>
                     <option value="Dry Provision Store">Dry Provision Store</option>
                   </>

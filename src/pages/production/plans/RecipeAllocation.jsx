@@ -68,6 +68,11 @@ import BrandSplitEditor, {
   validateBrandSplits,
   toBrandSplitsPayload,
 } from '@/components/common/BrandSplitEditor';
+import {
+  extractCalculatedPortionPatch,
+  getShortUnit,
+  resolveRawMaterialUnitIdBySymbol,
+} from '../menu-planning/menuPlanUtils';
 
 const RATE_SOURCES = [
   { value: 'LAST_PURCHASE', label: 'Last Purchase' },
@@ -75,43 +80,6 @@ const RATE_SOURCES = [
   { value: 'HIGHEST_PRICE', label: 'Highest Price' },
   { value: 'LOWEST_PRICE', label: 'Lowest Price' },
 ];
-
-const UNIT_SHORT_FORMS = {
-  kilogram: 'kg',
-  kilograms: 'kg',
-  kg: 'kg',
-  gram: 'g',
-  grams: 'g',
-  g: 'g',
-  milligram: 'mg',
-  milligrams: 'mg',
-  mg: 'mg',
-  liter: 'L',
-  litre: 'L',
-  liters: 'L',
-  litres: 'L',
-  l: 'L',
-  milliliter: 'ml',
-  millilitre: 'ml',
-  milliliters: 'ml',
-  millilitres: 'ml',
-  ml: 'ml',
-  numbers: 'nos',
-  number: 'nos',
-  nos: 'nos',
-  pieces: 'pcs',
-  piece: 'pcs',
-  pcs: 'pcs',
-  packet: 'pkt',
-  packets: 'pkt',
-  pkt: 'pkt',
-};
-
-const getShortUnit = (unit) => {
-  if (!unit) return '';
-  const cleaned = String(unit).trim().toLowerCase();
-  return UNIT_SHORT_FORMS[cleaned] || unit;
-};
 
 const destMatchesAlloc = (dest, alloc, fallbackOrgId = 0) => {
   const destOrgId = Number(
@@ -157,7 +125,7 @@ const buildRecipeAllocFromDest = (d, item, idx, dIdx, organizationId, organizati
     '-',
   allocatedPax: 0,
   allocatedQty: 0,
-  portionSize: Number(item?.portionSize ?? 0.1),
+  portionSize: Number(item?.portionSize ?? 0),
   portionUnitId: Number(item?.portionUnitId || item?.unitId || 0),
   unitId: Number(item?.unitId || item?.portionUnitId || 0),
   portionUnitName: item?.portionUnitName || item?.unitName || 'kg',
@@ -172,6 +140,46 @@ const isCreationUnitDest = (dest, organizationId, subOutletId = 0) => {
   );
   const destSubId = Number(dest?.destinationSubOutletId || dest?.subOutletId || 0);
   return destOrgId === Number(organizationId || 0) && destSubId === Number(subOutletId || 0);
+};
+
+const stripLeadingZeros = (val) => (val === '' ? '' : String(val).replace(/^0+(?=\d)/, ''));
+
+const roundAllocValue = (num, decimals = 3) => {
+  const factor = 10 ** decimals;
+  return Math.round((Number(num) || 0) * factor) / factor;
+};
+
+const findPoolAllocation = (allocs = [], editedAllocId, organizationId, subOutletId = 0) => {
+  if (!Array.isArray(allocs) || allocs.length <= 1) return null;
+  const candidate =
+    allocs.find((a) => isCreationUnitDest(a, organizationId, subOutletId)) ||
+    (Number(subOutletId || 0) > 0
+      ? allocs.find((a) => isCreationUnitDest(a, organizationId, 0))
+      : null) ||
+    allocs[0];
+  if (!candidate || candidate.id === editedAllocId) return null;
+  return candidate;
+};
+
+const computePoolAdjustment = ({
+  oldVal,
+  newVal,
+  otherNonPoolSum,
+  oldPoolVal,
+  itemTotal,
+  decimals = 3,
+}) => {
+  if (itemTotal <= 0) return oldPoolVal;
+  const totalBefore = oldPoolVal + otherNonPoolSum + oldVal;
+  const nonPoolAfter = otherNonPoolSum + newVal;
+  if (Math.abs(totalBefore - itemTotal) < 0.01) {
+    return Math.max(0, roundAllocValue(itemTotal - nonPoolAfter, decimals));
+  }
+  const excess = oldPoolVal + nonPoolAfter - itemTotal;
+  if (excess > 0) {
+    return Math.max(0, roundAllocValue(oldPoolVal - excess, decimals));
+  }
+  return oldPoolVal;
 };
 
 const extractUniqueDestinationsFromItems = (items = [], fallbackOrgId = 0, fallbackOrgName = '') => {
@@ -995,6 +1003,7 @@ export const RecipeAllocation = () => {
           productionPlanItemId: parsedItemId > 0 ? parsedItemId : 0,
           menuPlanDayItemId: item.menuPlanDayItemId ?? 0,
           kitchenMenuItemId: item.kitchenMenuItemId || idx + 1,
+          recipeHeaderId: Number(item.recipeHeaderId || matchedSlotRecipe?.recipeHeaderId || 0) || null,
           isAddedFromProduction:
             Boolean(item.isAddedFromProduction) ||
             String(item.changeType || '').toUpperCase().includes('ADDED'),
@@ -1004,10 +1013,10 @@ export const RecipeAllocation = () => {
           recipeCategoryId:
             Number(
               item.recipeCategoryId ||
-                item.kitchenMenuCategoryId ||
-                item.menuCategoryId ||
-                matchedSlotRecipe?.kitchenMenuCategoryId ||
-                0
+              item.kitchenMenuCategoryId ||
+              item.menuCategoryId ||
+              matchedSlotRecipe?.kitchenMenuCategoryId ||
+              0
             ) || null,
           recipeName: item.recipeName || `Recipe ${idx + 1}`,
           recipeCategoryName: item.recipeCategoryName || 'Main Course',
@@ -1022,11 +1031,11 @@ export const RecipeAllocation = () => {
           totalPlannedQty: Number(item.totalQty ?? item.expectedQty ?? item.menuPlanQty ?? 30.0),
           plannedQty: Number(item.plannedQty ?? item.totalQty ?? item.expectedQty ?? item.menuPlanQty ?? 30.0),
           expectedQty: Number(item.expectedQty ?? item.totalQty ?? item.menuPlanQty ?? 30.0),
-          unitName: item.unitName || item.portionUnitName || 'kg',
-          portionSize: Number(item.portionSize ?? 0.1),
+          unitName: getShortUnit(item.unitName || item.portionUnitName || 'kg'),
+          portionSize: Number(item.portionSize ?? 0),
           portionUnitId: Number(item.portionUnitId || item.unitId || 0),
           unitId: Number(item.unitId || item.portionUnitId || 0),
-          portionUnitName: item.portionUnitName || 'kg',
+          portionUnitName: getShortUnit(item.portionUnitName || 'kg'),
           costPerPortion: resolvedCostPerPortion,
           rateSource: item.rateSource || matchedSlotRecipe?.rateSource || 'LAST_PURCHASE',
           status: item.status || 'PLANNED',
@@ -1053,10 +1062,10 @@ export const RecipeAllocation = () => {
                       : a.destinationSubOutletName || '-',
                   allocatedPax: Number(a.allocatedPax ?? 0),
                   allocatedQty: Number(a.allocatedQty ?? 0),
-                  portionSize: Number(a.portionSize ?? item.portionSize ?? 0.1),
+                  portionSize: Number(a.portionSize ?? item.portionSize ?? 0),
                   portionUnitId: Number(a.portionUnitId || item.portionUnitId || 0),
                   unitId: Number(a.unitId || item.unitId || 0),
-                  portionUnitName: a.portionUnitName || item.portionUnitName || item.unitName || 'kg',
+                  portionUnitName: getShortUnit(a.portionUnitName || item.portionUnitName || item.unitName || 'kg'),
                   isSelfProduced: a.isSelfProduced !== undefined ? Boolean(a.isSelfProduced) : true,
                   requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
                   remarks: a.remarks || '',
@@ -1100,7 +1109,7 @@ export const RecipeAllocation = () => {
         actualPax: 300,
         totalPlannedQty: 30.0,
         unitName: 'kg',
-        portionSize: 0.1,
+        portionSize: 0,
         portionUnitName: 'kg',
         costPerPortion: 10.0,
         rateSource: 'LAST_PURCHASE',
@@ -1117,7 +1126,7 @@ export const RecipeAllocation = () => {
             destinationLocationName: '-',
             allocatedPax: 32,
             allocatedQty: 3.2,
-            portionSize: 0.1,
+            portionSize: 0,
             portionUnitName: 'kg',
             requiresTransfer: true,
             remarks: '',
@@ -1357,7 +1366,7 @@ export const RecipeAllocation = () => {
       .then((list) => {
         if (mounted && Array.isArray(list)) setMenuCategories(list);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       mounted = false;
     };
@@ -1368,9 +1377,9 @@ export const RecipeAllocation = () => {
     let resolvedCategoryId =
       Number(
         recipe?.recipeCategoryId ||
-          recipe?.kitchenMenuCategoryId ||
-          recipe?.menuCategoryId ||
-          0
+        recipe?.kitchenMenuCategoryId ||
+        recipe?.menuCategoryId ||
+        0
       ) || 0;
 
     if (!resolvedCategoryId) {
@@ -1411,17 +1420,17 @@ export const RecipeAllocation = () => {
     const isEditMode = mode === 'edit';
     const matchingCategoryRecipes = isEditMode
       ? recipes.filter((r) => {
-          const sameShift = matchedShift
-            ? isRecipeInMealStructure(r, matchedShift.value)
-            : Number(r.mealTypeId) === mealTypeId;
-          if (!sameShift) return false;
-          const rCatId = Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0);
-          const rCatName = String(r.recipeCategoryName || 'General').trim().toLowerCase();
-          return (
-            (resolvedCategoryId > 0 && rCatId === resolvedCategoryId) ||
-            (normCatName && rCatName === normCatName)
-          );
-        })
+        const sameShift = matchedShift
+          ? isRecipeInMealStructure(r, matchedShift.value)
+          : Number(r.mealTypeId) === mealTypeId;
+        if (!sameShift) return false;
+        const rCatId = Number(r.recipeCategoryId || r.kitchenMenuCategoryId || 0);
+        const rCatName = String(r.recipeCategoryName || 'General').trim().toLowerCase();
+        return (
+          (resolvedCategoryId > 0 && rCatId === resolvedCategoryId) ||
+          (normCatName && rCatName === normCatName)
+        );
+      })
       : [];
 
     const initialSelectedMenuItemIds = matchingCategoryRecipes
@@ -1432,6 +1441,7 @@ export const RecipeAllocation = () => {
       .map((r) => ({
         id: r.kitchenMenuItemId,
         kitchenMenuItemId: r.kitchenMenuItemId,
+        recipeHeaderId: r.recipeHeaderId || null,
         nameEnglish: r.recipeName,
         categoryName: r.recipeCategoryName,
         categoryId: r.recipeCategoryId,
@@ -1482,11 +1492,11 @@ export const RecipeAllocation = () => {
     () =>
       categoryAddModal
         ? {
-            mealTypeId: categoryAddModal.mealTypeId,
-            mealTypeName: categoryAddModal.mealTypeName,
-            plannedPax: categoryAddModal.pax,
-            expectedPax: categoryAddModal.pax,
-          }
+          mealTypeId: categoryAddModal.mealTypeId,
+          mealTypeName: categoryAddModal.mealTypeName,
+          plannedPax: categoryAddModal.pax,
+          expectedPax: categoryAddModal.pax,
+        }
         : null,
     [categoryAddModal]
   );
@@ -1569,6 +1579,7 @@ export const RecipeAllocation = () => {
             rawMaterialId={rmId}
             outletId={organizationId}
             subOutletId={subOutletId}
+            brandMappings={row?.brandMappings}
             splits={getRowBrandSplits(row)}
             onChange={(splits) => applyPatch(brandSplitsChangePatch(splits))}
             totalQty={getRowBrandTotalQty(row)}
@@ -1580,6 +1591,7 @@ export const RecipeAllocation = () => {
             rawMaterialId={rmId}
             outletId={organizationId}
             subOutletId={subOutletId}
+            brandMappings={row?.brandMappings}
             value={getRowBrandValue(row)}
             savedBrandName={readBrandName(row)}
             onChange={(brandId, brand) => applyPatch(brandSelectPatch(brandId, brand))}
@@ -1616,7 +1628,9 @@ export const RecipeAllocation = () => {
     { id: 2, name: 'Consumables' },
     { id: 3, name: 'Capital Goods' },
   ]);
+  const [categoryTypesLoaded, setCategoryTypesLoaded] = useState(false);
   const [categoriesList, setCategoriesList] = useState([]);
+  const [categoriesByType, setCategoriesByType] = useState({});
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [backendCategoryItems, setBackendCategoryItems] = useState([]);
   const [loadingCategoryRM, setLoadingCategoryRM] = useState(false);
@@ -1672,6 +1686,23 @@ export const RecipeAllocation = () => {
       );
     });
     return Number(found?.id || found?.unitId || found?.uomId || 0);
+  }, []);
+
+  const getUnitNameById = useCallback((id) => {
+    const numId = Number(id);
+    if (!numId) return '';
+    const found = (allUnitsRef.current || []).find(
+      (u) => Number(u?.id ?? u?.unitId ?? u?.uomId ?? 0) === numId
+    );
+    return (
+      found?.symbolEnglish ||
+      found?.uomSymbol ||
+      found?.unitSymbol ||
+      found?.nameEnglish ||
+      found?.name ||
+      found?.unitName ||
+      ''
+    );
   }, []);
 
   // True while raw materials load on demand after the light plan load; save waits for it.
@@ -1732,13 +1763,14 @@ export const RecipeAllocation = () => {
                     rawId: itemId,
                     productionPlanItemId: itemId,
                     kitchenMenuItemId: it.kitchenMenuItemId || existing?.kitchenMenuItemId,
+                    recipeHeaderId: Number(it.recipeHeaderId || existing?.recipeHeaderId || matchedSlotRecipe?.recipeHeaderId || 0) || null,
                     menuPlanDayItemId: it.menuPlanDayItemId ?? existing?.menuPlanDayItemId ?? 0,
                     isAddedFromProduction:
                       it.isAddedFromProduction !== undefined
                         ? Boolean(it.isAddedFromProduction) ||
-                          String(it.changeType || '').toUpperCase().includes('ADDED')
+                        String(it.changeType || '').toUpperCase().includes('ADDED')
                         : Boolean(existing?.isAddedFromProduction) ||
-                          String(existing?.changeType || '').toUpperCase().includes('ADDED'),
+                        String(existing?.changeType || '').toUpperCase().includes('ADDED'),
                     changeType: it.changeType || existing?.changeType || '',
                     recipeName: it.recipeName || existing?.recipeName,
                     recipeCategoryName: it.recipeCategoryName || existing?.recipeCategoryName,
@@ -1753,11 +1785,11 @@ export const RecipeAllocation = () => {
                     totalPlannedQty: Number(existing?.totalPlannedQty ?? it.totalQty ?? it.expectedQty ?? 30.0),
                     plannedQty: Number(existing?.plannedQty ?? it.plannedQty ?? it.totalQty ?? 30.0),
                     expectedQty: Number(existing?.expectedQty ?? it.expectedQty ?? it.totalQty ?? 30.0),
-                    unitName: it.unitName || it.portionUnitName || existing?.unitName || 'kg',
-                    portionSize: Number(existing?.portionSize ?? it.portionSize ?? 0.1),
+                    unitName: getShortUnit(it.unitName || it.portionUnitName || existing?.unitName || 'kg'),
+                    portionSize: Number(existing?.portionSize ?? it.portionSize ?? 0),
                     portionUnitId: Number(it.portionUnitId || existing?.portionUnitId || 0),
                     unitId: Number(it.unitId || existing?.unitId || 0),
-                    portionUnitName: it.portionUnitName || existing?.portionUnitName || 'kg',
+                    portionUnitName: getShortUnit(it.portionUnitName || existing?.portionUnitName || 'kg'),
                     costPerPortion: resolvedCostPerPortion,
                     rateSource: existing?.rateSource || it.rateSource || matchedSlotRecipe?.rateSource || 'LAST_PURCHASE',
                     status: existing?.status || it.status || 'PLANNED',
@@ -1792,10 +1824,10 @@ export const RecipeAllocation = () => {
                               a.destinationLocationName ?? existAlloc?.destinationLocationName ?? '-',
                             allocatedPax: Number(existAlloc?.allocatedPax ?? a.allocatedPax ?? 0),
                             allocatedQty: Number(existAlloc?.allocatedQty ?? a.allocatedQty ?? 0),
-                            portionSize: Number(existAlloc?.portionSize ?? a.portionSize ?? it.portionSize ?? 0.1),
+                            portionSize: Number(existAlloc?.portionSize ?? a.portionSize ?? it.portionSize ?? 0),
                             portionUnitId: Number(a.portionUnitId || existAlloc?.portionUnitId || 0),
                             unitId: Number(a.unitId || existAlloc?.unitId || 0),
-                            portionUnitName: a.portionUnitName || existAlloc?.portionUnitName || it.unitName || 'kg',
+                            portionUnitName: getShortUnit(a.portionUnitName || existAlloc?.portionUnitName || it.unitName || 'kg'),
                             requiresTransfer: existAlloc?.requiresTransfer ?? a.requiresTransfer ?? true,
                             isSelfProduced: existAlloc?.isSelfProduced ?? a.isSelfProduced ?? true,
                             remarks: existAlloc?.remarks ?? a.remarks ?? '',
@@ -2097,15 +2129,30 @@ export const RecipeAllocation = () => {
       item.typeName ||
       fallbackTypeName ||
       '';
-    const uomId = item.unit?.id || item.unitId || item.uomId || item.displayUomId || item.canonicalUomId || 0;
-    const uomName =
+    const scalarUnitId =
+      typeof item.unit === 'number' || (typeof item.unit === 'string' && /^\d+$/.test(item.unit.trim()))
+        ? Number(item.unit)
+        : 0;
+    const uomId = Number(
+      item.unit?.id ||
+      item.unitId ||
+      item.uomId ||
+      item.displayUomId ||
+      item.canonicalUomId ||
+      scalarUnitId ||
+      0
+    );
+    const explicitUomName =
+      item.unit?.symbolEnglish ||
       item.unit?.nameEnglish ||
       item.unit?.name ||
-      item.unit?.symbolEnglish ||
+      item.unitSymbol ||
+      item.uomSymbol ||
       item.uomName ||
       item.unitName ||
       item.baseUom ||
-      'kg';
+      '';
+    const uomName = explicitUomName || (uomId > 0 ? getUnitNameById(uomId) : '') || 'kg';
     const rate = item.supplierRate ?? item.rate ?? item.lastPurchaseRate ?? 0;
 
     return {
@@ -2121,11 +2168,34 @@ export const RecipeAllocation = () => {
       rawMaterialCatTypeId: typeId,
       uomId,
       unitId: uomId,
+      explicitUomName,
       uomName,
       unitName: uomName,
       rate,
     };
-  }, []);
+  }, [getUnitNameById]);
+
+  const mapCategoryRecord = useCallback(
+    (c) => ({
+      id: c.id || c.rawMaterialCatId,
+      name: c.nameEnglish || c.categoryName || c.name || 'Category',
+      typeId:
+        c.rawMaterialCatType?.id ??
+        c.categoryType?.id ??
+        c.categoryTypeId ??
+        c.rawMaterialCatTypeId ??
+        c.catTypeId ??
+        0,
+      typeName:
+        c.rawMaterialCatType?.nameEnglish ||
+        c.rawMaterialCatType?.name ||
+        c.categoryType?.nameEnglish ||
+        c.categoryTypeName ||
+        c.typeName ||
+        '',
+    }),
+    []
+  );
 
   // Fetch Category Types & Categories on Mount (never call unpaginated getAllRawMaterial / getAllRawMaterialItems on mount)
   useEffect(() => {
@@ -2151,21 +2221,19 @@ export const RecipeAllocation = () => {
           }
         } catch (e) {
           console.warn('getAllRawMaterialCategoryType note:', e);
+        } finally {
+          if (isMounted) setCategoryTypesLoaded(true);
         }
 
         try {
-          const catRes = await getAllRawMaterialCategory();
+          const catRes = await getAllRawMaterialCategory(0);
           const catData = catRes?.data?.data ?? catRes?.data ?? [];
           const catArr = Array.isArray(catData)
             ? catData
             : catData?.["Raw Material Category Details"] || catData?.categories || catData?.items || [];
           if (isMounted && Array.isArray(catArr) && catArr.length > 0) {
             setCategoriesList(
-              catArr.map((c) => ({
-                id: c.id || c.rawMaterialCatId,
-                name: c.nameEnglish || c.categoryName || c.name || 'Category',
-                typeId: c.categoryTypeId || c.rawMaterialCatTypeId || 0,
-              }))
+              catArr.filter((c) => c.isActive !== false).map(mapCategoryRecord)
             );
           }
         } catch (eCat) {
@@ -2182,7 +2250,44 @@ export const RecipeAllocation = () => {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [mapCategoryRecord]);
+
+  // Fetch type-scoped categories whenever the active Material Type changes
+  useEffect(() => {
+    if (!categoryTypesLoaded) return;
+    const normNewType = String(newMatType || '').trim().toLowerCase();
+    const matchedType = categoryTypes.find(
+      (t) => (t.name || t.nameEnglish || '').trim().toLowerCase() === normNewType
+    );
+    const typeId = Number(matchedType?.id || 0);
+    if (!typeId || categoriesByType[typeId]) return;
+
+    let isMounted = true;
+    const fetchCatsForType = async () => {
+      try {
+        const res = await getAllRawMaterialCategory(typeId);
+        if (!isMounted) return;
+        const catData = res?.data?.data ?? res?.data ?? [];
+        const catArr = Array.isArray(catData)
+          ? catData
+          : catData?.["Raw Material Category Details"] || catData?.categories || catData?.items || [];
+        const mapped = (Array.isArray(catArr) ? catArr : [])
+          .filter((c) => c.isActive !== false)
+          .map(mapCategoryRecord);
+        setCategoriesByType((prev) => ({
+          ...prev,
+          [typeId]: mapped,
+        }));
+      } catch (err) {
+        console.warn(`Failed to fetch categories for typeId ${typeId}:`, err);
+      }
+    };
+
+    fetchCatsForType();
+    return () => {
+      isMounted = false;
+    };
+  }, [categoryTypesLoaded, categoryTypes, newMatType, categoriesByType, mapCategoryRecord]);
 
   // Reset category & item selection when changing material type
   const handleMaterialTypeChange = async (typeName) => {
@@ -2220,15 +2325,32 @@ export const RecipeAllocation = () => {
     }
   };
 
-  // Category options filtered by active Material Type when categories carry typeId, otherwise all categories
+  // Category options filtered strictly by active Material Type
   const distinctCategories = useMemo(() => {
+    const normNewType = String(newMatType || '').trim().toLowerCase();
     const matchedType = categoryTypes.find(
-      (t) => (t.name || t.nameEnglish || '').toLowerCase() === String(newMatType || '').toLowerCase()
+      (t) => (t.name || t.nameEnglish || '').trim().toLowerCase() === normNewType
     );
-    const typeFiltered = matchedType?.id
-      ? categoriesList.filter((c) => Number(c.typeId) === Number(matchedType.id))
-      : [];
-    const sourceCats = typeFiltered.length > 0 ? typeFiltered : categoriesList;
+    const typeId = Number(matchedType?.id || 0);
+
+    let sourceCats = [];
+    if (categoryTypesLoaded && typeId && Array.isArray(categoriesByType[typeId])) {
+      sourceCats = categoriesByType[typeId];
+    } else if (categoriesList.some((c) => Number(c.typeId) > 0 || Boolean(c.typeName))) {
+      sourceCats = categoriesList.filter((c) => {
+        if (typeId > 0 && Number(c.typeId) > 0) {
+          return Number(c.typeId) === typeId;
+        }
+        if (c.typeName) {
+          return c.typeName.trim().toLowerCase() === normNewType;
+        }
+        return false;
+      });
+    } else if (!categoryTypesLoaded) {
+      sourceCats = [];
+    } else {
+      sourceCats = categoriesList;
+    }
 
     const map = new Map();
     sourceCats.forEach((c) => {
@@ -2237,7 +2359,7 @@ export const RecipeAllocation = () => {
       }
     });
     return Array.from(map.values());
-  }, [categoriesList, categoryTypes, newMatType]);
+  }, [categoriesList, categoriesByType, categoryTypes, categoryTypesLoaded, newMatType]);
 
   const isAllCategoriesSelected = useMemo(
     () =>
@@ -2253,7 +2375,7 @@ export const RecipeAllocation = () => {
   }, []);
 
   // Load items when categories change:
-  // - All Categories selected -> paginated getAllRawMaterialItems (pageSize = 20) + server search
+  // - All Categories selected -> paginated getAllRawMaterialItems (for Raw Material) or getRawMaterialByCategory for active type categories
   // - Specific category/categories selected -> getRawMaterialByCategory with cat_id_list
   useEffect(() => {
     let isMounted = true;
@@ -2270,9 +2392,11 @@ export const RecipeAllocation = () => {
     }
 
     const searchTerm = materialSearch.trim();
-    const catKey = isAllCategoriesSelected
-      ? `ALL::${searchTerm}`
-      : `CAT:${selectedCategoryIds.join(',')}`;
+    const isRawType = String(newMatType || '').toLowerCase().includes('raw');
+    const catKey =
+      isAllCategoriesSelected && isRawType
+        ? `ALL::${searchTerm}`
+        : `CAT:${newMatType}:${selectedCategoryIds.join(',')}`;
     materialFetchKeyRef.current = catKey;
     loadingMoreMaterialsRef.current = false;
     setMaterialPage(1);
@@ -2282,7 +2406,7 @@ export const RecipeAllocation = () => {
     const loadItems = async () => {
       setLoadingCategoryRM(true);
       try {
-        if (isAllCategoriesSelected) {
+        if (isAllCategoriesSelected && isRawType) {
           const res = await getAllRawMaterialItems(
             0,
             0,
@@ -2350,6 +2474,7 @@ export const RecipeAllocation = () => {
     selectedCategoryIds,
     isAllCategoriesSelected,
     materialSearch,
+    newMatType,
     distinctCategories,
     organizationId,
     subOutletId,
@@ -2465,7 +2590,13 @@ export const RecipeAllocation = () => {
       setNewMatCatId(matched.rawMaterialCatId || matched.catId || matched.category?.id || 0);
       setNewMatRate(matched.rate || matched.supplierRate || matched.lastPurchaseRate || 0);
 
-      let resolvedUomId = Number(matched.uomId || matched.unitId || matched.unit?.id || 0);
+      let resolvedUomId = Number(
+        matched.uomId ||
+        matched.unitId ||
+        matched.unit?.id ||
+        (typeof matched.unit === 'number' ? matched.unit : 0) ||
+        0
+      );
       if (!resolvedUomId) {
         const foundFallback =
           allRawMaterials.find(
@@ -2478,12 +2609,19 @@ export const RecipeAllocation = () => {
           resolvedUomId = Number(foundFallback.uomId || foundFallback.unitId || 0);
         }
       }
-      if (!resolvedUomId && (matched.uomName || matched.unitName || matched.baseUom)) {
-        resolvedUomId = getUnitIdByNameOrSymbol(matched.uomName || matched.unitName || matched.baseUom);
+      const resolvedUomLabel =
+        matched.explicitUomName ||
+        (resolvedUomId > 0 ? getUnitNameById(resolvedUomId) : '') ||
+        matched.uomName ||
+        matched.unitName ||
+        matched.baseUom ||
+        '';
+      if (!resolvedUomId && resolvedUomLabel) {
+        resolvedUomId = getUnitIdByNameOrSymbol(resolvedUomLabel);
       }
       setNewMatUnitId(resolvedUomId);
-      if (matched.uomName || matched.unitName || matched.baseUom) {
-        setNewMatUom(matched.uomName || matched.unitName || matched.baseUom);
+      if (resolvedUomLabel) {
+        setNewMatUom(resolvedUomLabel);
       }
     } else {
       setNewMatId(0);
@@ -2849,7 +2987,7 @@ export const RecipeAllocation = () => {
     [getUnitIdByNameOrSymbol, mapRawMaterialsFromCosting]
   );
 
-  // Trigger getRecipeCosting when Actual PAX or Total Planned Qty is updated
+  // Trigger calculatePortion when Actual PAX or Total Planned Qty is updated
   const fetchRecipeCostingScaling = useCallback(
     async (recipeId, { source, value }) => {
       const num = Number(value);
@@ -2863,64 +3001,80 @@ export const RecipeAllocation = () => {
       );
 
       try {
-        const pricingBasisParam = currentRecipe.rateSource || 'LAST_PURCHASE';
-        const portionVal = Number(currentRecipe.portionSize) || 0;
-        const unitIdParam =
+        const portionVal =
+          Number(currentRecipe.portionSize) || Number(currentRecipe.portionQuantity) || 0;
+        const portionSymbol = getShortUnit(
+          currentRecipe.perPersonConsumptionUnitSymbol ||
+          currentRecipe.portionUnitSymbol ||
+          currentRecipe.portionUnitName ||
+          'g'
+        );
+        const weightSymbol = extractWeightUnitSymbol(currentRecipe);
+        const [unitIdParam, weightUnitId] = await Promise.all([
           extractPortionUnitId(currentRecipe) ||
-          getUnitIdByNameOrSymbol(currentRecipe.portionUnitName) ||
-          null;
-        const weightUnitId =
+          getUnitIdByNameOrSymbol(portionSymbol) ||
+          (portionVal > 0 ? resolveRawMaterialUnitIdBySymbol(portionSymbol) : null),
           extractWeightUnitId(currentRecipe) ||
-          getUnitIdByNameOrSymbol(currentRecipe.unitName) ||
-          null;
+          getUnitIdByNameOrSymbol(weightSymbol) ||
+          (source !== 'pax' ? resolveRawMaterialUnitIdBySymbol(weightSymbol) : null),
+        ]);
 
-        const queryParams = {
-          isLpgRequired: false,
-          isOtherCostRequired: false,
-          isPerPersonConsumptionBasedCalculate: true,
-          materialCenterOrgId: Number(organizationId),
-          organizationId: Number(organizationId),
-          pricingBasis: pricingBasisParam,
-          ...(portionVal > 0
-            ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
-            : {}),
-          ...(unitIdParam ? { perPersonPortionUnitId: Number(unitIdParam) } : {}),
-          ...(source === 'pax'
-            ? { targetPax: num }
-            : {
-              targetWeight: num,
-              ...(weightUnitId ? { targetWeightUnitId: Number(weightUnitId) } : {}),
-            }),
+        const resolvedPax =
+          source === 'pax'
+            ? num
+            : Number(currentRecipe.actualPax) || Number(currentRecipe.plannedPax) || 0;
+        const orgId = Number(
+          organizationId ||
+          currentRecipe.allocations?.[0]?.destinationOrganizationId ||
+          0
+        );
+
+        const payload = {
+          kitchenMenuItemId: Number(currentRecipe.kitchenMenuItemId),
+          ...(currentRecipe.recipeHeaderId ? { recipeHeaderId: Number(currentRecipe.recipeHeaderId) } : {}),
+          ...(orgId > 0 ? { organizationId: orgId } : {}),
           ...(subOutletId && Number(subOutletId) > 0
-            ? {
-              subOutletId: Number(subOutletId),
-              materialCenterSubOutletId: Number(subOutletId),
-            }
+            ? { subOutletId: Number(subOutletId) }
             : {}),
+          ...(resolvedPax > 0 ? { pax: resolvedPax } : {}),
+          ...(source === 'pax'
+            ? portionVal > 0
+              ? {
+                portionQuantity: portionVal,
+                ...(unitIdParam ? { portionUnitId: Number(unitIdParam) } : {}),
+                portionUnitSymbol: portionSymbol,
+              }
+              : {}
+            : {
+              totalWeight: num,
+              ...(weightUnitId ? { totalWeightUnitId: Number(weightUnitId) } : {}),
+              totalWeightUnitSymbol: weightSymbol,
+            }),
         };
 
-        const res = await getRecipeCosting(currentRecipe.kitchenMenuItemId, queryParams);
-        const cData = res?.data?.data ?? res?.data;
-        if (!cData) {
+        const res = await calculatePortion(payload);
+        const rData = res?.data?.data ?? res?.data;
+        if (!rData) {
           setRecipes((prev) =>
             prev.map((r) => (r.id === recipeId ? { ...r, loadingCosting: false } : r))
           );
           return;
         }
 
+        const respQty = rData.totalWeight?.quantity ?? rData.scaledWeight;
         const updatedWeightUnitId =
-          extractWeightUnitId(cData) || extractWeightUnitId(currentRecipe);
+          rData.totalWeight?.unitId ||
+          rData.scaledWeightUnitId ||
+          extractWeightUnitId(rData) ||
+          extractWeightUnitId(currentRecipe);
         const updatedWeightSymbol = getShortUnit(
-          cData.scaledWeightUnitSymbol ||
-          cData.displayScaledWeightUnitSymbol ||
-          cData.uomSymbol ||
+          rData.totalWeight?.unitSymbol ||
+          rData.scaledWeightUnitSymbol ||
+          rData.displayScaledWeightUnitSymbol ||
+          rData.uomSymbol ||
           currentRecipe.uomSymbol ||
           currentRecipe.unitName
         );
-        const resolvedPax =
-          source === 'weight' && cData.scaledPax != null
-            ? Number(cData.scaledPax)
-            : Number(currentRecipe.actualPax) || 1;
 
         setRecipes((prev) =>
           prev.map((r) => {
@@ -2928,7 +3082,6 @@ export const RecipeAllocation = () => {
 
             const patch = {
               loadingCosting: false,
-              recipeCostingData: cData,
               ...(updatedWeightUnitId
                 ? { scaledWeightUnitId: updatedWeightUnitId, unitId: updatedWeightUnitId }
                 : {}),
@@ -2937,39 +3090,23 @@ export const RecipeAllocation = () => {
                 : {}),
             };
 
-            if (cData.costPerPerson !== undefined && cData.costPerPerson !== null) {
-              patch.costPerPortion = Number(cData.costPerPerson) || 0;
+            const respCost = rData.costPerPerson ?? rData.costPerPortion;
+            if (respCost !== undefined && respCost !== null) {
+              patch.costPerPortion = Number(respCost) || 0;
             }
 
-            // Do not overwrite the field the user is typing in
-            if (source === 'pax' && cData.scaledWeight != null) {
-              patch.totalPlannedQty = String(cData.scaledWeight);
-              patch.plannedQty = Number(cData.scaledWeight) || 0;
-              patch.expectedQty = Number(cData.scaledWeight) || 0;
-            }
-            if (source === 'weight' && cData.scaledPax != null) {
-              patch.actualPax = String(cData.scaledPax);
-              patch.plannedPax = Number(cData.scaledPax) || 0;
-            }
-
-            if (Array.isArray(cData.ingredients)) {
-              patch.rawMaterials = mapRawMaterialsFromCosting(
-                cData.ingredients,
-                pricingBasisParam,
-                resolvedPax,
-                r.rawMaterials,
-                r
-              );
-            }
-
-            const rawCaptainRecipes = cData.captainRecipes || cData.captainReceipes;
-            if (Array.isArray(rawCaptainRecipes)) {
-              patch.captainRecipes = mapCaptainRecipesFromCosting(
-                rawCaptainRecipes,
-                pricingBasisParam,
-                resolvedPax,
-                r.captainRecipes,
-                r
+            if (source === 'pax' && respQty != null) {
+              const nextTotalQty = roundAllocValue(Number(respQty), 3);
+              patch.totalPlannedQty = String(nextTotalQty);
+              patch.plannedQty = nextTotalQty;
+              patch.expectedQty = nextTotalQty;
+            } else if (source !== 'pax') {
+              Object.assign(
+                patch,
+                extractCalculatedPortionPatch(
+                  rData,
+                  r.perPersonConsumptionUnitSymbol || r.portionUnitSymbol || r.portionUnitName || portionSymbol
+                )
               );
             }
 
@@ -2977,19 +3114,13 @@ export const RecipeAllocation = () => {
           })
         );
       } catch (err) {
-        console.error('Failed to scale recipe costing:', err);
+        console.error('Failed to calculate portion:', err);
         setRecipes((prev) =>
           prev.map((r) => (r.id === recipeId ? { ...r, loadingCosting: false } : r))
         );
       }
     },
-    [
-      organizationId,
-      subOutletId,
-      getUnitIdByNameOrSymbol,
-      mapRawMaterialsFromCosting,
-      mapCaptainRecipesFromCosting,
-    ]
+    [organizationId, subOutletId, getUnitIdByNameOrSymbol]
   );
 
   // Trigger calculatePortion when destination Planned PAX or Planned Qty is updated
@@ -3005,24 +3136,35 @@ export const RecipeAllocation = () => {
       const destOrgId = Number(currentAlloc.destinationOrganizationId || organizationId);
       if (!destOrgId) return;
 
-      const weightUnitId =
-        extractWeightUnitId(currentRecipe) ||
-        getUnitIdByNameOrSymbol(currentRecipe.unitName) ||
-        null;
       const weightUnitSymbol = extractWeightUnitSymbol(currentRecipe);
       const portionQty =
         Number(currentRecipe.portionSize) || Number(currentAlloc.portionSize) || 0;
-      const portionUnitId =
+      const portionUnitSymbol = getShortUnit(
+        currentRecipe.perPersonConsumptionUnitSymbol ||
+        currentRecipe.portionUnitSymbol ||
+        currentRecipe.portionUnitName ||
+        currentAlloc.portionUnitName ||
+        'g'
+      );
+      const [portionUnitId, weightUnitId] = await Promise.all([
         extractPortionUnitId(currentRecipe) ||
         Number(currentAlloc.portionUnitId) ||
-        getUnitIdByNameOrSymbol(currentRecipe.portionUnitName || currentAlloc.portionUnitName) ||
-        null;
-      const portionUnitSymbol = getShortUnit(
-        currentRecipe.portionUnitName || currentAlloc.portionUnitName || 'g'
-      );
+        getUnitIdByNameOrSymbol(
+          currentRecipe.perPersonConsumptionUnitSymbol ||
+          currentRecipe.portionUnitSymbol ||
+          currentRecipe.portionUnitName ||
+          currentAlloc.portionUnitName ||
+          portionUnitSymbol
+        ) ||
+        (portionQty > 0 ? resolveRawMaterialUnitIdBySymbol(portionUnitSymbol) : null),
+        extractWeightUnitId(currentRecipe) ||
+        getUnitIdByNameOrSymbol(currentRecipe.unitName || weightUnitSymbol) ||
+        (source === 'plannedQty' ? resolveRawMaterialUnitIdBySymbol(weightUnitSymbol) : null),
+      ]);
 
       const payload = {
         kitchenMenuItemId: Number(currentRecipe.kitchenMenuItemId),
+        ...(currentRecipe.recipeHeaderId ? { recipeHeaderId: Number(currentRecipe.recipeHeaderId) } : {}),
         organizationId: destOrgId,
         ...(currentAlloc.destinationSubOutletId && Number(currentAlloc.destinationSubOutletId) > 0
           ? { subOutletId: Number(currentAlloc.destinationSubOutletId) }
@@ -3067,52 +3209,88 @@ export const RecipeAllocation = () => {
         const rData = res?.data?.data ?? res?.data;
         if (!rData) return patchAlloc({ loadingCost: false });
 
-        const respPax = rData.pax;
         const respQty = rData.totalWeight?.quantity;
 
-        patchAlloc((latestRecipe) => {
-          const patch = { loadingCost: false };
+        setRecipes((prev) =>
+          prev.map((r) => {
+            if (r.id !== recipeId) return r;
+            const allocs = r.allocations || [];
+            const poolAlloc = findPoolAllocation(allocs, allocId, organizationId, subOutletId);
+            const itemTotalPax = Number(r.actualPax) || Number(r.plannedPax) || 0;
+            const itemTotalQty = Number(r.totalPlannedQty) || Number(r.plannedQty) || 0;
 
-          if (source === 'plannedQty' && respPax != null) {
-            const itemTotalPax =
-              Number(latestRecipe.actualPax) || Number(latestRecipe.plannedPax) || 0;
-            const otherPaxSum = (latestRecipe.allocations || [])
-              .filter((a) => a.id !== allocId)
-              .reduce((sum, a) => sum + (Number(a.allocatedPax) || 0), 0);
-            const maxAllowedPax =
-              itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
-            const finalPax =
-              maxAllowedPax != null && Number(respPax) > maxAllowedPax
-                ? maxAllowedPax
-                : Number(respPax);
-            patch.allocatedPax = String(finalPax);
-          }
+            let finalQty = null;
+            let nextPoolQty = null;
+            if (source !== 'plannedQty' && respQty != null) {
+              const otherNonPoolQtySum = allocs
+                .filter((a) => a.id !== allocId && (!poolAlloc || a.id !== poolAlloc.id))
+                .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
+              const maxAllowedQty =
+                itemTotalQty > 0 ? Math.max(0, roundAllocValue(itemTotalQty - otherNonPoolQtySum, 3)) : null;
+              finalQty =
+                maxAllowedQty != null && Number(respQty) > maxAllowedQty
+                  ? maxAllowedQty
+                  : Number(respQty);
+              if (poolAlloc && itemTotalQty > 0) {
+                const oldPoolQty = Number(poolAlloc.allocatedQty) || 0;
+                const totalPaxAfter = allocs.reduce(
+                  (sum, a) => sum + (Number(a.allocatedPax) || 0),
+                  0
+                );
+                const paxBalanced = itemTotalPax > 0 && Math.abs(totalPaxAfter - itemTotalPax) < 0.01;
+                const qtyOverflow = oldPoolQty + otherNonPoolQtySum + finalQty > itemTotalQty;
+                if (paxBalanced || qtyOverflow) {
+                  nextPoolQty = Math.max(
+                    0,
+                    roundAllocValue(itemTotalQty - otherNonPoolQtySum - finalQty, 3)
+                  );
+                }
+              }
+            }
 
-          if (source !== 'plannedQty' && respQty != null) {
-            const itemTotalQty =
-              Number(latestRecipe.totalPlannedQty) || Number(latestRecipe.plannedQty) || 0;
-            const otherQtySum = (latestRecipe.allocations || [])
-              .filter((a) => a.id !== allocId)
-              .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
-            const maxAllowedQty =
-              itemTotalQty > 0
-                ? Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)))
-                : null;
-            const finalQty =
-              maxAllowedQty != null && Number(respQty) > maxAllowedQty
-                ? maxAllowedQty
-                : Number(respQty);
-            patch.allocatedQty = String(finalQty);
-          }
+            const nextAllocs = allocs.map((a) => {
+              if (a.id === allocId) {
+                return {
+                  ...a,
+                  loadingCost: false,
+                  ...(finalQty != null ? { allocatedQty: String(finalQty) } : {}),
+                };
+              }
+              if (poolAlloc && a.id === poolAlloc.id) {
+                return {
+                  ...a,
+                  ...(nextPoolQty != null ? { allocatedQty: String(nextPoolQty) } : {}),
+                };
+              }
+              return a;
+            });
 
-          return patch;
-        });
+            const headerPatch = {};
+            if (source !== 'plannedQty' && itemTotalQty <= 0 && finalQty != null) {
+              const nextAllocatedTotal = roundAllocValue(
+                nextAllocs.reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0),
+                3
+              );
+              if (nextAllocatedTotal > 0) {
+                headerPatch.totalPlannedQty = String(nextAllocatedTotal);
+                headerPatch.plannedQty = nextAllocatedTotal;
+                headerPatch.expectedQty = nextAllocatedTotal;
+              }
+            }
+
+            return {
+              ...r,
+              ...headerPatch,
+              allocations: nextAllocs,
+            };
+          })
+        );
       } catch (err) {
         console.error('Failed to calculate portion:', err);
         patchAlloc({ loadingCost: false });
       }
     },
-    [organizationId, getUnitIdByNameOrSymbol]
+    [organizationId, subOutletId, getUnitIdByNameOrSymbol]
   );
 
   // Recipe attribute updates
@@ -3187,17 +3365,31 @@ export const RecipeAllocation = () => {
 
   const handlePortionChange = (recipeId, val) => {
     const pSize = Number(val) || 0;
+    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+    const paxVal = Number(currentRecipe?.actualPax) || Number(currentRecipe?.plannedPax) || 0;
+
     setRecipes((prev) =>
-      prev.map((r) => {
-        if (r.id !== recipeId) return r;
-        const autoQty = Number(((Number(r.actualPax) || 0) * pSize).toFixed(3));
-        return {
-          ...r,
-          portionSize: val,
-          totalPlannedQty: autoQty > 0 ? autoQty : r.totalPlannedQty,
-        };
-      })
+      prev.map((r) =>
+        r.id === recipeId
+          ? {
+            ...r,
+            portionSize: val,
+            portionQuantity: val,
+          }
+          : r
+      )
     );
+
+    const portionKey = `${recipeId}-portion`;
+    if (recipeCostingTimersRef.current[portionKey]) {
+      clearTimeout(recipeCostingTimersRef.current[portionKey]);
+    }
+
+    if (val !== '' && pSize > 0 && paxVal > 0) {
+      recipeCostingTimersRef.current[portionKey] = setTimeout(() => {
+        fetchRecipeCostingScaling(recipeId, { source: 'pax', value: paxVal });
+      }, 500);
+    }
   };
 
   const handleRateSourceChange = (recipeId, val) => {
@@ -3366,7 +3558,7 @@ export const RecipeAllocation = () => {
       }
 
       const cData = item.costingData || {};
-      const portionSize = Number(cData.perPersonConsumptionQuantity ?? 0.1) || 0.1;
+      const portionSize = Number(cData.perPersonConsumptionQuantity ?? 0) || 0;
       const portionUnitName = getShortUnit(
         cData.perPersonConsumptionUnitSymbol || cData.uomSymbol || 'kg'
       );
@@ -3396,6 +3588,7 @@ export const RecipeAllocation = () => {
         productionPlanItemId: 0,
         menuPlanDayItemId: 0,
         kitchenMenuItemId: kId,
+        recipeHeaderId: item.recipeHeaderId ? Number(item.recipeHeaderId) : null,
         isAddedFromProduction: true,
         changeType: 'ADDED_IN_PRODUCTION',
         mealSlotId: Number(mealSlotId || 0),
@@ -3592,9 +3785,52 @@ export const RecipeAllocation = () => {
       );
     };
 
-    const retainedList = existingList.filter(
-      (r) => !isInTargetCategory(r) || chosenIdSet.has(Number(r.kitchenMenuItemId))
-    );
+    const chosenById = new Map(normalizedChosen.map((it) => [Number(it.id), it]));
+
+    const retainedList = existingList
+      .filter((r) => !isInTargetCategory(r) || chosenIdSet.has(Number(r.kitchenMenuItemId)))
+      .map((r) => {
+        if (!isInTargetCategory(r)) return r;
+        const chosenIt = chosenById.get(Number(r.kitchenMenuItemId));
+        const nextHeaderId = chosenIt?.recipeHeaderId ? Number(chosenIt.recipeHeaderId) : null;
+        const prevHeaderId = r.recipeHeaderId ? Number(r.recipeHeaderId) : null;
+        if (!nextHeaderId || nextHeaderId === prevHeaderId) return r;
+
+        const cData = chosenIt.costingData || {};
+        const portionSize = Number(cData.perPersonConsumptionQuantity ?? r.portionSize ?? 0) || 0;
+        const pax = Number(r.actualPax || r.plannedPax || modalState.pax || 0);
+        const scaledWeight =
+          cData.scaledWeight != null
+            ? Number(cData.scaledWeight) || 0
+            : Number((pax * portionSize).toFixed(3));
+        const costPerPortion = Number(cData.costPerPerson ?? chosenIt.price ?? r.costPerPortion ?? 0) || 0;
+        const rateSource = r.rateSource || modalState.rateSource || 'LAST_PURCHASE';
+
+        return {
+          ...r,
+          recipeHeaderId: nextHeaderId,
+          portionSize,
+          totalPlannedQty: scaledWeight,
+          plannedQty: scaledWeight,
+          expectedQty: scaledWeight,
+          costPerPortion,
+          recipeCostingData: cData,
+          rawMaterials: mapRawMaterialsFromCosting(
+            cData?.ingredients || cData?.rawMaterials || [],
+            rateSource,
+            pax,
+            [],
+            r
+          ),
+          captainRecipes: mapCaptainRecipesFromCosting(
+            cData?.captainRecipes || [],
+            rateSource,
+            pax,
+            [],
+            r
+          ),
+        };
+      });
     const removedCount = existingList.length - retainedList.length;
 
     const { newRecipes } = buildNewRecipesForAllocation({
@@ -3607,7 +3843,8 @@ export const RecipeAllocation = () => {
       mealSlotId: modalState.slotObj?.daySlotId || 0,
     });
 
-    if (removedCount === 0 && newRecipes.length === 0) {
+    const headerChanged = retainedList.some((r, idx) => r !== existingList[idx]);
+    if (removedCount === 0 && newRecipes.length === 0 && !headerChanged) {
       return;
     }
 
@@ -3653,37 +3890,63 @@ export const RecipeAllocation = () => {
   };
 
   // Allocation updates for a specific recipe
-  const handleAllocPaxChange = (recipeId, allocId, val) => {
+  const handleAllocFieldChange = (recipeId, allocId, val, field) => {
     if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
 
-    const valNum = Number(val) || 0;
+    const cleanVal = stripLeadingZeros(val);
+    const valNum = Number(cleanVal) || 0;
+    const isPax = field === 'allocatedPax';
+    const companionField = isPax ? 'allocatedQty' : 'allocatedPax';
+    const decimals = isPax ? 2 : 3;
+    const companionDecimals = isPax ? 3 : 2;
     const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
     const currentAllocs = currentRecipe?.allocations || [];
+    const poolAlloc = findPoolAllocation(currentAllocs, allocId, organizationId, subOutletId);
 
-    if (val !== '' && valNum > 0) {
-      const itemTotalPax =
-        Number(currentRecipe?.actualPax) || Number(currentRecipe?.plannedPax) || 0;
+    const itemTotal = isPax
+      ? Number(currentRecipe?.actualPax) || Number(currentRecipe?.plannedPax) || 0
+      : Number(currentRecipe?.totalPlannedQty) || Number(currentRecipe?.plannedQty) || 0;
 
-      if (itemTotalPax <= 0) {
-        notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
+    if (cleanVal !== '' && valNum > 0) {
+      if (itemTotal <= 0) {
+        if (isPax) {
+          notify.warning('Please enter Actual PAX for the recipe before allocating destination PAX.');
+        } else {
+          notify.error(
+            'Please enter Total Planned Quantity for the recipe before allocating destination quantity.'
+          );
+        }
         return;
       }
 
-      const otherPaxSum = currentAllocs
-        .filter((a) => a.id !== allocId)
-        .reduce((sum, a) => sum + (Number(a.allocatedPax) || 0), 0);
+      const otherNonPoolSum = currentAllocs
+        .filter((a) => a.id !== allocId && (!poolAlloc || a.id !== poolAlloc.id))
+        .reduce((sum, a) => sum + (Number(a[field]) || 0), 0);
 
-      const maxAllowedPax = Math.max(0, itemTotalPax - otherPaxSum);
+      const maxAllowed = Math.max(0, roundAllocValue(itemTotal - otherNonPoolSum, decimals));
 
-      if (valNum > maxAllowedPax) {
-        if (otherPaxSum > 0) {
-          notify.error(
-            `Remaining PAX is ${maxAllowedPax}. ${val} is not valid (Actual PAX: ${itemTotalPax}).`
-          );
+      if (valNum > maxAllowed) {
+        if (isPax) {
+          if (otherNonPoolSum > 0) {
+            notify.error(
+              `Remaining PAX is ${maxAllowed}. ${cleanVal} is not valid (Actual PAX: ${itemTotal}).`
+            );
+          } else {
+            notify.error(
+              `Entered destination PAX (${cleanVal}) exceeds Actual PAX (${itemTotal}). Remaining PAX is ${maxAllowed}.`
+            );
+          }
         } else {
-          notify.error(
-            `Entered destination PAX (${val}) exceeds Actual PAX (${itemTotalPax}). Remaining PAX is ${maxAllowedPax}.`
-          );
+          const qtyUnit = extractWeightUnitSymbol(currentRecipe);
+          if (otherNonPoolSum > 0) {
+            notify.error(
+              `Remaining quantity is ${maxAllowed} ${qtyUnit}. ${cleanVal} is not valid (Total Planned Quantity: ${itemTotal} ${qtyUnit}).`
+            );
+          } else {
+            notify.error(
+              `Entered destination quantity (${cleanVal} ${qtyUnit}) exceeds Total Planned Quantity (${itemTotal} ${qtyUnit}). Remaining quantity is ${maxAllowed} ${qtyUnit}.`
+            );
+          }
         }
         return;
       }
@@ -3692,71 +3955,77 @@ export const RecipeAllocation = () => {
     setRecipes((prev) =>
       prev.map((r) => {
         if (r.id !== recipeId) return r;
-        const updatedAllocs = r.allocations.map((a) =>
-          a.id === allocId ? { ...a, allocatedPax: val } : a
-        );
-        return { ...r, allocations: updatedAllocs };
-      })
-    );
+        const allocs = r.allocations || [];
+        const latestPool = findPoolAllocation(allocs, allocId, organizationId, subOutletId);
+        const targetAlloc = allocs.find((a) => a.id === allocId);
+        const oldVal = Number(targetAlloc?.[field]) || 0;
+        const latestItemTotal = isPax
+          ? Number(r.actualPax) || Number(r.plannedPax) || 0
+          : Number(r.totalPlannedQty) || Number(r.plannedQty) || 0;
+        const latestCompanionTotal = isPax
+          ? Number(r.totalPlannedQty) || Number(r.plannedQty) || 0
+          : Number(r.actualPax) || Number(r.plannedPax) || 0;
 
-    const timerKey = `${recipeId}-${allocId}`;
-    if (allocPortionTimersRef.current[timerKey]) {
-      clearTimeout(allocPortionTimersRef.current[timerKey]);
-    }
-
-    if (val !== '' && valNum > 0) {
-      allocPortionTimersRef.current[timerKey] = setTimeout(() => {
-        fetchAllocationPortion(recipeId, allocId, 'plannedPax', val);
-      }, 500);
-    }
-  };
-
-  const handleAllocQtyChange = (recipeId, allocId, val) => {
-    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
-
-    const valNum = Number(val) || 0;
-    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
-    const currentAllocs = currentRecipe?.allocations || [];
-
-    if (val !== '' && valNum > 0) {
-      const itemTotalQty =
-        Number(currentRecipe?.totalPlannedQty) || Number(currentRecipe?.plannedQty) || 0;
-      const qtyUnit = extractWeightUnitSymbol(currentRecipe);
-
-      if (itemTotalQty <= 0) {
-        notify.error(
-          'Please enter Total Planned Quantity for the recipe before allocating destination quantity.'
-        );
-        return;
-      }
-
-      const otherQtySum = currentAllocs
-        .filter((a) => a.id !== allocId)
-        .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
-
-      const maxAllowedQty = Math.max(0, Number((itemTotalQty - otherQtySum).toFixed(3)));
-
-      if (valNum > maxAllowedQty) {
-        if (otherQtySum > 0) {
-          notify.error(
-            `Remaining quantity is ${maxAllowedQty} ${qtyUnit}. ${val} is not valid (Total Planned Quantity: ${itemTotalQty} ${qtyUnit}).`
-          );
-        } else {
-          notify.error(
-            `Entered destination quantity (${val} ${qtyUnit}) exceeds Total Planned Quantity (${itemTotalQty} ${qtyUnit}). Remaining quantity is ${maxAllowedQty} ${qtyUnit}.`
-          );
+        let nextPoolVal = null;
+        let nextPoolCompanion = null;
+        if (latestPool && latestItemTotal > 0) {
+          const otherNonPoolSum = allocs
+            .filter((a) => a.id !== allocId && a.id !== latestPool.id)
+            .reduce((sum, a) => sum + (Number(a[field]) || 0), 0);
+          const oldPoolVal = Number(latestPool[field]) || 0;
+          const computed = computePoolAdjustment({
+            oldVal,
+            newVal: valNum,
+            otherNonPoolSum,
+            oldPoolVal,
+            itemTotal: latestItemTotal,
+            decimals,
+          });
+          if (computed !== oldPoolVal) {
+            nextPoolVal = computed;
+            if (isPax && latestCompanionTotal > 0) {
+              const oldPoolCompanion = Number(latestPool[companionField]) || 0;
+              const wasBalanced =
+                Math.abs(oldPoolVal + otherNonPoolSum + oldVal - latestItemTotal) < 0.01;
+              nextPoolCompanion =
+                !wasBalanced && oldPoolVal > 0
+                  ? Math.max(
+                    0,
+                    roundAllocValue(oldPoolCompanion * (computed / oldPoolVal), companionDecimals)
+                  )
+                  : Math.max(
+                    0,
+                    roundAllocValue(
+                      latestCompanionTotal * (computed / latestItemTotal),
+                      companionDecimals
+                    )
+                  );
+            }
+          }
         }
-        return;
-      }
-    }
 
-    setRecipes((prev) =>
-      prev.map((r) => {
-        if (r.id !== recipeId) return r;
-        const updatedAllocs = r.allocations.map((a) =>
-          a.id === allocId ? { ...a, allocatedQty: val } : a
-        );
-        return { ...r, allocations: updatedAllocs };
+        return {
+          ...r,
+          allocations: allocs.map((a) => {
+            if (a.id === allocId) {
+              return {
+                ...a,
+                [field]: cleanVal,
+                ...(isPax && valNum <= 0 ? { [companionField]: '0' } : {}),
+              };
+            }
+            if (latestPool && a.id === latestPool.id && nextPoolVal != null) {
+              return {
+                ...a,
+                [field]: String(nextPoolVal),
+                ...(nextPoolCompanion != null
+                  ? { [companionField]: String(nextPoolCompanion) }
+                  : {}),
+              };
+            }
+            return a;
+          }),
+        };
       })
     );
 
@@ -3765,12 +4034,18 @@ export const RecipeAllocation = () => {
       clearTimeout(allocPortionTimersRef.current[timerKey]);
     }
 
-    if (val !== '' && valNum > 0) {
+    if (isPax && cleanVal !== '' && valNum > 0) {
       allocPortionTimersRef.current[timerKey] = setTimeout(() => {
-        fetchAllocationPortion(recipeId, allocId, 'plannedQty', val);
+        fetchAllocationPortion(recipeId, allocId, 'plannedPax', cleanVal);
       }, 500);
     }
   };
+
+  const handleAllocPaxChange = (recipeId, allocId, val) =>
+    handleAllocFieldChange(recipeId, allocId, val, 'allocatedPax');
+
+  const handleAllocQtyChange = (recipeId, allocId, val) =>
+    handleAllocFieldChange(recipeId, allocId, val, 'allocatedQty');
 
   const toggleAllocTransfer = (recipeId, allocId) => {
     setRecipes((prev) =>
@@ -3918,7 +4193,7 @@ export const RecipeAllocation = () => {
 
     const formattedItems = recipes.map((r) => {
       const itemMealTypeId = Number(r.mealTypeId || primaryMealTypeId || 0);
-      const itemPortionSize = Number(r.portionSize || 0.1);
+      const itemPortionSize = Number(r.portionSize || 0);
       const itemPortionUnitId = Number(r.portionUnitId || r.unitId || 0);
       const itemUnitId = Number(r.unitId || r.portionUnitId || 0);
       const itemId = Number(r.rawId || (typeof r.id === 'number' ? r.id : 0) || r.productionPlanItemId || 0) || 0;
@@ -4012,7 +4287,12 @@ export const RecipeAllocation = () => {
         captainRecipes: itemCaptainRecipes,
         expectedQty: Number(r.expectedQty || r.totalPlannedQty || 0),
         id: itemId,
+        isAddedFromProduction:
+          Boolean(r.isAddedFromProduction) ||
+          String(r.changeType || '').toUpperCase().includes('ADDED'),
+        isRemovedInProduction: Boolean(r.isRemovedInProduction),
         kitchenMenuItemId: Number(r.kitchenMenuItemId || 0),
+        ...(Number(r.recipeHeaderId) > 0 ? { recipeHeaderId: Number(r.recipeHeaderId) } : {}),
         mealSlotId: Number(r.mealSlotId || 0),
         mealStructureDetailId: Number(r.mealStructureDetailId || 0),
         mealStructureId: Number(r.mealStructureId || 0),
@@ -4280,6 +4560,7 @@ export const RecipeAllocation = () => {
         syncSavedPlanIds(savedData);
       }
       notify.success('Production plan recipe allocations saved as draft.');
+      navigate('/production/plans');
     } catch (err) {
       console.error('Failed to save draft:', err);
       notify.error(err?.response?.data?.message || 'Failed to save production plan draft.');
@@ -4659,428 +4940,427 @@ export const RecipeAllocation = () => {
                   <>
                     {filteredRecipes.map((recipe) => {
                       const isExpanded = expandedRecipeId === recipe.id;
-                    const allocatedQtySum = (recipe.allocations || []).reduce(
-                      (sum, a) => sum + (Number(a.allocatedQty) || 0),
-                      0
-                    );
-                    const allocPaxSum = (recipe.allocations || []).reduce(
-                      (sum, a) => sum + (Number(a.allocatedPax) || 0),
-                      0
-                    );
-                    const actualPaxNum = Number(recipe.actualPax) || 0;
-                    const isPaxExceeded = actualPaxNum > 0 && allocPaxSum > actualPaxNum;
+                      const allocatedQtySum = (recipe.allocations || []).reduce(
+                        (sum, a) => sum + (Number(a.allocatedQty) || 0),
+                        0
+                      );
+                      const allocPaxSum = (recipe.allocations || []).reduce(
+                        (sum, a) => sum + (Number(a.allocatedPax) || 0),
+                        0
+                      );
+                      const actualPaxNum = Number(recipe.actualPax) || 0;
+                      const isPaxExceeded = actualPaxNum > 0 && allocPaxSum > actualPaxNum;
 
-                    return (
-                      <React.Fragment key={recipe.id}>
-                        <tr
-                          className={`transition ${
-                            recipe.isAddedFromProduction ||
-                            String(recipe.changeType || '').toUpperCase().includes('ADDED')
+                      return (
+                        <React.Fragment key={recipe.id}>
+                          <tr
+                            className={`transition ${recipe.isAddedFromProduction ||
+                              String(recipe.changeType || '').toUpperCase().includes('ADDED')
                               ? 'bg-emerald-50/35 hover:bg-emerald-50/60'
                               : 'hover:bg-slate-50/50'
-                          }`}
-                        >
-                          {/* Category Badge */}
-                          <td className="py-3.5 px-3">
-                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
-                              {recipe.recipeCategoryName || 'General'}
-                            </span>
-                          </td>
-
-                          {/* Recipe Name + Expand Toggle */}
-                          <td className="py-3.5 px-3">
-                            <button
-                              type="button"
-                              onClick={() => toggleExpand(recipe.id)}
-                              className="group flex items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer focus:outline-none"
-                              title="Click to view destination allocations"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-bold text-gray-900 group-hover:text-[#084E92] transition-colors text-xs">
-                                    {recipe.recipeName}
-                                  </span>
-                                  {(recipe.isAddedFromProduction ||
-                                    String(recipe.changeType || '').toUpperCase().includes('ADDED')) && (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                                      <PlusCircle size={10} />
-                                      Added at Production
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-[10px] text-gray-400">
-                                  {isExpanded ? '[-] Hide allocations' : '[+] View allocations'}
-                                </span>
-                              </div>
-                              <span className="text-slate-400 group-hover:text-[#084E92] ml-1">
-                                {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                              }`}
+                          >
+                            {/* Category Badge */}
+                            <td className="py-3.5 px-3">
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
+                                {recipe.recipeCategoryName || 'General'}
                               </span>
-                            </button>
-                          </td>
+                            </td>
 
-                          {/* Actual Pax */}
-                          <td className="py-3.5 px-3 text-center">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={recipe.actualPax ?? ''}
-                              onChange={(e) => handlePaxChange(recipe.id, e.target.value)}
-                              placeholder="0"
-                              className={`w-16 h-7 px-2 text-xs font-semibold text-center bg-white rounded-lg border focus:outline-none ${isPaxExceeded
-                                ? 'border-rose-400 text-rose-600 focus:border-rose-500 ring-1 ring-rose-300'
-                                : 'border-slate-200 text-slate-800 focus:border-[#084E92]'
-                                }`}
-                              title={
-                                isPaxExceeded
-                                  ? `Actual PAX (${actualPaxNum}) is less than total destination PAX (${allocPaxSum})`
-                                  : ''
-                              }
-                            />
-                          </td>
+                            {/* Recipe Name + Expand Toggle */}
+                            <td className="py-3.5 px-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpand(recipe.id)}
+                                className="group flex items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer focus:outline-none"
+                                title="Click to view destination allocations"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-bold text-gray-900 group-hover:text-[#084E92] transition-colors text-xs">
+                                      {recipe.recipeName}
+                                    </span>
+                                    {(recipe.isAddedFromProduction ||
+                                      String(recipe.changeType || '').toUpperCase().includes('ADDED')) && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                          <PlusCircle size={10} />
+                                          Added at Production
+                                        </span>
+                                      )}
+                                  </div>
+                                  <span className="text-[10px] text-gray-400">
+                                    {isExpanded ? '[-] Hide allocations' : '[+] View allocations'}
+                                  </span>
+                                </div>
+                                <span className="text-slate-400 group-hover:text-[#084E92] ml-1">
+                                  {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                </span>
+                              </button>
+                            </td>
 
-                          {/* Total Planned Qty */}
-                          <td className="py-3.5 px-3 text-center">
-                            <div className="flex items-center justify-center gap-1">
+                            {/* Actual Pax */}
+                            <td className="py-3.5 px-3 text-center">
                               <input
                                 type="text"
                                 inputMode="decimal"
-                                value={recipe.totalPlannedQty ?? ''}
-                                onChange={(e) => handleTotalQtyChange(recipe.id, e.target.value)}
+                                value={recipe.actualPax ?? ''}
+                                onChange={(e) => handlePaxChange(recipe.id, e.target.value)}
                                 placeholder="0"
-                                className="w-16 h-7 px-2 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                className={`w-16 h-7 px-2 text-xs font-semibold text-center bg-white rounded-lg border focus:outline-none ${isPaxExceeded
+                                  ? 'border-rose-400 text-rose-600 focus:border-rose-500 ring-1 ring-rose-300'
+                                  : 'border-slate-200 text-slate-800 focus:border-[#084E92]'
+                                  }`}
+                                title={
+                                  isPaxExceeded
+                                    ? `Actual PAX (${actualPaxNum}) is less than total destination PAX (${allocPaxSum})`
+                                    : ''
+                                }
                               />
-                              <span className="text-[11px] font-medium text-slate-500">
-                                {recipe.unitName}
-                              </span>
-                              {recipe.loadingCosting && (
-                                <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
-                              )}
-                            </div>
-                          </td>
+                            </td>
 
-                          {/* Allocated Qty */}
-                          <td className="py-3.5 px-3 text-center">
-                            <span className="text-xs font-bold text-slate-800">
-                              {allocatedQtySum.toFixed(2)} {recipe.unitName}
-                            </span>
-                          </td>
-
-                          {/* Portion Size */}
-                          <td className="py-3.5 px-3 text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={recipe.portionSize}
-                                onChange={(e) => handlePortionChange(recipe.id, e.target.value)}
-                                className="w-14 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
-                              />
-                              <span className="text-[11px] font-medium text-slate-500">
-                                {recipe.portionUnitName}
-                              </span>
-                            </div>
-                          </td>
-
-                          {/* Cost / Portion */}
-                          <td className="py-3.5 px-3 text-center font-semibold text-slate-800">
-                            ₹{Number(recipe.costPerPortion || 0).toFixed(2)}
-                          </td>
-
-                          {/* Rate Source */}
-                          <td className="py-3.5 px-3">
-                            <select
-                              value={recipe.rateSource}
-                              onChange={(e) => handleRateSourceChange(recipe.id, e.target.value)}
-                              className="h-7 px-2 text-[11px] font-medium text-slate-700 bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
-                            >
-                              {RATE_SOURCES.map((s) => (
-                                <option key={s.value} value={s.value}>
-                                  {s.label}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-
-                          {/* Actions */}
-                          <td className="py-3.5 px-3 text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenCategoryRecipeModal(recipe, 'edit')}
-                                className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                                title={`Edit recipes in ${recipe.recipeCategoryName || 'General'}`}
-                              >
-                                <Pencil size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedSnapshotRecipe(recipe);
-                                  setIsSnapshotOpen(true);
-                                }}
-                                className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                                title="View Recipe Details & Snapshot"
-                              >
-                                <Eye size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteRecipe(recipe.id)}
-                                className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                                title="Remove Recipe"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-
-                        {/* Expandable Per-Outlet Splits Table (Destination Allocations Only) */}
-                        {isExpanded && (
-                          <tr className="bg-slate-50/50">
-                            <td colSpan={9} className="px-4 py-3.5 border-b border-gray-100">
-                              <div className="space-y-2.5">
-                                <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
-                                  <span className="flex items-center gap-1.5">
-                                    Destination Splits for {recipe.recipeName}
-                                  </span>
-                                  <div className="flex items-center gap-3 text-[11px]">
-                                    <span className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-500 font-normal'}>
-                                      Total Planned PAX:{' '}
-                                      <strong className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-800'}>
-                                        {allocPaxSum} / {actualPaxNum}
-                                      </strong>
-                                    </span>
-                                    <span className="text-gray-500 font-normal">
-                                      Total Split Quantity:{' '}
-                                      <strong className="text-gray-800">
-                                        {allocatedQtySum.toFixed(2)} {recipe.unitName}
-                                      </strong>
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {isPaxExceeded && (
-                                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex items-center justify-between">
-                                    <span>
-                                      ⚠️ Actual PAX ({actualPaxNum}) is less than total planned PAX in destinations ({allocPaxSum}).
-                                    </span>
-                                  </div>
-                                )}
-
-                                <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
-                                  {(recipe.allocations || []).length === 0 ? (
-                                    <div className="p-4 text-center text-xs text-slate-400">
-                                      No destination allocations for this item.
-                                    </div>
-                                  ) : (
-                                    <table className="w-full text-xs">
-                                      <thead>
-                                        <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
-                                          <th className="py-2 px-3 text-left">Destination Outlet</th>
-                                          <th className="py-2 px-3 text-left">Sub-Unit</th>
-                                          <th className="py-2 px-3 text-center">Planned PAX</th>
-                                          <th className="py-2 px-3 text-center">Planned Quantity</th>
-                                          <th className="py-2 px-3 text-center">Transfer Required</th>
-                                          <th className="py-2 px-3 text-center">Action</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-gray-100">
-                                        {(recipe.allocations || []).map((alloc) => (
-                                          <tr key={alloc.id} className="hover:bg-slate-50/50">
-                                            <td className="py-2.5 px-3 font-semibold text-gray-900">
-                                              {alloc.destinationOrganizationName || alloc.destinationSubOutletName || 'Outlet'}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-gray-500">
-                                              {alloc.destinationSubOutletName ||
-                                                (alloc.destinationLocationName &&
-                                                  alloc.destinationLocationName !== 'Main Kitchen'
-                                                  ? alloc.destinationLocationName
-                                                  : '') ||
-                                                '-'}
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center">
-                                              <input
-                                                type="text"
-                                                inputMode="numeric"
-                                                value={alloc.allocatedPax ?? ''}
-                                                onChange={(e) =>
-                                                  handleAllocPaxChange(recipe.id, alloc.id, e.target.value)
-                                                }
-                                                placeholder="0"
-                                                className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none ${isPaxExceeded
-                                                  ? 'border-rose-300 text-rose-600 focus:border-rose-500'
-                                                  : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
-                                                  }`}
-                                              />
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center font-bold text-gray-900">
-                                              <div className="flex items-center justify-center gap-1">
-                                                <input
-                                                  type="text"
-                                                  inputMode="decimal"
-                                                  value={alloc.allocatedQty ?? ''}
-                                                  onChange={(e) =>
-                                                    handleAllocQtyChange(recipe.id, alloc.id, e.target.value)
-                                                  }
-                                                  placeholder="0"
-                                                  className="w-16 h-6 px-1 text-center border border-slate-200 rounded text-xs font-semibold focus:border-[#084E92] focus:outline-none"
-                                                />
-                                                <span className="text-[10px] text-gray-500">{alloc.portionUnitName}</span>
-                                                {alloc.loadingCost && (
-                                                  <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
-                                                )}
-                                              </div>
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center">
-                                              <label className="relative inline-flex items-center cursor-pointer">
-                                                <input
-                                                  type="checkbox"
-                                                  checked={alloc.requiresTransfer}
-                                                  onChange={() => toggleAllocTransfer(recipe.id, alloc.id)}
-                                                  className="sr-only peer"
-                                                />
-                                                <div className="w-7 h-3.5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[1px] after:left-[1px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#084E92]" />
-                                              </label>
-                                            </td>
-                                            <td className="py-2.5 px-3 text-center">
-                                              <button
-                                                type="button"
-                                                onClick={() => handleDeleteAlloc(recipe.id, alloc.id)}
-                                                className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
-                                                title="Delete Destination"
-                                              >
-                                                <Trash2 size={13} />
-                                              </button>
-                                            </td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  )}
-                                </div>
-
-                                {/* Raw Material Brands (recipe + captain recipe raw materials) */}
-                                {((recipe.rawMaterials || []).length > 0 ||
-                                  (recipe.captainRecipes || []).some((cr) => (cr.rawMaterials || []).length > 0)) && (
-                                  <div className="space-y-1.5">
-                                    <div className="text-xs font-bold text-[#084E92]">
-                                      Raw Material Brands for {recipe.recipeName}
-                                    </div>
-                                    <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
-                                      <table className="w-full text-xs">
-                                        <thead>
-                                          <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
-                                            <th className="py-2 px-3 text-left">Raw Material</th>
-                                            <th className="py-2 px-3 text-center">Required Qty</th>
-                                            <th className="py-2 px-3 text-left">Brand</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-gray-100">
-                                          {[
-                                            ...(recipe.rawMaterials || []).map((rm, rmIdx) => ({
-                                              rm,
-                                              rmIdx,
-                                              captainIdx: null,
-                                              captainName: '',
-                                            })),
-                                            ...(recipe.captainRecipes || []).flatMap((cr, crIdx) =>
-                                              (cr.rawMaterials || []).map((rm, rmIdx) => ({
-                                                rm,
-                                                rmIdx,
-                                                captainIdx: crIdx,
-                                                captainName: cr.captainRecipeName || 'Captain Recipe',
-                                              }))
-                                            ),
-                                          ].map(({ rm, rmIdx, captainIdx, captainName }) => {
-                                            const rmUnit = getShortUnit(rm.uomSymbol || rm.uomName || rm.unitName || '');
-                                            return (
-                                              <tr
-                                                key={`brand-${captainIdx ?? 'r'}-${rmIdx}-${rm.rawMaterialId || rm.id || ''}`}
-                                                className="hover:bg-slate-50/50 align-top"
-                                              >
-                                                <td className="py-2.5 px-3">
-                                                  <span className="font-semibold text-gray-900 block">
-                                                    {rm.rawMaterialName || rm.name || '—'}
-                                                  </span>
-                                                  {captainName && (
-                                                    <span className="text-[10px] text-gray-400">{captainName}</span>
-                                                  )}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center text-gray-800">
-                                                  {Number(rm.requiredQty || 0).toFixed(3)} {rmUnit}
-                                                </td>
-                                                <td className="py-2.5 px-3">
-                                                  {renderBrandControl(
-                                                    rm,
-                                                    (patchFn) =>
-                                                      updateRecipeRawMaterialBrand(recipe.id, captainIdx, rmIdx, patchFn),
-                                                    rmUnit
-                                                  )}
-                                                </td>
-                                              </tr>
-                                            );
-                                          })}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  </div>
+                            {/* Total Planned Qty */}
+                            <td className="py-3.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={recipe.totalPlannedQty ?? ''}
+                                  onChange={(e) => handleTotalQtyChange(recipe.id, e.target.value)}
+                                  placeholder="0"
+                                  className="w-16 h-7 px-2 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                />
+                                <span className="text-[11px] font-medium text-slate-500">
+                                  {recipe.unitName}
+                                </span>
+                                {recipe.loadingCosting && (
+                                  <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
                                 )}
                               </div>
                             </td>
+
+                            {/* Allocated Qty */}
+                            <td className="py-3.5 px-3 text-center">
+                              <span className="text-xs font-bold text-slate-800">
+                                {allocatedQtySum.toFixed(2)} {recipe.unitName}
+                              </span>
+                            </td>
+
+                            {/* Portion Size */}
+                            <td className="py-3.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={recipe.portionSize}
+                                  onChange={(e) => handlePortionChange(recipe.id, e.target.value)}
+                                  className="w-14 h-7 px-1.5 text-xs font-semibold text-slate-800 text-center bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                                />
+                                <span className="text-[11px] font-medium text-slate-500">
+                                  {recipe.portionUnitName}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* Cost / Portion */}
+                            <td className="py-3.5 px-3 text-center font-semibold text-slate-800">
+                              ₹{Number(recipe.costPerPortion || 0).toFixed(2)}
+                            </td>
+
+                            {/* Rate Source */}
+                            <td className="py-3.5 px-3">
+                              <select
+                                value={recipe.rateSource}
+                                onChange={(e) => handleRateSourceChange(recipe.id, e.target.value)}
+                                className="h-7 px-2 text-[11px] font-medium text-slate-700 bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                              >
+                                {RATE_SOURCES.map((s) => (
+                                  <option key={s.value} value={s.value}>
+                                    {s.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+
+                            {/* Actions */}
+                            <td className="py-3.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenCategoryRecipeModal(recipe, 'edit')}
+                                  className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                  title={`Edit recipes in ${recipe.recipeCategoryName || 'General'}`}
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedSnapshotRecipe(recipe);
+                                    setIsSnapshotOpen(true);
+                                  }}
+                                  className="p-1 text-slate-500 hover:text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                  title="View Recipe Details & Snapshot"
+                                >
+                                  <Eye size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteRecipe(recipe.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                  title="Remove Recipe"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </td>
                           </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                {visibleCustomCategorySlots.map((cs) => (
-                  <tr key={cs.id} className="hover:bg-slate-50/50 bg-slate-50/20">
-                    <td className="py-3.5 px-3">
-                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
-                        {cs.slotName || cs.categoryName}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-400 italic whitespace-nowrap">
-                      Not Added
-                    </td>
-                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-center text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-slate-400">-</td>
-                    <td className="py-3.5 px-3 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleOpenCategoryRecipeModal({
-                              recipeCategoryId: cs.kitchenMenuCategoryId,
-                              kitchenMenuCategoryId: cs.kitchenMenuCategoryId,
-                              recipeCategoryName: cs.slotName || cs.categoryName,
-                              mealTypeId: cs.mealTypeId,
-                              mealTypeName: cs.mealTypeName,
-                              mealStructureDetailId: 0,
-                              mealSlotId: 0,
-                            }, 'add')
-                          }
-                          className="p-1 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                          title={`Add recipe in ${cs.slotName || cs.categoryName}`}
-                        >
-                          <Plus size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCustomCategorySlot(cs.id)}
-                          className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                          title={`Remove category ${cs.slotName || cs.categoryName}`}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+
+                          {/* Expandable Per-Outlet Splits Table (Destination Allocations Only) */}
+                          {isExpanded && (
+                            <tr className="bg-slate-50/50">
+                              <td colSpan={9} className="px-4 py-3.5 border-b border-gray-100">
+                                <div className="space-y-2.5">
+                                  <div className="flex items-center justify-between text-xs font-bold text-[#084E92] flex-wrap gap-2">
+                                    <span className="flex items-center gap-1.5">
+                                      Destination Splits for {recipe.recipeName}
+                                    </span>
+                                    <div className="flex items-center gap-3 text-[11px]">
+                                      <span className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-500 font-normal'}>
+                                        Total Planned PAX:{' '}
+                                        <strong className={isPaxExceeded ? 'text-rose-600 font-bold' : 'text-gray-800'}>
+                                          {allocPaxSum} / {actualPaxNum}
+                                        </strong>
+                                      </span>
+                                      <span className="text-gray-500 font-normal">
+                                        Total Split Quantity:{' '}
+                                        <strong className="text-gray-800">
+                                          {allocatedQtySum.toFixed(2)} {recipe.unitName}
+                                        </strong>
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {isPaxExceeded && (
+                                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex items-center justify-between">
+                                      <span>
+                                        ⚠️ Actual PAX ({actualPaxNum}) is less than total planned PAX in destinations ({allocPaxSum}).
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
+                                    {(recipe.allocations || []).length === 0 ? (
+                                      <div className="p-4 text-center text-xs text-slate-400">
+                                        No destination allocations for this item.
+                                      </div>
+                                    ) : (
+                                      <table className="w-full text-xs">
+                                        <thead>
+                                          <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
+                                            <th className="py-2 px-3 text-left">Destination Outlet</th>
+                                            <th className="py-2 px-3 text-left">Sub-Unit</th>
+                                            <th className="py-2 px-3 text-center">Planned PAX</th>
+                                            <th className="py-2 px-3 text-center">Planned Quantity</th>
+                                            <th className="py-2 px-3 text-center">Transfer Required</th>
+                                            <th className="py-2 px-3 text-center">Action</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-100">
+                                          {(recipe.allocations || []).map((alloc) => (
+                                            <tr key={alloc.id} className="hover:bg-slate-50/50">
+                                              <td className="py-2.5 px-3 font-semibold text-gray-900">
+                                                {alloc.destinationOrganizationName || alloc.destinationSubOutletName || 'Outlet'}
+                                              </td>
+                                              <td className="py-2.5 px-3 text-gray-500">
+                                                {alloc.destinationSubOutletName ||
+                                                  (alloc.destinationLocationName &&
+                                                    alloc.destinationLocationName !== 'Main Kitchen'
+                                                    ? alloc.destinationLocationName
+                                                    : '') ||
+                                                  '-'}
+                                              </td>
+                                              <td className="py-2.5 px-3 text-center">
+                                                <input
+                                                  type="text"
+                                                  inputMode="numeric"
+                                                  value={alloc.allocatedPax ?? ''}
+                                                  onChange={(e) =>
+                                                    handleAllocPaxChange(recipe.id, alloc.id, e.target.value)
+                                                  }
+                                                  placeholder="0"
+                                                  className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none ${isPaxExceeded
+                                                    ? 'border-rose-300 text-rose-600 focus:border-rose-500'
+                                                    : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
+                                                    }`}
+                                                />
+                                              </td>
+                                              <td className="py-2.5 px-3 text-center font-bold text-gray-900">
+                                                <div className="flex items-center justify-center gap-1">
+                                                  <input
+                                                    type="text"
+                                                    inputMode="decimal"
+                                                    value={alloc.allocatedQty ?? ''}
+                                                    onChange={(e) =>
+                                                      handleAllocQtyChange(recipe.id, alloc.id, e.target.value)
+                                                    }
+                                                    placeholder="0"
+                                                    className="w-16 h-6 px-1 text-center border border-slate-200 rounded text-xs font-semibold focus:border-[#084E92] focus:outline-none"
+                                                  />
+                                                  <span className="text-[10px] text-gray-500">{alloc.portionUnitName}</span>
+                                                  {alloc.loadingCost && (
+                                                    <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
+                                                  )}
+                                                </div>
+                                              </td>
+                                              <td className="py-2.5 px-3 text-center">
+                                                <label className="relative inline-flex items-center cursor-pointer">
+                                                  <input
+                                                    type="checkbox"
+                                                    checked={alloc.requiresTransfer}
+                                                    onChange={() => toggleAllocTransfer(recipe.id, alloc.id)}
+                                                    className="sr-only peer"
+                                                  />
+                                                  <div className="w-7 h-3.5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[1px] after:left-[1px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-[#084E92]" />
+                                                </label>
+                                              </td>
+                                              <td className="py-2.5 px-3 text-center">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteAlloc(recipe.id, alloc.id)}
+                                                  className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
+                                                  title="Delete Destination"
+                                                >
+                                                  <Trash2 size={13} />
+                                                </button>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    )}
+                                  </div>
+
+                                  {/* Raw Material Brands (recipe + captain recipe raw materials) */}
+                                  {((recipe.rawMaterials || []).length > 0 ||
+                                    (recipe.captainRecipes || []).some((cr) => (cr.rawMaterials || []).length > 0)) && (
+                                      <div className="space-y-1.5">
+                                        <div className="text-xs font-bold text-[#084E92]">
+                                          Raw Material Brands for {recipe.recipeName}
+                                        </div>
+                                        <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
+                                          <table className="w-full text-xs">
+                                            <thead>
+                                              <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
+                                                <th className="py-2 px-3 text-left">Raw Material</th>
+                                                <th className="py-2 px-3 text-center">Required Qty</th>
+                                                <th className="py-2 px-3 text-left">Brand</th>
+                                              </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-100">
+                                              {[
+                                                ...(recipe.rawMaterials || []).map((rm, rmIdx) => ({
+                                                  rm,
+                                                  rmIdx,
+                                                  captainIdx: null,
+                                                  captainName: '',
+                                                })),
+                                                ...(recipe.captainRecipes || []).flatMap((cr, crIdx) =>
+                                                  (cr.rawMaterials || []).map((rm, rmIdx) => ({
+                                                    rm,
+                                                    rmIdx,
+                                                    captainIdx: crIdx,
+                                                    captainName: cr.captainRecipeName || 'Captain Recipe',
+                                                  }))
+                                                ),
+                                              ].map(({ rm, rmIdx, captainIdx, captainName }) => {
+                                                const rmUnit = getShortUnit(rm.uomSymbol || rm.uomName || rm.unitName || '');
+                                                return (
+                                                  <tr
+                                                    key={`brand-${captainIdx ?? 'r'}-${rmIdx}-${rm.rawMaterialId || rm.id || ''}`}
+                                                    className="hover:bg-slate-50/50 align-top"
+                                                  >
+                                                    <td className="py-2.5 px-3">
+                                                      <span className="font-semibold text-gray-900 block">
+                                                        {rm.rawMaterialName || rm.name || '—'}
+                                                      </span>
+                                                      {captainName && (
+                                                        <span className="text-[10px] text-gray-400">{captainName}</span>
+                                                      )}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-center text-gray-800">
+                                                      {Number(rm.requiredQty || 0).toFixed(3)} {rmUnit}
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                      {renderBrandControl(
+                                                        rm,
+                                                        (patchFn) =>
+                                                          updateRecipeRawMaterialBrand(recipe.id, captainIdx, rmIdx, patchFn),
+                                                        rmUnit
+                                                      )}
+                                                    </td>
+                                                  </tr>
+                                                );
+                                              })}
+                                            </tbody>
+                                          </table>
+                                        </div>
+                                      </div>
+                                    )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                    {visibleCustomCategorySlots.map((cs) => (
+                      <tr key={cs.id} className="hover:bg-slate-50/50 bg-slate-50/20">
+                        <td className="py-3.5 px-3">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-blue-50 text-[#084E92] border-blue-200">
+                            {cs.slotName || cs.categoryName}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-slate-400 italic whitespace-nowrap">
+                          Not Added
+                        </td>
+                        <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-center text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-slate-400">-</td>
+                        <td className="py-3.5 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenCategoryRecipeModal({
+                                  recipeCategoryId: cs.kitchenMenuCategoryId,
+                                  kitchenMenuCategoryId: cs.kitchenMenuCategoryId,
+                                  recipeCategoryName: cs.slotName || cs.categoryName,
+                                  mealTypeId: cs.mealTypeId,
+                                  mealTypeName: cs.mealTypeName,
+                                  mealStructureDetailId: 0,
+                                  mealSlotId: 0,
+                                }, 'add')
+                              }
+                              className="p-1 text-[#084E92] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                              title={`Add recipe in ${cs.slotName || cs.categoryName}`}
+                            >
+                              <Plus size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCustomCategorySlot(cs.id)}
+                              className="p-1 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                              title={`Remove category ${cs.slotName || cs.categoryName}`}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                   </>
                 )}
               </tbody>
@@ -5316,10 +5596,26 @@ export const RecipeAllocation = () => {
                     onLoadMore={handleLoadMoreMaterials}
                     onSearch={isAllCategoriesSelected ? handleMaterialSearch : undefined}
                     onChange={(e) => handleMaterialNameChange(e.target.value)}
-                    options={currentAvailableItems.map((item) => ({
-                      value: item.rawMaterialName || item.name || item.materialName,
-                      label: `${item.rawMaterialName || item.name || item.materialName}${item.uomName || item.unitName ? ` (${item.uomName || item.unitName})` : ''}`,
-                    }))}
+                    options={currentAvailableItems.map((item) => {
+                      const itemUomId = Number(
+                        item.uomId ||
+                        item.unitId ||
+                        item.unit?.id ||
+                        (typeof item.unit === 'number' ? item.unit : 0) ||
+                        0
+                      );
+                      const resolvedUom =
+                        item.explicitUomName ||
+                        (itemUomId > 0 ? getUnitNameById(itemUomId) : '') ||
+                        item.uomName ||
+                        item.unitName ||
+                        '';
+                      const displayName = item.rawMaterialName || item.name || item.materialName;
+                      return {
+                        value: displayName,
+                        label: `${displayName}${resolvedUom ? ` (${resolvedUom})` : ''}`,
+                      };
+                    })}
                     placeholder={
                       selectedCategoryIds.length === 0 &&
                         String(newMatType || '').toLowerCase().includes('raw')
@@ -5509,11 +5805,11 @@ export const RecipeAllocation = () => {
                           </td>
                           <td className="py-2.5 px-3">
                             <span
-                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${mat.materialSource === 'CONSUMABLE'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              className={`text-[11px] font-semibold ${mat.materialSource === 'CONSUMABLE'
+                                ? 'text-amber-700'
                                 : mat.materialSource === 'CAPITAL_GOODS'
-                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
-                                  : 'bg-blue-50 text-[#084E92] border-blue-200'
+                                  ? 'text-purple-700'
+                                  : 'text-[#084E92]'
                                 }`}
                             >
                               {mat.materialType || (mat.materialSource === 'CONSUMABLE' ? 'Consumable' : 'Raw Material')}
@@ -5935,11 +6231,10 @@ export const RecipeAllocation = () => {
                 }}
                 placeholder="Enter reason for removing this recipe..."
                 autoFocus
-                className={`w-full px-3 py-2 text-xs rounded-xl border bg-white focus:outline-none transition resize-none ${
-                  removalRemarksError
-                    ? 'border-rose-400 focus:border-rose-500 ring-1 ring-rose-200'
-                    : 'border-slate-200 focus:border-[#084E92]'
-                }`}
+                className={`w-full px-3 py-2 text-xs rounded-xl border bg-white focus:outline-none transition resize-none ${removalRemarksError
+                  ? 'border-rose-400 focus:border-rose-500 ring-1 ring-rose-200'
+                  : 'border-slate-200 focus:border-[#084E92]'
+                  }`}
               />
               {removalRemarksError && (
                 <p className="text-[11px] font-medium text-rose-600">{removalRemarksError}</p>

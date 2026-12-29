@@ -1,4 +1,9 @@
-import { normalizeStockTransferItemType } from '@/services/apiServices';
+import {
+  getCurrentStockBrandWise,
+  getCurrentStockListGet,
+  normalizeStockTransferItemType,
+} from '@/services/apiServices';
+import { readBrandId } from '@/components/common/BrandDropdown';
 
 export const normalizeCompanyOption = (item) => ({
   id: item.id,
@@ -424,4 +429,217 @@ export const expandStockRowsByBatch = (normalizedRows = []) => {
     }
   });
   return expanded;
+};
+
+/**
+ * Extracts available stock quantity from varied current-stock or brand-wise row objects.
+ */
+export const stockQtyOf = (s) => {
+  if (!s) return 0;
+  if (typeof s.currentStock === 'object' && s.currentStock !== null) {
+    return toNumberOrZero(
+      s.currentStock.currentStock ??
+        s.currentStock.availableStock ??
+        s.currentStock.availableQty ??
+        s.currentStock.totalStock ??
+        s.currentStock.closingStock ??
+        s.currentStock.stock ??
+        s.currentStock.quantity ??
+        s.currentStock.qty
+    );
+  }
+  return toNumberOrZero(
+    s.currentStock ??
+      s.availableStock ??
+      s.availableQty ??
+      s.actualStock ??
+      s.totalStock ??
+      s.closingStock ??
+      s.brandStock ??
+      s.stock ??
+      s.quantity ??
+      s.qty
+  );
+};
+
+const BRAND_STOCK_ARRAY_KEYS = [
+  'content',
+  'list',
+  'items',
+  'Current Stock Details',
+  'brandWiseStock',
+  'brandWiseStocks',
+  'brandStock',
+  'brands',
+  'stockDetails',
+  'stocks',
+  'stockList',
+  'data',
+];
+
+const hasBrandAttribution = (s) =>
+  Boolean(s && (Object.prototype.hasOwnProperty.call(s, 'brandId') || s.brand));
+
+const extractBrandWiseStockRows = (res, itemId, brandId) => {
+  const root = res?.data?.data ?? res?.data;
+  let rawRows = [];
+
+  if (Array.isArray(root)) {
+    rawRows = root;
+  } else if (root && typeof root === 'object') {
+    const matchedArr = BRAND_STOCK_ARRAY_KEYS.map((k) => root[k]).find(Array.isArray);
+    if (matchedArr) {
+      rawRows = matchedArr;
+    } else {
+      const firstArr = Object.values(root).find(Array.isArray);
+      rawRows = firstArr || [root];
+    }
+  }
+
+  const targetItemId = Number(itemId);
+  const hasExplicitItemIds = rawRows.some(
+    (s) => s && (s.itemId != null || s.rawMaterialId != null || s.rawMaterial?.id != null)
+  );
+  if (hasExplicitItemIds) {
+    rawRows = rawRows.filter(
+      (s) => Number(s?.itemId ?? s?.rawMaterialId ?? s?.rawMaterial?.id ?? 0) === targetItemId
+    );
+  } else if (
+    rawRows.length > 1 &&
+    rawRows.some((s) => Number(s?.id) === targetItemId)
+  ) {
+    rawRows = rawRows.filter((s) => Number(s?.id) === targetItemId);
+  }
+
+  // Unpack nested brandWiseStock/brandStock arrays when returned inside item summary rows.
+  const expanded = [];
+  rawRows.forEach((r) => {
+    const nested = Array.isArray(r?.brandWiseStock)
+      ? r.brandWiseStock
+      : Array.isArray(r?.brandStock)
+        ? r.brandStock
+        : null;
+    if (nested && nested.length > 0) {
+      nested.forEach((b) =>
+        expanded.push({
+          ...b,
+          unitId: b?.unitId ?? r?.unitId,
+          unitName: b?.unitName ?? r?.unitName,
+          unitSymbol: b?.unitSymbol ?? r?.unitSymbol ?? r?.uomSymbol,
+        })
+      );
+    } else {
+      expanded.push(r);
+    }
+  });
+
+  const targetBrand = brandId === null ? null : Number(brandId);
+  let rows = expanded;
+  if (rows.some(hasBrandAttribution)) {
+    const matchedBrandRows = rows.filter(
+      (s) => !hasBrandAttribution(s) || readBrandId(s) === targetBrand
+    );
+    rows = matchedBrandRows;
+  }
+
+  return {
+    stock: rows.reduce((sum, s) => sum + stockQtyOf(s), 0),
+    row: rows[0] || expanded[0] || null,
+  };
+};
+
+const resolveUnbrandedStockFromList = (res, itemId) => {
+  const { list } = extractCurrentStockResponse(res);
+  const targetItemId = Number(itemId);
+  const matchingRows = list.filter(
+    (s) => Number(s?.itemId ?? s?.rawMaterialId ?? s?.rawMaterial?.id ?? s?.id ?? 0) === targetItemId
+  );
+  if (matchingRows.length === 0) return null;
+
+  let stock = 0;
+  let hasNestedBrandData = false;
+  matchingRows.forEach((r) => {
+    const nested = Array.isArray(r?.brandWiseStock)
+      ? r.brandWiseStock
+      : Array.isArray(r?.brandStock)
+        ? r.brandStock
+        : [];
+    if (nested.length > 0) {
+      hasNestedBrandData = true;
+      const unbrandedEntries = nested.filter((b) => readBrandId(b) === null);
+      if (unbrandedEntries.length > 0) {
+        stock += unbrandedEntries.reduce((sum, b) => sum + stockQtyOf(b), 0);
+      } else {
+        const brandedSum = nested
+          .filter((b) => readBrandId(b) !== null)
+          .reduce((sum, b) => sum + stockQtyOf(b), 0);
+        stock += Math.max(0, stockQtyOf(r) - brandedSum);
+      }
+    } else if (readBrandId(r) === null) {
+      stock += stockQtyOf(r);
+    }
+  });
+
+  if (!hasNestedBrandData && stock === 0) {
+    const unbrandedRows = matchingRows.filter((r) => readBrandId(r) === null);
+    stock = unbrandedRows.reduce((sum, r) => sum + stockQtyOf(r), 0);
+  }
+
+  return { stock, row: matchingRows[0] || null };
+};
+
+const brandStockInFlight = new Map();
+
+/**
+ * Available stock of one item for one brand in the source scope.
+ * brandId number -> /current-stock/list?brandId=N; null (Without Brand) -> /current-stock/brand-wise?brandId=0.
+ * When Without Brand returns 0/empty from /brand-wise, falls back to unbranded stock on /current-stock/list.
+ */
+export const fetchItemBrandStock = ({
+  itemId,
+  brandId,
+  organizationId,
+  subOutletId,
+  subLocationId,
+  itemType = 'RAW_MATERIAL',
+}) => {
+  const key = `${itemType}|${Number(organizationId) || 0}|${Number(subOutletId) || 0}|${
+    Number(subLocationId) || 0
+  }|${Number(itemId) || 0}|${brandId === null ? 'none' : Number(brandId) || 0}`;
+
+  if (brandStockInFlight.has(key)) return brandStockInFlight.get(key);
+
+  const withoutBrand = brandId === null;
+  const scopeParams = {
+    itemIds: [Number(itemId)],
+    itemType,
+    organizationId: Number(organizationId),
+    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
+    ...(subLocationId ? { subLocationId: Number(subLocationId) } : {}),
+  };
+
+  const request = (
+    withoutBrand
+      ? getCurrentStockBrandWise({ ...scopeParams, itemId: Number(itemId), brandId: 0 })
+      : getCurrentStockListGet({ ...scopeParams, brandId: Number(brandId) })
+  )
+    .then(async (res) => {
+      const parsed = extractBrandWiseStockRows(res, itemId, brandId);
+      if (withoutBrand && parsed.stock <= 0) {
+        try {
+          const listRes = await getCurrentStockListGet(scopeParams);
+          const listFallback = resolveUnbrandedStockFromList(listRes, itemId);
+          if (listFallback && listFallback.stock > 0) {
+            return listFallback;
+          }
+        } catch {
+          // Keep parsed result from brand-wise endpoint if list fallback fails
+        }
+      }
+      return parsed;
+    })
+    .finally(() => brandStockInFlight.delete(key));
+
+  brandStockInFlight.set(key, request);
+  return request;
 };

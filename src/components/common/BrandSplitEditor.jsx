@@ -49,6 +49,7 @@ const BrandSplitEditor = ({
   rawMaterialId,
   outletId,
   subOutletId,
+  brandMappings,
   splits = [],
   onChange,
   totalQty,
@@ -79,6 +80,7 @@ const BrandSplitEditor = ({
               rawMaterialId={rawMaterialId}
               outletId={outletId}
               subOutletId={subOutletId}
+              brandMappings={brandMappings}
               value={s.brandId}
               savedBrandName={s.brandName || ''}
               autoSelectDefault={idx === 0}

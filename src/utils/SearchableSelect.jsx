@@ -77,20 +77,12 @@ const SearchableSelect = ({
 
   const filteredOptions = useMemo(() => {
     if (!search.trim()) return safeOptions;
-    if (onSearch) {
-      const localMatches = safeOptions.filter((option) =>
-        String(option?.label || "")
-          .toLowerCase()
-          .includes(search.trim().toLowerCase())
-      );
-      return localMatches.length > 0 ? localMatches : safeOptions;
-    }
     return safeOptions.filter((option) =>
       String(option?.label || "")
         .toLowerCase()
         .includes(search.trim().toLowerCase())
     );
-  }, [safeOptions, search, onSearch]);
+  }, [safeOptions, search]);
 
   const handleSelect = (option) => {
     const isAlreadySelected = String(value) === String(option.value);

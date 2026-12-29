@@ -154,6 +154,8 @@ const GenerateGRNDetail = () => {
   const [remarks, setRemarks] = useState('');
   const [invoiceFiles, setInvoiceFiles] = useState([]);
   const [items, setItems] = useState([]);
+  const [selectedItemIds, setSelectedItemIds] = useState([]);
+  const [globalBestBeforeDate, setGlobalBestBeforeDate] = useState('');
   const [openRemarksMap, setOpenRemarksMap] = useState({});
 
   const fetchPoData = async () => {
@@ -741,6 +743,73 @@ const GenerateGRNDetail = () => {
     );
   };
 
+  const activeItems = useMemo(() => items.filter((item) => !item.isCompleted), [items]);
+
+  const selectedActiveIdSet = useMemo(() => {
+    const activeIds = new Set(activeItems.map((i) => i.id));
+    return new Set(selectedItemIds.filter((idVal) => activeIds.has(idVal)));
+  }, [activeItems, selectedItemIds]);
+
+  const isAllRowsSelected =
+    activeItems.length > 0 && selectedActiveIdSet.size === activeItems.length;
+
+  const isAllSameBestBefore = useMemo(() => {
+    if (activeItems.length === 0) return false;
+    const first = activeItems[0]?.useByDate || '';
+    return Boolean(first) && activeItems.every((i) => (i.useByDate || '') === first);
+  }, [activeItems]);
+
+  const displayedGlobalDate = isAllSameBestBefore
+    ? activeItems[0]?.useByDate || ''
+    : globalBestBeforeDate;
+
+  const handleToggleSelectAllRows = (checked) => {
+    if (!checked) {
+      setSelectedItemIds([]);
+      return;
+    }
+    const allIds = activeItems.map((i) => i.id);
+    setSelectedItemIds(allIds);
+    const targetDate = displayedGlobalDate || globalBestBeforeDate;
+    if (targetDate) {
+      setItems((prev) =>
+        prev.map((item) => (item.isCompleted ? item : { ...item, useByDate: targetDate }))
+      );
+    }
+  };
+
+  const handleToggleSelectRow = (itemId, checked) => {
+    setSelectedItemIds((prev) =>
+      checked ? (prev.includes(itemId) ? prev : [...prev, itemId]) : prev.filter((x) => x !== itemId)
+    );
+    if (checked && globalBestBeforeDate) {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === itemId && !item.isCompleted && !item.useByDate
+            ? { ...item, useByDate: globalBestBeforeDate }
+            : item
+        )
+      );
+    }
+  };
+
+  const handleGlobalBestBeforeChange = (val) => {
+    setGlobalBestBeforeDate(val);
+    if (selectedActiveIdSet.size === 0) {
+      if (val) {
+        notify.info('Select item row(s) or check "All items same date" to apply Best Before date.');
+      }
+      return;
+    }
+    setItems((prev) =>
+      prev.map((item) =>
+        !item.isCompleted && selectedActiveIdSet.has(item.id)
+          ? { ...item, useByDate: val }
+          : item
+      )
+    );
+  };
+
   const handleItemBrandChange = (itemId, brandId, brand) => {
     setItems((prev) =>
       prev.map((item) =>
@@ -795,6 +864,7 @@ const GenerateGRNDetail = () => {
   };
 
   const handleRemoveItem = (itemId) => {
+    setSelectedItemIds((prev) => prev.filter((x) => x !== itemId));
     setItems((prev) => syncAutoClosePo(prev.filter((i) => i.id !== itemId)));
   };
 
@@ -1359,20 +1429,60 @@ const GenerateGRNDetail = () => {
 
         {/* Received Items */}
         <SectionCard className="mt-3 p-3.5 sm:p-4 overflow-hidden">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">Received Items</h2>
             </div>
-            <span className="text-xs font-semibold text-[#084E92] bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5">
-              Total: {items.length} {items.length === 1 ? 'item' : 'items'}
-            </span>
+            <div className="flex items-center gap-3 flex-wrap">
+              <label
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 cursor-pointer select-none"
+                title="Select all rows and apply the same Best Before date"
+              >
+                <input
+                  type="checkbox"
+                  checked={isAllRowsSelected}
+                  disabled={activeItems.length === 0}
+                  onChange={(e) => handleToggleSelectAllRows(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded text-[#084E92] focus:ring-[#084E92] border-gray-300 cursor-pointer accent-[#084E92]"
+                />
+                <span>All items same date</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-gray-600 whitespace-nowrap">
+                  Global Best Before:
+                </span>
+                <input
+                  type="date"
+                  value={displayedGlobalDate}
+                  min={getTodayInputDate()}
+                  onChange={(e) => handleGlobalBestBeforeChange(e.target.value)}
+                  title="Set Best Before date for selected GRN items"
+                  className="h-7 border border-gray-200 rounded-lg px-2 text-xs text-gray-800 bg-white outline-none focus:border-[#084E92] focus:ring-1 focus:ring-[#084E92]/20 transition"
+                />
+              </div>
+              <span className="text-xs font-semibold text-[#084E92] bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5">
+                Total: {items.length} {items.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
           </div>
 
           <div className="w-full min-w-0 max-w-full rounded-xl border border-gray-200 bg-white shadow-2xs overflow-x-hidden">
             <table className="w-full table-auto text-xs">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-gray-200 text-[10px] font-bold uppercase tracking-tight text-[#64748B]">
-                  <th className="text-center px-1 py-1.5 w-7 whitespace-nowrap">#</th>
+                  <th className="text-center px-1 py-1.5 w-11 whitespace-nowrap">
+                    <div className="inline-flex items-center justify-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={isAllRowsSelected}
+                        disabled={activeItems.length === 0}
+                        onChange={(e) => handleToggleSelectAllRows(e.target.checked)}
+                        title="Select all items for global Best Before date"
+                        className="w-3 h-3 rounded text-[#084E92] focus:ring-[#084E92] border-gray-300 cursor-pointer accent-[#084E92]"
+                      />
+                      <span>#</span>
+                    </div>
+                  </th>
                   {po?.poIds && po.poIds.length > 1 && (
                     <th className="text-left px-1 py-1.5 w-16 whitespace-nowrap">PO Code</th>
                   )}
@@ -1433,8 +1543,19 @@ const GenerateGRNDetail = () => {
                 ) : (
                   items.map((item, i) => (
                     <tr key={item.id} className="border-b border-gray-100 last:border-b-0 hover:bg-[#F8FAFC]/70 transition-colors">
-                      <td className="px-1 py-1 text-center text-gray-400 font-medium">
-                        {String(i + 1).padStart(2, '0')}
+                      <td className="px-1 py-1 text-center text-gray-400 font-medium whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          {!item.isCompleted && (
+                            <input
+                              type="checkbox"
+                              checked={selectedActiveIdSet.has(item.id)}
+                              onChange={(e) => handleToggleSelectRow(item.id, e.target.checked)}
+                              title="Select item for global Best Before date"
+                              className="w-3 h-3 rounded text-[#084E92] focus:ring-[#084E92] border-gray-300 cursor-pointer accent-[#084E92]"
+                            />
+                          )}
+                          <span>{String(i + 1).padStart(2, '0')}</span>
+                        </div>
                       </td>
                       {po?.poIds && po.poIds.length > 1 && (
                         <td className="px-1.5 py-1 text-left whitespace-nowrap">

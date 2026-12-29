@@ -41,7 +41,8 @@ export const readBrandId = (item) =>
 export const readBrandName = (item) =>
   item?.brandName || item?.brand?.name || item?.brand?.brandName || '';
 
-const brandCache = new Map();
+const BRAND_CACHE_TTL_MS = 60000;
+const brandCache = new Map(); // key -> { promise, expiresAt }
 const EMPTY_BRANDS = [];
 
 const cacheKey = (rawMaterialId, outletId, subOutletId) =>
@@ -74,11 +75,11 @@ const extractList = (res) => {
   return firstArray ? flattenMappings(firstArray) : [];
 };
 
-const normalizeBrands = (res) => {
+const normalizeBrandList = (list) => {
   const seen = new Set();
-  return extractList(res)
+  return flattenMappings(Array.isArray(list) ? list : [])
     .map((m) => ({
-      id: Number(m?.brandId ?? m?.brand?.id ?? 0),
+      id: Number(m?.brandId ?? m?.brand?.id ?? m?.id ?? 0),
       name: m?.brandName || m?.brand?.name || m?.name || '',
       isDefault: Boolean(m?.isDefault),
       isActive: m?.isActive === undefined || m?.isActive === null ? true : Boolean(m.isActive),
@@ -91,24 +92,31 @@ const normalizeBrands = (res) => {
     .map((b) => ({ ...b, name: b.name || `Brand #${b.id}` }));
 };
 
-/** Fetches (and caches) the brands available for a raw material in the given scope. */
+const normalizeBrands = (res) => normalizeBrandList(extractList(res));
+
+/** Fetches (and briefly caches to dedupe bursts) the brands available for a raw material in the given scope. */
 export const fetchRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => {
   if (!(Number(rawMaterialId) > 0)) return Promise.resolve([]);
   const key = cacheKey(rawMaterialId, outletId, subOutletId);
-  if (!brandCache.has(key)) {
-    // Fallback: the raw material's own brandMappings from /rawmaterial/getbyid.
-    const fromRawMaterial = () => getRawMaterialById(rawMaterialId).then(normalizeBrands);
-    const p = getRawMaterialBrandsByScope(rawMaterialId, outletId, subOutletId)
-      .then(normalizeBrands)
-      .catch(() => [])
-      .then((brands) => (brands.length > 0 ? brands : fromRawMaterial()))
-      .catch((err) => {
-        brandCache.delete(key);
-        throw err;
-      });
-    brandCache.set(key, p);
+  const cached = brandCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.promise;
   }
-  return brandCache.get(key);
+
+  // Fallback only if scoped endpoint errors; when it succeeds with [], no brands are available in scope.
+  const promise = getRawMaterialBrandsByScope(rawMaterialId, outletId, subOutletId)
+    .then(normalizeBrands)
+    .catch(() => getRawMaterialById(rawMaterialId).then(normalizeBrands))
+    .catch((err) => {
+      brandCache.delete(key);
+      throw err;
+    });
+
+  brandCache.set(key, {
+    promise,
+    expiresAt: Date.now() + BRAND_CACHE_TTL_MS,
+  });
+  return promise;
 };
 
 /** Returns the default brand id for a raw material in scope, or null. */
@@ -119,11 +127,21 @@ export const fetchDefaultBrandId = async (rawMaterialId, outletId, subOutletId) 
 
 export const clearBrandCache = () => brandCache.clear();
 
-export const useRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => {
+export const useRawMaterialBrands = (rawMaterialId, outletId, subOutletId, options = {}) => {
+  const { brandMappings, skip = false } = options || {};
+  const hasPrefetched = Array.isArray(brandMappings);
+  const prefetchedBrands = useMemo(
+    () => (hasPrefetched ? normalizeBrandList(brandMappings) : EMPTY_BRANDS),
+    [hasPrefetched, brandMappings]
+  );
+
   const key = cacheKey(rawMaterialId, outletId, subOutletId);
   const [state, setState] = useState({ key: null, brands: [], loading: false, error: null });
 
   useEffect(() => {
+    if (hasPrefetched || skip) {
+      return undefined;
+    }
     let active = true;
     if (!(Number(rawMaterialId) > 0)) {
       setState({ key, brands: [], loading: false, error: null });
@@ -136,19 +154,25 @@ export const useRawMaterialBrands = (rawMaterialId, outletId, subOutletId) => {
     return () => {
       active = false;
     };
-  }, [key, rawMaterialId, outletId, subOutletId]);
+  }, [key, rawMaterialId, outletId, subOutletId, hasPrefetched, skip]);
 
   // Until the fetch for the current key settles, report loading so callers never
   // act on brands that belong to a previous raw material / scope.
-  const isCurrent = state.key === key;
-  const brands = isCurrent ? state.brands : EMPTY_BRANDS;
+  const isCurrent = hasPrefetched || skip || state.key === key;
+  const brands = hasPrefetched
+    ? prefetchedBrands
+    : skip
+      ? EMPTY_BRANDS
+      : isCurrent
+        ? state.brands
+        : EMPTY_BRANDS;
 
   const defaultBrandId = useMemo(() => brands.find((b) => b.isDefault)?.id ?? null, [brands]);
 
   return {
     brands,
-    loading: !isCurrent || state.loading,
-    error: isCurrent ? state.error : null,
+    loading: hasPrefetched || skip ? false : !isCurrent || state.loading,
+    error: hasPrefetched || skip ? null : isCurrent ? state.error : null,
     defaultBrandId,
   };
 };
@@ -172,6 +196,7 @@ const BrandDropdown = ({
   value,
   onChange,
   savedBrandName = '',
+  brandMappings,
   autoSelectDefault = true,
   disabled = false,
   readOnly = false,
@@ -180,10 +205,12 @@ const BrandDropdown = ({
   placeholder,
   className = '',
 }) => {
+  const skipFetch = Boolean(readOnly && (value !== undefined || !autoSelectDefault));
   const { brands, loading, error, defaultBrandId } = useRawMaterialBrands(
     rawMaterialId,
     outletId,
-    subOutletId
+    subOutletId,
+    { brandMappings, skip: skipFetch }
   );
 
   const onChangeRef = useRef(onChange);

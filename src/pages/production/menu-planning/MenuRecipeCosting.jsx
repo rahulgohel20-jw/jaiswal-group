@@ -46,7 +46,6 @@ import {
     updateMenuPlanStatus,
     updateMenuPlanDayStatus,
     updateMenuPlanShiftStatus,
-    getAllRawMaterialUnits,
     GetAllStoreByOrg,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
@@ -56,11 +55,14 @@ import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
 import {
     buildRawMaterialBrandMap,
     buildShiftSlotSaveEntry,
+    extractCalculatedPortionPatch,
     getCaptainRecipeBrandKey,
     getItemTotalRecipeCost,
+    getShortUnit,
     getSlotKey,
     mergeShiftSlotsWithItemsAndCustom,
     resolveRawMaterialBrandId,
+    resolveRawMaterialUnitIdBySymbol,
     setRawMaterialBrand,
     validateMenuPlanApprovalRecipes,
 } from './menuPlanUtils';
@@ -159,43 +161,6 @@ const formatForBackend = (dateStr) => {
         return `${day}/${month}/${year}`;
     }
     return str;
-};
-
-const UNIT_SHORT_FORMS = {
-    kilogram: 'kg',
-    kilograms: 'kg',
-    kg: 'kg',
-    gram: 'g',
-    grams: 'g',
-    g: 'g',
-    milligram: 'mg',
-    milligrams: 'mg',
-    mg: 'mg',
-    liter: 'L',
-    litre: 'L',
-    liters: 'L',
-    litres: 'L',
-    l: 'L',
-    milliliter: 'ml',
-    millilitre: 'ml',
-    milliliters: 'ml',
-    millilitres: 'ml',
-    ml: 'ml',
-    numbers: 'nos',
-    number: 'nos',
-    nos: 'nos',
-    pieces: 'pcs',
-    piece: 'pcs',
-    pcs: 'pcs',
-    packet: 'pkt',
-    packets: 'pkt',
-    pkt: 'pkt',
-};
-
-const getShortUnit = (unit) => {
-    if (!unit) return '';
-    const cleaned = String(unit).trim().toLowerCase();
-    return UNIT_SHORT_FORMS[cleaned] || unit;
 };
 
 const extractPortionUnitId = (obj) => {
@@ -405,6 +370,7 @@ const MenuRecipeCosting = () => {
     const [customSlotsByShift, setCustomSlotsByShift] = useState({});
     const [modalPreselectedSlotId, setModalPreselectedSlotId] = useState(null);
     const [modalInitialItemIds, setModalInitialItemIds] = useState([]);
+    const [modalInitialSelectedItems, setModalInitialSelectedItems] = useState([]);
     const [modalMode, setModalMode] = useState('add');
     const [modalExcludeItemIds, setModalExcludeItemIds] = useState([]);
     const [selectedSnapshotItem, setSelectedSnapshotItem] = useState(null);
@@ -433,7 +399,6 @@ const MenuRecipeCosting = () => {
     const destPaxTimersRef = useRef({});
     const lastLoadedShiftKeyRef = useRef('');
     const initialShiftSnapshotRef = useRef(null);
-    const unitMasterListRef = useRef(null);
     const slotRecipesRef = useRef({});
     slotRecipesRef.current = slotRecipes;
     const globalRatioBaselineRef = useRef({});
@@ -487,156 +452,67 @@ const MenuRecipeCosting = () => {
     );
 
     const apportionDestinationPax = useCallback(
-        (dests, baseline, newGlobalPaxNum) => {
+        (dests, _baseline, newGlobalPaxNum) => {
             if (!Array.isArray(dests) || dests.length === 0) return dests;
             const targetGlobal = Math.max(0, Math.round(Number(newGlobalPaxNum) || 0));
-            const baseList = Array.isArray(baseline?.dests) ? baseline.dests : [];
-            const baseMap = new Map(baseList.map((b) => [b.destKey, b]));
             const activeDests = dests.filter((d) => d.selected !== false);
             if (activeDests.length === 0) return dests;
 
-            if (targetGlobal <= 0) {
-                return dests.map((d) =>
-                    d.selected !== false ? { ...d, plannedPax: '0', plannedQty: '0' } : d
-                );
+            const defaultIdx = findDefaultDestinationIndex(dests);
+            const defaultDest = defaultIdx >= 0 ? dests[defaultIdx] : null;
+            if (!defaultDest || defaultDest.selected === false) {
+                return dests;
             }
 
-            const baseGlobalPax = Number(baseline?.baseGlobalPax) || 0;
-            const baseAllocatedPax = activeDests.reduce(
-                (sum, d) => sum + (Number(baseMap.get(d.destKey)?.pax ?? d.plannedPax) || 0),
-                0
+            const otherPaxSum = activeDests
+                .filter((d) => d.destKey !== defaultDest.destKey)
+                .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+
+            const nextDefaultPax = Math.max(0, targetGlobal - otherPaxSum);
+
+            return dests.map((d, idx) =>
+                idx === defaultIdx
+                    ? {
+                        ...d,
+                        plannedPax: String(nextDefaultPax),
+                        isAutoDefaultPax: otherPaxSum === 0,
+                    }
+                    : d
             );
-
-            if (baseAllocatedPax <= 0) {
-                const defaultIdx = findDefaultDestinationIndex(dests);
-                return dests.map((d, idx) =>
-                    idx === defaultIdx
-                        ? { ...d, plannedPax: String(targetGlobal), isAutoDefaultPax: true }
-                        : d
-                );
-            }
-
-            const targetAllocatedSum =
-                baseGlobalPax > 0
-                    ? Math.min(targetGlobal, Math.round((targetGlobal * baseAllocatedPax) / baseGlobalPax))
-                    : targetGlobal;
-
-            const positiveEntries = activeDests
-                .map((d) => {
-                    const basePax = Number(baseMap.get(d.destKey)?.pax ?? d.plannedPax) || 0;
-                    const exact = (basePax / baseAllocatedPax) * targetAllocatedSum;
-                    const floored = Math.floor(exact);
-                    return {
-                        destKey: d.destKey,
-                        basePax,
-                        floored,
-                        remainder: exact - floored,
-                    };
-                })
-                .filter((e) => e.basePax > 0);
-
-            const flooredSum = positiveEntries.reduce((s, e) => s + e.floored, 0);
-            let leftover = Math.max(0, targetAllocatedSum - flooredSum);
-            const sortedForRemainder = [...positiveEntries].sort((a, b) => b.remainder - a.remainder);
-            const bonusKeys = new Set();
-            for (let i = 0; i < sortedForRemainder.length && leftover > 0; i += 1) {
-                bonusKeys.add(sortedForRemainder[i].destKey);
-                leftover -= 1;
-            }
-
-            const paxByKey = new Map(
-                positiveEntries.map((e) => [
-                    e.destKey,
-                    e.floored + (bonusKeys.has(e.destKey) ? 1 : 0),
-                ])
-            );
-
-            return dests.map((d) => {
-                if (d.selected === false) return d;
-                const nextPax = paxByKey.get(d.destKey) ?? 0;
-                return {
-                    ...d,
-                    plannedPax: String(nextPax),
-                };
-            });
         },
         [findDefaultDestinationIndex]
     );
 
-    const apportionDestinationQty = useCallback((dests, baseline, newTotalQtyNum, newGlobalPaxNum = 0) => {
-        if (!Array.isArray(dests) || dests.length === 0) return dests;
-        const targetTotalQty = Math.max(0, Number(newTotalQtyNum) || 0);
-        if (targetTotalQty <= 0) {
-            return dests.map((d) => (d.selected !== false ? { ...d, plannedQty: '0' } : d));
-        }
+    const apportionDestinationQty = useCallback(
+        (dests, _baseline, newTotalQtyNum) => {
+            if (!Array.isArray(dests) || dests.length === 0) return dests;
+            const targetTotalQty = Math.max(0, Number(newTotalQtyNum) || 0);
+            const activeDests = dests.filter((d) => d.selected !== false);
+            if (activeDests.length === 0) return dests;
 
-        const baseList = Array.isArray(baseline?.dests) ? baseline.dests : [];
-        const baseMap = new Map(baseList.map((b) => [b.destKey, b]));
-        const activeDests = dests.filter((d) => d.selected !== false);
-        const baseTotalQty = Number(baseline?.baseTotalQty) || 0;
-
-        const baseAllocatedQty = activeDests.reduce(
-            (sum, d) => sum + (Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0),
-            0
-        );
-
-        if (baseAllocatedQty > 0 && baseTotalQty > 0) {
-            const targetAllocatedQty = Math.min(
-                targetTotalQty,
-                Number(((targetTotalQty * baseAllocatedQty) / baseTotalQty).toFixed(3))
-            );
-            const positiveDests = activeDests.filter(
-                (d) => (Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0) > 0
-            );
-            const qtyByKey = new Map();
-            let allocatedSoFar = 0;
-            positiveDests.forEach((d, i) => {
-                const baseQty = Number(baseMap.get(d.destKey)?.qty ?? d.plannedQty) || 0;
-                let nextQty;
-                if (i === positiveDests.length - 1) {
-                    nextQty = Math.max(0, Number((targetAllocatedQty - allocatedSoFar).toFixed(3)));
-                } else {
-                    nextQty = Number(((targetAllocatedQty * baseQty) / baseAllocatedQty).toFixed(3));
-                    nextQty = Math.min(nextQty, Math.max(0, Number((targetAllocatedQty - allocatedSoFar).toFixed(3))));
-                }
-                allocatedSoFar += nextQty;
-                qtyByKey.set(d.destKey, nextQty);
-            });
-
-            return dests.map((d) => {
-                if (d.selected === false) return d;
-                const val = qtyByKey.get(d.destKey) ?? 0;
-                return { ...d, plannedQty: String(val) };
-            });
-        }
-
-        const totalPax =
-            Number(newGlobalPaxNum) ||
-            activeDests.reduce((s, d) => s + (Number(d.plannedPax) || 0), 0);
-        if (totalPax <= 0) return dests;
-
-        const positivePaxDests = activeDests.filter((d) => (Number(d.plannedPax) || 0) > 0);
-        const qtyByKey = new Map();
-        let allocatedSoFar = 0;
-        positivePaxDests.forEach((d, i) => {
-            const dPax = Number(d.plannedPax) || 0;
-            let nextQty;
-            if (i === positivePaxDests.length - 1 && totalPax === positivePaxDests.reduce((s, x) => s + (Number(x.plannedPax) || 0), 0)) {
-                nextQty = Math.max(0, Number((targetTotalQty - allocatedSoFar).toFixed(3)));
-            } else {
-                nextQty = Number(((targetTotalQty * dPax) / totalPax).toFixed(3));
-                nextQty = Math.min(nextQty, Math.max(0, Number((targetTotalQty - allocatedSoFar).toFixed(3))));
+            const defaultIdx = findDefaultDestinationIndex(dests);
+            const defaultDest = defaultIdx >= 0 ? dests[defaultIdx] : null;
+            if (!defaultDest || defaultDest.selected === false) {
+                return dests;
             }
-            allocatedSoFar += nextQty;
-            qtyByKey.set(d.destKey, nextQty);
-        });
 
-        return dests.map((d) => {
-            if (d.selected === false) return d;
-            const val = qtyByKey.get(d.destKey) ?? 0;
-            return { ...d, plannedQty: String(val) };
-        });
-    }, []);
+            const otherQtySum = activeDests
+                .filter((d) => d.destKey !== defaultDest.destKey)
+                .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+
+            const nextDefaultQty = Math.max(
+                0,
+                Number((targetTotalQty - otherQtySum).toFixed(3))
+            );
+
+            return dests.map((d, idx) =>
+                idx === defaultIdx
+                    ? { ...d, plannedQty: String(nextDefaultQty) }
+                    : d
+            );
+        },
+        [findDefaultDestinationIndex]
+    );
 
     // Build destination list for an item merging saved backend destinations + route destinations
     const buildDestinationsForItem = useCallback(
@@ -666,9 +542,9 @@ const MenuRecipeCosting = () => {
                     subUnitName:
                         planSubId > 0
                             ? planData?.subOutletName ||
-                              subObj?.subOutletName ||
-                              subObj?.name ||
-                              ''
+                            subObj?.subOutletName ||
+                            subObj?.name ||
+                            ''
                             : '',
                     plannedPax: '',
                     plannedQty: '',
@@ -885,10 +761,10 @@ const MenuRecipeCosting = () => {
                                 .filter((su) => {
                                     const t = String(
                                         su?.subOutletType ||
-                                            su?.type ||
-                                            su?.subLocationType ||
-                                            su?.locationType ||
-                                            ''
+                                        su?.type ||
+                                        su?.subLocationType ||
+                                        su?.locationType ||
+                                        ''
                                     )
                                         .trim()
                                         .toUpperCase();
@@ -1251,6 +1127,22 @@ const MenuRecipeCosting = () => {
                     defaultPax: resolvedActualPax,
                     defaultQty: resolvedPlannedQtyStr,
                 });
+                const initialDestQtySum = Number(
+                    builtDestinations
+                        .filter((d) => d.selected !== false)
+                        .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0)
+                        .toFixed(3)
+                );
+                const resolvedQtyNum =
+                    r.plannedQty !== undefined && r.plannedQty !== null ? Number(r.plannedQty) || 0 : 0;
+                const effectivePlannedQtyNum =
+                    resolvedQtyNum > 0 ? resolvedQtyNum : initialDestQtySum > 0 ? initialDestQtySum : 0;
+                const effectivePlannedQtyStr =
+                    resolvedQtyNum > 0
+                        ? resolvedPlannedQtyStr
+                        : initialDestQtySum > 0
+                            ? String(initialDestQtySum)
+                            : resolvedPlannedQtyStr;
 
                 return {
                     ...r,
@@ -1265,9 +1157,9 @@ const MenuRecipeCosting = () => {
                     rateSource: r.rateSource || 'LAST_PURCHASE',
                     costPerPortion:
                         r.costPerPortion !== undefined && r.costPerPortion !== null ? r.costPerPortion : 0,
-                    totalPlannedQty: resolvedPlannedQtyStr,
+                    totalPlannedQty: effectivePlannedQtyStr,
                     actualPax: resolvedActualPax,
-                    plannedQty: r.plannedQty !== undefined && r.plannedQty !== null ? r.plannedQty : 0,
+                    plannedQty: effectivePlannedQtyNum,
                     portionQuantity: quantity,
                     perPersonConsumptionUnitSymbol: shortUnit,
                     portionUnitSymbol: shortUnit,
@@ -1335,19 +1227,33 @@ const MenuRecipeCosting = () => {
                         const nextPlannedQty =
                             costingData.scaledWeight != null ? Number(costingData.scaledWeight) || 0 : it.plannedQty;
                         const itemTotalPaxNum = Number(it.actualPax) || Number(it.plannedPax) || 0;
+                        const dests = Array.isArray(it.destinations) ? it.destinations : [];
+                        const defIdx = findDefaultDestinationIndex(dests);
+                        const defDest = defIdx >= 0 ? dests[defIdx] : null;
+                        const otherQtySum = defDest
+                            ? dests
+                                .filter((dd) => dd.destKey !== defDest.destKey && dd.selected !== false)
+                                .reduce((sum, dd) => sum + (Number(dd.plannedQty) || 0), 0)
+                            : 0;
                         const updatedDestinations = Array.isArray(it.destinations)
                             ? it.destinations.map((d) => {
+                                const isDefaultDest = defDest && d.destKey === defDest.destKey;
                                 const shouldSyncQty =
                                     costingData.scaledWeight != null &&
+                                    isDefaultDest &&
                                     (d.isAutoDefaultPax ||
                                         (it.destinations.filter((dd) => Number(dd.plannedPax) > 0).length === 1 &&
                                             Number(d.plannedPax) > 0 &&
                                             Number(d.plannedPax) === itemTotalPaxNum &&
                                             !(Number(d.plannedQty) > 0)));
                                 if (!shouldSyncQty) return d;
+                                const nextDefQty = Math.max(
+                                    0,
+                                    Number(((Number(costingData.scaledWeight) || 0) - otherQtySum).toFixed(3))
+                                );
                                 return {
                                     ...d,
-                                    plannedQty: String(costingData.scaledWeight),
+                                    plannedQty: String(nextDefQty),
                                 };
                             })
                             : it.destinations;
@@ -1472,6 +1378,7 @@ const MenuRecipeCosting = () => {
                 materialCenterOrgId: Number(dest.destinationOutletId),
                 organizationId: Number(dest.destinationOutletId),
                 targetPax: targetPaxNum,
+                ...(item.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
                 ...(dest.destinationSubOutletId && Number(dest.destinationSubOutletId) > 0
                     ? { subOutletId: Number(dest.destinationSubOutletId) }
                     : {}),
@@ -1570,16 +1477,20 @@ const MenuRecipeCosting = () => {
             if (!liveDest.destinationOutletId) return;
             if (source === 'plannedQty' ? qtyNum <= 0 : paxNum <= 0) return;
 
-            const weightUnitId = extractWeightUnitId(liveItem);
             const weightUnitSymbol = extractWeightUnitSymbol(liveItem);
             const portionQty = Number(liveItem.portionQuantity) || Number(liveItem.portionSize) || 0;
-            const portionUnitId = extractPortionUnitId(liveItem);
             const portionUnitSymbol = getShortUnit(
                 liveItem.perPersonConsumptionUnitSymbol ||
                 liveItem.portionUnitSymbol ||
                 liveItem.portionUnitName ||
                 'g'
             );
+            const [portionUnitId, weightUnitId] = await Promise.all([
+                extractPortionUnitId(liveItem) ||
+                (portionQty > 0 ? resolveRawMaterialUnitIdBySymbol(portionUnitSymbol) : null),
+                extractWeightUnitId(liveItem) ||
+                (source === 'plannedQty' ? resolveRawMaterialUnitIdBySymbol(weightUnitSymbol) : null),
+            ]);
 
             const payload = {
                 kitchenMenuItemId: Number(liveItem.kitchenMenuItemId),
@@ -1611,11 +1522,14 @@ const MenuRecipeCosting = () => {
                     ...prev,
                     [slotKey]: (prev[slotKey] || []).map((it) => {
                         if (it.rowKey !== targetRowKey) return it;
-                        const patch = typeof patchOrFn === 'function' ? patchOrFn(it) : patchOrFn;
+                        const result = typeof patchOrFn === 'function' ? patchOrFn(it) : patchOrFn;
+                        const destPatch = result?._destPatch ?? result;
+                        const itemPatch = result?._itemPatch ?? {};
                         return {
                             ...it,
+                            ...itemPatch,
                             destinations: (it.destinations || []).map((d) =>
-                                d.destKey === liveDest.destKey ? { ...d, ...patch } : d
+                                d.destKey === liveDest.destKey ? { ...d, ...destPatch } : d
                             ),
                         };
                     }),
@@ -1627,37 +1541,14 @@ const MenuRecipeCosting = () => {
                 const r = res?.data?.data ?? res?.data;
                 if (!r) return patchDest({ loadingCost: false });
 
-                const respPax = r.pax;
                 const respQty = r.totalWeight?.quantity;
 
                 patchDest((currentIt) => {
-                    const currentDest =
-                        (currentIt.destinations || []).find((d) => d.destKey === liveDest.destKey) ||
-                        liveDest;
-                    const patch = { loadingCost: false };
+                    const destPatch = { loadingCost: false };
+                    const itemPatch = {};
                     const isDestActive = (d) => d.selected !== false;
 
-                    // Fill PAX from quantity only when PAX is not already specified
-                    if (
-                        source === 'plannedQty' &&
-                        respPax != null &&
-                        !(Number(currentDest.plannedPax) > 0)
-                    ) {
-                        const itemTotalPax =
-                            Number(currentIt.actualPax) || Number(currentIt.plannedPax) || 0;
-                        const otherPaxSum = (currentIt.destinations || [])
-                            .filter((d) => d.destKey !== liveDest.destKey && isDestActive(d))
-                            .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
-                        const maxAllowedPax =
-                            itemTotalPax > 0 ? Math.max(0, itemTotalPax - otherPaxSum) : null;
-                        const finalPax =
-                            maxAllowedPax != null && Number(respPax) > maxAllowedPax
-                                ? maxAllowedPax
-                                : Number(respPax);
-                        patch.plannedPax = String(finalPax);
-                    }
-
-                    // Qty: only overwrite when the user did NOT type it
+                    // Qty: only overwrite when the user did NOT type it; never change PAX when QTY changes
                     if (source !== 'plannedQty' && respQty != null) {
                         const itemTotalQty =
                             Number(currentIt.totalPlannedQty) || Number(currentIt.plannedQty) || 0;
@@ -1672,10 +1563,20 @@ const MenuRecipeCosting = () => {
                             maxAllowedQty != null && Number(respQty) > maxAllowedQty
                                 ? maxAllowedQty
                                 : Number(respQty);
-                        patch.plannedQty = String(Number(rawFinalQty.toFixed(3)));
+                        const finalQtyNum = Number(rawFinalQty.toFixed(3));
+                        destPatch.plannedQty = String(finalQtyNum);
+
+                        // Sync header PLANNED QTY when it was 0/unset and destination allocation now has qty
+                        if (itemTotalQty <= 0) {
+                            const nextAllocatedTotal = Number((otherQtySum + finalQtyNum).toFixed(3));
+                            if (nextAllocatedTotal > 0) {
+                                itemPatch.totalPlannedQty = String(nextAllocatedTotal);
+                                itemPatch.plannedQty = nextAllocatedTotal;
+                            }
+                        }
                     }
 
-                    return patch;
+                    return { _destPatch: destPatch, _itemPatch: itemPatch };
                 });
             } catch (err) {
                 console.error('Failed to calculate portion:', err);
@@ -1996,10 +1897,8 @@ const MenuRecipeCosting = () => {
         const timerKey = `${targetRowKey}-${dest.destKey}`;
         if (destPaxTimersRef.current[timerKey]) clearTimeout(destPaxTimersRef.current[timerKey]);
 
-        // Only call calculatePortion when PAX is edited, or when QTY is edited on a row without PAX set
-        // (so custom qty like 5 kg for 100 pax does not overwrite plannedPax)
-        const shouldCalculatePortion =
-            valNum > 0 && (field === 'plannedPax' || !(Number(dest.plannedPax) > 0));
+        // Only call calculatePortion when PAX is edited; never overwrite PAX when QTY changes
+        const shouldCalculatePortion = valNum > 0 && field === 'plannedPax';
 
         if (shouldCalculatePortion) {
             destPaxTimersRef.current[timerKey] = setTimeout(() => {
@@ -2136,7 +2035,15 @@ const MenuRecipeCosting = () => {
                     Number(activeShift?.plannedPax) ||
                     Number(activeShift?.expectedPax) ||
                     1;
-                const unitIdParam = extractPortionUnitId(item);
+                const portionSymbol = getShortUnit(
+                    item.perPersonConsumptionUnitSymbol ||
+                    item.portionUnitSymbol ||
+                    item.portionUnitName ||
+                    'g'
+                );
+                const unitIdParam =
+                    extractPortionUnitId(item) ||
+                    (await resolveRawMaterialUnitIdBySymbol(portionSymbol));
                 const pricingBasisParam = updatedRateSource || item.rateSource || 'LAST_PURCHASE';
 
                 const effectiveFromDate = customDates ? customDates.fromDate : item.rateFromDate || '';
@@ -2156,6 +2063,7 @@ const MenuRecipeCosting = () => {
                     portionSize: 1,
                     pricingBasis: pricingBasisParam,
                     targetPax: targetPaxVal,
+                    ...(item.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
                     ...(subUnitId && Number(subUnitId) > 0
                         ? {
                             subOutletId: Number(subUnitId),
@@ -2262,105 +2170,128 @@ const MenuRecipeCosting = () => {
             const num = Number(value);
             if (!num || num <= 0) return;
 
-            try {
-                const pricingBasisParam = item.rateSource || 'LAST_PURCHASE';
-                const fromDate = item.rateFromDate || '';
-                const toDate = item.rateToDate || (fromDate ? getTodayDateString() : '');
-                const portionVal = Number(item.portionQuantity) || 0;
-                const unitIdParam = extractPortionUnitId(item);
-                const weightUnitId = extractWeightUnitId(item);
+            const liveItem =
+                (slotRecipesRef.current?.[slotKey] || []).find((it) => it.rowKey === targetRowKey) ||
+                item;
 
-                const queryParams = {
-                    isLpgRequired: false,
-                    isOtherCostRequired: false,
-                    isPerPersonConsumptionBasedCalculate: true,
-                    materialCenterOrgId: Number(selectedOrgUnitId),
-                    organizationId: Number(selectedOrgUnitId),
-                    pricingBasis: pricingBasisParam,
-                    ...(portionVal > 0
-                        ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
-                        : {}),
-                    ...(unitIdParam ? { perPersonPortionUnitId: Number(unitIdParam) } : {}),
-                    ...(source === 'pax'
-                        ? { targetPax: num }
-                        : {
-                            targetWeight: num,
-                            ...(weightUnitId ? { targetWeightUnitId: weightUnitId } : {}),
-                        }),
+            try {
+                const portionVal = Number(liveItem.portionQuantity) || Number(liveItem.portionSize) || 0;
+                const portionSymbol = getShortUnit(
+                    liveItem.perPersonConsumptionUnitSymbol ||
+                    liveItem.portionUnitSymbol ||
+                    liveItem.portionUnitName ||
+                    'g'
+                );
+                const weightSymbol = extractWeightUnitSymbol(liveItem);
+                const [unitIdParam, weightUnitId] = await Promise.all([
+                    extractPortionUnitId(liveItem) ||
+                    (portionVal > 0 ? resolveRawMaterialUnitIdBySymbol(portionSymbol) : null),
+                    extractWeightUnitId(liveItem) ||
+                    (source !== 'pax' ? resolveRawMaterialUnitIdBySymbol(weightSymbol) : null),
+                ]);
+
+                const orgId = Number(
+                    selectedOrgUnitId ||
+                    planData?.organizationId ||
+                    liveItem.destinations?.[0]?.destinationOutletId ||
+                    0
+                );
+                const resolvedPax =
+                    source === 'pax'
+                        ? num
+                        : Number(liveItem.actualPax) ||
+                        Number(liveItem.plannedPax) ||
+                        Number(activeShift?.plannedPax) ||
+                        0;
+
+                const payload = {
+                    kitchenMenuItemId: Number(liveItem.kitchenMenuItemId),
+                    ...(liveItem.recipeHeaderId ? { recipeHeaderId: Number(liveItem.recipeHeaderId) } : {}),
+                    ...(orgId > 0 ? { organizationId: orgId } : {}),
                     ...(subUnitId && Number(subUnitId) > 0
-                        ? {
-                            subOutletId: Number(subUnitId),
-                            materialCenterSubOutletId: Number(subUnitId),
-                        }
+                        ? { subOutletId: Number(subUnitId) }
                         : {}),
-                    ...(REQUIRES_DATE_BASIS.includes(pricingBasisParam) && fromDate
-                        ? { fromDate: formatForBackend(fromDate), toDate: formatForBackend(toDate) }
-                        : {}),
+                    ...(resolvedPax > 0 ? { pax: resolvedPax } : {}),
+                    ...(source === 'pax'
+                        ? portionVal > 0
+                            ? {
+                                portionQuantity: portionVal,
+                                ...(unitIdParam ? { portionUnitId: Number(unitIdParam) } : {}),
+                                portionUnitSymbol: portionSymbol,
+                            }
+                            : {}
+                        : {
+                            totalWeight: num,
+                            ...(weightUnitId ? { totalWeightUnitId: Number(weightUnitId) } : {}),
+                            totalWeightUnitSymbol: weightSymbol,
+                        }),
                 };
 
-                const res = await getRecipeCosting(item.kitchenMenuItemId, queryParams);
-                const cData = res?.data?.data ?? res?.data;
-                if (!cData) return;
+                const res = await calculatePortion(payload);
+                const rData = res?.data?.data ?? res?.data;
+                if (!rData) return;
+
+                const respQty = rData.totalWeight?.quantity ?? rData.scaledWeight;
+                const respUnitId =
+                    rData.totalWeight?.unitId ||
+                    rData.scaledWeightUnitId ||
+                    extractWeightUnitId(rData);
+                const respUnitSym = getShortUnit(
+                    rData.totalWeight?.unitSymbol ||
+                    rData.scaledWeightUnitSymbol ||
+                    rData.displayScaledWeightUnitSymbol ||
+                    rData.uomSymbol ||
+                    ''
+                );
 
                 setSlotRecipes((prev) => ({
                     ...prev,
                     [slotKey]: (prev[slotKey] || []).map((it) => {
                         if (it.rowKey !== targetRowKey) return it;
-                        const updatedWeightUnitId = extractWeightUnitId(cData) || extractWeightUnitId(it);
-                        const updatedWeightSymbol =
-                            cData.scaledWeightUnitSymbol ||
-                            cData.displayScaledWeightUnitSymbol ||
-                            cData.uomSymbol ||
-                            it.uomSymbol;
+                        const updatedWeightUnitId = respUnitId || extractWeightUnitId(it);
+                        const updatedWeightSymbol = respUnitSym || it.uomSymbol;
                         const patch = {
-                            recipeCostingData: cData,
-                            captainRecipes: cData.captainRecipes || cData.captainReceipes || it.captainRecipes || [],
                             ...(updatedWeightUnitId ? { scaledWeightUnitId: updatedWeightUnitId } : {}),
                             ...(updatedWeightSymbol ? { uomSymbol: updatedWeightSymbol } : {}),
                         };
 
-                        if (cData.costPerPerson !== undefined && cData.costPerPerson !== null) {
-                            patch.costPerPortion = cData.costPerPerson;
+                        const respCost = rData.costPerPerson ?? rData.costPerPortion;
+                        if (respCost !== undefined && respCost !== null) {
+                            patch.costPerPortion = respCost;
                         }
 
-                        // don't overwrite the field the user is typing in
-                        if (source === 'pax' && cData.scaledWeight != null) {
-                            patch.totalPlannedQty = String(cData.scaledWeight);
-                            patch.plannedQty = Number(cData.scaledWeight) || 0;
-                        }
-                        if (source === 'weight' && cData.scaledPax != null) {
-                            patch.actualPax = String(cData.scaledPax);
-                        }
+                        if (source === 'pax' && respQty != null) {
+                            const nextTotalQty = Number(Number(respQty).toFixed(3));
+                            patch.totalPlannedQty = String(nextTotalQty);
+                            patch.plannedQty = nextTotalQty;
 
-                        const baseline = globalRatioBaselineRef.current[targetRowKey];
-                        if (Array.isArray(it.destinations) && it.destinations.length > 0) {
-                            let updatedDests = it.destinations;
-                            if (source === 'weight' && cData.scaledPax != null) {
-                                updatedDests = apportionDestinationPax(
-                                    updatedDests,
+                            const baseline = globalRatioBaselineRef.current[targetRowKey];
+                            if (Array.isArray(it.destinations) && it.destinations.length > 0) {
+                                patch.destinations = apportionDestinationQty(
+                                    it.destinations,
                                     baseline,
-                                    Number(cData.scaledPax) || 0
-                                );
-                            }
-                            if (source === 'pax' && cData.scaledWeight != null) {
-                                updatedDests = apportionDestinationQty(
-                                    updatedDests,
-                                    baseline,
-                                    Number(cData.scaledWeight) || 0,
+                                    nextTotalQty,
                                     Number(it.actualPax) || 0
                                 );
                             }
-                            patch.destinations = updatedDests;
+                        } else if (source !== 'pax') {
+                            Object.assign(
+                                patch,
+                                extractCalculatedPortionPatch(
+                                    rData,
+                                    it.perPersonConsumptionUnitSymbol || it.portionUnitSymbol || portionSymbol
+                                )
+                            );
                         }
 
                         return { ...it, ...patch };
                     }),
                 }));
             } catch (err) {
-                console.error('Failed to scale recipe costing:', err);
+                console.error('Failed to calculate portion:', err);
             }
         },
-        [selectedOrgUnitId, subUnitId, apportionDestinationPax, apportionDestinationQty]
+        [selectedOrgUnitId, subUnitId, planData?.organizationId, activeShift?.plannedPax, apportionDestinationQty]
     );
 
     const handlePortionQuantityChange = (slotKey, targetRowKey, newQty, item) => {
@@ -2556,6 +2487,7 @@ const MenuRecipeCosting = () => {
         setModalMode('add');
         setModalPreselectedSlotId(slotDetailId);
         setModalInitialItemIds([]);
+        setModalInitialSelectedItems([]);
         setModalExcludeItemIds(
             existingInSlot.map((r) => r.kitchenMenuItemId).filter(Boolean)
         );
@@ -2572,6 +2504,9 @@ const MenuRecipeCosting = () => {
         setModalPreselectedSlotId(slotDetailId);
         setModalInitialItemIds(
             allIds.length > 0 ? allIds : item?.kitchenMenuItemId ? [item.kitchenMenuItemId] : []
+        );
+        setModalInitialSelectedItems(
+            existingInSlot.length > 0 ? existingInSlot : item ? [item] : []
         );
         setIsAddModalOpen(true);
     };
@@ -2595,11 +2530,16 @@ const MenuRecipeCosting = () => {
             );
 
             const unitIdVal = extractPortionUnitId(item);
+            const rawPortionQty =
+                item.portionQuantity !== undefined &&
+                    item.portionQuantity !== null &&
+                    item.portionQuantity !== ''
+                    ? item.portionQuantity
+                    : item.recipeCostingData?.perPersonConsumptionQuantity;
             const portionQty =
-                item.portionQuantity ||
-                (item.recipeCostingData?.perPersonConsumptionQuantity
-                    ? String(item.recipeCostingData.perPersonConsumptionQuantity)
-                    : '150');
+                rawPortionQty !== undefined && rawPortionQty !== null && rawPortionQty !== ''
+                    ? String(rawPortionQty)
+                    : '0';
             const resolvedImg = resolveItemImage(item);
             const normalizedFromDate = normalizeToIsoDate(item.fromDate || item.rateFromDate || '');
             const normalizedToDate = normalizeToIsoDate(item.toDate || item.rateToDate || '');
@@ -2613,6 +2553,22 @@ const MenuRecipeCosting = () => {
                 defaultPax: defaultActualPaxStr,
                 defaultQty: defaultPlannedQtyStr,
             });
+            const newDestQtySum = Number(
+                builtDestinations
+                    .filter((d) => d.selected !== false)
+                    .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0)
+                    .toFixed(3)
+            );
+            const resolvedNewQtyNum =
+                Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0;
+            const effectiveNewQtyNum =
+                resolvedNewQtyNum > 0 ? resolvedNewQtyNum : newDestQtySum > 0 ? newDestQtySum : 0;
+            const effectiveNewQtyStr =
+                resolvedNewQtyNum > 0
+                    ? defaultPlannedQtyStr
+                    : newDestQtySum > 0
+                        ? String(newDestQtySum)
+                        : defaultPlannedQtyStr;
 
             const matchedSlot = activeShiftSlots.find((s) => getSlotKey(s) === String(slotDetailId));
             const resolvedStructureDetailId = matchedSlot
@@ -2627,6 +2583,7 @@ const MenuRecipeCosting = () => {
                 id: item.dayItemId || 0,
                 rowKey: `${menuItemId}-${slotDetailId}-${Date.now()}-${suffixIdx}`,
                 kitchenMenuItemId: menuItemId,
+                recipeHeaderId: item.recipeHeaderId ? Number(item.recipeHeaderId) : null,
                 mealStructureDetailId: resolvedStructureDetailId,
                 ...(matchedSlot?.kitchenMenuCategoryId
                     ? { kitchenMenuCategoryId: Number(matchedSlot.kitchenMenuCategoryId) }
@@ -2635,10 +2592,9 @@ const MenuRecipeCosting = () => {
                 mealTypeId: Number(activeShift.mealTypeId),
                 plannedPax: Number(activeShift.plannedPax) || 0,
                 actualPax: defaultActualPaxStr,
-                totalPlannedQty: defaultPlannedQtyStr,
-                plannedQty:
-                    Number(item.plannedQty ?? item.recipeCostingData?.scaledWeight) || 0,
-                portionSize: Number(portionQty) || 150,
+                totalPlannedQty: effectiveNewQtyStr,
+                plannedQty: effectiveNewQtyNum,
+                portionSize: Number(portionQty) || 0,
                 portionUnitId: unitIdVal,
                 perPersonConsumptionUnitId: unitIdVal,
                 perPersonPortionUnitId: unitIdVal,
@@ -2689,8 +2645,25 @@ const MenuRecipeCosting = () => {
                 const menuItemId = Number(item.kitchenMenuItemId || item.id);
                 const existing = existingByMenuItemId.get(menuItemId);
                 if (existing) {
+                    const nextHeaderId = item.recipeHeaderId ? Number(item.recipeHeaderId) : null;
+                    const prevHeaderId = existing.recipeHeaderId ? Number(existing.recipeHeaderId) : null;
+                    if (nextHeaderId && nextHeaderId !== prevHeaderId) {
+                        const freshEntry = buildNewRecipeEntry(item, idx + 1, idx);
+                        return {
+                            ...existing,
+                            ...freshEntry,
+                            id: existing.id,
+                            dayItemId: existing.dayItemId,
+                            rowKey: existing.rowKey,
+                            hasModifiedRawMaterials: false,
+                            rawMaterials: [],
+                            removedRawMaterialIds: [],
+                            rawMaterialBrands: undefined,
+                        };
+                    }
                     return {
                         ...existing,
+                        ...(nextHeaderId ? { recipeHeaderId: nextHeaderId } : {}),
                         sequenceOrder: idx + 1,
                     };
                 }
@@ -2819,30 +2792,6 @@ const MenuRecipeCosting = () => {
         return true;
     };
 
-    const resolveUnitIdFromSymbol = async (symbol) => {
-        const target = getShortUnit(symbol).toLowerCase();
-        if (!target) return null;
-
-        if (!Array.isArray(unitMasterListRef.current)) {
-            try {
-                const res = await getAllRawMaterialUnits();
-                const list = res?.data?.data?.['Unit Details'] ?? res?.data?.data ?? [];
-                unitMasterListRef.current = Array.isArray(list) ? list : [];
-            } catch (err) {
-                console.error('Failed to fetch unit master list:', err);
-                unitMasterListRef.current = [];
-            }
-        }
-
-        const matched = (unitMasterListRef.current || []).find((u) => {
-            const sym = getShortUnit(u.symbolEnglish || u.unitSymbol || '').toLowerCase();
-            const name = getShortUnit(u.nameEnglish || u.unitName || '').toLowerCase();
-            return sym === target || name === target;
-        });
-
-        return matched?.id && Number(matched.id) > 0 ? Number(matched.id) : null;
-    };
-
     // Internal helper to build shift payload and persist to backend
     const saveShiftRecipesInternal = async () => {
         const slotGroups = [];
@@ -2856,7 +2805,15 @@ const MenuRecipeCosting = () => {
             for (let idx = 0; idx < slotRecipesList.length; idx++) {
                 const r = slotRecipesList[idx];
 
-                const resolvedPortionUnitId = extractPortionUnitId(r);
+                const portionSymbol = getShortUnit(
+                    r.perPersonConsumptionUnitSymbol ||
+                    r.portionUnitSymbol ||
+                    r.portionUnitName ||
+                    'g'
+                );
+                const resolvedPortionUnitId =
+                    extractPortionUnitId(r) ||
+                    (await resolveRawMaterialUnitIdBySymbol(portionSymbol));
                 const pax = Number(r.actualPax) || Number(activeShift.plannedPax) || 0;
                 const rateSource = r.rateSource || 'LAST_PURCHASE';
 
@@ -2881,6 +2838,7 @@ const MenuRecipeCosting = () => {
                             organizationId: Number(selectedOrgUnitId),
                             pricingBasis: rateSource,
                             targetPax: pax || 1,
+                            ...(r.recipeHeaderId ? { recipeHeaderId: Number(r.recipeHeaderId) } : {}),
                             ...(portionVal > 0
                                 ? { perPersonPortionQuantity: portionVal, portionSize: 1 }
                                 : {}),
@@ -2928,7 +2886,7 @@ const MenuRecipeCosting = () => {
                         r.uomSymbol ||
                         '';
                     if (weightSym) {
-                        resolvedItemUnitId = await resolveUnitIdFromSymbol(weightSym);
+                        resolvedItemUnitId = await resolveRawMaterialUnitIdBySymbol(weightSym);
                     }
                 }
                 if (!resolvedItemUnitId) {
@@ -2971,9 +2929,10 @@ const MenuRecipeCosting = () => {
                     costPerPortion: Number(r.costPerPortion) || 0,
                     destinations: mappedDestinations,
                     kitchenMenuItemId: Number(r.kitchenMenuItemId),
+                    ...(Number(r.recipeHeaderId) > 0 ? { recipeHeaderId: Number(r.recipeHeaderId) } : {}),
                     plannedPax: pax,
                     plannedQty: Number(r.totalPlannedQty || r.plannedQty) || 0,
-                    portionSize: headerPortionSize || 150,
+                    portionSize: headerPortionSize || 0,
                     portionUnitId: resolvedPortionUnitId || 0,
                     rateSource,
                     rawMaterials: mapRawMaterials(rawMaterialsToSave, rateSource, pax, r.rawMaterialBrands?.direct),
@@ -3480,8 +3439,8 @@ const MenuRecipeCosting = () => {
                                                         type="button"
                                                         onClick={() => handleSelectWeek(w)}
                                                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${isActiveWeek
-                                                                ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
-                                                                : 'bg-slate-50 text-slate-600 border-[#E7EAF0] hover:bg-white hover:text-[#084E92]'
+                                                            ? 'bg-[#084E92] text-white border-[#084E92] shadow-2xs'
+                                                            : 'bg-slate-50 text-slate-600 border-[#E7EAF0] hover:bg-white hover:text-[#084E92]'
                                                             }`}
                                                     >
                                                         <span>Week {w}</span>
@@ -3630,8 +3589,8 @@ const MenuRecipeCosting = () => {
 
                                                     <div
                                                         className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${isSelected
-                                                                ? 'bg-white/20 text-white'
-                                                                : 'bg-white text-slate-500 border border-slate-200/70'
+                                                            ? 'bg-white/20 text-white'
+                                                            : 'bg-white text-slate-500 border border-slate-200/70'
                                                             }`}
                                                     >
                                                         <CalendarIcon size={14} />
@@ -3739,7 +3698,7 @@ const MenuRecipeCosting = () => {
                                             <tr className="bg-slate-50 border-y border-slate-100 text-slate-400 font-bold uppercase text-[10px] leading-tight">
                                                 <th className="py-2.5 px-1.5 text-left">Category</th>
                                                 <th className="py-2.5 px-1.5 text-left">Meal Items</th>
-                                                <th className="py-2.5 px-1 text-left">Actual Pax</th>
+                                                <th className="py-2.5 px-1 text-left">Planned Pax</th>
                                                 <th className="py-2.5 px-1 text-left">Planned Qty</th>
                                                 <th className="py-2.5 px-1 text-left">Allocated Qty</th>
                                                 <th className="py-2.5 px-1 text-left">Portion</th>
@@ -4068,11 +4027,10 @@ const MenuRecipeCosting = () => {
                                                                                         {hasDestinations && (
                                                                                             <div className="flex items-center gap-2.5 text-xs font-medium flex-wrap">
                                                                                                 <div
-                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${
-                                                                                                        allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                            ? 'border-rose-300 text-rose-700 bg-rose-50/70'
-                                                                                                            : 'border-slate-200 text-slate-600'
-                                                                                                    }`}
+                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                        ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                                                                        : 'border-slate-200 text-slate-600'
+                                                                                                        }`}
                                                                                                 >
                                                                                                     <span className="text-[11px] font-bold uppercase text-slate-400">
                                                                                                         PAX
@@ -4081,21 +4039,19 @@ const MenuRecipeCosting = () => {
                                                                                                         {allocatedPaxSum} / {itemTotalPax || 0}
                                                                                                     </span>
                                                                                                     <span
-                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                                                                                                            allocatedPaxSum > itemTotalPax && itemTotalPax > 0
-                                                                                                                ? 'bg-rose-100 text-rose-700'
-                                                                                                                : 'bg-blue-50 text-[#084E92]'
-                                                                                                        }`}
+                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${allocatedPaxSum > itemTotalPax && itemTotalPax > 0
+                                                                                                            ? 'bg-rose-100 text-rose-700'
+                                                                                                            : 'bg-blue-50 text-[#084E92]'
+                                                                                                            }`}
                                                                                                     >
                                                                                                         Rem: {remainingPax}
                                                                                                     </span>
                                                                                                 </div>
                                                                                                 <div
-                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${
-                                                                                                        allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                            ? 'border-rose-300 text-rose-700 bg-rose-50/70'
-                                                                                                            : 'border-slate-200 text-slate-600'
-                                                                                                    }`}
+                                                                                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border shadow-2xs ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                        ? 'border-rose-300 text-rose-700 bg-rose-50/70'
+                                                                                                        : 'border-slate-200 text-slate-600'
+                                                                                                        }`}
                                                                                                 >
                                                                                                     <span className="text-[11px] font-bold uppercase text-slate-400">
                                                                                                         Qty
@@ -4107,11 +4063,10 @@ const MenuRecipeCosting = () => {
                                                                                                         / {itemTotalQty || 0} {itemQtyUnit}
                                                                                                     </span>
                                                                                                     <span
-                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                                                                                                            allocatedQtySum > itemTotalQty && itemTotalQty > 0
-                                                                                                                ? 'bg-rose-100 text-rose-700'
-                                                                                                                : 'bg-blue-50 text-[#084E92]'
-                                                                                                        }`}
+                                                                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${allocatedQtySum > itemTotalQty && itemTotalQty > 0
+                                                                                                            ? 'bg-rose-100 text-rose-700'
+                                                                                                            : 'bg-blue-50 text-[#084E92]'
+                                                                                                            }`}
                                                                                                     >
                                                                                                         Rem: {remainingQty} {itemQtyUnit}
                                                                                                     </span>
@@ -4155,94 +4110,94 @@ const MenuRecipeCosting = () => {
                                                                                                         destIdx === defaultDestIndex ||
                                                                                                         itemDestinations.length <= 1;
                                                                                                     return (
-                                                                                                <tr
-                                                                                                    key={dest.destKey}
-                                                                                                    className="transition-colors hover:bg-slate-50/50 bg-white"
-                                                                                                >
-                                                                                                    <td className="py-2 px-3 font-bold text-slate-900 truncate">
-                                                                                                        {dest.unitName}
-                                                                                                    </td>
-
-                                                                                                    <td className="py-2 px-3 text-slate-500 truncate">
-                                                                                                        {dest.subUnitName || '—'}
-                                                                                                    </td>
-
-                                                                                                    <td className="py-2 px-3">
-                                                                                                        <input
-                                                                                                            type="text"
-                                                                                                            inputMode="numeric"
-                                                                                                            value={dest.plannedPax}
-                                                                                                            onChange={(e) =>
-                                                                                                                handleDestinationInputChange(
-                                                                                                                    slotKey,
-                                                                                                                    item.rowKey,
-                                                                                                                    item,
-                                                                                                                    dest,
-                                                                                                                    'plannedPax',
-                                                                                                                    e.target.value
-                                                                                                                )
-                                                                                                            }
-                                                                                                            placeholder="0"
-                                                                                                            className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
-                                                                                                        />
-                                                                                                    </td>
-
-                                                                                                    <td className="py-2 px-3">
-                                                                                                        <div className="flex items-center gap-1.5">
-                                                                                                            <input
-                                                                                                                type="text"
-                                                                                                                inputMode="decimal"
-                                                                                                                value={dest.plannedQty}
-                                                                                                                onChange={(e) =>
-                                                                                                                    handleDestinationInputChange(
-                                                                                                                        slotKey,
-                                                                                                                        item.rowKey,
-                                                                                                                        item,
-                                                                                                                        dest,
-                                                                                                                        'plannedQty',
-                                                                                                                        e.target.value
-                                                                                                                    )
-                                                                                                                }
-                                                                                                                placeholder="0"
-                                                                                                                className="w-20 h-8 px-2.5 text-xs font-bold text-slate-900 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
-                                                                                                            />
-                                                                                                            <span className="text-xs font-medium text-slate-600">
-                                                                                                                {itemQtyUnit}
-                                                                                                            </span>
-                                                                                                            {dest.loadingCost && (
-                                                                                                                <Loader2
-                                                                                                                    size={12}
-                                                                                                                    className="animate-spin text-[#084E92]"
-                                                                                                                />
-                                                                                                            )}
-                                                                                                        </div>
-                                                                                                    </td>
-
-                                                                                                    <td className="py-2 px-3 text-center">
-                                                                                                        <button
-                                                                                                            type="button"
-                                                                                                            disabled={isDefaultDestRow}
-                                                                                                            onClick={() =>
-                                                                                                                handleRemoveDestination(
-                                                                                                                    slotKey,
-                                                                                                                    item.rowKey,
-                                                                                                                    dest.destKey
-                                                                                                                )
-                                                                                                            }
-                                                                                                            className={`p-1 rounded-md transition ${isDefaultDestRow
-                                                                                                                ? 'text-slate-300 cursor-not-allowed'
-                                                                                                                : 'text-red-300 hover:text-red-700 cursor-pointer hover:bg-rose-50'
-                                                                                                                }`}
-                                                                                                            title={
-                                                                                                                isDefaultDestRow
-                                                                                                                    ? 'Default destination for this menu plan cannot be deleted'
-                                                                                                                    : 'Delete Destination'
-                                                                                                            }
+                                                                                                        <tr
+                                                                                                            key={dest.destKey}
+                                                                                                            className="transition-colors hover:bg-slate-50/50 bg-white"
                                                                                                         >
-                                                                                                            <Trash2 size={13} />
-                                                                                                        </button>
-                                                                                                    </td>
-                                                                                                </tr>
+                                                                                                            <td className="py-2 px-3 font-bold text-slate-900 truncate">
+                                                                                                                {dest.unitName}
+                                                                                                            </td>
+
+                                                                                                            <td className="py-2 px-3 text-slate-500 truncate">
+                                                                                                                {dest.subUnitName || '—'}
+                                                                                                            </td>
+
+                                                                                                            <td className="py-2 px-3">
+                                                                                                                <input
+                                                                                                                    type="text"
+                                                                                                                    inputMode="numeric"
+                                                                                                                    value={dest.plannedPax}
+                                                                                                                    onChange={(e) =>
+                                                                                                                        handleDestinationInputChange(
+                                                                                                                            slotKey,
+                                                                                                                            item.rowKey,
+                                                                                                                            item,
+                                                                                                                            dest,
+                                                                                                                            'plannedPax',
+                                                                                                                            e.target.value
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                    placeholder="0"
+                                                                                                                    className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                                />
+                                                                                                            </td>
+
+                                                                                                            <td className="py-2 px-3">
+                                                                                                                <div className="flex items-center gap-1.5">
+                                                                                                                    <input
+                                                                                                                        type="text"
+                                                                                                                        inputMode="decimal"
+                                                                                                                        value={dest.plannedQty}
+                                                                                                                        onChange={(e) =>
+                                                                                                                            handleDestinationInputChange(
+                                                                                                                                slotKey,
+                                                                                                                                item.rowKey,
+                                                                                                                                item,
+                                                                                                                                dest,
+                                                                                                                                'plannedQty',
+                                                                                                                                e.target.value
+                                                                                                                            )
+                                                                                                                        }
+                                                                                                                        placeholder="0"
+                                                                                                                        className="w-20 h-8 px-2.5 text-xs font-bold text-slate-900 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                                    />
+                                                                                                                    <span className="text-xs font-medium text-slate-600">
+                                                                                                                        {itemQtyUnit}
+                                                                                                                    </span>
+                                                                                                                    {dest.loadingCost && (
+                                                                                                                        <Loader2
+                                                                                                                            size={12}
+                                                                                                                            className="animate-spin text-[#084E92]"
+                                                                                                                        />
+                                                                                                                    )}
+                                                                                                                </div>
+                                                                                                            </td>
+
+                                                                                                            <td className="py-2 px-3 text-center">
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    disabled={isDefaultDestRow}
+                                                                                                                    onClick={() =>
+                                                                                                                        handleRemoveDestination(
+                                                                                                                            slotKey,
+                                                                                                                            item.rowKey,
+                                                                                                                            dest.destKey
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                    className={`p-1 rounded-md transition ${isDefaultDestRow
+                                                                                                                        ? 'text-slate-300 cursor-not-allowed'
+                                                                                                                        : 'text-red-300 hover:text-red-700 cursor-pointer hover:bg-rose-50'
+                                                                                                                        }`}
+                                                                                                                    title={
+                                                                                                                        isDefaultDestRow
+                                                                                                                            ? 'Default destination for this menu plan cannot be deleted'
+                                                                                                                            : 'Delete Destination'
+                                                                                                                    }
+                                                                                                                >
+                                                                                                                    <Trash2 size={13} />
+                                                                                                                </button>
+                                                                                                            </td>
+                                                                                                        </tr>
                                                                                                     );
                                                                                                 });
                                                                                             })()}
@@ -4699,6 +4654,7 @@ const MenuRecipeCosting = () => {
                     activeDay={activeDay}
                     preselectedSlotDetailId={modalPreselectedSlotId}
                     initialSelectedMenuItemIds={modalInitialItemIds}
+                    initialSelectedItems={modalInitialSelectedItems}
                     mode={modalMode}
                     excludeMenuItemIds={modalExcludeItemIds}
                 />

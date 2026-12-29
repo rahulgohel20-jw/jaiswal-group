@@ -13,6 +13,7 @@ import { notify } from '@/utils/toast';
 import {
   getEligibleSlotRecipes,
   getAllKitchenMenuItem,
+  getKitchenMenuItemsByFilter,
   getAllRecipesByFilter,
   getKitchenMenuItemRecipe,
   saveMenuItemsBatch,
@@ -33,7 +34,7 @@ import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 
 const DEFAULT_MATERIAL_CENTERS = [
   { id: 1, name: 'Kitchen', materialCenterName: 'Kitchen' },
-  { id: 2, name: 'Main Store', materialCenterName: 'Main Store' },
+  { id: 2, name: 'Main Mess', materialCenterName: 'Main Mess' },
 ];
 
 export const MealStructureItemSidePopup = ({
@@ -315,13 +316,17 @@ export const MealStructureItemSidePopup = ({
     const fetchAllItems = async () => {
       setLoadingEligible(true);
       try {
-        const params = {
-          page: 1,
-          size: RAW_MATERIAL_PAGE_SIZE,
-          isAsc: true,
-          ...(trimmedSearch ? { search: trimmedSearch } : {}),
-        };
-        const res = await getAllKitchenMenuItem(params);
+        const res = trimmedSearch
+          ? await getKitchenMenuItemsByFilter({
+              page: 1,
+              size: RAW_MATERIAL_PAGE_SIZE,
+              itemName: trimmedSearch,
+            })
+          : await getAllKitchenMenuItem({
+              page: 1,
+              size: RAW_MATERIAL_PAGE_SIZE,
+              isAsc: true,
+            });
         if (!isMounted || kitchenReqKeyRef.current !== reqKey) return;
 
         const { items, hasMore } = extractFinishedFoodPage(res, 1, RAW_MATERIAL_PAGE_SIZE);
@@ -388,13 +393,17 @@ export const MealStructureItemSidePopup = ({
     setLoadingMoreKitchenItems(true);
 
     try {
-      const params = {
-        page: nextPage,
-        size: RAW_MATERIAL_PAGE_SIZE,
-        isAsc: true,
-        ...(activeSearch ? { search: activeSearch } : {}),
-      };
-      const res = await getAllKitchenMenuItem(params);
+      const res = activeSearch
+        ? await getKitchenMenuItemsByFilter({
+            page: nextPage,
+            size: RAW_MATERIAL_PAGE_SIZE,
+            itemName: activeSearch,
+          })
+        : await getAllKitchenMenuItem({
+            page: nextPage,
+            size: RAW_MATERIAL_PAGE_SIZE,
+            isAsc: true,
+          });
       if (kitchenReqKeyRef.current !== reqKey) return;
 
       const { items, hasMore } = extractFinishedFoodPage(res, nextPage, RAW_MATERIAL_PAGE_SIZE);

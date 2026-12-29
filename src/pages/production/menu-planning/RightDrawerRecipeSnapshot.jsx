@@ -26,9 +26,9 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
 import {
   getRecipeCosting,
+  getKitchenMenuItemRecipe,
   calculateRecipeCosting,
   getRawMaterialUsage,
-  getAllRawMaterial,
   getAllRawMaterialItems,
   getAllRawMaterialCategory,
   getRawMaterialByCategory,
@@ -51,6 +51,7 @@ import {
   buildRawMaterialBrandMap,
   getCaptainRecipeBrandKey,
   getRawMaterialBrand,
+  getShortUnit,
 } from './menuPlanUtils';
 
 const resolveItemImage = (item) => {
@@ -251,6 +252,9 @@ const findEffectivePrice = (entries, rawMaterialId, brandId) => {
   return hit ? extractEffectivePrice(hit) : null;
 };
 
+const EMPTY_ARRAY = [];
+const EMPTY_OBJECT = {};
+
 const RightDrawerRecipeSnapshot = ({
   isOpen,
   onClose,
@@ -263,9 +267,9 @@ const RightDrawerRecipeSnapshot = ({
   onCostingCalculated,
   productionPlanId = 0,
   onUpdateRecipeRawMaterials,
-  categoryTypes = [],
-  allRawMaterials = [],
-  materialsByType = {},
+  categoryTypes = EMPTY_ARRAY,
+  allRawMaterials = EMPTY_ARRAY,
+  materialsByType = EMPTY_OBJECT,
   readOnly = false,
   showBrand = false,
   onUpdateRawMaterialBrand,
@@ -358,6 +362,39 @@ const RightDrawerRecipeSnapshot = ({
 
   const itemId = item?.kitchenMenuItemId || item?.id || 0;
 
+  const recipeHeadersCacheRef = useRef(new Map());
+  const [recipeHeadersForItem, setRecipeHeadersForItem] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen || !itemId) {
+      setRecipeHeadersForItem([]);
+      return;
+    }
+    const idKey = String(itemId);
+    if (recipeHeadersCacheRef.current.has(idKey)) {
+      setRecipeHeadersForItem(recipeHeadersCacheRef.current.get(idKey));
+      return;
+    }
+    let cancelled = false;
+    getKitchenMenuItemRecipe({ menuItemId: Number(itemId) })
+      .then((res) => {
+        const payload = res?.data?.data ?? res?.data ?? {};
+        const headers = Array.isArray(payload.headers)
+          ? payload.headers
+          : Array.isArray(payload)
+            ? payload
+            : [];
+        recipeHeadersCacheRef.current.set(idKey, headers);
+        if (!cancelled) setRecipeHeadersForItem(headers);
+      })
+      .catch(() => {
+        if (!cancelled) setRecipeHeadersForItem([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, itemId]);
+
   const effectiveOrgId =
     Number(unitId) ||
     Number(item?.organizationId) ||
@@ -377,7 +414,7 @@ const RightDrawerRecipeSnapshot = ({
     Number(item?.recipeCostingData?.perPersonConsumptionQuantity) ||
     Number(item?.perPersonConsumptionQuantity) ||
     Number(item?.portionSize) ||
-    1;
+    0;
 
   const portionUnitIdVal = extractPortionUnitId(item);
   const rateBasis = item?.rateSource || item?.recipeCostingData?.pricingBasis || 'LAST_PURCHASE';
@@ -496,7 +533,7 @@ const RightDrawerRecipeSnapshot = ({
     setLoadingCosting(true);
     try {
       const addOnList = (additionals || []).map((m) => ({
-        isScaled: true,
+        isScaled: Boolean(m.isScaled ?? false),
         quantity: Number(m.requiredQty ?? m.quantity ?? 0),
         rawMaterialId: Number(m.rawMaterialId ?? m.id ?? 0),
         unitId: Number(m.uomId ?? m.unitId ?? 0),
@@ -517,10 +554,15 @@ const RightDrawerRecipeSnapshot = ({
         materialCenterSubLocationId: 0,
         materialCenterSubOutletId: Number(subUnitId || 0),
         organizationId: effectiveOrgId,
-        perPersonPortionQuantity: portionQty,
-        perPersonPortionUnitId: Number(portionUnitIdVal || 0),
-        portionSize: 1,
+        ...(portionQty > 0
+          ? {
+              perPersonPortionQuantity: portionQty,
+              perPersonPortionUnitId: Number(portionUnitIdVal || 0),
+              portionSize: 1,
+            }
+          : {}),
         pricingBasis: rateBasis || 'LAST_PURCHASE',
+        ...(item?.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
         subOutletId: Number(subUnitId || 0),
         targetPax: effectivePax,
         targetWeight: Number(item?.targetWeight || 0),
@@ -531,7 +573,18 @@ const RightDrawerRecipeSnapshot = ({
       const res = await calculateRecipeCosting(costingPayload);
       const d = res?.data?.data ?? res?.data;
       if (d) {
-        setCostingData(d);
+        setCostingData((prev) =>
+          isMenuPlanMode && prev
+            ? {
+                ...prev,
+                ...d,
+                captainRecipes:
+                  Array.isArray(d.captainRecipes) && d.captainRecipes.length > 0
+                    ? d.captainRecipes
+                    : prev.captainRecipes,
+              }
+            : d
+        );
         if (typeof onCostingCalculated === 'function') {
           onCostingCalculated(item, d);
         }
@@ -579,16 +632,19 @@ const RightDrawerRecipeSnapshot = ({
                   rm.materialSource === 'ADDITIONAL_RM' ||
                   additionalsMap.has(String(matched.rawMaterialId || matched.materialId || matched.id))
                 );
-                const r = Number(
-                  matched.baseUomRate ??
-                  matched.effectiveUnitRate ??
-                  matched.displayUnitRate ??
-                  matched.stockUnitRate ??
-                  matched.unitRate ??
-                  matched.rate ??
-                  rm.unitRate ??
-                  0
-                );
+                const keepExistingPrice = Boolean(rm.isEdited || rm.isBrandPriced);
+                const r = keepExistingPrice
+                  ? Number(rm.unitRate ?? rm.baseUomRate ?? 0)
+                  : Number(
+                      matched.baseUomRate ??
+                      matched.effectiveUnitRate ??
+                      matched.displayUnitRate ??
+                      matched.stockUnitRate ??
+                      matched.unitRate ??
+                      matched.rate ??
+                      rm.unitRate ??
+                      0
+                    );
                 const q = Number(
                   rm.isEdited
                     ? rm.requiredQty
@@ -600,17 +656,25 @@ const RightDrawerRecipeSnapshot = ({
                       rm.requiredQty ??
                       0)
                 );
-                const c = Number(
-                  matched.amount ??
-                  matched.totalIngredientCost ??
-                  matched.totalMaterialCost ??
-                  (q * r) ??
-                  rm.totalMaterialCost ??
-                  0
-                );
+                const c = keepExistingPrice
+                  ? Number((q * r).toFixed(2))
+                  : Number(
+                      matched.amount ??
+                      matched.totalIngredientCost ??
+                      matched.totalMaterialCost ??
+                      (q * r) ??
+                      rm.totalMaterialCost ??
+                      0
+                    );
                 return {
                   ...rm,
                   materialSource: isAddOn ? 'ADDITIONAL_RM' : rm.materialSource || 'RECIPE',
+                  ...(isAddOn ? { isScaled: Boolean(rm.isScaled ?? matched.isScaled ?? false) } : {}),
+                  ...(Array.isArray(rm.brandMappings)
+                    ? { brandMappings: rm.brandMappings }
+                    : Array.isArray(matched.brandMappings)
+                      ? { brandMappings: matched.brandMappings }
+                      : {}),
                   unitRate: r,
                   baseUomRate: r,
                   rate: r,
@@ -660,14 +724,24 @@ const RightDrawerRecipeSnapshot = ({
                   uomId: Number(retItem.uomId || retItem.displayUomId || retItem.unitId || addOnDef.uomId || 0),
                   uomSymbol: retItem.uomSymbol || retItem.displayUomSymbol || retItem.uomName || addOnDef.uomSymbol || 'kg',
                   remarks: retItem.remarks || addOnDef.remarks || '',
-                  isScaled: true,
+                  isScaled: Boolean(retItem.isScaled ?? addOnDef.isScaled ?? false),
                   isAddOn: true,
                 });
               }
             });
 
             if (typeof onUpdateRecipeRawMaterials === 'function') {
-              onUpdateRecipeRawMaterials(item.id || item.kitchenMenuItemId, updated);
+              const directSum = Number(
+                updated.reduce((sum, r) => sum + (Number(r.totalMaterialCost) || 0), 0).toFixed(2)
+              );
+              const capSum = Number(totalCaptainRecipeCost) || 0;
+              const nextPerPerson =
+                effectivePax > 0 ? Number(((directSum + capSum) / effectivePax).toFixed(2)) : 0;
+              onUpdateRecipeRawMaterials(item.rowKey || item.id || item.kitchenMenuItemId, updated, {
+                removedRawMaterialIds: Array.from(removedIdsRef.current),
+                directCost: directSum,
+                costPerPortion: nextPerPerson,
+              });
             }
             return updated;
           });
@@ -680,7 +754,7 @@ const RightDrawerRecipeSnapshot = ({
     }
   };
 
-  const handleAddRMToRecipe = () => {
+  const handleAddRMToRecipe = async () => {
     if (!newRMId && !newRMName) {
       notify.warning('Please select a raw material');
       return;
@@ -712,7 +786,7 @@ const RightDrawerRecipeSnapshot = ({
       uomId: Number(newRMUnitId) || 0,
       uomSymbol: newRMUom || 'kg',
       remarks: newRMRemarks || '',
-      isScaled: true,
+      isScaled: false,
     };
 
     // Get current master ingredients from displayIngredients (or recipeRawMaterials)
@@ -748,15 +822,11 @@ const RightDrawerRecipeSnapshot = ({
     setRmSearch('');
     setShowAddRM(false);
 
-    // Menu Planning: no full recipe re-costing (slow, blocks the screen and overwrites brand rates).
-    // The new row keeps the master rate; its brand dropdown auto-selects the default brand, which
-    // re-prices it through effective-prices.
+    await recalculateWithAddons(allAdditionals);
     if (isMenuPlanMode) {
       const sel = getRawMaterialBrand(brandMapRef.current, newRM.rawMaterialId, undefined);
       if (sel) applyBrandPrices([{ rawMaterialId: newRM.rawMaterialId, brandId: sel.brandId }]);
-      return;
     }
-    recalculateWithAddons(allAdditionals);
   };
 
   const handleRemoveIngredient = (ing, rowIdx) => {
@@ -840,6 +910,7 @@ const RightDrawerRecipeSnapshot = ({
       m.rawMaterialCat?.name ||
       m.rawMaterialCategory?.nameEnglish ||
       m.rawMaterialCategory?.name ||
+      m.rawMaterialCatNameEnglish ||
       m.rawMaterialCategoryName ||
       m.rawMaterialCatName ||
       m.categoryName ||
@@ -860,12 +931,21 @@ const RightDrawerRecipeSnapshot = ({
       m.rawMaterialCatType?.name ||
       m.typeName ||
       '';
-    const uomId = m.unit?.id || m.unitId || m.uomId || 0;
+    const uomId =
+      Number(
+        m.unit?.id ||
+          m.unitId ||
+          m.uomId ||
+          (typeof m.unit === 'number' || typeof m.unit === 'string' ? m.unit : 0)
+      ) || 0;
     const uomName =
       m.unit?.nameEnglish ||
       m.unit?.name ||
       m.unit?.symbolEnglish ||
+      m.UOMName ||
       m.uomName ||
+      m.uomSymbol ||
+      m.unitSymbol ||
       m.unitName ||
       'kg';
     const rate = m.supplierRate ?? m.rate ?? m.lastPurchaseRate ?? 0;
@@ -926,6 +1006,9 @@ const RightDrawerRecipeSnapshot = ({
     }
     return Array.from(map.values());
   }, [localRawMaterials, allCategoriesItems, snapshotCategoriesList, localCategoryTypes]);
+
+  const snapshotCategoriesRef = useRef([]);
+  snapshotCategoriesRef.current = snapshotCategories;
 
   // Load category masters for snapshot dropdown when open
   useEffect(() => {
@@ -1097,12 +1180,12 @@ const RightDrawerRecipeSnapshot = ({
 
   // Fetch backend raw materials dynamically when category is selected in snapshot via getRawMaterialByCategory API
   useEffect(() => {
-    if (!newRMCatId) {
+    if (!isOpen || !showAddRM || !newRMCatId) {
       setBackendCategoryItems([]);
       return;
     }
     let isMounted = true;
-    const matchedCat = snapshotCategories.find(
+    const matchedCat = (snapshotCategoriesRef.current || []).find(
       (c) =>
         String(c.id) === String(newRMCatId) ||
         String(c.name).toLowerCase() === String(newRMCatId).toLowerCase()
@@ -1135,7 +1218,7 @@ const RightDrawerRecipeSnapshot = ({
     return () => {
       isMounted = false;
     };
-  }, [newRMCatId, snapshotCategories, formatSnapshotRawMaterial, cacheSnapshotRawMaterials]);
+  }, [isOpen, showAddRM, newRMCatId, formatSnapshotRawMaterial, cacheSnapshotRawMaterials]);
 
   const filteredSnapshotRawMaterials = useMemo(() => {
     let baseList = [];
@@ -1190,73 +1273,6 @@ const RightDrawerRecipeSnapshot = ({
     if (categoryTypes && categoryTypes.length > 0) setLocalCategoryTypes(categoryTypes);
     if (allRawMaterials && allRawMaterials.length > 0) setLocalRawMaterials(allRawMaterials);
   }, [categoryTypes, allRawMaterials]);
-
-  // Load fallback master data if needed
-  useEffect(() => {
-    let isMounted = true;
-    if (isOpen) {
-      if (!allRawMaterials || allRawMaterials.length === 0) {
-        const fetchRMs = async () => {
-          let list = [];
-          try {
-            const res = await getAllRawMaterialItems(null, 0, true, '', '', '', unitId, subUnitId);
-            const raw = res?.data?.data?.['Raw Material Details'] || res?.data?.['Raw Material Details'] || res?.data?.data || res?.data || [];
-            list = Array.isArray(raw) ? raw : raw?.content || raw?.items || [];
-          } catch (e) {
-            console.warn('getAllRawMaterialItems fallback note:', e);
-          }
-          if (list.length === 0) {
-            try {
-              const res2 = await getAllRawMaterial(1, 200);
-              const raw2 = res2?.data?.data?.['Raw Material Details'] || res2?.data?.data || res2?.data || [];
-              list = Array.isArray(raw2) ? raw2 : raw2?.content || raw2?.items || [];
-            } catch (e2) {
-              console.warn('getAllRawMaterial fallback note:', e2);
-            }
-          }
-          if (isMounted && Array.isArray(list) && list.length > 0) {
-            const formatted = list.map((m) => {
-              const id = m.id || m.rawMaterialId;
-              const name = m.nameEnglish || m.rawMaterialName || m.name || m.materialName || 'Item';
-              const catId = m.rawMaterialCat?.id || m.rawMaterialCatId || m.category?.id || m.catId || 0;
-              const catName =
-                m.rawMaterialCat?.nameEnglish ||
-                m.rawMaterialCat?.name ||
-                m.rawMaterialCategoryName ||
-                m.categoryName ||
-                m.category?.nameEnglish ||
-                m.category?.name ||
-                '';
-              const typeId = m.rawMaterialCatType?.id || m.rawMaterialCatTypeId || m.typeId || 0;
-              const typeName = m.rawMaterialCatType?.nameEnglish || m.rawMaterialCatType?.name || m.typeName || '';
-              const uomId = m.unit?.id || m.unitId || m.uomId || 0;
-              const uomName = m.unit?.nameEnglish || m.unit?.name || m.unit?.symbolEnglish || m.uomName || m.unitName || 'kg';
-              const rate = m.supplierRate ?? m.rate ?? m.lastPurchaseRate ?? 0;
-              return {
-                id,
-                rawMaterialId: id,
-                name,
-                rawMaterialName: name,
-                categoryName: catName,
-                catId,
-                rawMaterialCatId: catId,
-                typeName,
-                typeId,
-                uomId,
-                uomName,
-                rate,
-              };
-            });
-            setLocalRawMaterials(formatted);
-          }
-        };
-        fetchRMs();
-      }
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [isOpen, allRawMaterials, unitId, subUnitId]);
 
   useEffect(() => {
     setImageError(false);
@@ -1374,6 +1390,7 @@ const RightDrawerRecipeSnapshot = ({
         uomSymbol: ing.uomSymbol || ing.displayUomSymbol || ing.uomName || 'kg',
         remarks: ing.remarks || '',
         isAddOn: isAddOn,
+        ...(Array.isArray(ing.brandMappings) ? { brandMappings: ing.brandMappings } : {}),
       };
     };
 
@@ -1477,7 +1494,7 @@ const RightDrawerRecipeSnapshot = ({
 
     if (!itemId) return;
 
-    const currentKey = `${isMenuPlanMode ? `mp_${menuPlanContext?.dayId || 0}_${menuPlanContext?.shiftId || 0}_${item?.dayItemId || 0}_pp_${productionPlanContext?.productionPlanId || 0}_${productionPlanContext?.productionPlanItemId || 0}_` : ''}${itemId}_${effectiveOrgId}_${subUnitId || 0}_${effectivePax}_${portionQty}_${rateBasis}_${portionUnitIdVal || 0}_${fromDateStr}_${toDateStr}`;
+    const currentKey = `${isMenuPlanMode ? `mp_${menuPlanContext?.dayId || 0}_${menuPlanContext?.shiftId || 0}_${item?.dayItemId || 0}_pp_${productionPlanContext?.productionPlanId || 0}_${productionPlanContext?.productionPlanItemId || 0}_` : ''}${itemId}_${item?.recipeHeaderId || 0}_${effectiveOrgId}_${subUnitId || 0}_${effectivePax}_${portionQty}_${rateBasis}_${portionUnitIdVal || 0}_${fromDateStr}_${toDateStr}`;
 
     // If already calculated or fetched for this exact key, prevent duplicate calls
     if (lastCostingKeyRef.current === currentKey) {
@@ -1485,8 +1502,67 @@ const RightDrawerRecipeSnapshot = ({
     }
     lastCostingKeyRef.current = currentKey;
 
-    // Menu Planning: rows come from /menu-plan/raw-materials; recipe costing is not called on View.
-    if (isMenuPlanMode) {
+    const hasCostingRows = (d) =>
+      Boolean(d) &&
+      ((Array.isArray(d.rawMaterials) && d.rawMaterials.length > 0) ||
+        (Array.isArray(d.ingredients) && d.ingredients.length > 0) ||
+        (Array.isArray(d.captainRecipes) && d.captainRecipes.length > 0));
+
+    const fetchCosting = async () => {
+      setLoadingCosting(true);
+      try {
+        const queryParams = {
+          isLpgRequired: false,
+          isOtherCostRequired: false,
+          isPerPersonConsumptionBasedCalculate: true,
+          materialCenterOrgId: effectiveOrgId,
+          organizationId: effectiveOrgId,
+          ...(portionQty > 0
+            ? { perPersonPortionQuantity: portionQty, portionSize: 1 }
+            : {}),
+          pricingBasis: rateBasis,
+          targetPax: effectivePax,
+          ...(item?.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
+          ...(subUnitId && Number(subUnitId) > 0
+            ? {
+              subOutletId: Number(subUnitId),
+              materialCenterSubOutletId: Number(subUnitId),
+            }
+            : {}),
+          ...(portionUnitIdVal ? { perPersonPortionUnitId: Number(portionUnitIdVal) } : {}),
+          ...(fromDateStr
+            ? {
+              fromDate: formatForBackend(fromDateStr),
+              toDate: formatForBackend(toDateStr || ''),
+            }
+            : {}),
+        };
+
+        const res = await getRecipeCosting(itemId, queryParams);
+        if (lastCostingKeyRef.current !== currentKey) return;
+        const d = res?.data?.data ?? res?.data;
+        if (d) {
+          setCostingData(d);
+          if (isMenuPlanMode) {
+            seedSavedBrandsAndPrices(d);
+          }
+          if (typeof onCostingCalculated === 'function') {
+            onCostingCalculated(item, d);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load recipe snapshot costing:', err);
+      } finally {
+        setLoadingCosting(false);
+      }
+    };
+
+    const isUnsavedPlanItem = isProductionPlanMode
+      ? !(Number(productionPlanContext?.productionPlanItemId) > 0)
+      : !(Number(item?.dayItemId) > 0);
+
+    // Menu/Production Planning (saved rows): load persisted rows first; fall back to local recipeCostingData or getRecipeCosting if empty.
+    if (isMenuPlanMode && !isUnsavedPlanItem) {
       setCaptainPriceOverrides({});
       const loadMenuPlanRawMaterials = async () => {
         setLoadingCosting(true);
@@ -1513,12 +1589,32 @@ const RightDrawerRecipeSnapshot = ({
             });
           if (lastCostingKeyRef.current !== currentKey) return;
           const normalized = normalizeMenuPlanRawMaterials(res?.data, item);
+          if (normalized.rawMaterials.length > 0 || normalized.captainRecipes.length > 0) {
+            setCostingData(normalized);
+            seedSavedBrandsAndPrices(normalized);
+            setLoadingCosting(false);
+            return;
+          }
+          if (hasCostingRows(item.recipeCostingData)) {
+            setCostingData(item.recipeCostingData);
+            seedSavedBrandsAndPrices(item.recipeCostingData);
+            setLoadingCosting(false);
+            return;
+          }
+          if (!item?.hasModifiedRawMaterials) {
+            await fetchCosting();
+            return;
+          }
           setCostingData(normalized);
-          seedSavedBrandsAndPrices(normalized);
+          setLoadingCosting(false);
         } catch (err) {
           console.error('Failed to load recipe raw materials:', err);
-          notify.error(err, 'Failed to load raw materials for this recipe');
-        } finally {
+          if (hasCostingRows(item.recipeCostingData)) {
+            setCostingData(item.recipeCostingData);
+            seedSavedBrandsAndPrices(item.recipeCostingData);
+          } else {
+            notify.error(err, 'Failed to load raw materials for this recipe');
+          }
           setLoadingCosting(false);
         }
       };
@@ -1529,60 +1625,19 @@ const RightDrawerRecipeSnapshot = ({
     // If item already has valid recipeCostingData, prime state and return without API call
     if (item.recipeCostingData) {
       setCostingData(item.recipeCostingData);
-      const hasIngredients = Array.isArray(item.recipeCostingData.ingredients) && item.recipeCostingData.ingredients.length > 0;
-      const hasCaptain = Array.isArray(item.recipeCostingData.captainRecipes) && item.recipeCostingData.captainRecipes.length > 0;
-      if (hasIngredients || hasCaptain) {
+      if (hasCostingRows(item.recipeCostingData)) {
+        if (isMenuPlanMode) {
+          seedSavedBrandsAndPrices(item.recipeCostingData);
+        }
         return;
       }
     }
-
-    const fetchCosting = async () => {
-      setLoadingCosting(true);
-      try {
-        const queryParams = {
-          isLpgRequired: false,
-          isOtherCostRequired: false,
-          isPerPersonConsumptionBasedCalculate: true,
-          materialCenterOrgId: effectiveOrgId,
-          organizationId: effectiveOrgId,
-          perPersonPortionQuantity: portionQty,
-          portionSize: 1,
-          pricingBasis: rateBasis,
-          targetPax: effectivePax,
-          ...(subUnitId && Number(subUnitId) > 0
-            ? {
-              subOutletId: Number(subUnitId),
-              materialCenterSubOutletId: Number(subUnitId),
-            }
-            : {}),
-          ...(portionUnitIdVal ? { perPersonPortionUnitId: Number(portionUnitIdVal) } : {}),
-          ...(fromDateStr
-            ? {
-              fromDate: formatForBackend(fromDateStr),
-              toDate: formatForBackend(toDateStr || ''),
-            }
-            : {}),
-        };
-
-        const res = await getRecipeCosting(itemId, queryParams);
-        const d = res?.data?.data ?? res?.data;
-        if (d) {
-          setCostingData(d);
-          if (typeof onCostingCalculated === 'function') {
-            onCostingCalculated(item, d);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load recipe snapshot costing:', err);
-      } finally {
-        setLoadingCosting(false);
-      }
-    };
 
     fetchCosting();
   }, [
     isOpen,
     item?.kitchenMenuItemId || item?.id,
+    item?.recipeHeaderId,
     item?.portionQuantity,
     item?.actualPax,
     item?.plannedPax,
@@ -1600,6 +1655,42 @@ const RightDrawerRecipeSnapshot = ({
   ]);
 
   const activeCostData = costingData || item?.recipeCostingData || null;
+
+  const recipeMadeForUnit = useMemo(() => {
+    const getHeaderOrgLabel = (h) =>
+      h?.orgName || h?.organizationName || h?.outletName || (h?.orgId ? `Unit #${h.orgId}` : '');
+
+    const resolvedHeaderId = Number(item?.recipeHeaderId || activeCostData?.recipeHeaderId || 0);
+    if (resolvedHeaderId > 0 && recipeHeadersForItem.length > 0) {
+      const matched = recipeHeadersForItem.find((h) => Number(h.id) === resolvedHeaderId);
+      const label = getHeaderOrgLabel(matched);
+      if (label) return label;
+    }
+
+    const explicitOrgName =
+      item?.recipeOrgName ||
+      item?.recipeHeaderOrgName ||
+      activeCostData?.recipeOrgName ||
+      activeCostData?.recipeHeaderOrgName ||
+      activeCostData?.recipeHeader?.orgName ||
+      '';
+    if (explicitOrgName) return explicitOrgName;
+
+    if (recipeHeadersForItem.length === 1) {
+      return getHeaderOrgLabel(recipeHeadersForItem[0]);
+    }
+    if (recipeHeadersForItem.length > 1) {
+      if (effectiveOrgId > 0) {
+        const orgMatch = recipeHeadersForItem.find((h) => Number(h.orgId) === Number(effectiveOrgId));
+        const orgLabel = getHeaderOrgLabel(orgMatch);
+        if (orgLabel) return orgLabel;
+      }
+      return Array.from(
+        new Set(recipeHeadersForItem.map(getHeaderOrgLabel).filter(Boolean))
+      ).join(', ');
+    }
+    return '';
+  }, [item, activeCostData, recipeHeadersForItem, effectiveOrgId]);
 
   const imageUrl = resolveItemImage(item);
   const ingredientsList = useMemo(() => {
@@ -1661,6 +1752,7 @@ const RightDrawerRecipeSnapshot = ({
         totalMaterialCost: Number(ing.amount || ing.totalIngredientCost || 0),
         uomSymbol: ing.uomSymbol || ing.uomName || 'kg',
         uomId: Number(ing.uomId || ing.unitId || 0),
+        ...(Array.isArray(ing.brandMappings) ? { brandMappings: ing.brandMappings } : {}),
       }));
   }, [hasModifiedMaterials, recipeRawMaterials, ingredientsList, removedMaterialIds]);
 
@@ -1793,10 +1885,25 @@ const RightDrawerRecipeSnapshot = ({
             brandName: sel.brandName,
           });
         }
+      } else if (!sel && canEditBrand && Array.isArray(rm?.brandMappings)) {
+        const def = rm.brandMappings.find(
+          (b) => b?.isDefault && (b?.isActive === undefined || b?.isActive === null || Boolean(b.isActive))
+        );
+        const defId = def ? toBrandIdPayload(def.brandId ?? def.brand?.id ?? def.id) : null;
+        sel = {
+          brandId: defId,
+          brandName: def ? (def.brandName || def.brand?.name || def.name || '') : '',
+        };
+        onUpdateRawMaterialBrand(itemKey, {
+          rawMaterialId: rmId,
+          captainRecipeKey: crKey,
+          brandId: sel.brandId,
+          brandName: sel.brandName,
+        });
       }
       if (sel) toPrice.push({ rawMaterialId: rmId, captainRecipeKey: crKey, brandId: sel.brandId });
     };
-    (data?.rawMaterials || []).forEach((rm) => visit(rm, undefined));
+    (data?.rawMaterials || data?.ingredients || []).forEach((rm) => visit(rm, undefined));
     (data?.captainRecipes || []).forEach((cr) => {
       const crKey = getCaptainRecipeBrandKey(cr);
       (cr.ingredients || []).forEach((rm) => visit(rm, crKey));
@@ -1804,7 +1911,7 @@ const RightDrawerRecipeSnapshot = ({
     applyBrandPrices(toPrice);
   };
 
-  const renderBrandSelect = (rawMaterialId, captainRecipeKey) => {
+  const renderBrandSelect = (rawMaterialId, captainRecipeKey, brandMappings) => {
     const rmId = Number(rawMaterialId) || 0;
     const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
     return (
@@ -1815,6 +1922,7 @@ const RightDrawerRecipeSnapshot = ({
         subOutletId={Number(subUnitId) || undefined}
         value={sel ? sel.brandId : undefined}
         savedBrandName={sel?.brandName || ''}
+        brandMappings={brandMappings}
         onChange={(brandId, brand) => {
           onUpdateRawMaterialBrand?.(item.rowKey || item.id || item.kitchenMenuItemId, {
             rawMaterialId: rmId,
@@ -1910,11 +2018,12 @@ const RightDrawerRecipeSnapshot = ({
           ? Number(activeCostData.portionSize).toFixed(2)
           : '—';
 
-  const perPersonUnit =
+  const perPersonUnit = getShortUnit(
     activeCostData?.perPersonConsumptionUnitSymbol ||
     item?.perPersonConsumptionUnitSymbol ||
     item?.portionUnitSymbol ||
-    'g';
+    'g'
+  );
 
   const resolvedTargetPax =
     activeCostData?.scaledPax ??
@@ -1996,8 +2105,19 @@ const RightDrawerRecipeSnapshot = ({
                 </div>
               )}
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h4 className="text-sm font-bold text-gray-900">{item.itemName}</h4>
+              {recipeMadeForUnit && (
+                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 text-[#084E92] border border-blue-100 max-w-full"
+                    title={`Recipe made for ${recipeMadeForUnit}`}
+                  >
+                    <Building2 size={10} className="shrink-0" />
+                    <span className="truncate">Recipe Made For: {recipeMadeForUnit}</span>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -2179,7 +2299,13 @@ const RightDrawerRecipeSnapshot = ({
                           if (matched) {
                             cacheSnapshotRawMaterials([matched]);
                             setNewRMName(matched.rawMaterialName || matched.name);
-                            setNewRMUom(matched.uomName || matched.unitName || matched.uomSymbol || 'kg');
+                            setNewRMUom(
+                              matched.UOMName ||
+                                matched.uomName ||
+                                matched.unitName ||
+                                matched.uomSymbol ||
+                                'kg'
+                            );
                             setNewRMUnitId(matched.uomId || matched.unitId || 0);
                             setNewRMRate(matched.rate || 0);
 
@@ -2224,10 +2350,13 @@ const RightDrawerRecipeSnapshot = ({
                             setNewRMRate(0);
                           }
                         }}
-                        options={filteredSnapshotRawMaterials.map((m) => ({
-                          value: String(m.id || m.rawMaterialId),
-                          label: `${m.rawMaterialName || m.name}${m.uomName || m.unitName || m.uomSymbol ? ` (${m.uomName || m.unitName || m.uomSymbol})` : ''}`,
-                        }))}
+                        options={filteredSnapshotRawMaterials.map((m) => {
+                          const displayUom = m.UOMName || m.uomName || m.unitName || m.uomSymbol;
+                          return {
+                            value: String(m.id || m.rawMaterialId),
+                            label: `${m.rawMaterialName || m.name}${displayUom ? ` (${displayUom})` : ''}`,
+                          };
+                        })}
                         placeholder={loadingCategoryRM ? "Loading items..." : "Select Raw Material..."}
                         className="w-full h-9 text-xs"
                       />
@@ -2238,7 +2367,7 @@ const RightDrawerRecipeSnapshot = ({
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                     <div className="sm:col-span-12">
                       <label className="text-[10px] font-semibold text-gray-600 block mb-1">
-                        Quantity <span className="text-rose-500">*</span>
+                        Quantity Per Person <span className="text-rose-500">*</span>
                       </label>
                       <div className="relative">
                         <input
@@ -2334,7 +2463,7 @@ const RightDrawerRecipeSnapshot = ({
                             </td>
                             {showBrand && (
                               <td className="py-2 px-3">
-                                {renderBrandSelect(ing.rawMaterialId || ing.id)}
+                                {renderBrandSelect(ing.rawMaterialId || ing.id, undefined, ing.brandMappings)}
                               </td>
                             )}
                             <td className="py-2 px-3 text-gray-500 whitespace-nowrap">
@@ -2610,7 +2739,8 @@ const RightDrawerRecipeSnapshot = ({
                                                 <td className="py-1 px-1.5">
                                                   {renderBrandSelect(
                                                     sub.rawMaterialId,
-                                                    getCaptainRecipeBrandKey(cr)
+                                                    getCaptainRecipeBrandKey(cr),
+                                                    sub.brandMappings
                                                   )}
                                                 </td>
                                               )}

@@ -30,7 +30,7 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { getMenuPlanById, getMenuPlanDayById } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import RightDrawerRecipeSnapshot from './RightDrawerRecipeSnapshot';
-import { getSlotKey, mergeShiftSlotsWithItemsAndCustom } from './menuPlanUtils';
+import { getShortUnit, getSlotKey, mergeShiftSlotsWithItemsAndCustom } from './menuPlanUtils';
 
 const DAY_STATUS_CONFIG = {
   APPROVED: {
@@ -137,43 +137,6 @@ const getRateSourceTextClass = (src) => {
 };
 
 const REQUIRES_DATE_BASIS = ['WEIGHTED_AVERAGE', 'HIGHEST_PRICE', 'LOWEST_PRICE'];
-
-const UNIT_SHORT_FORMS = {
-  kilogram: 'kg',
-  kilograms: 'kg',
-  kg: 'kg',
-  gram: 'g',
-  grams: 'g',
-  g: 'g',
-  milligram: 'mg',
-  milligrams: 'mg',
-  mg: 'mg',
-  liter: 'L',
-  litre: 'L',
-  liters: 'L',
-  litres: 'L',
-  l: 'L',
-  milliliter: 'ml',
-  millilitre: 'ml',
-  milliliters: 'ml',
-  millilitres: 'ml',
-  ml: 'ml',
-  numbers: 'nos',
-  number: 'nos',
-  nos: 'nos',
-  pieces: 'pcs',
-  piece: 'pcs',
-  pcs: 'pcs',
-  packet: 'pkt',
-  packets: 'pkt',
-  pkt: 'pkt',
-};
-
-const getShortUnit = (unit) => {
-  if (!unit) return '';
-  const cleaned = String(unit).trim().toLowerCase();
-  return UNIT_SHORT_FORMS[cleaned] || unit;
-};
 
 const extractWeightUnitSymbol = (item) =>
   getShortUnit(

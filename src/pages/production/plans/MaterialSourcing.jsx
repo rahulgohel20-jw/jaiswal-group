@@ -237,7 +237,7 @@ export const MaterialSourcing = () => {
         ? Number(it.totalAllocatedIssueQty)
         : hasPersistedIndentId && it.issueQty !== undefined && it.issueQty !== null
           ? Number(it.issueQty)
-          : rawShortfallQty;
+          : reqQty;
 
     const shortfall = Number(
       it.shortfallQty !== undefined && it.shortfallQty !== null
@@ -338,7 +338,7 @@ export const MaterialSourcing = () => {
         const rate = Number(am.unitRate ?? am.rate) || 0;
         const uom = am.uomSymbol || am.uomName || am.unitName || 'KG';
         const avail = Number(am.availableQty ?? am.availableStore) || 0;
-        const issueQty = Math.min(avail, qty);
+        const issueQty = qty;
         const shortfall = Math.max(0, Number((qty - avail).toFixed(3)));
         return {
           id: am.id || `am-${aIdx}`,
@@ -526,7 +526,17 @@ export const MaterialSourcing = () => {
                   ? matchedApiItem.rawShortfallQty
                   : Math.max(0, Number((reqQty - availStock).toFixed(3)))
               );
-              const issueQty = rawShortfallQty;
+              const hasPersistedItem = Number(matchedApiItem.id || 0) > 0;
+              const issueQty =
+                hasPersistedItem &&
+                matchedApiItem.totalAllocatedIssueQty !== undefined &&
+                matchedApiItem.totalAllocatedIssueQty !== null
+                  ? Number(matchedApiItem.totalAllocatedIssueQty)
+                  : hasPersistedItem &&
+                      matchedApiItem.issueQty !== undefined &&
+                      matchedApiItem.issueQty !== null
+                    ? Number(matchedApiItem.issueQty)
+                    : reqQty;
               const shortfall = Number(
                 matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
                   ? matchedApiItem.shortfallQty
@@ -584,7 +594,7 @@ export const MaterialSourcing = () => {
                 liveStockQty: 0,
                 priorCommittedQty: 0,
                 availableStore: 0,
-                issueQty: 0,
+                issueQty: reqQty,
                 shortfall: reqQty,
                 isShortfall: reqQty > 0,
                 status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
@@ -944,7 +954,7 @@ export const MaterialSourcing = () => {
               issueStore: newStoreName,
               issueStoreId: newStoreId || item.issueStoreId,
               availableStore: 0,
-              issueQty: 0,
+              issueQty: reqQty,
               shortfall: reqQty,
               isShortfall: reqQty > 0,
               status: reqQty > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
@@ -955,10 +965,17 @@ export const MaterialSourcing = () => {
             matchedApiItem.totalAvailableQty !== undefined && matchedApiItem.totalAvailableQty !== null
               ? Number(matchedApiItem.totalAvailableQty)
               : Number(matchedApiItem.effectiveAvailableQty ?? matchedApiItem.liveStockQty ?? 0);
+          const hasPersistedItem = Number(matchedApiItem.id || 0) > 0;
           const issueQty =
-            matchedApiItem.totalAllocatedIssueQty !== undefined && matchedApiItem.totalAllocatedIssueQty !== null
+            hasPersistedItem &&
+            matchedApiItem.totalAllocatedIssueQty !== undefined &&
+            matchedApiItem.totalAllocatedIssueQty !== null
               ? Number(matchedApiItem.totalAllocatedIssueQty)
-              : Math.min(availStock, reqQty);
+              : hasPersistedItem &&
+                  matchedApiItem.issueQty !== undefined &&
+                  matchedApiItem.issueQty !== null
+                ? Number(matchedApiItem.issueQty)
+                : reqQty;
           const calculatedShortfall = computeShortfall(reqQty, issueQty, availStock);
           const apiShortfall =
             matchedApiItem.shortfallQty !== undefined && matchedApiItem.shortfallQty !== null
@@ -1714,7 +1731,7 @@ export const MaterialSourcing = () => {
 
     return (
       <tr className="bg-slate-50/60">
-        <td colSpan={13} className="px-4 py-3">
+        <td colSpan={14} className="px-4 py-3">
           <div className="space-y-3">
             {brandStocks.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -2183,18 +2200,10 @@ export const MaterialSourcing = () => {
                     filteredIngredients.map((item) => {
                       const isShortfall = item.shortfall > 0 || item.status === 'SHORTFALL';
                       const isSelected = selectedItemIds.has(item.id);
-                      const validRowStore =
-                        storeOptions && storeOptions.length > 0
-                          ? storeOptions.some((st) => (st.name || st.label || st) === item.issueStore)
-                            ? item.issueStore
-                            : storeOptions.some((st) => (st.name || st.label || st) === issueStore)
-                              ? issueStore
-                              : storeOptions[0]?.name || storeOptions[0]?.label || storeOptions[0] || ''
-                          : !isKitchenName(item.issueStore)
-                            ? item.issueStore
-                            : !isKitchenName(issueStore)
-                              ? issueStore
-                              : '';
+                      const isProcExpanded = expandedProcurementIds.has(item.id);
+                      const procRefs = Array.isArray(item.openProcurementReferences)
+                        ? item.openProcurementReferences
+                        : [];
 
                       const isBrandPanelOpen = expandedBrandItemIds.has(item.id);
                       const brandOverAllocations = getBrandOverAllocations(item);
@@ -2208,7 +2217,7 @@ export const MaterialSourcing = () => {
                             className={`group hover:bg-slate-50/50 transition ${!isSelected ? 'opacity-60 bg-gray-50/30' : ''
                               }`}
                           >
-                            <td className="sticky left-0 bg-white group-hover:bg-slate-50 z-10 py-2 px-2 text-center whitespace-nowrap">
+                            <td className="py-2 px-1.5 w-7 text-center align-top pt-2.5">
                               <input
                                 type="checkbox"
                                 checked={isSelected}
@@ -2216,49 +2225,56 @@ export const MaterialSourcing = () => {
                                 className="rounded border-gray-300 text-[#084E92] focus:ring-[#084E92] cursor-pointer"
                               />
                             </td>
-                            <td className="sticky left-8 bg-white group-hover:bg-slate-50 z-10 py-2 px-2.5 font-bold text-gray-900 whitespace-nowrap border-r border-slate-100 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
-                              {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
-                              {item.brandName && (
-                                <div className="text-[10px] font-medium text-gray-500">{item.brandName}</div>
+                            <td className="py-2 px-2 text-left">
+                              <div className="flex items-center gap-1">
+                                <span className="font-bold text-gray-900">
+                                  {item.ingredient || item.rawMaterialName || item.ingredientName || item.materialName || '—'}
+                                </span>
+                                {procRefs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleProcurementRow(item.id)}
+                                    title={isProcExpanded ? 'Hide Open PR / PO References' : 'Show Open PR / PO References'}
+                                    className="p-0.5 rounded text-slate-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                                  >
+                                    {isProcExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-medium text-gray-400 leading-tight">
+                                {item.category}
+                                {item.brandName ? ` • ${item.brandName}` : ''}
+                              </div>
+                              {isProcExpanded && procRefs.length > 0 && (
+                                <div className="mt-1.5 space-y-0.5 rounded-lg border border-blue-100 bg-blue-50/50 px-2 py-1.5 text-[10px] text-slate-600">
+                                  {procRefs.map((refStr, refIdx) => (
+                                    <div key={refIdx} className="leading-snug">
+                                      {refStr}
+                                    </div>
+                                  ))}
+                                </div>
                               )}
                             </td>
-                            <td className="py-2 px-1.5 text-gray-600 font-medium whitespace-nowrap text-[11px]">
-                              {item.category}
-                            </td>
-                            <td className="py-2 px-1.5 whitespace-nowrap">
-                              <select
-                                value={validRowStore}
-                                onChange={(e) => handleItemStoreChange(item.id, e.target.value)}
-                                className="h-7 w-24 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer shadow-2xs hover:border-gray-300"
-                                title={validRowStore}
-                              >
-                                {storeOptions && storeOptions.length > 0 ? (
-                                  storeOptions.map((st) => (
-                                    <option key={st.id || st.name} value={st.name || st.label || st}>
-                                      {st.name || st.label || st}
-                                    </option>
-                                  ))
-                                ) : (
-                                  validRowStore && (
-                                    <option value={validRowStore}>{validRowStore}</option>
-                                  )
-                                )}
-                              </select>
-                            </td>
-                            <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
+                            <td className="py-2 px-1 text-right font-semibold text-gray-800 whitespace-nowrap">
                               {item.requiredQty}
                             </td>
-                            <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
-                              {item.baseUom}
+                            <td className="py-2 px-1 text-right font-medium text-gray-700 whitespace-nowrap">
+                              {item.liveStockQty ?? 0}
+                            </td>
+                            <td className="py-2 px-1 text-right font-medium text-amber-600 whitespace-nowrap">
+                              {item.priorCommittedQty ?? 0}
+                            </td>
+                            <td className="py-2 px-1 text-right font-medium text-[#084E92] whitespace-nowrap">
+                              {item.pipelineInboundQty ?? 0}
                             </td>
                             <td
-                              className="py-2 px-1.5 text-right font-medium text-gray-700 whitespace-nowrap"
+                              className="py-2 px-1 text-right font-medium text-gray-700 whitespace-nowrap"
                               title={brandStockTitle || undefined}
                             >
                               {item.availableStore}
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-1.5">
+                            <td className="py-2 px-1 text-center whitespace-nowrap">
+                              <div className="inline-flex items-center justify-center gap-1">
                                 <span className="font-bold text-gray-900">
                                   {item.issueQty}
                                 </span>
@@ -2266,52 +2282,57 @@ export const MaterialSourcing = () => {
                                   type="button"
                                   onClick={() => openIngredientModal(item, 'edit')}
                                   title="Edit issue quantity per recipe in item modal"
-                                  className="p-1 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                                  className="p-0.5 rounded-md text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
                                 >
                                   <Pencil size={12} />
                                 </button>
                               </div>
                             </td>
                             <td
-                              className={`py-2 px-1.5 text-right font-bold whitespace-nowrap ${isShortfall ? 'text-rose-600' : 'text-emerald-600'
+                              className={`py-2 px-1 text-right font-bold whitespace-nowrap ${isShortfall ? 'text-rose-600' : 'text-emerald-600'
                                 }`}
                             >
                               {item.shortfall}
                             </td>
-                            <td className="py-2 px-1.5 text-right font-semibold text-gray-800 whitespace-nowrap">
+                            <td className="py-2 px-1 text-center text-gray-500 font-medium whitespace-nowrap text-[11px]">
+                              {item.baseUom}
+                            </td>
+                            <td className="py-2 px-1 text-right font-semibold text-gray-800 whitespace-nowrap">
                               ₹{item.rate}
                             </td>
-                            <td className="py-2 px-1.5 text-right font-bold text-gray-900 whitespace-nowrap">
-                              ₹{Number(item.estimatedCost || 0).toLocaleString('en-IN')}
+                            <td className="py-2 px-1 text-right font-bold text-gray-900 whitespace-nowrap">
+                              ₹{Number(item.estimatedShortfallCost ?? item.estimatedCost ?? 0).toLocaleString('en-IN')}
                             </td>
-                            <td className="py-2 px-1.5 text-center whitespace-nowrap">
+                            <td className="py-2 px-1 text-center whitespace-nowrap">
                               {isShortfall ? (
-                                <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200">
+                                <span className="text-[10px] font-bold text-rose-600 tracking-wide uppercase">
                                   SHORTFALL
                                 </span>
                               ) : (
-                                <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+                                <span className="text-[10px] font-semibold text-emerald-600 tracking-wide uppercase">
                                   AVAILABLE
                                 </span>
                               )}
                             </td>
-                            <td className="py-2 px-1 text-center whitespace-nowrap w-8">
-                              <button
-                                type="button"
-                                title="View Ingredient Details"
-                                onClick={() => openIngredientModal(item, 'view')}
-                                className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
-                              >
-                                <Eye size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                title="Store / brand allocation"
-                                onClick={() => toggleBrandPanel(item)}
-                                className={`p-1 rounded-lg transition cursor-pointer hover:bg-blue-50 ${isBrandPanelOpen ? 'text-[#084E92]' : brandOverAllocations.length > 0 ? 'text-amber-500' : 'text-gray-400 hover:text-[#084E92]'}`}
-                              >
-                                <Tag size={15} />
-                              </button>
+                            <td className="py-2 px-1.5 text-center whitespace-nowrap w-8">
+                              <div className="inline-flex items-center justify-center gap-0.5">
+                                <button
+                                  type="button"
+                                  title="View Ingredient Details"
+                                  onClick={() => openIngredientModal(item, 'view')}
+                                  className="p-1 rounded-lg text-gray-400 hover:text-[#084E92] hover:bg-blue-50 transition cursor-pointer"
+                                >
+                                  <Eye size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Store / brand allocation"
+                                  onClick={() => toggleBrandPanel(item)}
+                                  className={`p-1 rounded-lg transition cursor-pointer hover:bg-blue-50 ${isBrandPanelOpen ? 'text-[#084E92]' : brandOverAllocations.length > 0 ? 'text-amber-500' : 'text-gray-400 hover:text-[#084E92]'}`}
+                                >
+                                  <Tag size={14} />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                           {isBrandPanelOpen && renderBrandPanel(item, brandOverAllocations)}
