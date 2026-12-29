@@ -71,7 +71,7 @@ export const StoreIssueConfirmation = () => {
   };
 
   const handleConfirmIssue = () => {
-    notify.success('Store stock issued successfully! Deducted from Maruti Main Store.');
+    notify.success('Store stock issued successfully! Deducted from Maruti Main Mess.');
     navigate(returnTo);
   };
 
@@ -131,7 +131,7 @@ export const StoreIssueConfirmation = () => {
             </div>
             <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-gray-400 block">Issue Store</span>
-              <span className="text-xs font-bold text-gray-800 mt-0.5 block">Maruti Main Store</span>
+              <span className="text-xs font-bold text-gray-800 mt-0.5 block">Maruti Main Mess</span>
             </div>
             <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-gray-400 block">Recipes</span>
@@ -153,7 +153,7 @@ export const StoreIssueConfirmation = () => {
           <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-sm font-bold text-gray-900">Ingredients Issue List</h3>
-              <p className="text-xs text-gray-500">Select ingredients and specify issue quantities from Maruti Main Store.</p>
+              <p className="text-xs text-gray-500">Select ingredients and specify issue quantities from Maruti Main Mess.</p>
             </div>
             <button
               type="button"
@@ -239,7 +239,7 @@ export const StoreIssueConfirmation = () => {
                                 </span>
                                 <div className="flex items-center gap-4 text-[11px] text-gray-600">
                                   <span>Required: <strong>{item.requiredQty} {item.uom}</strong></span>
-                                  <span>In Maruti Main Store: <strong>{item.availableQty} {item.uom}</strong></span>
+                                  <span>In Maruti Main Mess: <strong>{item.availableQty} {item.uom}</strong></span>
                                   <span>Issue Quantity: <strong className="text-[#084E92]">{item.issueQty} {item.uom}</strong></span>
                                   {isShort && (
                                     <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
@@ -317,7 +317,7 @@ export const StoreIssueConfirmation = () => {
                             setSelectedPR({
                               prCode: `PR-2026-0${15 + idx}`,
                               itemName: item.ingredient,
-                              outletName: 'Maruti Main Store',
+                              outletName: 'Maruti Main Mess',
                               prQuantity: `${shortfallVal} ${item.uom}`
                             })
                           }
@@ -420,7 +420,7 @@ export const StoreIssueConfirmation = () => {
 
           <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 flex items-center gap-2 text-xs text-[#084E92]">
             <Info size={16} className="shrink-0" />
-            <span>Confirming this issue will deduct the listed quantities from Maruti Main Store inventory.</span>
+            <span>Confirming this issue will deduct the listed quantities from Maruti Main Mess inventory.</span>
           </div>
         </div>
 

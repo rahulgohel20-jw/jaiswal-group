@@ -1018,7 +1018,7 @@ const OpbStockCreateRequest = () => {
                                                 </span>
                                             </td>
 
-                                            <td className="px-2 py-2.5 w-[130px]">
+                                            <td className="px-2 py-2.5 min-w-[140px] w-[140px]">
                                                 {isFinishedRow ? (
                                                     <span className="text-xs text-gray-400">N/A</span>
                                                 ) : (
@@ -1028,6 +1028,7 @@ const OpbStockCreateRequest = () => {
                                                         subOutletId={Number(subOutlet) || undefined}
                                                         value={row.brandId}
                                                         savedBrandName={row.brandName}
+                                                        className="h-8 !px-2.5 !pr-10 !text-xs"
                                                         onChange={(brandId, brand) =>
                                                             setSelectedItems((prev) =>
                                                                 prev.map((r) =>

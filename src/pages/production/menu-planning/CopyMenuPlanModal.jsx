@@ -485,25 +485,52 @@ export const CopyMenuPlanModal = ({
     const fetchApprovedPlans = async () => {
       setLoading(true);
       try {
-        const res = await getAllMenuPlans({ status: 'APPROVED', page: 0, size: 100 });
-        const payload = res?.data?.data ?? res?.data ?? {};
-        const rawList = Array.isArray(payload.content)
-          ? payload.content
-          : Array.isArray(payload.items)
-            ? payload.items
-            : Array.isArray(payload)
-              ? payload
-              : [];
+        const extractList = (res) => {
+          const payload = res?.data?.data ?? res?.data ?? {};
+          if (Array.isArray(payload.content)) return payload.content;
+          if (Array.isArray(payload.items)) return payload.items;
+          if (Array.isArray(payload)) return payload;
+          return [];
+        };
 
-        const approvedOnly = rawList.filter((p) => {
-          const st = String(p.status || '').toUpperCase();
-          return st === 'APPROVED' || st === 'PUBLISHED' || st === 'PARTIALLY_APPROVED';
+        const ELIGIBLE_QUERY_STATUSES = ['APPROVED', 'PRODUCTION_PLANNED', 'CLOSED'];
+        const ALLOWED_COPY_STATUS_SET = new Set([
+          'APPROVED',
+          'PUBLISHED',
+          'PARTIALLY_APPROVED',
+          'PARTIALLY_PRODUCTION_PLANNED',
+          'PRODUCTION_PLANNED',
+          'CLOSED',
+        ]);
+
+        const responses = await Promise.all(
+          ELIGIBLE_QUERY_STATUSES.map((st) =>
+            getAllMenuPlans({ status: st, page: 0, size: 100 }).catch(() => null)
+          )
+        );
+
+        let combined = responses.flatMap((res) => (res ? extractList(res) : []));
+        if (responses.some((r) => !r)) {
+          const allRes = await getAllMenuPlans({ page: 0, size: 200 }).catch(() => null);
+          if (allRes) {
+            combined = [...combined, ...extractList(allRes)];
+          }
+        }
+
+        const uniqueMap = new Map();
+        combined.forEach((p) => {
+          const id = Number(p?.id ?? 0);
+          const st = String(p?.status || '').trim().toUpperCase();
+          if (id > 0 && ALLOWED_COPY_STATUS_SET.has(st) && !uniqueMap.has(id)) {
+            uniqueMap.set(id, p);
+          }
         });
 
-        setPlans(approvedOnly.length > 0 ? approvedOnly : rawList);
+        const sorted = Array.from(uniqueMap.values()).sort((a, b) => Number(b.id) - Number(a.id));
+        setPlans(sorted);
       } catch (err) {
-        console.error('Failed to fetch approved menu plans:', err);
-        notify.error(err, 'Failed to load approved menu plans.');
+        console.error('Failed to fetch copyable menu plans:', err);
+        notify.error(err, 'Failed to load menu plans.');
         setPlans([]);
       } finally {
         setLoading(false);
@@ -1458,7 +1485,7 @@ export const CopyMenuPlanModal = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Copy from Approved Menu Plans
+                  Copy from Menu Plans
                 </h3>
               </div>
             </div>
@@ -1576,7 +1603,7 @@ export const CopyMenuPlanModal = ({
                   />
                   <input
                     type="text"
-                    placeholder="Search approved menu plans by code or unit..."
+                    placeholder="Search menu plans by code or unit..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="w-full h-9 pl-9 pr-3 text-xs rounded-xl border border-gray-200 bg-white focus:outline-none focus:border-[#084E92] transition"
@@ -1594,11 +1621,11 @@ export const CopyMenuPlanModal = ({
                 {loading ? (
                   <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
                     <Loader2 size={20} className="animate-spin text-[#084E92]" />
-                    <span>Loading approved menu plans...</span>
+                    <span>Loading menu plans...</span>
                   </div>
                 ) : filteredPlans.length === 0 ? (
                   <div className="py-16 text-center text-slate-400 text-xs">
-                    No approved menu plans found matching your search.
+                    No eligible menu plans found matching your search.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1642,6 +1669,25 @@ export const CopyMenuPlanModal = ({
                               <span className="text-[10px] font-semibold text-[#084E92] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
                                 {daysCount} Days
                               </span>
+                              {(() => {
+                                const st = String(plan.status || '').toUpperCase();
+                                const badgeClass =
+                                  st === 'PRODUCTION_PLANNED' || st === 'PARTIALLY_PRODUCTION_PLANNED'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : st === 'CLOSED'
+                                      ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                      : 'bg-sky-50 text-sky-700 border-sky-200';
+                                const label = st
+                                  .toLowerCase()
+                                  .split('_')
+                                  .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+                                  .join(' ');
+                                return label ? (
+                                  <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${badgeClass}`}>
+                                    {label}
+                                  </span>
+                                ) : null;
+                              })()}
                             </div>
 
                             <div className="flex items-center gap-2.5 text-[11px] text-slate-500 flex-wrap">

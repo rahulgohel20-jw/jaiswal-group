@@ -63,8 +63,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 // ---- Per-line, brand-aware actual stock ----
 // Key identifying the stock a row shows: scope + item + brand (null = Without Brand).
 const lineStockKey = (orgId, subOutletId, subLocationId, itemId, brandId) =>
-  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(subLocationId) || 0}|${Number(itemId) || 0}|${
-    brandId === null ? 'none' : Number(brandId) || 0
+  `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(subLocationId) || 0}|${Number(itemId) || 0}|${brandId === null ? 'none' : Number(brandId) || 0
   }`;
 
 const stockListFromResponse = (res) => {
@@ -787,12 +786,12 @@ const CreateManualAdjustment = () => {
             prev.map((r) =>
               (r.rowKey || `${r.itemType}:${r.id}`) === lineKey && r.brandId === line.brandId
                 ? {
-                    ...r,
-                    actualStock: stock,
-                    brandStockKey: key,
-                    unit: r.unit || stockRow?.unitName || stockRow?.unitSymbol,
-                    unitId: r.unitId || stockRow?.unitId,
-                  }
+                  ...r,
+                  actualStock: stock,
+                  brandStockKey: key,
+                  unit: r.unit || stockRow?.unitName || stockRow?.unitSymbol,
+                  unitId: r.unitId || stockRow?.unitId,
+                }
                 : r
             )
           );
@@ -943,7 +942,7 @@ const CreateManualAdjustment = () => {
     if (String(newSub) === String(subOutlet)) return;
     const subObj = subUnits.find((s) => String(s.id) === String(newSub));
     const parentOrg = outlet || (isOutletUser ? effectiveOutletId : '');
-    const targetName = subObj?.name || (newSub ? 'selected sub-outlet' : 'main store');
+    const targetName = subObj?.name || (newSub ? 'selected sub-outlet' : 'main mess');
 
     if (rows.length > 0) {
       setPendingOrgChange({
@@ -1493,11 +1492,10 @@ const CreateManualAdjustment = () => {
                         <td className="px-2 py-2.5 text-[#084E92] font-medium whitespace-nowrap">
                           <div className="whitespace-nowrap">{row.itemName}</div>
                           <span
-                            className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
-                              isFinishedRow
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-blue-50 text-[#084E92]'
-                            }`}
+                            className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${isFinishedRow
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-blue-50 text-[#084E92]'
+                              }`}
                           >
                             {isFinishedRow ? 'Finished Food' : 'Raw Material'}
                           </span>
@@ -1534,10 +1532,10 @@ const CreateManualAdjustment = () => {
                                   prev.map((r) =>
                                     (r.rowKey || `${r.itemType}:${r.id}`) === rowKey
                                       ? {
-                                          ...r,
-                                          unit: value,
-                                          unitId: selectedUnit?.id ?? r.unitId,
-                                        }
+                                        ...r,
+                                        unit: value,
+                                        unitId: selectedUnit?.id ?? r.unitId,
+                                      }
                                       : r
                                   )
                                 );

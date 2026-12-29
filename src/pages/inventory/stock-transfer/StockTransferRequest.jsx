@@ -34,7 +34,6 @@ import {
   approveTransfer,
   dispatchTransfer,
   getCurrentStockListGet,
-  getCurrentStockBrandWise,
   getCompanyById,
   resolveTransferDiscrepancy,
   normalizeStockTransferItemType,
@@ -56,7 +55,12 @@ import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import FifoBatchVisualizerModal from './FifoBatchVisualizerModal';
 import { formatRemarks } from '@/utils/textUtils';
-import { extractCurrentStockResponse, normalizeCurrentStockRow } from '@/utils/currentStockUtils';
+import {
+  extractCurrentStockResponse,
+  fetchItemBrandStock,
+  normalizeCurrentStockRow,
+  stockQtyOf,
+} from '@/utils/currentStockUtils';
 
 const extractArray = (res) => {
   if (!res) return [];
@@ -168,59 +172,6 @@ const pickTransferItemBrandId = (serverItem, manifestItem) =>
 // Key identifying the stock a line shows: source scope + item + brand (null = Without Brand).
 const lineStockKey = (orgId, subOutletId, itemId, brandId) =>
   `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(itemId) || 0}|${brandId === null ? 'none' : Number(brandId) || 0}`;
-
-const stockListFromResponse = (res) => {
-  const data = res?.data?.data ?? res?.data ?? [];
-  if (Array.isArray(data)) return data;
-  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
-    if (Array.isArray(data?.[key])) return data[key];
-  }
-  return [];
-};
-
-const stockQtyOf = (s) => {
-  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
-  if (s?.currentStock != null) return Number(s.currentStock);
-  if (s?.availableStock != null) return Number(s.availableStock);
-  if (s?.stock != null) return Number(s.stock);
-  if (s?.quantity != null) return Number(s.quantity);
-  return 0;
-};
-
-const brandStockInFlight = new Map();
-
-/**
- * Available stock of one item for one brand in the source scope.
- * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
- * Concurrent requests for the same item+brand+scope are deduped.
- */
-const fetchItemBrandStock = ({ itemId, brandId, organizationId, subOutletId, itemType = 'RAW_MATERIAL' }) => {
-  const key = `${itemType}|${lineStockKey(organizationId, subOutletId, itemId, brandId)}`;
-  if (brandStockInFlight.has(key)) return brandStockInFlight.get(key);
-  const withoutBrand = brandId === null;
-  const params = {
-    itemIds: [Number(itemId)],
-    itemType,
-    organizationId: Number(organizationId),
-    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
-    brandId: withoutBrand ? 0 : Number(brandId),
-  };
-  const request = (withoutBrand ? getCurrentStockBrandWise({ ...params, itemId: Number(itemId) }) : getCurrentStockListGet(params))
-    .then((res) => {
-      let rows = stockListFromResponse(res).filter(
-        (s) => Number(s.itemId || s.rawMaterialId || s.rawMaterial?.id || s.id) === Number(itemId)
-      );
-      // The server filters by brand; if it still returns rows for several brands, keep the requested one.
-      if (new Set(rows.map(readBrandId)).size > 1) {
-        const target = withoutBrand ? null : Number(brandId);
-        rows = rows.filter((s) => readBrandId(s) === target);
-      }
-      return { stock: rows.reduce((sum, s) => sum + stockQtyOf(s), 0), row: rows[0] || null };
-    })
-    .finally(() => brandStockInFlight.delete(key));
-  brandStockInFlight.set(key, request);
-  return request;
-};
 
 const getCurrentDate = () => new Date().toISOString().split('T')[0];
 
@@ -918,7 +869,7 @@ const StockTransferRequest = () => {
     if (String(newSub) === String(fromSubOutlet)) return;
     const subObj = subUnits.find((s) => String(s.id) === String(newSub));
     const parentOrg = fromOutlet || (isOutletUser ? effectiveOutletId : '');
-    const targetName = subObj?.name || (newSub ? 'selected sub-outlet' : 'main store');
+    const targetName = subObj?.name || (newSub ? 'selected sub-outlet' : 'main mess');
 
     if (manifestItems.length > 0) {
       setPendingOrgChange({

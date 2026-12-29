@@ -7,51 +7,17 @@ import {
 } from '@/components/ui/popover';
 import {
   getAllKitchenMenuItem,
+  getKitchenMenuItemsByFilter,
   getEligibleSlotRecipes,
+  getKitchenMenuItemRecipe,
   getRecipeCosting,
 } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { mergePaginatedItems } from '@/utils/rawMaterialPagination';
+import { getShortUnit } from './menuPlanUtils';
 
 const KITCHEN_ITEMS_PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 350;
-
-const UNIT_SHORT_FORMS = {
-  kilogram: 'kg',
-  kilograms: 'kg',
-  kg: 'kg',
-  gram: 'g',
-  grams: 'g',
-  g: 'g',
-  milligram: 'mg',
-  milligrams: 'mg',
-  mg: 'mg',
-  liter: 'L',
-  litre: 'L',
-  liters: 'L',
-  litres: 'L',
-  l: 'L',
-  milliliter: 'ml',
-  millilitre: 'ml',
-  milliliters: 'ml',
-  millilitres: 'ml',
-  ml: 'ml',
-  numbers: 'nos',
-  number: 'nos',
-  nos: 'nos',
-  pieces: 'pcs',
-  piece: 'pcs',
-  pcs: 'pcs',
-  packet: 'pkt',
-  packets: 'pkt',
-  pkt: 'pkt',
-};
-
-const getShortUnit = (unit) => {
-  if (!unit) return '';
-  const cleaned = String(unit).trim().toLowerCase();
-  return UNIT_SHORT_FORMS[cleaned] || unit;
-};
 
 const pickValidItemId = (...candidates) => {
   for (const val of candidates) {
@@ -132,6 +98,25 @@ const extractKitchenMenuItemsPage = (res, page = 1, pageSize = KITCHEN_ITEMS_PAG
   return { items, hasMore };
 };
 
+const formatRecipeHeaderLabel = (header) => {
+  if (!header) return 'Standard / Default Recipe';
+  const org = header.orgName || (header.orgId ? `Unit #${header.orgId}` : 'Standard');
+  const parts = [`${org} Recipe`];
+  if (header.weight) {
+    parts.push(`(${header.weight} ${header.unitName || header.uomSymbol || 'Kg'})`);
+  }
+  return parts.join(' ');
+};
+
+const extractRecipeHeaders = (res) => {
+  const payload = res?.data?.data ?? res?.data ?? {};
+  return Array.isArray(payload.headers)
+    ? payload.headers
+    : Array.isArray(payload)
+      ? payload
+      : [];
+};
+
 const ItemMultiSelect = ({
   options = [],
   selectedIds = [],
@@ -192,16 +177,10 @@ const ItemMultiSelect = ({
   const filteredOptions = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return options;
-    if (onSearch) {
-      const localMatches = options.filter((o) =>
-        (o.nameEnglish || o.name || o.menuItemName || '').toLowerCase().includes(term)
-      );
-      return localMatches.length > 0 ? localMatches : options;
-    }
     return options.filter((o) =>
       (o.nameEnglish || o.name || o.menuItemName || '').toLowerCase().includes(term)
     );
-  }, [options, query, onSearch]);
+  }, [options, query]);
 
   const isSelected = (id) => selectedIds.includes(String(id));
 
@@ -417,12 +396,21 @@ const AddKitchenItemModal = ({
   const [kitchenSearch, setKitchenSearch] = useState('');
 
   const itemCacheRef = useRef(new Map());
+  const recipeHeaderCacheRef = useRef(new Map());
+  const inFlightHeadersRef = useRef(new Set());
+  const initialHeaderByItemIdRef = useRef({});
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
   const kitchenSearchRef = useRef('');
   const kitchenSearchTimerRef = useRef(null);
   const loadingMoreRef = useRef(false);
   const kitchenReqKeyRef = useRef('');
   const wasOpenRef = useRef(false);
   const prevSlotInitRef = useRef('');
+
+  const [recipeHeadersByItemId, setRecipeHeadersByItemId] = useState({});
+  const [loadingHeadersByItemId, setLoadingHeadersByItemId] = useState({});
+  const [selectedRecipeHeaderByItemId, setSelectedRecipeHeaderByItemId] = useState({});
 
   // Auto-resolve slot object and initialize selection ONLY on modal open or slot change
   useEffect(() => {
@@ -431,6 +419,8 @@ const AddKitchenItemModal = ({
       prevSlotInitRef.current = '';
       setShowAllMenuItems(false);
       setKitchenSearch('');
+      setLoadingHeadersByItemId({});
+      inFlightHeadersRef.current.clear();
       kitchenSearchRef.current = '';
       if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
       return;
@@ -450,14 +440,21 @@ const AddKitchenItemModal = ({
       prevSlotInitRef.current = resolvedSlotId;
       setSelectedSlotDetailId(resolvedSlotId);
 
+      initialHeaderByItemIdRef.current = {};
       if (Array.isArray(initialSelectedItems) && initialSelectedItems.length > 0) {
         initialSelectedItems.forEach((item) => {
           const normalized = normalizeKitchenItem(item);
           if (normalized?.id != null) {
-            itemCacheRef.current.set(String(normalized.id), normalized);
+            const key = String(normalized.id);
+            itemCacheRef.current.set(key, normalized);
+            if (item?.recipeHeaderId && Number(item.recipeHeaderId) > 0) {
+              initialHeaderByItemIdRef.current[key] = String(item.recipeHeaderId);
+            }
           }
         });
       }
+
+      setSelectedRecipeHeaderByItemId({ ...initialHeaderByItemIdRef.current });
 
       if (Array.isArray(initialSelectedMenuItemIds) && initialSelectedMenuItemIds.length > 0) {
         setSelectedIds(initialSelectedMenuItemIds.map(String));
@@ -472,6 +469,87 @@ const AddKitchenItemModal = ({
       if (kitchenSearchTimerRef.current) clearTimeout(kitchenSearchTimerRef.current);
     };
   }, []);
+
+  const pickDefaultHeaderId = useCallback(
+    (itemId, headers) => {
+      if (!Array.isArray(headers) || headers.length === 0) return '';
+      const initialId = initialHeaderByItemIdRef.current[String(itemId)];
+      if (initialId && headers.some((h) => String(h.id) === String(initialId))) {
+        return String(initialId);
+      }
+      if (unitId) {
+        const orgMatch = headers.find((h) => Number(h.orgId) === Number(unitId));
+        if (orgMatch) return String(orgMatch.id);
+      }
+      return String(headers[0].id);
+    },
+    [unitId]
+  );
+
+  // Fetch unit-wise recipe headers for selected menu items so user can pick recipeHeaderId
+  useEffect(() => {
+    if (!isOpen || selectedIds.length === 0) return;
+
+    const missingIds = [];
+    const cachedHeaderPatch = {};
+    const defaultSelectionPatch = {};
+
+    selectedIds.forEach((rawId) => {
+      const idKey = String(rawId);
+      if (recipeHeaderCacheRef.current.has(idKey)) {
+        const cachedHeaders = recipeHeaderCacheRef.current.get(idKey);
+        if (!recipeHeadersByItemId[idKey]) {
+          cachedHeaderPatch[idKey] = cachedHeaders;
+        }
+        if (selectedRecipeHeaderByItemId[idKey] === undefined) {
+          defaultSelectionPatch[idKey] = pickDefaultHeaderId(idKey, cachedHeaders);
+        }
+      } else if (!inFlightHeadersRef.current.has(idKey)) {
+        missingIds.push(idKey);
+      }
+    });
+
+    if (Object.keys(cachedHeaderPatch).length > 0) {
+      setRecipeHeadersByItemId((prev) => ({ ...prev, ...cachedHeaderPatch }));
+    }
+    if (Object.keys(defaultSelectionPatch).length > 0) {
+      setSelectedRecipeHeaderByItemId((prev) => ({ ...defaultSelectionPatch, ...prev }));
+    }
+
+    if (missingIds.length === 0) return;
+
+    missingIds.forEach((idKey) => inFlightHeadersRef.current.add(idKey));
+    setLoadingHeadersByItemId((prev) => {
+      const next = { ...prev };
+      missingIds.forEach((idKey) => {
+        next[idKey] = true;
+      });
+      return next;
+    });
+
+    missingIds.forEach(async (idKey) => {
+      let headers = [];
+      try {
+        const res = await getKitchenMenuItemRecipe({ menuItemId: Number(idKey) });
+        headers = extractRecipeHeaders(res);
+      } catch (err) {
+        console.warn(`Failed to load recipe headers for item #${idKey}:`, err);
+        headers = [];
+      } finally {
+        inFlightHeadersRef.current.delete(idKey);
+      }
+
+      recipeHeaderCacheRef.current.set(idKey, headers);
+      if (!isOpenRef.current) return;
+
+      setRecipeHeadersByItemId((prev) => ({ ...prev, [idKey]: headers }));
+      setSelectedRecipeHeaderByItemId((prev) => {
+        if (prev[idKey] !== undefined && prev[idKey] !== '') return prev;
+        return { ...prev, [idKey]: pickDefaultHeaderId(idKey, headers) };
+      });
+      setLoadingHeadersByItemId((prev) => ({ ...prev, [idKey]: false }));
+    });
+  }, [isOpen, selectedIds, pickDefaultHeaderId, recipeHeadersByItemId, selectedRecipeHeaderByItemId]);
 
   const activeSlotObj = useMemo(() => {
     return (
@@ -568,16 +646,17 @@ const AddKitchenItemModal = ({
     const fetchAllKitchenItems = async () => {
       setLoadingItems(true);
       try {
-        const params = {
-          page: 1,
-          size: KITCHEN_ITEMS_PAGE_SIZE,
-          isAsc: true,
-        };
-        if (trimmedSearch) {
-          params.search = trimmedSearch;
-        }
-
-        const res = await getAllKitchenMenuItem(params);
+        const res = trimmedSearch
+          ? await getKitchenMenuItemsByFilter({
+              page: 1,
+              size: KITCHEN_ITEMS_PAGE_SIZE,
+              itemName: trimmedSearch,
+            })
+          : await getAllKitchenMenuItem({
+              page: 1,
+              size: KITCHEN_ITEMS_PAGE_SIZE,
+              isAsc: true,
+            });
         if (cancelled || kitchenReqKeyRef.current !== reqKey) return;
 
         const { items, hasMore } = extractKitchenMenuItemsPage(
@@ -643,16 +722,17 @@ const AddKitchenItemModal = ({
     setLoadingMoreKitchenItems(true);
 
     try {
-      const params = {
-        page: nextPage,
-        size: KITCHEN_ITEMS_PAGE_SIZE,
-        isAsc: true,
-      };
-      if (activeSearch) {
-        params.search = activeSearch;
-      }
-
-      const res = await getAllKitchenMenuItem(params);
+      const res = activeSearch
+        ? await getKitchenMenuItemsByFilter({
+            page: nextPage,
+            size: KITCHEN_ITEMS_PAGE_SIZE,
+            itemName: activeSearch,
+          })
+        : await getAllKitchenMenuItem({
+            page: nextPage,
+            size: KITCHEN_ITEMS_PAGE_SIZE,
+            isAsc: true,
+          });
       if (kitchenReqKeyRef.current !== reqKey) return;
 
       const { items, hasMore } = extractKitchenMenuItemsPage(
@@ -722,6 +802,20 @@ const AddKitchenItemModal = ({
 
       const enrichedChosenItems = await Promise.all(
         chosenItems.map(async (item) => {
+          const rawHeaderVal =
+            selectedRecipeHeaderByItemId[String(item.id)] ?? item.recipeHeaderId ?? '';
+          const resolvedHeaderId =
+            rawHeaderVal !== '' && Number(rawHeaderVal) > 0 ? Number(rawHeaderVal) : null;
+          const headersForItem = recipeHeadersByItemId[String(item.id)] || [];
+          const chosenHeader = resolvedHeaderId
+            ? headersForItem.find((h) => Number(h.id) === resolvedHeaderId)
+            : null;
+          const recipeOrgName =
+            chosenHeader?.orgName ||
+            chosenHeader?.organizationName ||
+            chosenHeader?.outletName ||
+            item?.recipeOrgName ||
+            '';
           try {
             const costingRes = await getRecipeCosting(item.id, {
               isLpgRequired: false,
@@ -731,10 +825,15 @@ const AddKitchenItemModal = ({
               organizationId: Number(unitId),
               targetPax: targetPaxVal,
               subOutletId: subUnitId ? Number(subUnitId) : undefined,
+              ...(resolvedHeaderId ? { recipeHeaderId: resolvedHeaderId } : {}),
             });
             const cData = costingRes?.data?.data ?? costingRes?.data;
             if (cData) {
-              const portionQty = cData.perPersonConsumptionQuantity ?? '';
+              const rawPortion = cData.perPersonConsumptionQuantity;
+              const portionQty =
+                rawPortion !== undefined && rawPortion !== null && rawPortion !== ''
+                  ? String(rawPortion)
+                  : '0';
               const unitSymbol = getShortUnit(
                 cData.perPersonConsumptionUnitSymbol || cData.uomSymbol || 'g'
               );
@@ -742,16 +841,18 @@ const AddKitchenItemModal = ({
 
               return {
                 ...item,
+                recipeHeaderId: resolvedHeaderId,
+                ...(recipeOrgName ? { recipeOrgName } : {}),
                 costPerPortion:
                   cData.costPerPerson !== undefined && cData.costPerPerson !== null
                     ? cData.costPerPerson
                     : item.price || 0,
-                portionQuantity: portionQty ? String(portionQty) : '150',
+                portionQuantity: portionQty,
                 perPersonConsumptionUnitSymbol: unitSymbol,
                 portionUnitSymbol: unitSymbol,
                 perPersonPortionUnitId: unitIdVal,
                 portionUnitId: unitIdVal,
-                portion: portionQty ? `${portionQty} ${unitSymbol}` : '',
+                portion: `${portionQty} ${unitSymbol}`.trim(),
                 pricingBasis: cData.pricingBasis || 'LAST_PURCHASE',
                 recipeCostingData: cData,
               };
@@ -761,13 +862,15 @@ const AddKitchenItemModal = ({
           }
           return {
             ...item,
+            recipeHeaderId: resolvedHeaderId,
+            ...(recipeOrgName ? { recipeOrgName } : {}),
             costPerPortion: item.price || 0,
-            portionQuantity: '150',
+            portionQuantity: '0',
             perPersonConsumptionUnitSymbol: 'g',
             portionUnitSymbol: 'g',
             perPersonPortionUnitId: null,
             portionUnitId: null,
-            portion: '150 g',
+            portion: '0 g',
             pricingBasis: 'LAST_PURCHASE',
           };
         })
@@ -790,7 +893,7 @@ const AddKitchenItemModal = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-[#E5E7EB] animate-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-[#E5E7EB] animate-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5E7EB] rounded-t-2xl">
           <div className="flex items-center gap-2.5">
@@ -866,6 +969,72 @@ const AddKitchenItemModal = ({
               }
             />
           </div>
+
+          {selectedIds.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <label className="text-xs font-semibold text-gray-700 block">
+                Recipe Selection
+              </label>
+              <div className="max-h-48 overflow-y-auto space-y-2 pr-0.5">
+                {selectedIds.map((id) => {
+                  const idKey = String(id);
+                  const cached =
+                    menuItems.find((m) => String(m.id) === idKey) ||
+                    itemCacheRef.current.get(idKey);
+                  const itemLabel =
+                    cached?.nameEnglish ||
+                    cached?.name ||
+                    cached?.menuItemName ||
+                    `Item #${idKey}`;
+                  const headers = recipeHeadersByItemId[idKey] || [];
+                  const isLoadingHdr = Boolean(loadingHeadersByItemId[idKey]);
+                  const selectedHeaderVal = selectedRecipeHeaderByItemId[idKey] ?? '';
+
+                  return (
+                    <div
+                      key={idKey}
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60"
+                    >
+                      <span
+                        className="text-xs font-semibold text-slate-800 truncate flex-1 min-w-0"
+                        title={itemLabel}
+                      >
+                        {itemLabel}
+                      </span>
+                      <div className="w-56 shrink-0 relative flex items-center gap-1.5">
+                        {isLoadingHdr && (
+                          <Loader2 size={12} className="animate-spin text-[#084E92] shrink-0" />
+                        )}
+                        <select
+                          value={selectedHeaderVal}
+                          disabled={isLoadingHdr}
+                          onChange={(e) =>
+                            setSelectedRecipeHeaderByItemId((prev) => ({
+                              ...prev,
+                              [idKey]: e.target.value,
+                            }))
+                          }
+                          className="w-full h-8 px-2.5 bg-white border border-gray-200 rounded-lg text-xs font-medium text-gray-800 focus:outline-none focus:border-[#084E92] cursor-pointer disabled:bg-gray-100"
+                        >
+                          {isLoadingHdr ? (
+                            <option value="">Loading recipes...</option>
+                          ) : headers.length === 0 ? (
+                            <option value="">Standard / Default Recipe</option>
+                          ) : (
+                            headers.map((h) => (
+                              <option key={h.id} value={String(h.id)}>
+                                {formatRecipeHeaderLabel(h)}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

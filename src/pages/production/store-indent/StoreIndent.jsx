@@ -111,15 +111,18 @@ const EXCLUDED_INDENT_STATUSES = ['REJECTED', 'CANCELLED'];
 
 const getDayId = (day) => Number(day?.id ?? day?.menuPlanDayId ?? day?.dayId ?? 0);
 
-// Sufficient when (Live Qty - Committed Qty + Pipeline Qty) >= Required Qty
+// Sufficient when rawShortfallQty <= 0 (falls back to net stock check if rawShortfallQty unavailable)
 const isRowStockSufficient = (row) => {
+  if (row?.rawShortfallQty !== undefined && row?.rawShortfallQty !== null) {
+    return Number(row.rawShortfallQty) <= 0;
+  }
+  if (row?.initialShortageQty !== undefined && row?.initialShortageQty !== null) {
+    return Number(row.initialShortageQty) <= 0;
+  }
   const live = Number(row?.liveStockQty ?? 0);
   const committed = Number(row?.priorCommittedQty ?? 0);
-  const pipeline = Number(row?.pipelineInboundQty ?? 0);
   const required = Number(row?.requiredQty ?? 0);
-  const netAvailable = Number((live - committed + pipeline).toFixed(6));
-  const roundedRequired = Number(required.toFixed(6));
-  return netAvailable >= roundedRequired;
+  return Number((live - committed).toFixed(6)) >= Number(required.toFixed(6));
 };
 
 // Display label for a brand returned by the store indent API.
@@ -128,20 +131,6 @@ const getBrandLabel = (entry) => {
   if (name) return name;
   const id = readBrandId(entry);
   return id ? `Brand #${id}` : 'Without Brand';
-};
-
-// Net shortage: max(0, Required - Live + Committed - Pipeline)
-const calculateNetShortageQty = ({
-  requiredQty = 0,
-  liveStockQty = 0,
-  priorCommittedQty = 0,
-  pipelineInboundQty = 0,
-}) => {
-  const required = Number(requiredQty ?? 0);
-  const live = Number(liveStockQty ?? 0);
-  const committed = Number(priorCommittedQty ?? 0);
-  const pipeline = Number(pipelineInboundQty ?? 0);
-  return Math.max(0, Number((required - live + committed - pipeline).toFixed(3)));
 };
 
 const getShiftStatus = (shift) =>
@@ -337,7 +326,7 @@ const extractIndentItemsList = (resData) => {
 const StoreIndent = () => {
   const { planId: routePlanId } = useParams();
   const location = useLocation();
-  const { units, selectedUnitId, effectiveOutletId, companyId, getSubOutlets } = useOrgScope();
+  const { units, selectedUnitId, effectiveOutletId, companyId, getSubOutlets, getKitchens } = useOrgScope();
 
   const routeMenuPlan = location.state?.menuPlan || null;
   const preselectedPlanId = useMemo(() => {
@@ -647,6 +636,65 @@ const StoreIndent = () => {
     return null;
   }, [selectedPlan]);
 
+  // Detect if the menu plan's subOutletId is itself a KITCHEN (e.g. unit-level kitchen plan):
+  // when true, store lookup with type 'STORE' must pass orgId/outletId only (no subOutletId).
+  const syncKitchenPlanDetection = useMemo(() => {
+    if (!selectedPlan || !planSubOutletId) {
+      return { isKitchen: false, conclusive: true };
+    }
+
+    const planSubType = String(
+      selectedPlan.subOutletType ||
+        selectedPlan.locationType ||
+        selectedPlan.subLocationType ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+    if (planSubType === 'KITCHEN') return { isKitchen: true, conclusive: true };
+    if (planSubType && planSubType !== 'KITCHEN') return { isKitchen: false, conclusive: true };
+
+    const orgSubOutlets = planOrgId && getSubOutlets ? getSubOutlets(planOrgId) : [];
+    const matchedSu = (orgSubOutlets || []).find(
+      (su) => Number(su.id ?? su.subOutletId ?? 0) === Number(planSubOutletId)
+    );
+    if (matchedSu) {
+      const suType = String(
+        matchedSu.subOutletType ||
+          matchedSu.type ||
+          matchedSu.locationType ||
+          matchedSu.subLocationType ||
+          ''
+      )
+        .trim()
+        .toUpperCase();
+      if (suType === 'KITCHEN') return { isKitchen: true, conclusive: true };
+      if (suType && suType !== 'KITCHEN') return { isKitchen: false, conclusive: true };
+    }
+
+    const orgKitchens = planOrgId && getKitchens ? getKitchens(planOrgId) : [];
+    if (
+      (orgKitchens || []).some(
+        (kt) =>
+          Number(kt.id ?? kt.subOutletId ?? 0) === Number(planSubOutletId) &&
+          !(Number(kt.subLocationId) > 0)
+      )
+    ) {
+      return { isKitchen: true, conclusive: true };
+    }
+
+    const hasSubLocation = Boolean(
+      selectedPlan.subLocationId && Number(selectedPlan.subLocationId) > 0
+    );
+    if (!hasSubLocation && String(selectedPlan.subOutletName || '').toLowerCase().includes('kitchen')) {
+      return { isKitchen: true, conclusive: true };
+    }
+
+    return { isKitchen: false, conclusive: false };
+  }, [selectedPlan, planSubOutletId, planOrgId, getSubOutlets, getKitchens]);
+
+  const [useSubLocationStores, setUseSubLocationStores] = useState(false);
+
   const lastStoreScopeKeyRef = useRef('');
 
   // Fetch Store Options using GetAllStoreByOrg whenever selected plan or its org/subOutlet changes
@@ -656,18 +704,46 @@ const StoreIndent = () => {
       if (!selectedPlanId) {
         setStoreOptions([]);
         setSelectedStores([]);
+        setUseSubLocationStores(false);
         lastStoreScopeKeyRef.current = '';
         return;
       }
       if (!planOrgId) return;
       setLoadingStores(true);
       try {
-        const hasSubOutlet = Boolean(planSubOutletId && Number(planSubOutletId) > 0);
+        let isKitchenPlan = syncKitchenPlanDetection.isKitchen;
+        if (planSubOutletId && !syncKitchenPlanDetection.conclusive) {
+          try {
+            const kitchenRes = await GetAllStoreByOrg({
+              orgId: Number(planOrgId) || 0,
+              type: 'KITCHEN',
+            });
+            const kContainer = kitchenRes?.data?.data ?? kitchenRes?.data ?? [];
+            const kList = Array.isArray(kContainer)
+              ? kContainer
+              : Array.isArray(kContainer?.content)
+                ? kContainer.content
+                : Array.isArray(kContainer?.items)
+                  ? kContainer.items
+                  : Array.isArray(kContainer?.subOutlets)
+                    ? kContainer.subOutlets
+                    : [];
+            isKitchenPlan = kList.some(
+              (kt) =>
+                Number(kt.subOutletId ?? kt.id ?? kt.storeId ?? 0) === Number(planSubOutletId) &&
+                !(Number(kt.subLocationId) > 0)
+            );
+          } catch {
+            // Keep fallback false if kitchen lookup fails
+          }
+        }
+
+        const hasSubOutlet = Boolean(planSubOutletId && Number(planSubOutletId) > 0 && !isKitchenPlan);
         const payload = {
           orgId: Number(planOrgId) || 0,
           type: 'STORE',
         };
-        // If subOutletId is null so pass orgId only; if subOutletId has id so pass both orgId and subOutletId
+        // If menu planning is created for a kitchen (or org-level), pass orgId/outletId only (no subOutletId)
         if (hasSubOutlet) {
           payload.subOutletId = Number(planSubOutletId);
         }
@@ -716,8 +792,9 @@ const StoreIndent = () => {
         });
 
         if (isMounted) {
+          setUseSubLocationStores(hasSubOutlet);
           setStoreOptions(list);
-          const scopeKey = `${planOrgId || 0}-${planSubOutletId || 0}`;
+          const scopeKey = `${planOrgId || 0}-${hasSubOutlet ? planSubOutletId : 0}`;
           const scopeChanged = lastStoreScopeKeyRef.current !== scopeKey;
           lastStoreScopeKeyRef.current = scopeKey;
 
@@ -741,7 +818,7 @@ const StoreIndent = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedPlanId, planOrgId, planSubOutletId]);
+  }, [selectedPlanId, planOrgId, planSubOutletId, syncKitchenPlanDetection]);
 
   // Day multi-select handlers
   const handleToggleDay = (dayId) => {
@@ -877,9 +954,9 @@ const StoreIndent = () => {
       });
     });
 
-    // If OrgId level only -> pass Store Selection IDs in storeSubOutletIds
-    // If SubOutletId is present -> pass Store Selection IDs in storeSubLocationIds
-    const hasSubOutlet = Boolean(planSubOutletId && Number(planSubOutletId) > 0);
+    // If OrgId level only (or Kitchen-level plan) -> pass Store Selection IDs in storeSubOutletIds
+    // If non-kitchen SubOutletId is present -> pass Store Selection IDs in storeSubLocationIds
+    const hasSubOutlet = useSubLocationStores;
 
     const payload = {
       includePipelineStock: false,
@@ -951,13 +1028,14 @@ const StoreIndent = () => {
         const pipelineInboundQty = Number(
           item.pipelineInboundQty ?? item.pipelineStock ?? item.inPipelineQty ?? item.pipelineQty ?? 0
         );
-        const netShortfallQty = calculateNetShortageQty({
-          requiredQty,
-          liveStockQty,
-          priorCommittedQty,
-          pipelineInboundQty,
-        });
-        const shortageQty = netShortfallQty;
+        const netShortfallQty = Number(
+          item.netShortfallQty ??
+            Math.max(
+              0,
+              Number((requiredQty - liveStockQty + priorCommittedQty - pipelineInboundQty).toFixed(3))
+            )
+        );
+        const shortageQty = rawShortfallQty;
         const estimatedUnitRate = Number(item.estimatedUnitRate ?? 0);
         const estimatedRequiredCost = Number(item.estimatedRequiredCost ?? 0);
         const estimatedShortfallCost = Number(item.estimatedShortfallCost ?? 0);
@@ -1164,9 +1242,10 @@ const StoreIndent = () => {
       'S.No',
       'Raw Material',
       'Category',
-      'Required Qty',
-      'Available Stock',
-      'Pipeline Inbound',
+      'Required',
+      'Live Stock',
+      'Prior Committed',
+      'Pipeline',
       'Shortage Qty',
       'Unit',
       'Est. Rate',
@@ -1178,7 +1257,8 @@ const StoreIndent = () => {
       `"${r.rawMaterialName}"`,
       `"${r.category}"`,
       r.requiredQty,
-      r.availableStock,
+      r.liveStockQty ?? 0,
+      r.priorCommittedQty ?? 0,
       r.pipelineInboundQty || 0,
       Number(r.shortageQty) || 0,
       r.uom,
@@ -1850,7 +1930,7 @@ const StoreIndent = () => {
                 <span className="truncate">Store Selection</span>
                 {selectedPlanId && (
                   <span className="text-[10px] font-semibold px-1.5 py-0 rounded-full bg-slate-100 text-slate-600 leading-tight shrink-0">
-                    {planSubOutletId ? 'Sub-Location' : 'Sub-Outlet'}
+                    {useSubLocationStores ? 'Sub-Location' : 'Sub-Outlet'}
                   </span>
                 )}
               </label>
@@ -2044,9 +2124,9 @@ const StoreIndent = () => {
                     <th className="py-2.5 px-1.5 w-9 text-center">S.No</th>
                     <th className="py-2.5 px-2">Raw Material</th>
                     <th className="py-2.5 px-2">Category</th>
-                    <th className="py-2.5 px-2 text-right">Required Qty</th>
-                    <th className="py-2.5 px-2 text-right">Available</th>
-                    <th className="py-2.5 px-2 text-right">Committed</th>
+                    <th className="py-2.5 px-2 text-right">Required</th>
+                    <th className="py-2.5 px-2 text-right">Live Stock</th>
+                    <th className="py-2.5 px-2 text-right">Prior Committed</th>
                     <th className="py-2.5 px-2 text-right">Pipeline</th>
                     <th className="py-2.5 px-2 text-right">Shortage Qty</th>
                     <th className="py-2.5 px-2 text-center">Unit</th>
@@ -2169,12 +2249,12 @@ const StoreIndent = () => {
                               {formatQty(row.requiredQty)} {row.uom}
                             </td>
                             <td className="py-2.5 px-2 text-right font-semibold text-slate-700 whitespace-nowrap">
-                              {formatQty(row.availableStock)} {row.uom}
+                              {formatQty(row.liveStockQty)} {row.uom}
                               {row.availableBrandStocks.length > 0 && (
                                 <div className="mt-0.5 space-y-0.5 text-[10px] font-medium text-slate-400">
                                   {row.availableBrandStocks.map((bs, bsIdx) => (
                                     <div key={`${readBrandId(bs) ?? 'none'}-${bsIdx}`}>
-                                      {getBrandLabel(bs)}: {formatQty(bs.availableQty)} {row.uom}
+                                      {getBrandLabel(bs)}: {formatQty(bs.currentQty ?? bs.availableQty)} {row.uom}
                                     </div>
                                   ))}
                                 </div>
@@ -2548,7 +2628,7 @@ const StoreIndent = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                   <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
                     <span className="text-[10px] text-slate-400 font-semibold block">
-                      Total Required
+                      Required
                     </span>
                     <span className="text-sm font-bold text-slate-900">
                       {formatQty(viewingMaterial.requiredQty)} {viewingMaterial.uom}
@@ -2556,14 +2636,13 @@ const StoreIndent = () => {
                   </div>
                   <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
                     <span className="text-[10px] text-slate-400 font-semibold block">
-                      Effective Available
+                      Live Stock
                     </span>
                     <span className="text-sm font-bold text-slate-700">
-                      {formatQty(viewingMaterial.availableStock)} {viewingMaterial.uom}
+                      {formatQty(viewingMaterial.liveStockQty)} {viewingMaterial.uom}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
-                      Live: {formatQty(viewingMaterial.liveStockQty)} • Comm:{' '}
-                      {formatQty(viewingMaterial.priorCommittedQty)}
+                      Prior Committed: {formatQty(viewingMaterial.priorCommittedQty)}
                     </span>
                     {Array.isArray(viewingMaterial.availableBrandStocks) &&
                       viewingMaterial.availableBrandStocks.map((bs, bsIdx) => (
@@ -2571,13 +2650,13 @@ const StoreIndent = () => {
                           key={`${readBrandId(bs) ?? 'none'}-${bsIdx}`}
                           className="text-[10px] text-slate-500 block"
                         >
-                          {getBrandLabel(bs)}: {formatQty(bs.availableQty)} {viewingMaterial.uom}
+                          {getBrandLabel(bs)}: {formatQty(bs.currentQty ?? bs.availableQty)} {viewingMaterial.uom}
                         </span>
                       ))}
                   </div>
                   <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
                     <span className="text-[10px] text-slate-400 font-semibold block">
-                      Pipeline Inbound
+                      Pipeline
                     </span>
                     <span className="text-sm font-bold text-[#084E92]">
                       {formatQty(viewingMaterial.pipelineInboundQty)} {viewingMaterial.uom}
@@ -2589,7 +2668,7 @@ const StoreIndent = () => {
                   </div>
                   <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
                     <span className="text-[10px] text-slate-400 font-semibold block">
-                      Net Shortage
+                      Shortage Qty
                     </span>
                     <span
                       className={`text-sm font-black ${Number(viewingMaterial.shortageQty) > 0

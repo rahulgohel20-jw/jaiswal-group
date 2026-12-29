@@ -39,49 +39,68 @@ const formatDate = (dateStr) => {
   }
 };
 
+const getConsumptionType = (b) =>
+  String(b?.consumptionStatusType || b?.status || '')
+    .trim()
+    .toUpperCase();
+
+const isFullConsumedStatus = (b) => {
+  if (!b) return false;
+  if (b.isFullConsumed === true || b.fullConsumed === true || b.fullyConsumed === true) {
+    return true;
+  }
+  const st = getConsumptionType(b);
+  return ['FULL_CONSUMED', 'FULLY_CONSUMED', 'EXHAUSTED', 'EMPTY'].includes(st);
+};
+
 const getBatchAvailableQty = (b) => {
   if (!b) return 0;
-  if (
-    b.isFullConsumed === true ||
-    b.fullConsumed === true ||
-    b.fullyConsumed === true ||
-    b.isConsumed === true ||
-    b.consumed === true
-  ) {
+  if (isFullConsumedStatus(b)) {
     return 0;
   }
-  if (b.initialAvailableQuantity !== undefined && b.initialAvailableQuantity !== null) {
-    return Number(b.initialAvailableQuantity);
+  if (b.remainingQuantity !== undefined && b.remainingQuantity !== null) {
+    return Math.max(0, Number(b.remainingQuantity) || 0);
   }
   if (b.availableQuantity !== undefined && b.availableQuantity !== null) {
-    return Number(b.availableQuantity);
+    return Math.max(0, Number(b.availableQuantity) || 0);
   }
-  const rem = Number(b.remainingQuantity ?? 0);
-  const cons = Number(b.consumedQuantity ?? 0);
-  if (rem <= 0 && typeof b.status === 'string' && b.status.trim().toUpperCase().includes('CONSUMED')) {
+  const initial =
+    b.initialAvailableQuantity !== undefined && b.initialAvailableQuantity !== null
+      ? Number(b.initialAvailableQuantity) || 0
+      : null;
+  const consumed = Number(b.consumedQuantity ?? 0) || 0;
+  if (initial !== null) {
+    if (consumed > 0) {
+      return Math.max(0, Number((initial - consumed).toFixed(4)));
+    }
+    if (b.isConsumed === true || b.consumed === true) {
+      return 0;
+    }
+    return Math.max(0, initial);
+  }
+  if (b.isConsumed === true || b.consumed === true || getConsumptionType(b) === 'CONSUMED') {
     return 0;
   }
-  return rem + cons > 0 ? rem + cons : rem;
+  return 0;
 };
 
 const isConsumedBatch = (b) => {
   if (!b) return false;
-  if (
-    b.isFullConsumed === true ||
-    b.fullConsumed === true ||
-    b.fullyConsumed === true ||
-    b.isConsumed === true ||
-    b.consumed === true
-  ) {
+  if (isFullConsumedStatus(b)) {
     return true;
   }
-  if (typeof b.status === 'string') {
-    const st = b.status.trim().toUpperCase();
-    if (['CONSUMED', 'FULL_CONSUMED', 'FULLY_CONSUMED', 'EXHAUSTED', 'EMPTY'].includes(st)) {
-      return true;
-    }
-  }
   return getBatchAvailableQty(b) <= 0;
+};
+
+const formatQty = (val) => {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  return Number(num.toFixed(3));
+};
+
+const isPartiallyConsumedBatch = (b) => {
+  if (!b || isConsumedBatch(b)) return false;
+  return getConsumptionType(b) === 'PARTIAL_CONSUMED' || Number(b.consumedQuantity || 0) > 0;
 };
 
 const FifoBatchVisualizerModal = ({
@@ -247,14 +266,31 @@ const FifoBatchVisualizerModal = ({
 
   // Source batches from getBatchFlow response sorted chronologically by Expiry Date (FEFO),
   // keeping active batches ahead of fully consumed (read-only) batches.
+  // When "Show Consumed" is unchecked, hide fully consumed batches even if returned by the API.
   const sourceBatches = useMemo(() => {
-    const list = Array.isArray(batchData?.sourceBatches)
+    const baseList = Array.isArray(batchData?.sourceBatches)
       ? batchData.sourceBatches
       : Array.isArray(batchData?.sourceLayers)
       ? batchData.sourceLayers
       : [];
 
-    return [...list].sort((a, b) => {
+    const merged = [...baseList];
+    if (showFullConsumed && Array.isArray(batchData?.consumedBatches)) {
+      const seen = new Set(
+        merged.map((b) => String(b?.batchId ?? b?.id ?? b?.batchNumber ?? ''))
+      );
+      batchData.consumedBatches.forEach((cb) => {
+        const key = String(cb?.batchId ?? cb?.id ?? cb?.batchNumber ?? '');
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          merged.push(cb);
+        }
+      });
+    }
+
+    const filtered = showFullConsumed ? merged : merged.filter((b) => !isConsumedBatch(b));
+
+    return [...filtered].sort((a, b) => {
       const aConsumed = isConsumedBatch(a);
       const bConsumed = isConsumedBatch(b);
       if (aConsumed !== bConsumed) return aConsumed ? 1 : -1;
@@ -262,7 +298,7 @@ const FifoBatchVisualizerModal = ({
       const dateB = b.expiryDate ? new Date(b.expiryDate).getTime() : Infinity;
       return dateA - dateB;
     });
-  }, [batchData]);
+  }, [batchData, showFullConsumed]);
 
   const sourceTotalAvailable =
     batchData?.sourceTotalAvailableQuantity !== undefined && batchData?.sourceTotalAvailableQuantity !== null
@@ -270,9 +306,12 @@ const FifoBatchVisualizerModal = ({
       : null;
 
   const calculatedAvailableStock = useMemo(() => {
-    return sourceTotalAvailable !== null
-      ? sourceTotalAvailable
-      : sourceBatches.reduce((acc, b) => acc + getBatchAvailableQty(b), 0);
+    if (sourceBatches.length > 0) {
+      return Number(
+        sourceBatches.reduce((acc, b) => acc + getBatchAvailableQty(b), 0).toFixed(4)
+      );
+    }
+    return sourceTotalAvailable !== null ? sourceTotalAvailable : 0;
   }, [sourceTotalAvailable, sourceBatches]);
 
   // Sanitize editableQuantity if it exceeds total calculated available stock (when stock is known and > 0)
@@ -396,16 +435,24 @@ const FifoBatchVisualizerModal = ({
     return [];
   }, [item?.selectedBatches, item?.batchBreakdown, item?.batches, item?.batchNumber, item?.quantity, item?.dispatchedQuantity, item?.requestedQuantity, initialQty, sourceBatches]);
 
+  const apiDestinationLayers = useMemo(() => {
+    if (Array.isArray(batchData?.destinationLayers) && batchData.destinationLayers.length > 0) {
+      return batchData.destinationLayers;
+    }
+    if (Array.isArray(batchData?.createdLayers) && batchData.createdLayers.length > 0) {
+      return batchData.createdLayers;
+    }
+    return [];
+  }, [batchData]);
+
   // Destination recreated layers:
-  // - In batch selection mode: dynamically created strictly from the currently selected source batches.
-  // - In view-only mode: reflects batchData.destinationLayers or recreated from viewTransferredBatches.
+  // - In batch selection mode with user selection: dynamically created from allocated batches.
+  // - In batch selection mode without selection yet: only show API consumed/preview layers when "Show Consumed" is checked.
+  // - In view-only mode: reflects API destinationLayers or recreated from viewTransferredBatches.
   const destinationLayers = useMemo(() => {
     if (!allowBatchSelection) {
-      if (Array.isArray(batchData?.destinationLayers) && batchData.destinationLayers.length > 0) {
-        return batchData.destinationLayers;
-      }
-      if (Array.isArray(batchData?.createdLayers) && batchData.createdLayers.length > 0) {
-        return batchData.createdLayers;
+      if (apiDestinationLayers.length > 0) {
+        return apiDestinationLayers;
       }
       // Recreate destination layers from viewTransferredBatches
       return viewTransferredBatches.map((b, idx) => {
@@ -415,6 +462,8 @@ const FifoBatchVisualizerModal = ({
         return {
           layerIndex: idx + 1,
           id: b.batchId,
+          sourceBatchNumber: batchLabel,
+          sourceReferenceCode: b.referenceCode || '',
           layerTitle: `Layer ${idx + 1} (From ${batchLabel})`,
           quantity: qty,
           qty: qty,
@@ -427,7 +476,7 @@ const FifoBatchVisualizerModal = ({
     }
 
     if (totalAllocated === 0 || activeAllocatedCount === 0) {
-      return [];
+      return showFullConsumed ? apiDestinationLayers : [];
     }
 
     const layers = [];
@@ -442,6 +491,8 @@ const FifoBatchVisualizerModal = ({
         layers.push({
           layerIndex: layerIdx,
           id: bId,
+          sourceBatchNumber: batchLabel,
+          sourceReferenceCode: batch.referenceCode || '',
           layerTitle: `Layer ${layerIdx} (From ${batchLabel})`,
           quantity: allocatedQty,
           qty: allocatedQty,
@@ -455,7 +506,7 @@ const FifoBatchVisualizerModal = ({
     }
 
     return layers;
-  }, [allowBatchSelection, batchData, viewTransferredBatches, totalAllocated, activeAllocatedCount, sourceBatches, allocatedMap]);
+  }, [allowBatchSelection, showFullConsumed, apiDestinationLayers, viewTransferredBatches, totalAllocated, activeAllocatedCount, sourceBatches, allocatedMap]);
 
   /**
    * Robust Auto-Allocate (FIFO / FEFO)
@@ -474,9 +525,9 @@ const FifoBatchVisualizerModal = ({
       const avail = getBatchAvailableQty(b);
       if (avail <= 0) continue;
 
-      const take = Math.min(avail, toAllocate);
+      const take = Number(Math.min(avail, toAllocate).toFixed(4));
       newMap[b.batchId] = take;
-      toAllocate -= take;
+      toAllocate = Number((toAllocate - take).toFixed(4));
 
       if (toAllocate <= 0) break;
     }
@@ -614,6 +665,28 @@ const FifoBatchVisualizerModal = ({
     onClose();
   };
 
+  const totalReceivedQuantity = useMemo(() => {
+    if (allowBatchSelection && activeAllocatedCount > 0) {
+      return totalAllocated;
+    }
+    return destinationLayers.reduce((acc, l) => acc + Number(l.quantity || l.qty || 0), 0) || (allowBatchSelection ? 0 : initialQty || 0);
+  }, [allowBatchSelection, activeAllocatedCount, totalAllocated, destinationLayers, initialQty]);
+
+  const totalReceivedValuation = useMemo(() => {
+    return destinationLayers.reduce(
+      (acc, l) =>
+        acc +
+        (Number(l.totalAmount) ||
+          Number(l.totalValuation) ||
+          Number(l.quantity || 0) * Number(l.unitRate || 0)),
+      0
+    );
+  }, [destinationLayers]);
+
+  const averageEffectiveRate = useMemo(() => {
+    return totalReceivedQuantity > 0 ? totalReceivedValuation / totalReceivedQuantity : 0;
+  }, [totalReceivedQuantity, totalReceivedValuation]);
+
   if (!isOpen) return null;
 
   const effectiveItemName = batchData?.itemName || item?.itemName || itemName || 'Item';
@@ -630,28 +703,6 @@ const FifoBatchVisualizerModal = ({
     (batchData?.toOrganizationName
       ? `${batchData.toOrganizationName}${batchData.toSubOutletName ? ` (${batchData.toSubOutletName})` : ''}`
       : toOutletName || 'Destination Outlet');
-
-  const totalReceivedQuantity = useMemo(() => {
-    if (allowBatchSelection) {
-      return totalAllocated;
-    }
-    return destinationLayers.reduce((acc, l) => acc + Number(l.quantity || l.qty || 0), 0) || initialQty || 0;
-  }, [allowBatchSelection, totalAllocated, destinationLayers, initialQty]);
-
-  const totalReceivedValuation = useMemo(() => {
-    return destinationLayers.reduce(
-      (acc, l) =>
-        acc +
-        (Number(l.totalAmount) ||
-          Number(l.totalValuation) ||
-          Number(l.quantity || 0) * Number(l.unitRate || 0)),
-      0
-    );
-  }, [destinationLayers]);
-
-  const averageEffectiveRate = useMemo(() => {
-    return totalReceivedQuantity > 0 ? totalReceivedValuation / totalReceivedQuantity : 0;
-  }, [totalReceivedQuantity, totalReceivedValuation]);
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-200">
@@ -824,8 +875,8 @@ const FifoBatchVisualizerModal = ({
                     <span className="text-xs font-semibold text-gray-500">
                       Total: <strong className="text-gray-900">
                         {allowBatchSelection
-                          ? `${Number(calculatedAvailableStock).toFixed(2)} ${effectiveUnit}`
-                          : `${Number(totalReceivedQuantity).toFixed(2)} ${effectiveUnit}`}
+                          ? `${formatQty(calculatedAvailableStock)} ${effectiveUnit}`
+                          : `${formatQty(totalReceivedQuantity)} ${effectiveUnit}`}
                       </strong>
                     </span>
                   </div>
@@ -841,9 +892,16 @@ const FifoBatchVisualizerModal = ({
                       sourceBatches.map((batch, idx) => {
                         const bId = batch.batchId || batch.id || idx;
                         const consumed = isConsumedBatch(batch);
-                        const available = getBatchAvailableQty(batch);
+                        const partiallyConsumed = isPartiallyConsumedBatch(batch);
+                        const available = formatQty(getBatchAvailableQty(batch));
+                        const consumedQty = formatQty(batch.consumedQuantity);
+                        const initialAvail =
+                          batch.initialAvailableQuantity !== undefined &&
+                          batch.initialAvailableQuantity !== null
+                            ? formatQty(batch.initialAvailableQuantity)
+                            : null;
                         const isSelected = !consumed && Boolean(allocatedMap[bId] && allocatedMap[bId] > 0);
-                        const allocatedQty = allocatedMap[bId] || 0;
+                        const allocatedQty = formatQty(allocatedMap[bId] || 0);
                         const isEarliestExpiry = !consumed && bId === earliestExpiringBatchId;
                         const expiryDateStr = formatDate(batch.expiryDate);
                         const rate = Number(batch.unitRate ?? batch.rate ?? 0);
@@ -859,54 +917,66 @@ const FifoBatchVisualizerModal = ({
                               isSelected
                                 ? 'border-[#084E92] bg-blue-50/20 shadow-xs ring-1 ring-[#084E92]/30 cursor-pointer'
                                 : consumed || available <= 0
-                                ? 'border-gray-200 bg-slate-50/80 opacity-75 cursor-default'
+                                ? 'border-gray-200 bg-slate-50/80 opacity-85 cursor-default'
                                 : 'border-gray-200 bg-white hover:border-[#084E92]/40 hover:shadow-xs cursor-pointer'
                             }`}
                           >
-                            {/* Top Section: Row 1 & Row 2 */}
+                            {/* Top Section: Row 1 (Codes), Badge Strip, Row 2 (Expiry & Rate) */}
                             <div className="p-3 space-y-2">
-                              {/* Row 1: Checkbox + Batch Number + Ref Code on Left; Status/Expires First on Right */}
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-                                    <button
-                                      type="button"
-                                      disabled={consumed || available <= 0}
-                                      onClick={() => handleCheckboxToggle(batch)}
-                                      className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition border ${
-                                        consumed || available <= 0
-                                          ? 'bg-gray-100 border-gray-300 text-transparent cursor-not-allowed'
-                                          : isSelected
-                                          ? 'bg-[#084E92] border-[#084E92] text-white cursor-pointer'
-                                          : 'bg-white border-gray-300 hover:border-gray-400 text-transparent cursor-pointer'
-                                      }`}
-                                    >
-                                      <Check size={12} strokeWidth={3} />
-                                    </button>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                    <span className="text-xs font-bold text-gray-900 truncate font-mono" title={batchLabel}>
+                              {/* Row 1: Checkbox + Full Batch Number & Reference Code */}
+                              <div className="flex items-start gap-2.5">
+                                <div className="shrink-0 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    disabled={consumed || available <= 0}
+                                    onClick={() => handleCheckboxToggle(batch)}
+                                    className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition border ${
+                                      consumed || available <= 0
+                                        ? 'bg-gray-100 border-gray-300 text-transparent cursor-not-allowed'
+                                        : isSelected
+                                        ? 'bg-[#084E92] border-[#084E92] text-white cursor-pointer'
+                                        : 'bg-white border-gray-300 hover:border-gray-400 text-transparent cursor-pointer'
+                                    }`}
+                                  >
+                                    <Check size={12} strokeWidth={3} />
+                                  </button>
+                                </div>
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+                                    <span className="text-xs font-bold text-gray-900 font-mono break-all">
                                       {batchLabel}
                                     </span>
                                     {batch.referenceCode && batch.referenceCode !== batchLabel && (
-                                      <span className="text-[11px] text-gray-400 font-mono">
+                                      <span className="text-[11px] text-gray-500 font-mono break-all">
                                         ({batch.referenceCode})
                                       </span>
                                     )}
                                   </div>
+                                  {(consumed || partiallyConsumed || isEarliestExpiry) && (
+                                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                      {consumed ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                          {batch.consumptionStatusText || 'Consumed · Read Only'}
+                                        </span>
+                                      ) : (
+                                        <>
+                                          {partiallyConsumed && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                              {batch.consumptionStatusText ||
+                                                `Partially ${consumedQty} ${effectiveUnit} Consumed`}
+                                            </span>
+                                          )}
+                                          {isEarliestExpiry && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200">
+                                              <Clock size={11} className="text-[#084E92]" />
+                                              Expires First
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
-
-                                {/* Right side of Row 1: Consumed Read-Only badge or Expires First */}
-                                {consumed ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
-                                    Consumed · Read Only
-                                  </span>
-                                ) : isEarliestExpiry ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-[#084E92] border border-blue-200 shrink-0">
-                                    <Clock size={11} className="text-[#084E92]" />
-                                    Expires First
-                                  </span>
-                                ) : null}
                               </div>
 
                               {/* Row 2: Expiry on Left; Rate on Right */}
@@ -927,15 +997,25 @@ const FifoBatchVisualizerModal = ({
 
                             {/* Row 3: Dedicated Footer Bar for Available Stock & Selection Status */}
                             <div
-                              className={`px-3 py-2 border-t flex items-center justify-between text-xs transition-colors ${
+                              className={`px-3 py-2 border-t flex items-center justify-between text-xs gap-2 flex-wrap transition-colors ${
                                 isSelected
                                   ? 'bg-blue-50/50 border-blue-100'
                                   : 'bg-gray-50/70 border-gray-100'
                               }`}
                             >
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-gray-500">Available:</span>
                                 <strong className="text-gray-900 font-bold font-mono">{available} {effectiveUnit}</strong>
+                                {initialAvail !== null && initialAvail > available && (
+                                  <span className="text-[11px] text-gray-400 font-mono">
+                                    / {initialAvail} {effectiveUnit}
+                                  </span>
+                                )}
+                                {consumedQty > 0 && (
+                                  <span className="text-[10.5px] font-semibold text-amber-700 bg-amber-50/80 px-1.5 py-0.5 rounded border border-amber-200/80">
+                                    Transferred: {consumedQty} {effectiveUnit}
+                                  </span>
+                                )}
                                 {canFulfillEntirely && !isSelected && (
                                   <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     Full Qty
@@ -986,19 +1066,19 @@ const FifoBatchVisualizerModal = ({
                             key={batch.batchId || idx}
                             className="p-3 rounded-xl border border-gray-200 bg-white space-y-1.5"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-xs font-bold text-gray-900 truncate font-mono">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap min-w-0">
+                                <span className="text-xs font-bold text-gray-900 font-mono break-all">
                                   {batchLabel}
                                 </span>
                                 {batch.referenceCode && batch.referenceCode !== batchLabel && (
-                                  <span className="text-[11px] text-gray-400 font-mono">
+                                  <span className="text-[11px] text-gray-400 font-mono break-all">
                                     ({batch.referenceCode})
                                   </span>
                                 )}
                               </div>
-                              <span className="text-xs font-bold text-[#084E92]">
-                                {qty} {effectiveUnit}
+                              <span className="text-xs font-bold text-[#084E92] shrink-0">
+                                {formatQty(qty)} {effectiveUnit}
                               </span>
                             </div>
 
@@ -1021,7 +1101,7 @@ const FifoBatchVisualizerModal = ({
 
               {/* Right Panel: Destination Recreated Rate Layers */}
               <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-3 min-w-0">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100 gap-2">
+                <div className="flex items-center justify-between pb-2 border-b border-gray-100 gap-2 flex-wrap">
                   <span className="text-xs font-bold text-gray-900 uppercase tracking-wide">
                     Destination Recreated Layers ({destinationLayers.length})
                   </span>
@@ -1039,44 +1119,57 @@ const FifoBatchVisualizerModal = ({
                     </div>
                   ) : (
                     destinationLayers.map((layer, idx) => {
-                      const layerQty = Number(layer.quantity ?? layer.qty ?? 0);
+                      const layerQty = formatQty(layer.quantity ?? layer.qty ?? 0);
                       const layerRate = Number(layer.unitRate ?? layer.rate ?? 0);
                       const layerAmount = Number(
                         layer.totalAmount ?? layer.totalValuation ?? layerQty * layerRate
                       );
                       const postingDate = formatDate(layer.sourcePostingDate || layer.postingDate);
+                      const layerBatchCode =
+                        layer.sourceBatchNumber || layer.batchNumber || layer.batchCode || '';
+                      const isPreviewApiLayer = allowBatchSelection && activeAllocatedCount === 0;
 
                       return (
                         <div
                           key={layer.layerIndex || layer.id || idx}
                           className="p-3 rounded-xl border border-blue-100 bg-blue-50/30 space-y-1.5"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-5 h-5 rounded-full bg-[#084E92] text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0 flex-1">
+                              <div className="w-5 h-5 rounded-full bg-[#084E92] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
                                 {layer.layerIndex || idx + 1}
                               </div>
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-xs font-bold text-gray-900 truncate font-mono" title={layer.layerTitle}>
-                                  {layer.sourceBatchNumber || layer.batchNumber || layer.batchCode
-                                    ? `Layer ${layer.layerIndex || idx + 1} (From ${layer.sourceBatchNumber || layer.batchNumber || layer.batchCode})`
-                                    : layer.layerTitle || `Layer ${layer.layerIndex || idx + 1}`}
-                                </span>
-                                {layer.sourceReferenceCode && (
-                                  <span className="text-[11px] text-gray-400 font-mono">
-                                    ({layer.sourceReferenceCode})
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+                                  <span className="text-xs font-bold text-gray-900 font-mono break-all">
+                                    {layerBatchCode
+                                      ? `Layer ${layer.layerIndex || idx + 1} • ${layerBatchCode}`
+                                      : layer.layerTitle || `Layer ${layer.layerIndex || idx + 1}`}
                                   </span>
-                                )}
+                                  {layer.sourceReferenceCode && (
+                                    <span className="text-[11px] text-gray-500 font-mono break-all">
+                                      ({layer.sourceReferenceCode})
+                                    </span>
+                                  )}
+                                  {isPreviewApiLayer && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                      Consumed / Preview
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
-                            <span className="text-xs font-bold text-gray-900 shrink-0">
+                            <span className="text-xs font-bold text-gray-900 shrink-0 font-mono">
                               ₹{layerAmount.toFixed(2)}
                             </span>
                           </div>
 
                           <div className="flex items-center justify-between text-[11px] text-gray-600 pl-7 gap-2 flex-wrap">
-                            <span>
-                              {layerQty} {effectiveUnit} @ ₹{layerRate.toFixed(2)} / {effectiveUnit}
+                            <span className="inline-flex items-center gap-1.5 flex-wrap">
+                              <strong className="text-[#084E92] font-bold font-mono">
+                                Transferred: {layerQty} {effectiveUnit}
+                              </strong>
+                              <span>@ ₹{layerRate.toFixed(2)} / {effectiveUnit}</span>
                             </span>
                             {postingDate && (
                               <span className="text-[10px] text-gray-400">
@@ -1088,6 +1181,54 @@ const FifoBatchVisualizerModal = ({
                       );
                     })
                   )}
+
+                  {allowBatchSelection &&
+                    showFullConsumed &&
+                    activeAllocatedCount > 0 &&
+                    apiDestinationLayers.length > 0 && (
+                      <div className="pt-2 border-t border-dashed border-gray-200 space-y-2">
+                        <div className="text-[11px] font-bold text-amber-700 uppercase tracking-wide">
+                          Consumed Destination Layers ({apiDestinationLayers.length})
+                        </div>
+                        {apiDestinationLayers.map((layer, idx) => {
+                          const layerQty = formatQty(layer.quantity ?? layer.qty ?? 0);
+                          const layerRate = Number(layer.unitRate ?? layer.rate ?? 0);
+                          const layerAmount = Number(
+                            layer.totalAmount ?? layer.totalValuation ?? layerQty * layerRate
+                          );
+                          const layerBatchCode =
+                            layer.sourceBatchNumber || layer.batchNumber || layer.batchCode || '';
+                          return (
+                            <div
+                              key={`consumed-dest-${layer.layerIndex || layer.id || idx}`}
+                              className="p-2.5 rounded-xl border border-amber-200/80 bg-amber-50/40 space-y-1"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                  <span className="text-xs font-bold text-gray-900 font-mono break-all">
+                                    {layerBatchCode || layer.layerTitle || `Layer ${layer.layerIndex || idx + 1}`}
+                                  </span>
+                                  {layer.sourceReferenceCode && (
+                                    <span className="text-[11px] text-gray-500 font-mono break-all">
+                                      ({layer.sourceReferenceCode})
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs font-bold text-gray-900 shrink-0 font-mono">
+                                  ₹{layerAmount.toFixed(2)}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-gray-600 flex items-center justify-between gap-2 flex-wrap">
+                                <strong className="text-amber-800 font-mono">
+                                  Transferred: {layerQty} {effectiveUnit}
+                                </strong>
+                                <span>@ ₹{layerRate.toFixed(2)} / {effectiveUnit}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                 </div>
 
                 {/* Valuation Summary Box */}

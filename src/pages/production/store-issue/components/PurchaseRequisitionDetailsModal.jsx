@@ -7,7 +7,7 @@ export const PurchaseRequisitionDetailsModal = ({ isOpen, onClose, prData = null
   const data = prData || {
     prCode: 'PR-2026-015',
     itemName: 'Paneer',
-    outletName: 'Maruti Main Store',
+    outletName: 'Maruti Main Mess',
     prQuantity: '17 kg'
   };
 

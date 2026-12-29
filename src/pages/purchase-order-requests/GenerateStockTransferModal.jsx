@@ -13,7 +13,6 @@ import {
 import {
   saveTransfer,
   getCurrentStockListGet,
-  getCurrentStockBrandWise,
   getAllRawMaterialItems,
   getAllRawMaterialUnits,
 } from '@/services/apiServices';
@@ -23,6 +22,7 @@ import { useOrgScope } from '@/hooks/useOrgScope';
 import { getOrgIdFromToken } from '@/utils/auth';
 import { formatRemarks } from '@/utils/textUtils';
 import BrandDropdown, { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
+import { fetchItemBrandStock } from '@/utils/currentStockUtils';
 
 // ---- Per-line, brand-aware available stock ----
 // Key identifying the stock a line shows: source scope + item + brand (null = Without Brand).
@@ -30,48 +30,6 @@ const lineStockKey = (orgId, subOutletId, subLocationId, itemId, brandId) =>
   `${Number(orgId) || 0}|${Number(subOutletId) || 0}|${Number(subLocationId) || 0}|${Number(itemId) || 0}|${
     brandId === null ? 'none' : Number(brandId) || 0
   }`;
-
-const stockListFromResponse = (res) => {
-  const data = res?.data?.data ?? res?.data ?? [];
-  if (Array.isArray(data)) return data;
-  for (const key of ['content', 'list', 'items', 'Current Stock Details']) {
-    if (Array.isArray(data?.[key])) return data[key];
-  }
-  return [];
-};
-
-const stockQtyOf = (s) => {
-  if (typeof s?.currentStock === 'object' && s.currentStock !== null) return Number(s.currentStock.currentStock ?? 0);
-  return Number(s?.currentStock ?? s?.availableStock ?? s?.stock ?? s?.actualStock ?? 0);
-};
-
-/**
- * Available stock of one item for one brand at the source.
- * brandId number → /current-stock/list?brandId=N; null (Without Brand) → /current-stock/brand-wise?brandId=0.
- */
-const fetchItemBrandStock = async ({ itemId, brandId, organizationId, subOutletId, subLocationId }) => {
-  const withoutBrand = brandId === null;
-  const params = {
-    itemIds: [Number(itemId)],
-    itemType: 'RAW_MATERIAL',
-    organizationId: Number(organizationId),
-    ...(subOutletId ? { subOutletId: Number(subOutletId) } : {}),
-    ...(subLocationId ? { subLocationId: Number(subLocationId) } : {}),
-    brandId: withoutBrand ? 0 : Number(brandId),
-  };
-  const res = withoutBrand
-    ? await getCurrentStockBrandWise({ ...params, itemId: Number(itemId) })
-    : await getCurrentStockListGet(params);
-  let rows = stockListFromResponse(res).filter(
-    (s) => Number(s.itemId ?? s.rawMaterialId ?? s.id) === Number(itemId)
-  );
-  // The server filters by brand; if it still returns rows for several brands, keep the requested one.
-  if (new Set(rows.map(readBrandId)).size > 1) {
-    const target = withoutBrand ? null : Number(brandId);
-    rows = rows.filter((s) => readBrandId(s) === target);
-  }
-  return rows.reduce((sum, s) => sum + stockQtyOf(s), 0);
-};
 
 export const GenerateStockTransferModal = ({
   isOpen,
@@ -502,7 +460,7 @@ export const GenerateStockTransferModal = ({
         subOutletId: fromSubOutletId,
         subLocationId: fromSubLocationId,
       })
-        .then((stock) => setBrandStockMap((prev) => ({ ...prev, [key]: { stock, loading: false } })))
+        .then(({ stock }) => setBrandStockMap((prev) => ({ ...prev, [key]: { stock, loading: false } })))
         .catch((err) => {
           console.warn('Failed to load brand-wise stock in GenerateStockTransferModal:', err);
           brandStockRequestedRef.current.delete(key);
@@ -745,7 +703,7 @@ export const GenerateStockTransferModal = ({
                         {loadingFromSubs
                           ? 'Loading sub-units...'
                           : fromSubOutlets.length === 0
-                          ? 'No sub-units (Main Store)'
+                          ? 'No sub-units (Main Mess)'
                           : 'Select From Sub-Unit'}
                       </option>
                       {fromSubOutlets.map((s) => (
@@ -849,7 +807,7 @@ export const GenerateStockTransferModal = ({
                         {loadingToSubs
                           ? 'Loading sub-units...'
                           : toSubOutlets.length === 0
-                          ? 'No sub-units (Main Store)'
+                          ? 'No sub-units (Main Mess)'
                           : 'Select To Sub-Unit'}
                       </option>
                       {toSubOutlets.map((s) => (

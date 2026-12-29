@@ -89,8 +89,8 @@ const StatusBadge = ({ status = 'DRAFT', size = 'md' }) => {
     normalized === 'POSTED'
       ? 'Posted'
       : normalized === 'CANCELLED' || normalized === 'CANCELED'
-      ? 'Cancelled'
-      : 'Draft';
+        ? 'Cancelled'
+        : 'Draft';
 
   const isPosted = normalized === 'POSTED';
   const isCancelled = normalized === 'CANCELLED' || normalized === 'CANCELED';
@@ -98,20 +98,19 @@ const StatusBadge = ({ status = 'DRAFT', size = 'md' }) => {
   const badgeStyle = isPosted
     ? 'bg-emerald-500/20 text-emerald-100 border-emerald-400/40'
     : isCancelled
-    ? 'bg-rose-500/20 text-rose-100 border-rose-400/40'
-    : 'bg-white/20 text-white border-white/30';
+      ? 'bg-rose-500/20 text-rose-100 border-rose-400/40'
+      : 'bg-white/20 text-white border-white/30';
 
   const dotStyle = isPosted
     ? 'bg-emerald-300'
     : isCancelled
-    ? 'bg-rose-300'
-    : 'bg-amber-300';
+      ? 'bg-rose-300'
+      : 'bg-amber-300';
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-semibold rounded-full border backdrop-blur-xs ${
-        size === 'lg' ? 'text-xs px-3.5 py-1.5' : 'text-[11px] px-2.5 py-1'
-      } ${badgeStyle}`}
+      className={`inline-flex items-center gap-1.5 font-semibold rounded-full border backdrop-blur-xs ${size === 'lg' ? 'text-xs px-3.5 py-1.5' : 'text-[11px] px-2.5 py-1'
+        } ${badgeStyle}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${dotStyle}`} />
       {label}
@@ -188,8 +187,8 @@ const ViewManualAdjustment = () => {
     );
     const physical = Number(
       adjustment.afterAdjustmentStock ??
-        adjustment.physicalStock ??
-        (isDed ? actual - rawQty : actual + rawQty)
+      adjustment.physicalStock ??
+      (isDed ? actual - rawQty : actual + rawQty)
     );
     const rate = Number(adjustment.unitRate || 0);
     const total = Number(adjustment.totalAmount || Math.abs(rawQty) * rate);
@@ -396,8 +395,8 @@ const ViewManualAdjustment = () => {
       const data = Array.isArray(raw)
         ? raw[0]
         : raw?.data && Array.isArray(raw.data)
-        ? raw.data[0]
-        : raw;
+          ? raw.data[0]
+          : raw;
 
       setAdjustment(data);
     } catch (err) {
@@ -529,7 +528,7 @@ const ViewManualAdjustment = () => {
   const subOutletName =
     adjustment.subOutletName ||
     adjustment.subOutlet?.subOutletName ||
-    'Main Store';
+    'Main Mess';
 
   const subLocationName =
     adjustment.subLocationName ||
@@ -696,16 +695,14 @@ const ViewManualAdjustment = () => {
 
               {(adjustment.reason || adjustment.cancellationReason) && (
                 <div
-                  className={`rounded-xl border px-4 py-3.5 mt-3 ${
-                    status === 'POSTED'
-                      ? 'bg-emerald-50/60 border-emerald-100'
-                      : 'bg-rose-50/60 border-rose-100'
-                  }`}
+                  className={`rounded-xl border px-4 py-3.5 mt-3 ${status === 'POSTED'
+                    ? 'bg-emerald-50/60 border-emerald-100'
+                    : 'bg-rose-50/60 border-rose-100'
+                    }`}
                 >
                   <p
-                    className={`text-[11px] font-bold uppercase tracking-wide mb-1.5 ${
-                      status === 'POSTED' ? 'text-emerald-700' : 'text-rose-700'
-                    }`}
+                    className={`text-[11px] font-bold uppercase tracking-wide mb-1.5 ${status === 'POSTED' ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
                   >
                     {status === 'POSTED' ? 'Posting Notes' : 'Cancellation Reason'}
                   </p>

@@ -1,4 +1,5 @@
 import { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
+import { getAllRawMaterialUnits } from '@/services/apiServices';
 
 export const PRICING_BASIS_OPTIONS = [
   { value: 'LAST_PURCHASE', label: 'Last Purchase' },
@@ -12,9 +13,12 @@ export const REQUIRES_DATE_BASIS = ['WEIGHTED_AVERAGE', 'HIGHEST_PRICE', 'LOWEST
 export const UNIT_SHORT_FORMS = {
   kilogram: 'kg',
   kilograms: 'kg',
+  kgs: 'kg',
   kg: 'kg',
   gram: 'g',
   grams: 'g',
+  gm: 'g',
+  gms: 'g',
   g: 'g',
   milligram: 'mg',
   milligrams: 'mg',
@@ -23,20 +27,26 @@ export const UNIT_SHORT_FORMS = {
   litre: 'L',
   liters: 'L',
   litres: 'L',
+  ltr: 'L',
+  ltrs: 'L',
   l: 'L',
   milliliter: 'ml',
   millilitre: 'ml',
   milliliters: 'ml',
   millilitres: 'ml',
+  mls: 'ml',
   ml: 'ml',
   numbers: 'nos',
   number: 'nos',
   nos: 'nos',
+  no: 'nos',
   pieces: 'pcs',
   piece: 'pcs',
   pcs: 'pcs',
+  pc: 'pcs',
   packet: 'pkt',
   packets: 'pkt',
+  pkts: 'pkt',
   pkt: 'pkt',
 };
 
@@ -111,8 +121,121 @@ export const formatDisplayTime = (time24) => {
 
 export const getShortUnit = (unit) => {
   if (!unit) return '';
-  const cleaned = String(unit).trim().toLowerCase();
+  const cleaned = String(unit).trim().replace(/\./g, '').toLowerCase();
   return UNIT_SHORT_FORMS[cleaned] || unit;
+};
+
+let cachedRawMaterialUnitsPromise = null;
+
+/**
+ * Resolves a unit master ID from a unit name or symbol (e.g. "g", "kg", "pcs")
+ * using a cached GET /unit/getall lookup.
+ */
+export const resolveRawMaterialUnitIdBySymbol = async (symbol) => {
+  const cleanSym = String(symbol || '').trim().replace(/\./g, '');
+  const target = getShortUnit(cleanSym).toLowerCase();
+  if (!target) return null;
+
+  if (!cachedRawMaterialUnitsPromise) {
+    cachedRawMaterialUnitsPromise = getAllRawMaterialUnits()
+      .then((res) => {
+        const raw = res?.data?.data;
+        const list = Array.isArray(raw)
+          ? raw
+          : Array.isArray(raw?.['Unit Details'])
+            ? raw['Unit Details']
+            : Array.isArray(raw?.content)
+              ? raw.content
+              : Array.isArray(raw?.items)
+                ? raw.items
+                : Array.isArray(res?.data?.['Unit Details'])
+                  ? res.data['Unit Details']
+                  : Array.isArray(res?.data)
+                    ? res.data
+                    : [];
+        if (list.length === 0) cachedRawMaterialUnitsPromise = null;
+        return list;
+      })
+      .catch((err) => {
+        cachedRawMaterialUnitsPromise = null;
+        console.error('Failed to fetch unit master list:', err);
+        return [];
+      });
+  }
+
+  const list = await cachedRawMaterialUnitsPromise;
+  const matched = list.find((u) => {
+    const rawSym = String(u.symbolEnglish || u.uomSymbol || u.unitSymbol || u.symbol || '')
+      .trim()
+      .replace(/\./g, '');
+    const rawName = String(u.nameEnglish || u.uomName || u.unitName || u.name || '')
+      .trim()
+      .replace(/\./g, '');
+    const sym = getShortUnit(rawSym).toLowerCase();
+    const name = getShortUnit(rawName).toLowerCase();
+    return (
+      sym === target ||
+      name === target ||
+      rawSym.toLowerCase() === target ||
+      rawName.toLowerCase() === target
+    );
+  });
+
+  const resolvedId = matched?.id ?? matched?.unitId ?? matched?.uomId;
+  return resolvedId && Number(resolvedId) > 0 ? Number(resolvedId) : null;
+};
+
+/**
+ * Extracts per-portion fields from POST /recipe-costing/portion-calculator response.
+ */
+export const extractCalculatedPortionPatch = (rData, fallbackUnitSym = 'g') => {
+  if (!rData) return {};
+  const portionObj =
+    rData.portion || rData.perPortion || rData.perPersonPortion || rData.perPersonConsumption || null;
+
+  const rawQty =
+    rData.portionQuantity ??
+    rData.portionSize ??
+    rData.perPersonConsumptionQuantity ??
+    rData.perPersonPortionQuantity ??
+    portionObj?.quantity ??
+    null;
+
+  if (rawQty === null || rawQty === undefined || Number.isNaN(Number(rawQty))) {
+    return {};
+  }
+
+  const formattedQty = Number(Number(rawQty).toFixed(3));
+  const rawUnitId =
+    rData.portionUnitId ??
+    rData.perPersonConsumptionUnitId ??
+    rData.perPersonPortionUnitId ??
+    portionObj?.unitId ??
+    null;
+  const rawUnitSym =
+    rData.portionUnitSymbol ??
+    rData.perPersonConsumptionUnitSymbol ??
+    rData.portionUnitName ??
+    portionObj?.unitSymbol ??
+    fallbackUnitSym ??
+    'g';
+  const unitSym = getShortUnit(rawUnitSym) || getShortUnit(fallbackUnitSym) || 'g';
+
+  return {
+    portionQuantity: String(formattedQty),
+    portionSize: formattedQty,
+    perPersonConsumptionUnitSymbol: unitSym,
+    portionUnitSymbol: unitSym,
+    portionUnitName: unitSym,
+    portion: unitSym ? `${formattedQty} ${unitSym}` : String(formattedQty),
+    ...(rawUnitId && Number(rawUnitId) > 0
+      ? {
+          perPersonConsumptionUnitId: Number(rawUnitId),
+          perPersonPortionUnitId: Number(rawUnitId),
+          portionUnitId: Number(rawUnitId),
+        }
+      : {}),
+  };
 };
 
 export const extractPortionUnitId = (obj) => {
