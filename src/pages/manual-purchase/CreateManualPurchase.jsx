@@ -437,6 +437,18 @@ const CreateManualPurchase = () => {
         setDueDate(parseDateToInput(record.dueDate) || '');
         setRemarks(record.remarks || '');
 
+        if (record.isJobWork && record.jobWorkOrderId) {
+          setIsJobWork(true);
+          setJobWorkOrderId(String(record.jobWorkOrderId));
+          setLookupItemType('JOB_WORK_SERVICE');
+          getJobWorkOrderById(record.jobWorkOrderId)
+            .then((jwoRes) => {
+              const jwo = jwoRes?.data?.data ?? jwoRes?.data;
+              if (jwo) setSelectedJwo(jwo);
+            })
+            .catch(() => {});
+        }
+
         const walkIn = Boolean(record.isWalkInVendor);
         setIsWalkInVendor(walkIn);
         if (walkIn) {
@@ -1220,7 +1232,10 @@ const CreateManualPurchase = () => {
                         // handled silently
                       }
                     }}
-                    options={eligibleJwos.map((j) => ({
+                    options={(selectedJwo && !eligibleJwos.some((j) => String(j.id) === String(selectedJwo.id))
+                      ? [selectedJwo, ...eligibleJwos]
+                      : eligibleJwos
+                    ).map((j) => ({
                       value: String(j.id),
                       label: `${j.jwoNumber} — ${j.assetCode} (${j.assetName}) • ${j.vendorName}`,
                     }))}
