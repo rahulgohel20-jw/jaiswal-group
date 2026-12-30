@@ -149,14 +149,46 @@ const roundAllocValue = (num, decimals = 3) => {
   return Math.round((Number(num) || 0) * factor) / factor;
 };
 
+const findDefaultAllocationIndex = (allocs = [], organizationId, subOutletId = 0) => {
+  if (!Array.isArray(allocs) || allocs.length === 0) return -1;
+  let idx = allocs.findIndex((a) => a?.isDefault === true);
+  if (idx !== -1) return idx;
+  idx = allocs.findIndex((a) => isCreationUnitDest(a, organizationId, subOutletId));
+  if (idx !== -1) return idx;
+  if (Number(subOutletId || 0) > 0) {
+    idx = allocs.findIndex((a) => isCreationUnitDest(a, organizationId, 0));
+    if (idx !== -1) return idx;
+  }
+  idx = allocs.findIndex(
+    (a) =>
+      Number(a?.destinationOrganizationId || a?.destinationOutletId || a?.organizationId || 0) ===
+      Number(organizationId || 0)
+  );
+  return idx !== -1 ? idx : 0;
+};
+
+const syncDefaultAllocationPax = (allocs = [], totalPax, organizationId, subOutletId = 0) => {
+  if (!Array.isArray(allocs) || allocs.length === 0) return allocs;
+  const totalNum = Number(totalPax) || 0;
+  if (totalNum <= 0) return allocs;
+
+  const defIdx = findDefaultAllocationIndex(allocs, organizationId, subOutletId);
+  if (defIdx < 0) return allocs;
+
+  const otherPaxSum = allocs.reduce(
+    (sum, a, idx) => (idx === defIdx ? sum : sum + (Number(a.allocatedPax) || 0)),
+    0
+  );
+  const nextDefPax = Math.max(0, roundAllocValue(totalNum - otherPaxSum, 2));
+  return allocs.map((a, idx) =>
+    idx === defIdx ? { ...a, allocatedPax: nextDefPax } : a
+  );
+};
+
 const findPoolAllocation = (allocs = [], editedAllocId, organizationId, subOutletId = 0) => {
   if (!Array.isArray(allocs) || allocs.length <= 1) return null;
-  const candidate =
-    allocs.find((a) => isCreationUnitDest(a, organizationId, subOutletId)) ||
-    (Number(subOutletId || 0) > 0
-      ? allocs.find((a) => isCreationUnitDest(a, organizationId, 0))
-      : null) ||
-    allocs[0];
+  const defIdx = findDefaultAllocationIndex(allocs, organizationId, subOutletId);
+  const candidate = defIdx >= 0 ? allocs[defIdx] : null;
   if (!candidate || candidate.id === editedAllocId) return null;
   return candidate;
 };
@@ -1043,6 +1075,7 @@ export const RecipeAllocation = () => {
           captainRecipes: Array.isArray(item.captainRecipes) ? item.captainRecipes : [],
           rawMaterials: Array.isArray(item.rawMaterials) ? item.rawMaterials : [],
           allocations: (() => {
+            const resolvedPax = Number(item.plannedPax ?? item.menuPlanPax ?? 300);
             const step1Dests = Array.isArray(state.destinations) ? state.destinations : null;
             if (Array.isArray(item.allocations) && item.allocations.length > 0) {
               let mappedAllocs = item.allocations.map((a, aIdx) => {
@@ -1069,6 +1102,7 @@ export const RecipeAllocation = () => {
                   isSelfProduced: a.isSelfProduced !== undefined ? Boolean(a.isSelfProduced) : true,
                   requiresTransfer: a.requiresTransfer !== undefined ? Boolean(a.requiresTransfer) : true,
                   remarks: a.remarks || '',
+                  ...(a.isDefault ? { isDefault: true } : {}),
                 };
               });
 
@@ -1085,12 +1119,13 @@ export const RecipeAllocation = () => {
                 });
               }
 
-              return mappedAllocs;
+              return syncDefaultAllocationPax(mappedAllocs, resolvedPax, organizationId, subOutletId);
             }
 
-            return (step1Dests || []).map((d, dIdx) =>
+            const builtAllocs = (step1Dests || []).map((d, dIdx) =>
               buildRecipeAllocFromDest(d, item, idx, dIdx, organizationId, organizationName)
             );
+            return syncDefaultAllocationPax(builtAllocs, resolvedPax, organizationId, subOutletId);
           })(),
         };
       });
@@ -1801,6 +1836,7 @@ export const RecipeAllocation = () => {
                       ? it.captainRecipes
                       : (existing?.captainRecipes || []),
                     allocations: (() => {
+                      const resolvedPax = Number(existing?.actualPax ?? it.plannedPax ?? it.menuPlanPax ?? 300);
                       const step1Dests = Array.isArray(state.destinations) ? state.destinations : null;
                       if (Array.isArray(it.allocations) && it.allocations.length > 0) {
                         let mappedAllocs = it.allocations.map((a, aIdx) => {
@@ -1831,6 +1867,7 @@ export const RecipeAllocation = () => {
                             requiresTransfer: existAlloc?.requiresTransfer ?? a.requiresTransfer ?? true,
                             isSelfProduced: existAlloc?.isSelfProduced ?? a.isSelfProduced ?? true,
                             remarks: existAlloc?.remarks ?? a.remarks ?? '',
+                            ...(a.isDefault || existAlloc?.isDefault ? { isDefault: true } : {}),
                           };
                         });
 
@@ -1846,14 +1883,20 @@ export const RecipeAllocation = () => {
                             }
                           });
                         }
-                        return mappedAllocs;
+                        return syncDefaultAllocationPax(mappedAllocs, resolvedPax, organizationId, subOutletId);
                       }
                       if (step1Dests && step1Dests.length > 0) {
-                        return step1Dests.map((d, dIdx) =>
+                        const builtAllocs = step1Dests.map((d, dIdx) =>
                           buildRecipeAllocFromDest(d, it, idx, dIdx, organizationId, organizationName)
                         );
+                        return syncDefaultAllocationPax(builtAllocs, resolvedPax, organizationId, subOutletId);
                       }
-                      return existing?.allocations || [];
+                      return syncDefaultAllocationPax(
+                        existing?.allocations || [],
+                        resolvedPax,
+                        organizationId,
+                        subOutletId
+                      );
                     })(),
                   };
                 });
@@ -3299,27 +3342,42 @@ export const RecipeAllocation = () => {
 
     const num = Number(val) || 0;
     const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
-    const currentAllocPaxSum = (currentRecipe?.allocations || []).reduce(
-      (sum, a) => sum + (Number(a.allocatedPax) || 0),
+    const currentAllocs = currentRecipe?.allocations || [];
+    const defIdx = findDefaultAllocationIndex(currentAllocs, organizationId, subOutletId);
+    const nonDefaultPaxSum = currentAllocs.reduce(
+      (sum, a, idx) => (idx === defIdx ? sum : sum + (Number(a.allocatedPax) || 0)),
       0
     );
 
-    if (num > 0 && currentAllocPaxSum > num) {
+    if (num > 0 && nonDefaultPaxSum > num) {
       notify.error(
-        `Actual PAX (${val}) is less than total planned PAX in destinations (${currentAllocPaxSum}).`
+        `Actual PAX (${val}) is less than total planned PAX in other destinations (${nonDefaultPaxSum}).`
       );
     }
 
     setRecipes((prev) =>
-      prev.map((r) =>
-        r.id === recipeId
-          ? {
-            ...r,
-            actualPax: val,
-            plannedPax: val !== '' ? Number(val) : 0,
-          }
-          : r
-      )
+      prev.map((r) => {
+        if (r.id !== recipeId) return r;
+        const allocs = r.allocations || [];
+        const rDefIdx = findDefaultAllocationIndex(allocs, organizationId, subOutletId);
+        let nextAllocs = allocs;
+        if (rDefIdx >= 0) {
+          const otherSum = allocs.reduce(
+            (sum, a, idx) => (idx === rDefIdx ? sum : sum + (Number(a.allocatedPax) || 0)),
+            0
+          );
+          const nextDefPax = Math.max(0, roundAllocValue(num - otherSum, 2));
+          nextAllocs = allocs.map((a, idx) =>
+            idx === rDefIdx ? { ...a, allocatedPax: String(nextDefPax) } : a
+          );
+        }
+        return {
+          ...r,
+          actualPax: val,
+          plannedPax: val !== '' ? Number(val) : 0,
+          allocations: nextAllocs,
+        };
+      })
     );
 
     const paxKey = `${recipeId}-pax`;
@@ -3901,6 +3959,9 @@ export const RecipeAllocation = () => {
     const companionDecimals = isPax ? 3 : 2;
     const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
     const currentAllocs = currentRecipe?.allocations || [];
+    const defaultAllocIdx = findDefaultAllocationIndex(currentAllocs, organizationId, subOutletId);
+    const isDefaultAlloc = defaultAllocIdx >= 0 && currentAllocs[defaultAllocIdx]?.id === allocId;
+    if (isPax && isDefaultAlloc) return;
     const poolAlloc = findPoolAllocation(currentAllocs, allocId, organizationId, subOutletId);
 
     const itemTotal = isPax
@@ -3973,14 +4034,16 @@ export const RecipeAllocation = () => {
             .filter((a) => a.id !== allocId && a.id !== latestPool.id)
             .reduce((sum, a) => sum + (Number(a[field]) || 0), 0);
           const oldPoolVal = Number(latestPool[field]) || 0;
-          const computed = computePoolAdjustment({
-            oldVal,
-            newVal: valNum,
-            otherNonPoolSum,
-            oldPoolVal,
-            itemTotal: latestItemTotal,
-            decimals,
-          });
+          const computed = isPax
+            ? Math.max(0, roundAllocValue(latestItemTotal - (otherNonPoolSum + valNum), decimals))
+            : computePoolAdjustment({
+              oldVal,
+              newVal: valNum,
+              otherNonPoolSum,
+              oldPoolVal,
+              itemTotal: latestItemTotal,
+              decimals,
+            });
           if (computed !== oldPoolVal) {
             nextPoolVal = computed;
             if (isPax && latestCompanionTotal > 0) {
@@ -4060,6 +4123,16 @@ export const RecipeAllocation = () => {
   };
 
   const handleDeleteAlloc = (recipeId, allocId) => {
+    const currentRecipe = (recipesRef.current || []).find((r) => r.id === recipeId);
+    const currentAllocs = currentRecipe?.allocations || [];
+    const defaultIdx = findDefaultAllocationIndex(currentAllocs, organizationId, subOutletId);
+    const isDefaultAlloc = defaultIdx >= 0 && currentAllocs[defaultIdx]?.id === allocId;
+
+    if (currentAllocs.length <= 1 || isDefaultAlloc) {
+      notify.warning('Default destination for this production plan cannot be deleted.');
+      return;
+    }
+
     const timerKey = `${recipeId}-${allocId}`;
     if (allocPortionTimersRef.current[timerKey]) {
       clearTimeout(allocPortionTimersRef.current[timerKey]);
@@ -4068,9 +4141,45 @@ export const RecipeAllocation = () => {
     setRecipes((prev) =>
       prev.map((r) => {
         if (r.id !== recipeId) return r;
+        const allocs = r.allocations || [];
+        const removed = allocs.find((a) => a.id === allocId);
+        const defIdx = findDefaultAllocationIndex(allocs, organizationId, subOutletId);
+        const defAlloc = defIdx >= 0 ? allocs[defIdx] : null;
+        const remaining = allocs.filter((a) => a.id !== allocId);
+
+        if (defAlloc && removed && defAlloc.id !== allocId) {
+          const itemTotalPax = Number(r.actualPax) || Number(r.plannedPax) || 0;
+          const itemTotalQty = Number(r.totalPlannedQty) || Number(r.plannedQty) || 0;
+          const otherPax = remaining
+            .filter((a) => a.id !== defAlloc.id)
+            .reduce((sum, a) => sum + (Number(a.allocatedPax) || 0), 0);
+          const otherQty = remaining
+            .filter((a) => a.id !== defAlloc.id)
+            .reduce((sum, a) => sum + (Number(a.allocatedQty) || 0), 0);
+
+          const nextDefPax = Math.max(0, roundAllocValue(itemTotalPax - otherPax, 2));
+          const nextDefQty = Math.min(
+            Math.max(0, roundAllocValue(itemTotalQty - otherQty, 3)),
+            roundAllocValue((Number(defAlloc.allocatedQty) || 0) + (Number(removed.allocatedQty) || 0), 3)
+          );
+
+          return {
+            ...r,
+            allocations: remaining.map((a) =>
+              a.id === defAlloc.id
+                ? {
+                  ...a,
+                  allocatedPax: String(nextDefPax),
+                  allocatedQty: String(nextDefQty),
+                }
+                : a
+            ),
+          };
+        }
+
         return {
           ...r,
-          allocations: (r.allocations || []).filter((a) => a.id !== allocId),
+          allocations: remaining,
         };
       })
     );
@@ -5166,7 +5275,17 @@ export const RecipeAllocation = () => {
                                           </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
-                                          {(recipe.allocations || []).map((alloc) => (
+                                          {(() => {
+                                            const defaultAllocIdx = findDefaultAllocationIndex(
+                                              recipe.allocations,
+                                              organizationId,
+                                              subOutletId
+                                            );
+                                            return (recipe.allocations || []).map((alloc, allocIdx) => {
+                                              const isDefaultAllocRow =
+                                                allocIdx === defaultAllocIdx ||
+                                                (recipe.allocations || []).length <= 1;
+                                              return (
                                             <tr key={alloc.id} className="hover:bg-slate-50/50">
                                               <td className="py-2.5 px-3 font-semibold text-gray-900">
                                                 {alloc.destinationOrganizationName || alloc.destinationSubOutletName || 'Outlet'}
@@ -5183,12 +5302,18 @@ export const RecipeAllocation = () => {
                                                 <input
                                                   type="text"
                                                   inputMode="numeric"
+                                                  disabled={isDefaultAllocRow}
                                                   value={alloc.allocatedPax ?? ''}
                                                   onChange={(e) =>
                                                     handleAllocPaxChange(recipe.id, alloc.id, e.target.value)
                                                   }
+                                                  title={
+                                                    isDefaultAllocRow
+                                                      ? 'Default unit planned PAX is auto-calculated (Actual PAX minus sum of other units)'
+                                                      : undefined
+                                                  }
                                                   placeholder="0"
-                                                  className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none ${isPaxExceeded
+                                                  className={`w-16 h-6 px-1 text-center border rounded text-xs font-semibold focus:outline-none disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed ${isPaxExceeded
                                                     ? 'border-rose-300 text-rose-600 focus:border-rose-500'
                                                     : 'border-slate-200 text-gray-800 focus:border-[#084E92]'
                                                     }`}
@@ -5226,15 +5351,25 @@ export const RecipeAllocation = () => {
                                               <td className="py-2.5 px-3 text-center">
                                                 <button
                                                   type="button"
+                                                  disabled={isDefaultAllocRow}
                                                   onClick={() => handleDeleteAlloc(recipe.id, alloc.id)}
-                                                  className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
-                                                  title="Delete Destination"
+                                                  className={`p-1 rounded-md transition ${isDefaultAllocRow
+                                                    ? 'text-slate-300 cursor-not-allowed'
+                                                    : 'text-red-300 hover:text-red-700 cursor-pointer hover:bg-rose-50'
+                                                    }`}
+                                                  title={
+                                                    isDefaultAllocRow
+                                                      ? 'Default destination for this production plan cannot be deleted'
+                                                      : 'Delete Destination'
+                                                  }
                                                 >
                                                   <Trash2 size={13} />
                                                 </button>
                                               </td>
                                             </tr>
-                                          ))}
+                                              );
+                                            });
+                                          })()}
                                         </tbody>
                                       </table>
                                     )}

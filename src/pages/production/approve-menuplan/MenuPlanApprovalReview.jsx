@@ -71,6 +71,7 @@ import {
   extractWeightUnitId,
   extractWeightUnitSymbol,
   formatDateDisplay,
+  formatDisplayTime,
   formatForBackend,
   getItemTotalRecipeCost,
   getShortUnit,
@@ -464,7 +465,7 @@ const MenuPlanApprovalReviewContent = () => {
         const targetPaxNum = Number(defaultPax) || 0;
         const hasAnyAllocatedPax = destList.some((d) => Number(d.plannedPax) > 0);
         const hasAnyAllocatedQty = destList.some((d) => Number(d.plannedQty) > 0);
-        if (hasAnyAllocatedPax || hasAnyAllocatedQty || targetPaxNum <= 0) {
+        if (targetPaxNum <= 0) {
           return destList;
         }
 
@@ -486,19 +487,25 @@ const MenuPlanApprovalReviewContent = () => {
         }
         if (defaultIdx === -1) defaultIdx = 0;
 
+        const otherPaxSum = destList.reduce(
+          (sum, d, idx) =>
+            idx !== defaultIdx && d.selected !== false
+              ? sum + (Number(d.plannedPax) || 0)
+              : sum,
+          0
+        );
+        const nextDefaultPaxStr = String(Math.max(0, targetPaxNum - otherPaxSum));
         const targetQtyNum = Number(defaultQty) || 0;
+        const shouldBackfillDefaultQty =
+          !hasAnyAllocatedPax && !hasAnyAllocatedQty && targetQtyNum > 0;
+
         return destList.map((d, idx) =>
           idx === defaultIdx
             ? {
               ...d,
-              plannedPax: String(defaultPax),
-              plannedQty:
-                targetQtyNum > 0
-                  ? String(defaultQty)
-                  : d.plannedQty !== undefined && d.plannedQty !== null
-                    ? String(d.plannedQty)
-                    : '',
-              isAutoDefaultPax: true,
+              plannedPax: nextDefaultPaxStr,
+              ...(shouldBackfillDefaultQty ? { plannedQty: String(defaultQty) } : {}),
+              isAutoDefaultPax: !hasAnyAllocatedPax,
             }
             : d
         );
@@ -1505,13 +1512,65 @@ const MenuPlanApprovalReviewContent = () => {
   };
 
   const handleRemoveItemDestination = (slotKey, targetRowKey, destKey) => {
+    const currentItem = (slotRecipes[slotKey] || []).find(
+      (it) => it.rowKey === targetRowKey
+    );
+    const currentDests = currentItem?.destinations || [];
+    const defaultIdx = findDefaultDestinationIndex(currentDests);
+    const isDefaultDest = defaultIdx >= 0 && currentDests[defaultIdx]?.destKey === destKey;
+
+    if (currentDests.length <= 1 || isDefaultDest) {
+      notify.warning('Default destination for this menu plan cannot be deleted.');
+      return;
+    }
+
     setSlotRecipes((prev) => ({
       ...prev,
       [slotKey]: (prev[slotKey] || []).map((it) => {
         if (it.rowKey !== targetRowKey) return it;
+        const dests = it.destinations || [];
+        const removed = dests.find((d) => d.destKey === destKey);
+        const defIdx = findDefaultDestinationIndex(dests);
+        const defDest = defIdx >= 0 ? dests[defIdx] : null;
+        const remaining = dests.filter((d) => d.destKey !== destKey);
+
+        if (defDest && removed && defDest.destKey !== destKey) {
+          const itemTotalPax =
+            Number(it.actualPax) ||
+            Number(it.plannedPax) ||
+            Number(activeShift?.plannedPax) ||
+            0;
+          const itemTotalQty = Number(it.totalPlannedQty) || Number(it.plannedQty) || 0;
+          const otherPax = remaining
+            .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+            .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+          const otherQty = remaining
+            .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
+            .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+
+          const nextDefPax = Math.max(0, itemTotalPax - otherPax);
+          const nextDefQty = Math.min(
+            Math.max(0, Number((itemTotalQty - otherQty).toFixed(3))),
+            Number(((Number(defDest.plannedQty) || 0) + (Number(removed.plannedQty) || 0)).toFixed(3))
+          );
+
+          return {
+            ...it,
+            destinations: remaining.map((d) =>
+              d.destKey === defDest.destKey
+                ? {
+                  ...d,
+                  plannedPax: String(nextDefPax),
+                  plannedQty: String(nextDefQty),
+                }
+                : d
+            ),
+          };
+        }
+
         return {
           ...it,
-          destinations: (it.destinations || []).filter((d) => d.destKey !== destKey),
+          destinations: remaining,
         };
       }),
     }));
@@ -1528,25 +1587,80 @@ const MenuPlanApprovalReviewContent = () => {
   ) => {
     if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
 
-    if (value !== '' && Number(value) > 0) {
-      const valNum = Number(value);
-      const currentSlotItem =
-        (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
-      const currentDests = currentSlotItem.destinations || item.destinations || [];
+    const currentSlotItem =
+      (slotRecipes[slotKey] || []).find((it) => it.rowKey === targetRowKey) || item;
+    const currentDests = currentSlotItem.destinations || item.destinations || [];
+    const defaultIdx = findDefaultDestinationIndex(currentDests);
+    const defaultDest = defaultIdx >= 0 ? currentDests[defaultIdx] : null;
+    const isDefaultDest = Boolean(defaultDest && defaultDest.destKey === dest.destKey);
+    if (field === 'plannedPax' && isDefaultDest) return;
 
-      if (field === 'plannedPax') {
-        const itemTotalPax =
-          Number(currentSlotItem.actualPax) ||
-          Number(currentSlotItem.plannedPax) ||
-          Number(activeShift?.plannedPax) ||
-          Number(activeShift?.expectedPax) ||
-          0;
-        if (itemTotalPax <= 0) {
-          notify.warning(
-            'Please enter Actual PAX for the recipe before allocating destination PAX.'
+    const canAutoDeductDefault =
+      field === 'plannedPax' &&
+      !isDefaultDest &&
+      defaultDest &&
+      defaultDest.selected !== false;
+
+    const itemTotalPax =
+      Number(currentSlotItem.actualPax) ||
+      Number(currentSlotItem.plannedPax) ||
+      Number(activeShift?.plannedPax) ||
+      Number(activeShift?.expectedPax) ||
+      0;
+    const itemTotalQty =
+      Number(currentSlotItem.totalPlannedQty) ||
+      Number(currentSlotItem.plannedQty) ||
+      0;
+    const valNum = value === '' ? 0 : Number(value);
+
+    let nextDefaultPaxNum = null;
+    let nextDefaultQtyStr = null;
+
+    if (field === 'plannedPax') {
+      if (valNum > 0 && itemTotalPax <= 0) {
+        notify.warning(
+          'Please enter Actual PAX for the recipe before allocating destination PAX.'
+        );
+        return;
+      }
+
+      if (canAutoDeductDefault) {
+        const otherNonDefaultPaxSum = currentDests
+          .filter(
+            (d) =>
+              d.destKey !== dest.destKey &&
+              d.destKey !== defaultDest.destKey &&
+              d.selected !== false
+          )
+          .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
+        const maxAllowedPax = Math.max(0, itemTotalPax - otherNonDefaultPaxSum);
+        if (valNum > maxAllowedPax && valNum > 0) {
+          notify.error(
+            `Entered destination PAX (${value}) exceeds remaining PAX (${maxAllowedPax}).`
           );
           return;
         }
+        nextDefaultPaxNum = Math.max(0, itemTotalPax - (otherNonDefaultPaxSum + valNum));
+        const prevDefaultPax = Number(defaultDest.plannedPax) || 0;
+        if (prevDefaultPax > 0 && Number(defaultDest.plannedQty) > 0) {
+          nextDefaultQtyStr =
+            nextDefaultPaxNum <= 0
+              ? '0'
+              : String(
+                Math.min(
+                  itemTotalQty > 0 ? itemTotalQty : Infinity,
+                  Number(
+                    (
+                      (Number(defaultDest.plannedQty) * nextDefaultPaxNum) /
+                      prevDefaultPax
+                    ).toFixed(3)
+                  )
+                )
+              );
+        } else if (nextDefaultPaxNum <= 0) {
+          nextDefaultQtyStr = '0';
+        }
+      } else if (valNum > 0) {
         const otherPaxSum = currentDests
           .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
           .reduce((sum, d) => sum + (Number(d.plannedPax) || 0), 0);
@@ -1557,31 +1671,27 @@ const MenuPlanApprovalReviewContent = () => {
           );
           return;
         }
-      } else if (field === 'plannedQty') {
-        const itemTotalQty =
-          Number(currentSlotItem.totalPlannedQty) ||
-          Number(currentSlotItem.plannedQty) ||
-          0;
-        const qtyUnit = extractWeightUnitSymbol(currentSlotItem);
-        if (itemTotalQty <= 0) {
-          notify.warning(
-            'Please enter Total Planned Quantity before allocating destination quantity.'
-          );
-          return;
-        }
-        const otherQtySum = currentDests
-          .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
-          .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
-        const maxAllowedQty = Math.max(
-          0,
-          Number((itemTotalQty - otherQtySum).toFixed(3))
+      }
+    } else if (field === 'plannedQty' && valNum > 0) {
+      const qtyUnit = extractWeightUnitSymbol(currentSlotItem);
+      if (itemTotalQty <= 0) {
+        notify.warning(
+          'Please enter Total Planned Quantity before allocating destination quantity.'
         );
-        if (valNum > maxAllowedQty) {
-          notify.error(
-            `Entered destination quantity (${value} ${qtyUnit}) exceeds remaining (${maxAllowedQty} ${qtyUnit}).`
-          );
-          return;
-        }
+        return;
+      }
+      const otherQtySum = currentDests
+        .filter((d) => d.destKey !== dest.destKey && d.selected !== false)
+        .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
+      const maxAllowedQty = Math.max(
+        0,
+        Number((itemTotalQty - otherQtySum).toFixed(3))
+      );
+      if (valNum > maxAllowedQty) {
+        notify.error(
+          `Entered destination quantity (${value} ${qtyUnit}) exceeds remaining (${maxAllowedQty} ${qtyUnit}).`
+        );
+        return;
       }
     }
 
@@ -1592,11 +1702,20 @@ const MenuPlanApprovalReviewContent = () => {
           ? it
           : {
             ...it,
-            destinations: (it.destinations || []).map((d) =>
-              d.destKey === dest.destKey
-                ? { ...d, [field]: value, isAutoDefaultPax: false }
-                : d
-            ),
+            destinations: (it.destinations || []).map((d) => {
+              if (d.destKey === dest.destKey) {
+                return { ...d, [field]: value, isAutoDefaultPax: false };
+              }
+              if (canAutoDeductDefault && d.destKey === defaultDest.destKey) {
+                return {
+                  ...d,
+                  plannedPax: String(nextDefaultPaxNum),
+                  ...(nextDefaultQtyStr !== null ? { plannedQty: nextDefaultQtyStr } : {}),
+                  isAutoDefaultPax: false,
+                };
+              }
+              return d;
+            }),
           }
       ),
     }));
@@ -1611,11 +1730,29 @@ const MenuPlanApprovalReviewContent = () => {
         fetchDestinationPortion(
           slotKey,
           targetRowKey,
-          item,
+          currentSlotItem,
           { ...dest, [field]: value },
           field
         );
       }, 500);
+    }
+
+    if (canAutoDeductDefault && nextDefaultPaxNum !== (Number(defaultDest.plannedPax) || 0)) {
+      const defTimerKey = `${targetRowKey}-${defaultDest.destKey}`;
+      if (destPaxTimersRef.current[defTimerKey]) {
+        clearTimeout(destPaxTimersRef.current[defTimerKey]);
+      }
+      if (nextDefaultPaxNum > 0) {
+        destPaxTimersRef.current[defTimerKey] = setTimeout(() => {
+          fetchDestinationPortion(
+            slotKey,
+            targetRowKey,
+            currentSlotItem,
+            { ...defaultDest, plannedPax: String(nextDefaultPaxNum) },
+            'plannedPax'
+          );
+        }, 500);
+      }
     }
   };
 
@@ -4206,7 +4343,13 @@ const MenuPlanApprovalReviewContent = () => {
                                               </tr>
                                             </thead>
                                             <tbody className="divide-y divide-slate-100">
-                                              {itemDestinations.map((dest) => (
+                                              {(() => {
+                                                const defaultDestIndex = findDefaultDestinationIndex(itemDestinations);
+                                                return itemDestinations.map((dest, destIdx) => {
+                                                  const isDefaultDestRow =
+                                                    destIdx === defaultDestIndex ||
+                                                    itemDestinations.length <= 1;
+                                                  return (
                                                 <tr
                                                   key={dest.destKey}
                                                   className="hover:bg-slate-50/50 bg-white"
@@ -4221,6 +4364,7 @@ const MenuPlanApprovalReviewContent = () => {
                                                     <input
                                                       type="text"
                                                       inputMode="numeric"
+                                                      disabled={isDefaultDestRow}
                                                       value={dest.plannedPax}
                                                       onChange={(e) =>
                                                         handleDestinationInputChange(
@@ -4232,8 +4376,13 @@ const MenuPlanApprovalReviewContent = () => {
                                                           e.target.value
                                                         )
                                                       }
+                                                      title={
+                                                        isDefaultDestRow
+                                                          ? 'Default unit planned PAX is auto-calculated (Total Planned PAX minus sum of other units)'
+                                                          : undefined
+                                                      }
                                                       placeholder="0"
-                                                      className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#084E92]"
+                                                      className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#084E92]"
                                                     />
                                                   </td>
                                                   <td className="py-2 px-3">
@@ -4269,6 +4418,7 @@ const MenuPlanApprovalReviewContent = () => {
                                                   <td className="py-2 px-3 text-center">
                                                     <button
                                                       type="button"
+                                                      disabled={isDefaultDestRow}
                                                       onClick={() =>
                                                         handleRemoveItemDestination(
                                                           slotKey,
@@ -4276,14 +4426,23 @@ const MenuPlanApprovalReviewContent = () => {
                                                           dest.destKey
                                                         )
                                                       }
-                                                      className="text-red-300 hover:text-red-700 cursor-pointer p-1 rounded-md transition hover:bg-rose-50"
-                                                      title="Delete Destination"
+                                                      className={`p-1 rounded-md transition ${isDefaultDestRow
+                                                        ? 'text-slate-300 cursor-not-allowed'
+                                                        : 'text-red-300 hover:text-red-700 cursor-pointer hover:bg-rose-50'
+                                                        }`}
+                                                      title={
+                                                        isDefaultDestRow
+                                                          ? 'Default destination for this menu plan cannot be deleted'
+                                                          : 'Delete Destination'
+                                                      }
                                                     >
                                                       <Trash2 size={13} />
                                                     </button>
                                                   </td>
                                                 </tr>
-                                              ))}
+                                                  );
+                                                });
+                                              })()}
                                             </tbody>
                                           </table>
                                         )}

@@ -589,7 +589,7 @@ const MenuRecipeCosting = () => {
                 const targetPaxNum = Number(defaultPax) || 0;
                 const hasAnyAllocatedPax = destList.some((d) => Number(d.plannedPax) > 0);
                 const hasAnyAllocatedQty = destList.some((d) => Number(d.plannedQty) > 0);
-                if (hasAnyAllocatedPax || hasAnyAllocatedQty || targetPaxNum <= 0) {
+                if (targetPaxNum <= 0) {
                     return destList;
                 }
 
@@ -608,19 +608,25 @@ const MenuRecipeCosting = () => {
                     defaultIdx = 0;
                 }
 
+                const otherPaxSum = destList.reduce(
+                    (sum, d, idx) =>
+                        idx !== defaultIdx && d.selected !== false
+                            ? sum + (Number(d.plannedPax) || 0)
+                            : sum,
+                    0
+                );
+                const nextDefaultPaxStr = String(Math.max(0, targetPaxNum - otherPaxSum));
                 const targetQtyNum = Number(defaultQty) || 0;
+                const shouldBackfillDefaultQty =
+                    !hasAnyAllocatedPax && !hasAnyAllocatedQty && targetQtyNum > 0;
+
                 return destList.map((d, idx) =>
                     idx === defaultIdx
                         ? {
                             ...d,
-                            plannedPax: String(defaultPax),
-                            plannedQty:
-                                targetQtyNum > 0
-                                    ? String(defaultQty)
-                                    : d.plannedQty !== undefined && d.plannedQty !== null
-                                        ? String(d.plannedQty)
-                                        : '',
-                            isAutoDefaultPax: true,
+                            plannedPax: nextDefaultPaxStr,
+                            ...(shouldBackfillDefaultQty ? { plannedQty: String(defaultQty) } : {}),
+                            isAutoDefaultPax: !hasAnyAllocatedPax,
                         }
                         : d
                 );
@@ -1677,10 +1683,7 @@ const MenuRecipeCosting = () => {
                         .filter((d) => d.destKey !== defDest.destKey && d.selected !== false)
                         .reduce((sum, d) => sum + (Number(d.plannedQty) || 0), 0);
 
-                    const nextDefPax = Math.min(
-                        Math.max(0, itemTotalPax - otherPax),
-                        (Number(defDest.plannedPax) || 0) + (Number(removed.plannedPax) || 0)
-                    );
+                    const nextDefPax = Math.max(0, itemTotalPax - otherPax);
                     const nextDefQty = Math.min(
                         Math.max(0, Number((itemTotalQty - otherQty).toFixed(3))),
                         Number(((Number(defDest.plannedQty) || 0) + (Number(removed.plannedQty) || 0)).toFixed(3))
@@ -1723,6 +1726,7 @@ const MenuRecipeCosting = () => {
         const defaultIdx = findDefaultDestinationIndex(currentDests);
         const defaultDest = defaultIdx >= 0 ? currentDests[defaultIdx] : null;
         const isDefaultDest = Boolean(defaultDest && defaultDest.destKey === dest.destKey);
+        if (field === 'plannedPax' && isDefaultDest) return;
         const canAutoDeductDefault =
             field === 'plannedPax' &&
             !isDefaultDest &&
@@ -1770,13 +1774,8 @@ const MenuRecipeCosting = () => {
                     return;
                 }
 
-                const prevDestPax = Number(dest.plannedPax) || 0;
                 const prevDefaultPax = Number(defaultDest.plannedPax) || 0;
-                const deltaPax = valNum - prevDestPax;
-                nextDefaultPaxNum = Math.max(
-                    0,
-                    Math.min(maxAllowedPax - valNum, prevDefaultPax - deltaPax)
-                );
+                nextDefaultPaxNum = Math.max(0, itemTotalPax - (otherNonDefaultPaxSum + valNum));
 
                 if (prevDefaultPax > 0 && Number(defaultDest.plannedQty) > 0) {
                     nextDefaultQtyStr =
@@ -4126,6 +4125,7 @@ const MenuRecipeCosting = () => {
                                                                                                                 <input
                                                                                                                     type="text"
                                                                                                                     inputMode="numeric"
+                                                                                                                    disabled={isDefaultDestRow}
                                                                                                                     value={dest.plannedPax}
                                                                                                                     onChange={(e) =>
                                                                                                                         handleDestinationInputChange(
@@ -4137,8 +4137,13 @@ const MenuRecipeCosting = () => {
                                                                                                                             e.target.value
                                                                                                                         )
                                                                                                                     }
+                                                                                                                    title={
+                                                                                                                        isDefaultDestRow
+                                                                                                                            ? 'Default unit planned PAX is auto-calculated (Total Planned PAX minus sum of other units)'
+                                                                                                                            : undefined
+                                                                                                                    }
                                                                                                                     placeholder="0"
-                                                                                                                    className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#084E92]"
+                                                                                                                    className="w-24 h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed focus:outline-none focus:border-[#084E92]"
                                                                                                                 />
                                                                                                             </td>
 
