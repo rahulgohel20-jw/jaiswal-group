@@ -3832,3 +3832,99 @@ export const uploadManualPurchaseFiles = async (id, files = []) => {
 export const deleteManualPurchaseFile = (id, fileId) => {
   return DELETE(`/manual-purchases/${id}/files/${fileId}`);
 };
+
+// ---- Job Work Order & Asset Repair APIs ----
+
+export const createJobWorkOrder = (payload) => {
+  return POST('/job-work-orders/create', payload);
+};
+
+export const updateJobWorkOrder = (id, payload) => {
+  return PUT(`/job-work-orders/update/${id}`, payload);
+};
+
+export const getJobWorkOrderById = (id) => {
+  return GET(`/job-work-orders/${id}`);
+};
+
+export const getJobWorkOrdersPaginated = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    if (
+      cleanParams[key] === undefined ||
+      cleanParams[key] === null ||
+      cleanParams[key] === '' ||
+      cleanParams[key] === 'ALL'
+    ) {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/job-work-orders/getall/page', cleanParams);
+};
+
+export const issueJobWorkOrder = (id, userId) => {
+  return POST(`/job-work-orders/${id}/issue`, null, { userId });
+};
+
+export const markJobWorkOrderReturned = (id, params = {}) => {
+  return POST(`/job-work-orders/${id}/mark-returned`, null, params);
+};
+
+export const markJobWorkOrderNotRepairable = (id, params = {}) => {
+  return POST(`/job-work-orders/${id}/mark-not-repairable`, null, params);
+};
+
+export const cancelJobWorkOrder = (id, params = {}) => {
+  return POST(`/job-work-orders/${id}/cancel`, null, params);
+};
+
+export const deleteJobWorkOrder = (id, userId) => {
+  return DELETE(`/job-work-orders/delete/${id}`, { userId });
+};
+
+export const downloadJobWorkOrderPdf = (id) => {
+  return axiosInstance.get(`/job-work-orders/${id}/pdf`, {
+    responseType: 'blob',
+    skipGlobalLoader: true,
+  });
+};
+
+export const getEligibleJobWorkAssets = (params = {}) => {
+  return GET('/job-work-orders/eligible-assets', params, { skipGlobalToast: true });
+};
+
+export const getEligibleJwosForPurchase = (params = {}) => {
+  return GET('/job-work-orders/eligible-for-purchase', params, { skipGlobalToast: true });
+};
+
+export const getJobWorkOrdersByAsset = (assetId) => {
+  return GET(`/job-work-orders/by-asset/${assetId}`);
+};
+
+export const getJobWorkPurchaseReport = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    if (cleanParams[key] === undefined || cleanParams[key] === null || cleanParams[key] === '') {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/job-work-reports/purchases', cleanParams);
+};
+
+export const getAssetRepairHistoryReport = (params = {}) => {
+  const cleanParams = { ...params };
+  Object.keys(cleanParams).forEach((key) => {
+    if (cleanParams[key] === undefined || cleanParams[key] === null || cleanParams[key] === '') {
+      delete cleanParams[key];
+    }
+  });
+  return GET('/job-work-reports/asset-repair-history', cleanParams);
+};
+
+export const getSupplierJobWorkSummary = (params = {}) => {
+  return GET('/job-work-reports/supplier-summary', params);
+};
+
+export const getSiteJobWorkSummary = (params = {}) => {
+  return GET('/job-work-reports/site-summary', params);
+};

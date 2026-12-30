@@ -114,6 +114,13 @@ import AssetUnitList from '../pages/assest-management/assets-unit/AssetUnitList'
 import AddAssignAsset from '../pages/assest-management/assign-assets/AddAssignAsset';
 import AssignAssets from '../pages/assest-management/assign-assets/AssignAsset';
 import AssetCategory from '../pages/assest-management/categories/AssetCategory';
+import {
+  JobWorkOrderList,
+  CreateJobWorkOrder,
+  JobWorkOrderView,
+  AssetRepairHistory,
+  JobWorkReports,
+} from '../pages/assest-management/job-work';
 import ConditionMasterModule from '../pages/assest-management/conditions/ConditionMasterModule';
 import StatusMasterModule from '../pages/assest-management/status/StatusMasterModule';
 import AssetSubCategory from '../pages/assest-management/sub-categories/AssetSubCategory';
@@ -408,6 +415,12 @@ export function AppRoutingSetup() {
           <Route path="/assets/all-assets" element={<AssetsManagement />} />
           <Route path="/assets/add-asset" element={<AddAsset />} />
           <Route path="/assets/edit-asset/:id" element={<AddAsset />} />
+          <Route path="/assets/job-work-orders" element={<JobWorkOrderList />} />
+          <Route path="/assets/job-work-orders/create" element={<CreateJobWorkOrder />} />
+          <Route path="/assets/job-work-orders/edit/:id" element={<CreateJobWorkOrder />} />
+          <Route path="/assets/job-work-orders/view/:id" element={<JobWorkOrderView />} />
+          <Route path="/assets/repair-history" element={<AssetRepairHistory />} />
+          <Route path="/purchase/job-work-reports" element={<JobWorkReports />} />
 
           <Route path="/assigned-assets" element={<AssignAssets />} />
           <Route path="/assets/assign-asset" element={<AddAssignAsset />} />
