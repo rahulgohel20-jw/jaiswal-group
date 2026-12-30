@@ -76,7 +76,7 @@ const removeAuth = () => {
     sessionStorage.clear();
     try {
       import('@/store/orgHierarchyStore').then(({ orgHierarchyStore }) => {
-        orgHierarchyStore?.reset?.();
+        orgHierarchyStore?.reset?.({ silent: true });
       }).catch(() => {});
     } catch {}
   } catch (error) {

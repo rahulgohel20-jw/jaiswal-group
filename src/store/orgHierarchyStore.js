@@ -286,7 +286,7 @@ export const orgHierarchyStore = {
     return [];
   },
 
-  reset: () => {
+  reset: ({ silent = false } = {}) => {
     const orgId = getOrgIdFromToken();
     if (typeof window !== 'undefined') {
       try {
@@ -301,6 +301,7 @@ export const orgHierarchyStore = {
         } catch {}
       }
     }
+    activeFetchPromise = null;
     state = {
       loading: false,
       error: null,
@@ -309,7 +310,9 @@ export const orgHierarchyStore = {
       selectedSubOutletId: null,
       selectedSubLocationId: null,
     };
-    emitChange();
+    if (!silent) {
+      emitChange();
+    }
   },
 };
 

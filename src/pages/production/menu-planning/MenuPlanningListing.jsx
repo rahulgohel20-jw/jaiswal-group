@@ -246,8 +246,16 @@ const MenuPlanListing = () => {
     return () => clearTimeout(handler);
   }, [searchInput, search, setFilters]);
 
+  // Guard against unauthenticated fetches during logout transitions
+  const hasAuthSession = () =>
+    Boolean(
+      typeof window !== 'undefined' &&
+        (localStorage.getItem('userToken') || localStorage.getItem('authToken'))
+    );
+
   // Fetch Dashboard Summary
   const fetchSummary = useCallback(async () => {
+    if (!hasAuthSession()) return;
     try {
       const params = {};
       if (resolvedOrgId) {
@@ -268,6 +276,7 @@ const MenuPlanListing = () => {
 
   // Fetch Menu Plans Listing
   const fetchPlans = useCallback(async () => {
+    if (!hasAuthSession()) return;
     setLoading(true);
     setError(null);
     try {
@@ -305,9 +314,9 @@ const MenuPlanListing = () => {
     }
   }, [pageIndex, pageSize, search, resolvedOrgId, fromDate, toDate, statusFilter]);
 
-  // Only run calls when useOrgScope has completed loading
+  // Only run calls when useOrgScope has completed loading and an auth token exists
   useEffect(() => {
-    if (!scopeLoading) {
+    if (!scopeLoading && hasAuthSession()) {
       fetchPlans();
       fetchSummary();
     }
