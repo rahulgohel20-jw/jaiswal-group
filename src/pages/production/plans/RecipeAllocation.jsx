@@ -70,6 +70,7 @@ import BrandSplitEditor, {
 } from '@/components/common/BrandSplitEditor';
 import {
   extractCalculatedPortionPatch,
+  getCaptainRecipeBrandKey,
   getShortUnit,
   resolveRawMaterialUnitIdBySymbol,
 } from '../menu-planning/menuPlanUtils';
@@ -1549,7 +1550,19 @@ export const RecipeAllocation = () => {
   }, [categoryAddModal, recipes]);
 
   // Callback to update raw materials for a specific recipe
-  const handleUpdateRecipeRawMaterials = (recipeId, updatedRawMaterials) => {
+  const handleUpdateRecipeRawMaterials = (recipeId, updatedRawMaterials, meta = {}) => {
+    const mapUpdated = (r) => ({
+      ...r,
+      // Keep brand choices for unchanged raw materials; a changed raw material resets its brand.
+      rawMaterials: Array.isArray(updatedRawMaterials)
+        ? updatedRawMaterials.map((rm, idx) =>
+          carryBrandFields(rm, findPrevBrandRow(r.rawMaterials, rm, idx))
+        )
+        : updatedRawMaterials,
+      ...(meta?.costPerPortion !== undefined && meta?.costPerPortion !== null
+        ? { costPerPortion: Number(meta.costPerPortion) || 0 }
+        : {}),
+    });
     setRecipes((prev) =>
       prev.map((r) => {
         const match =
@@ -1557,16 +1570,7 @@ export const RecipeAllocation = () => {
           r.kitchenMenuItemId === recipeId ||
           String(r.id) === String(recipeId) ||
           String(r.kitchenMenuItemId) === String(recipeId);
-        if (!match) return r;
-        return {
-          ...r,
-          // Keep brand choices for unchanged raw materials; a changed raw material resets its brand.
-          rawMaterials: Array.isArray(updatedRawMaterials)
-            ? updatedRawMaterials.map((rm, idx) =>
-              carryBrandFields(rm, findPrevBrandRow(r.rawMaterials, rm, idx))
-            )
-            : updatedRawMaterials,
-        };
+        return match ? mapUpdated(r) : r;
       })
     );
     setSelectedSnapshotRecipe((prev) => {
@@ -1576,32 +1580,61 @@ export const RecipeAllocation = () => {
         prev.kitchenMenuItemId === recipeId ||
         String(prev.id) === String(recipeId) ||
         String(prev.kitchenMenuItemId) === String(recipeId);
-      if (!match) return prev;
-      return {
-        ...prev,
-        rawMaterials: updatedRawMaterials,
-      };
+      return match ? mapUpdated(prev) : prev;
     });
   };
 
-  // Applies a brand patch (fn of the current row) to a recipe raw material
-  // (captainIdx === null) or to a captain recipe's raw material.
-  const updateRecipeRawMaterialBrand = (recipeId, captainIdx, rmIdx, patchFn) => {
+  // Applies a brand / brand-split selection from the Recipe Snapshot drawer to direct or captain RM rows.
+  const handleUpdateRawMaterialBrandFromDrawer = useCallback((recipeKey, selection) => {
+    const rmId = Number(selection?.rawMaterialId) || 0;
+    if (!(rmId > 0)) return;
+    const crKey = selection?.captainRecipeKey;
+    const patch = {
+      brandId: selection?.brandId,
+      brandName: selection?.brandName || '',
+      ...(selection?.brandSplits !== undefined ? { brandSplits: selection.brandSplits } : {}),
+      ...(selection?.brandSplitMode !== undefined
+        ? { brandSplitMode: Boolean(selection.brandSplitMode) }
+        : {}),
+    };
     const patchList = (list) =>
-      (list || []).map((rm, i) => (i === rmIdx ? { ...rm, ...patchFn(rm) } : rm));
+      (list || []).map((rm) =>
+        Number(rm.rawMaterialId || rm.id || 0) === rmId ? { ...rm, ...patch } : rm
+      );
+    const updater = (r) => {
+      if (crKey === undefined || crKey === null) {
+        return { ...r, rawMaterials: patchList(r.rawMaterials) };
+      }
+      return {
+        ...r,
+        captainRecipes: (r.captainRecipes || []).map((cr) =>
+          getCaptainRecipeBrandKey(cr) === String(crKey)
+            ? { ...cr, rawMaterials: patchList(cr.rawMaterials) }
+            : cr
+        ),
+      };
+    };
+
     setRecipes((prev) =>
       prev.map((r) => {
-        if (r.id !== recipeId) return r;
-        if (captainIdx === null) return { ...r, rawMaterials: patchList(r.rawMaterials) };
-        return {
-          ...r,
-          captainRecipes: (r.captainRecipes || []).map((cr, ci) =>
-            ci === captainIdx ? { ...cr, rawMaterials: patchList(cr.rawMaterials) } : cr
-          ),
-        };
+        const match =
+          r.id === recipeKey ||
+          r.kitchenMenuItemId === recipeKey ||
+          String(r.id) === String(recipeKey) ||
+          String(r.kitchenMenuItemId) === String(recipeKey);
+        return match ? updater(r) : r;
       })
     );
-  };
+    setSelectedSnapshotRecipe((prev) => {
+      if (!prev) return prev;
+      const match =
+        prev.id === recipeKey ||
+        prev.kitchenMenuItemId === recipeKey ||
+        String(prev.id) === String(recipeKey) ||
+        String(prev.kitchenMenuItemId) === String(recipeKey);
+      return match ? updater(prev) : prev;
+    });
+  }, []);
 
   // Brand selector (or brand split editor) for one raw-material row.
   const renderBrandControl = (row, applyPatch, unitSymbol = '') => {
@@ -3028,6 +3061,48 @@ export const RecipeAllocation = () => {
       });
     },
     [getUnitIdByNameOrSymbol, mapRawMaterialsFromCosting]
+  );
+
+  const handleCostingCalculatedFromDrawer = useCallback(
+    (drawerItem, costingData) => {
+      if (!drawerItem || !costingData) return;
+      const targetId = drawerItem.id ?? drawerItem.kitchenMenuItemId;
+      setRecipes((prev) =>
+        prev.map((r) => {
+          const match =
+            r.id === targetId ||
+            r.kitchenMenuItemId === targetId ||
+            String(r.id) === String(targetId) ||
+            String(r.kitchenMenuItemId) === String(targetId);
+          if (!match) return r;
+          const pax =
+            Number(r.actualPax) || Number(r.plannedPax) || Number(costingData.scaledPax) || 1;
+          const rateSource = r.rateSource || costingData.pricingBasis || 'LAST_PURCHASE';
+          const ingSource = Array.isArray(costingData.ingredients)
+            ? costingData.ingredients
+            : Array.isArray(costingData.rawMaterials)
+              ? costingData.rawMaterials
+              : null;
+          const nextRawMaterials = ingSource
+            ? mapRawMaterialsFromCosting(ingSource, rateSource, pax, r.rawMaterials, r)
+            : r.rawMaterials;
+          const crSource = costingData.captainRecipes || costingData.captainReceipes;
+          const nextCaptainRecipes =
+            Array.isArray(crSource) && crSource.length > 0
+              ? mapCaptainRecipesFromCosting(crSource, rateSource, pax, r.captainRecipes, r)
+              : r.captainRecipes;
+          return {
+            ...r,
+            rawMaterials: nextRawMaterials,
+            captainRecipes: nextCaptainRecipes,
+            ...(costingData.costPerPerson != null
+              ? { costPerPortion: Number(costingData.costPerPerson) || 0 }
+              : {}),
+          };
+        })
+      );
+    },
+    [mapRawMaterialsFromCosting, mapCaptainRecipesFromCosting]
   );
 
   // Trigger calculatePortion when Actual PAX or Total Planned Qty is updated
@@ -5374,73 +5449,6 @@ export const RecipeAllocation = () => {
                                       </table>
                                     )}
                                   </div>
-
-                                  {/* Raw Material Brands (recipe + captain recipe raw materials) */}
-                                  {((recipe.rawMaterials || []).length > 0 ||
-                                    (recipe.captainRecipes || []).some((cr) => (cr.rawMaterials || []).length > 0)) && (
-                                      <div className="space-y-1.5">
-                                        <div className="text-xs font-bold text-[#084E92]">
-                                          Raw Material Brands for {recipe.recipeName}
-                                        </div>
-                                        <div className="bg-white border border-gray-200/80 rounded-xl overflow-hidden">
-                                          <table className="w-full text-xs">
-                                            <thead>
-                                              <tr className="bg-slate-50 text-[10px] font-bold text-gray-400 uppercase border-b border-gray-100">
-                                                <th className="py-2 px-3 text-left">Raw Material</th>
-                                                <th className="py-2 px-3 text-center">Required Qty</th>
-                                                <th className="py-2 px-3 text-left">Brand</th>
-                                              </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-gray-100">
-                                              {[
-                                                ...(recipe.rawMaterials || []).map((rm, rmIdx) => ({
-                                                  rm,
-                                                  rmIdx,
-                                                  captainIdx: null,
-                                                  captainName: '',
-                                                })),
-                                                ...(recipe.captainRecipes || []).flatMap((cr, crIdx) =>
-                                                  (cr.rawMaterials || []).map((rm, rmIdx) => ({
-                                                    rm,
-                                                    rmIdx,
-                                                    captainIdx: crIdx,
-                                                    captainName: cr.captainRecipeName || 'Captain Recipe',
-                                                  }))
-                                                ),
-                                              ].map(({ rm, rmIdx, captainIdx, captainName }) => {
-                                                const rmUnit = getShortUnit(rm.uomSymbol || rm.uomName || rm.unitName || '');
-                                                return (
-                                                  <tr
-                                                    key={`brand-${captainIdx ?? 'r'}-${rmIdx}-${rm.rawMaterialId || rm.id || ''}`}
-                                                    className="hover:bg-slate-50/50 align-top"
-                                                  >
-                                                    <td className="py-2.5 px-3">
-                                                      <span className="font-semibold text-gray-900 block">
-                                                        {rm.rawMaterialName || rm.name || '—'}
-                                                      </span>
-                                                      {captainName && (
-                                                        <span className="text-[10px] text-gray-400">{captainName}</span>
-                                                      )}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-center text-gray-800">
-                                                      {Number(rm.requiredQty || 0).toFixed(3)} {rmUnit}
-                                                    </td>
-                                                    <td className="py-2.5 px-3">
-                                                      {renderBrandControl(
-                                                        rm,
-                                                        (patchFn) =>
-                                                          updateRecipeRawMaterialBrand(recipe.id, captainIdx, rmIdx, patchFn),
-                                                        rmUnit
-                                                      )}
-                                                    </td>
-                                                  </tr>
-                                                );
-                                              })}
-                                            </tbody>
-                                          </table>
-                                        </div>
-                                      </div>
-                                    )}
                                 </div>
                               </td>
                             </tr>
@@ -6237,7 +6245,11 @@ export const RecipeAllocation = () => {
               : null
           }
           showBrand
+          allowBrandSplit
+          onUpdateRawMaterialBrand={handleUpdateRawMaterialBrandFromDrawer}
+          onCostingCalculated={handleCostingCalculatedFromDrawer}
           onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
+          onTargetPaxChange={(val) => handlePaxChange(activeSnapshotRecipe.id, val)}
           categoryTypes={categoryTypes}
           allRawMaterials={allRawMaterials}
           materialsByType={materialsByType}

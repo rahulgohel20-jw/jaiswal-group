@@ -60,7 +60,9 @@ const CreateJobWorkOrder = () => {
   const [remarks, setRemarks] = useState('');
 
   const [assets, setAssets] = useState([]);
+  const [fallbackAsset, setFallbackAsset] = useState(null);
   const [vendors, setVendors] = useState([]);
+  const [fallbackVendor, setFallbackVendor] = useState(null);
 
   useEffect(() => {
     if (!isEdit) {
@@ -70,29 +72,39 @@ const CreateJobWorkOrder = () => {
   }, [isEdit, effectiveOutletId, selectedUnitId, userCompanyId]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadMasters = async () => {
+      if (isEdit && loading && !organizationId) return;
       try {
         const [assetRes, vendorRes] = await Promise.all([
           getEligibleJobWorkAssets({ organizationId: organizationId || undefined }),
           getAllActiveVendors(),
         ]);
+        if (cancelled) return;
         const aList = assetRes?.data?.data ?? assetRes?.data ?? [];
         setAssets(Array.isArray(aList) ? aList : []);
         const vRaw = vendorRes?.data?.data ?? vendorRes?.data ?? [];
         setVendors(filterActiveApprovedVendors(Array.isArray(vRaw) ? vRaw : []));
       } catch (err) {
-        notify.error(getApiErrorMessage(err, 'Failed to load assets or suppliers.'));
+        if (!cancelled) {
+          notify.error(getApiErrorMessage(err, 'Failed to load assets or suppliers.'));
+        }
       }
     };
     loadMasters();
-  }, [organizationId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId, isEdit, loading]);
 
   useEffect(() => {
     if (!isEdit) return;
+    let cancelled = false;
     const loadExisting = async () => {
       setLoading(true);
       try {
         const res = await getJobWorkOrderById(id);
+        if (cancelled) return;
         const d = res?.data?.data ?? res?.data;
         if (d) {
           setOrganizationId(d.organizationId ? String(d.organizationId) : '');
@@ -104,32 +116,77 @@ const CreateJobWorkOrder = () => {
           setFaultDescription(d.faultDescription || '');
           setRemarks(d.remarks || '');
           if (d.assetId) {
-            setAssets((prev) => {
-              if (prev.some((a) => String(a.id) === String(d.assetId))) return prev;
-              return [
-                {
-                  id: d.assetId,
-                  assetCode: d.assetCode,
-                  itemName: d.assetName,
-                  categoryName: d.assetCategoryName,
-                  assetLocationName: d.assetLocationName,
-                  statusName: d.assetStatusName,
-                  modelNumber: d.modelNumber,
-                  serialNumber: d.serialNumber,
-                },
-                ...prev,
-              ];
+            setFallbackAsset({
+              id: d.assetId,
+              organizationId: d.organizationId,
+              assetCode: d.assetCode || '',
+              itemName: d.assetName || '',
+              categoryName: d.assetCategoryName || '',
+              assetLocationName: d.assetLocationName || '',
+              statusName: d.assetStatusName || '',
+              purchaseCost: d.assetPurchaseCost ?? null,
+              modelNumber: d.modelNumber || '',
+              serialNumber: d.serialNumber || '',
             });
+          } else {
+            setFallbackAsset(null);
+          }
+          if (d.vendorId) {
+            setFallbackVendor({
+              id: d.vendorId,
+              companyName: d.vendorName || '',
+              vendorCode: d.vendorCode || '',
+              gstNumber: d.vendorGstNumber || '',
+              mobileno: d.vendorPhone || '',
+            });
+          } else {
+            setFallbackVendor(null);
           }
         }
       } catch (err) {
-        notify.error(getApiErrorMessage(err, 'Failed to load Job Work Order.'));
+        if (!cancelled) {
+          notify.error(getApiErrorMessage(err, 'Failed to load Job Work Order.'));
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     loadExisting();
+    return () => {
+      cancelled = true;
+    };
   }, [id, isEdit]);
+
+  const assetOptions = useMemo(() => {
+    const normalized = (assets || []).map((a) => ({
+      ...a,
+      id: a.id ?? a.assetId,
+      itemName: a.itemName || a.assetName || a.name || '',
+      categoryName: a.categoryName || a.assetCategoryName || '',
+      statusName: a.statusName || a.assetStatusName || '',
+    }));
+    if (
+      fallbackAsset?.id &&
+      (!fallbackAsset.organizationId ||
+        !organizationId ||
+        String(fallbackAsset.organizationId) === String(organizationId)) &&
+      !normalized.some((a) => String(a.id) === String(fallbackAsset.id))
+    ) {
+      return [fallbackAsset, ...normalized];
+    }
+    return normalized;
+  }, [assets, fallbackAsset, organizationId]);
+
+  const vendorOptions = useMemo(() => {
+    const list = vendors || [];
+    if (
+      fallbackVendor?.id &&
+      !list.some((v) => String(v.id ?? v.vendorId) === String(fallbackVendor.id))
+    ) {
+      return [fallbackVendor, ...list];
+    }
+    return list;
+  }, [vendors, fallbackVendor]);
 
   const subOutlets = useMemo(() => {
     if (!organizationId || !getSubOutlets) return [];
@@ -137,13 +194,13 @@ const CreateJobWorkOrder = () => {
   }, [organizationId, getSubOutlets]);
 
   const selectedAsset = useMemo(
-    () => assets.find((a) => String(a.id) === String(assetId)) || null,
-    [assets, assetId]
+    () => assetOptions.find((a) => String(a.id) === String(assetId)) || null,
+    [assetOptions, assetId]
   );
 
   const selectedVendor = useMemo(
-    () => vendors.find((v) => String(v.id ?? v.vendorId) === String(vendorId)) || null,
-    [vendors, vendorId]
+    () => vendorOptions.find((v) => String(v.id ?? v.vendorId) === String(vendorId)) || null,
+    [vendorOptions, vendorId]
   );
 
   const handleSubmit = async (issueImmediately) => {
@@ -232,6 +289,7 @@ const CreateJobWorkOrder = () => {
                 onChange={(e) => {
                   setOrganizationId(e?.target?.value || '');
                   setSubOutletId('');
+                  setAssetId('');
                 }}
                 placeholder="Select Organization"
               />
@@ -284,9 +342,9 @@ const CreateJobWorkOrder = () => {
             <label className="block text-xs font-semibold text-gray-700 mb-1">Select Asset from Master *</label>
             <SearchableSelect
               name="assetId"
-              options={assets.map((a) => ({
+              options={assetOptions.map((a) => ({
                 value: String(a.id),
-                label: `${a.assetCode} — ${a.itemName}`,
+                label: `${a.assetCode ? `${a.assetCode} — ` : ''}${a.itemName || `Asset #${a.id}`}`,
               }))}
               value={assetId}
               onChange={(e) => setAssetId(e?.target?.value || '')}
@@ -328,7 +386,7 @@ const CreateJobWorkOrder = () => {
             <label className="block text-xs font-semibold text-gray-700 mb-1">Select Repair Supplier *</label>
             <SearchableSelect
               name="vendorId"
-              options={vendors.map((v) => ({
+              options={vendorOptions.map((v) => ({
                 value: String(v.id ?? v.vendorId),
                 label: v.companyName || v.fullName || `Vendor #${v.id}`,
               }))}

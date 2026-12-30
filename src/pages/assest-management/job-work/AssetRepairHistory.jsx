@@ -74,7 +74,7 @@ const AssetRepairHistory = () => {
       <div className="pt-2 pb-6 space-y-4">
         <PageHeader
           title="Asset Repair History & Repair vs Replace"
-          description="Track repair frequency, supplier history, and cumulative repair spend against asset purchase cost"
+          description=''
           actions={
             <HeaderActionButton
               variant="outline"
@@ -85,61 +85,60 @@ const AssetRepairHistory = () => {
           }
         />
 
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-visible">
-          <div className="p-4 border-b border-[#E2E8F0] flex flex-wrap items-center gap-3">
-            <div className="flex-1 min-w-[240px]">
-              <SearchBar
-                value={search}
-                onChange={setSearch}
-                placeholder="Search by Asset Code, Asset Name, Supplier, JWO..."
-              />
-            </div>
-            {showUnitDropdown && (
-              <div className="w-52 shrink-0">
-                <SearchableSelect
-                  name="unitId"
-                  options={[
-                    { value: '', label: 'All Companies / Units' },
-                    ...units.map((u) => ({
-                      value: String(u.id),
-                      label: u.companyNameEnglish || u.name,
-                    })),
-                  ]}
-                  value={selectedUnitId ? String(selectedUnitId) : ''}
-                  onChange={(e) => setSelectedUnitId(e?.target?.value ? Number(e.target.value) : null)}
-                  placeholder="Filter by Company"
-                />
-              </div>
-            )}
-            <div className="flex items-center gap-2 shrink-0">
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9 px-3 rounded-xl border border-[#E2E8F0] text-xs bg-white"
-              />
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9 px-3 rounded-xl border border-[#E2E8F0] text-xs bg-white"
-              />
-            </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[240px]">
+            <SearchBar
+              value={search}
+              onChange={(e) => setSearch(typeof e === 'string' ? e : e?.target?.value ?? '')}
+              placeholder="Search by Asset Code, Asset Name, Supplier, JWO..."
+            />
           </div>
+          {showUnitDropdown && (
+            <div className="w-52 shrink-0">
+              <SearchableSelect
+                name="unitId"
+                options={[
+                  { value: '', label: 'All Companies / Units' },
+                  ...units.map((u) => ({
+                    value: String(u.id),
+                    label: u.companyNameEnglish || u.name,
+                  })),
+                ]}
+                value={selectedUnitId ? String(selectedUnitId) : ''}
+                onChange={(e) => setSelectedUnitId(e?.target?.value ? Number(e.target.value) : null)}
+                placeholder="Filter by Company"
+              />
+            </div>
+          )}
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-10 px-3 rounded-xl border border-[#C3C6D1] text-xs bg-white outline-none focus:border-[#084E92]"
+            />
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-10 px-3 rounded-xl border border-[#C3C6D1] text-xs bg-white outline-none focus:border-[#084E92]"
+            />
+          </div>
+        </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left border-collapse">
+        <div className="w-full bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden">
+            <table className="w-full table-auto text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[11px] font-bold uppercase text-gray-500 whitespace-nowrap">
-                  <th className="p-3.5 w-8"></th>
-                  <th className="p-3.5">Asset Code</th>
-                  <th className="p-3.5">Asset Name</th>
-                  <th className="p-3.5 text-center">Total Repairs</th>
-                  <th className="p-3.5">Last Repair Date</th>
-                  <th className="p-3.5">Last Supplier</th>
-                  <th className="p-3.5 text-right">Purchase Cost</th>
-                  <th className="p-3.5 text-right">Total Repair Cost</th>
-                  <th className="p-3.5">Repair vs Cost</th>
+                <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[10.5px] font-bold uppercase text-gray-500 whitespace-nowrap">
+                  <th className="px-2 py-3 w-7"></th>
+                  <th className="px-2.5 py-3">Asset Code</th>
+                  <th className="px-2.5 py-3">Asset Name</th>
+                  <th className="px-2 py-3 text-center">Total Repairs</th>
+                  <th className="px-2 py-3">Last Repair Date</th>
+                  <th className="px-2.5 py-3">Last Supplier</th>
+                  <th className="px-2.5 py-3 text-right">Purchase Cost</th>
+                  <th className="px-2.5 py-3 text-right">Total Repair Cost</th>
+                  <th className="px-2.5 py-3">Repair vs Cost</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-xs">
@@ -165,31 +164,33 @@ const AssetRepairHistory = () => {
                           onClick={() => setExpandedAssetId(isOpen ? null : r.assetId)}
                           className="hover:bg-slate-50 cursor-pointer"
                         >
-                          <td className="p-3.5 text-gray-400">
+                          <td className="px-2 py-3 text-gray-400">
                             {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                           </td>
-                          <td className="p-3.5 font-semibold text-[#084E92] whitespace-nowrap">{r.assetCode}</td>
-                          <td className="p-3.5 min-w-[180px]">
-                            <div className="font-semibold text-gray-900">{r.assetName}</div>
-                            <div className="text-[11px] text-gray-500">{r.assetCategoryName || '—'}</div>
+                          <td className="px-2.5 py-3 font-semibold text-[#084E92] whitespace-nowrap">{r.assetCode}</td>
+                          <td className="px-2.5 py-3 min-w-0 max-w-[180px]">
+                            <div className="font-semibold text-gray-900 truncate" title={r.assetName}>{r.assetName}</div>
+                            <div className="text-[11px] text-gray-500 truncate">{r.assetCategoryName || '—'}</div>
                           </td>
-                          <td className="p-3.5 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-[#084E92] font-bold">
+                          <td className="px-2 py-3 text-center whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-[#084E92] font-bold">
                               <Wrench size={11} /> {r.totalRepairs}
                             </span>
                           </td>
-                          <td className="p-3.5 text-gray-700 whitespace-nowrap">{r.lastRepairDate || '—'}</td>
-                          <td className="p-3.5 text-gray-700 whitespace-nowrap">{r.lastVendorName || '—'}</td>
-                          <td className="p-3.5 text-right font-medium text-gray-700 whitespace-nowrap">
+                          <td className="px-2 py-3 text-gray-700 whitespace-nowrap">{r.lastRepairDate || '—'}</td>
+                          <td className="px-2.5 py-3 text-gray-700 max-w-[130px] truncate" title={r.lastVendorName}>
+                            {r.lastVendorName || '—'}
+                          </td>
+                          <td className="px-2.5 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
                             {Number(r.purchaseCost || 0) > 0 ? formatCurrency(r.purchaseCost) : '—'}
                           </td>
-                          <td className="p-3.5 text-right font-bold text-gray-900 whitespace-nowrap">
+                          <td className="px-2.5 py-3 text-right font-bold text-gray-900 whitespace-nowrap">
                             {formatCurrency(r.totalRepairCost || 0)}
                           </td>
-                          <td className="p-3.5 whitespace-nowrap">
+                          <td className="px-2.5 py-3 whitespace-nowrap">
                             {Number(r.purchaseCost || 0) > 0 ? (
-                              <div className="flex items-center gap-2">
-                                <div className="w-20 h-2 bg-gray-100 rounded-full overflow-hidden shrink-0">
+                              <div className="flex items-center gap-1.5">
+                                <div className="w-14 h-2 bg-gray-100 rounded-full overflow-hidden shrink-0">
                                   <div
                                     className={`h-full ${ratio >= 50 ? 'bg-rose-500' : 'bg-emerald-500'}`}
                                     style={{ width: `${Math.min(ratio, 100)}%` }}
@@ -209,9 +210,9 @@ const AssetRepairHistory = () => {
                         </tr>
                         {isOpen && (
                           <tr className="bg-slate-50/70">
-                            <td colSpan={9} className="p-4">
-                              <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-                                <table className="w-full min-w-[780px] text-xs">
+                            <td colSpan={9} className="p-3.5">
+                              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                                <table className="w-full table-auto text-xs">
                                   <thead>
                                     <tr className="bg-slate-100 text-gray-600 font-semibold whitespace-nowrap">
                                       <th className="p-2.5 text-left">JWO No</th>
@@ -269,7 +270,6 @@ const AssetRepairHistory = () => {
                 )}
               </tbody>
             </table>
-          </div>
         </div>
       </div>
     </Container>

@@ -65,6 +65,7 @@ import {
     resolveRawMaterialUnitIdBySymbol,
     setRawMaterialBrand,
     validateMenuPlanApprovalRecipes,
+    validateShiftSlotItemLimits,
 } from './menuPlanUtils';
 
 const EMPTY_ARRAY = [];
@@ -738,6 +739,19 @@ const MenuRecipeCosting = () => {
         ]
     );
 
+    const applyDayData = (dayData) => {
+        if (!dayData) return;
+        setActiveDayData(dayData);
+        if (Array.isArray(dayData.shifts) && dayData.shifts.length > 0) {
+            setSelectedMealTypeId((prev) => {
+                const exists = dayData.shifts.some((s) => String(s.mealTypeId) === String(prev));
+                return exists ? prev : String(dayData.shifts[0].mealTypeId);
+            });
+        } else {
+            setSelectedMealTypeId('');
+        }
+    };
+
     // 1. Fetch Plan Details
     const fetchPlanDetails = async (id, preserveSelectedDayId = null) => {
         if (!id) return;
@@ -797,7 +811,11 @@ const MenuRecipeCosting = () => {
                     const targetDay =
                         data.days.find((d) => Number(d.id) === Number(preserveSelectedDayId)) || data.days[0];
                     setSelectedDayId(targetDay.id);
-                    await loadDayData(targetDay.id);
+                    if (Array.isArray(targetDay.shifts) && targetDay.shifts.length > 0) {
+                        applyDayData(targetDay);
+                    } else {
+                        await loadDayData(targetDay.id);
+                    }
                 }
             }
         } catch (err) {
@@ -807,7 +825,7 @@ const MenuRecipeCosting = () => {
         }
     };
 
-    // 2. Fetch specific day
+    // 2. Fetch specific day (used after save or when day shifts are not preloaded)
     const loadDayData = async (dayId) => {
         if (!dayId) return;
         setLoadingDaySchedule(true);
@@ -816,15 +834,16 @@ const MenuRecipeCosting = () => {
             const dayData = res?.data?.data ?? res?.data;
 
             if (dayData) {
-                setActiveDayData(dayData);
-                if (Array.isArray(dayData.shifts) && dayData.shifts.length > 0) {
-                    setSelectedMealTypeId((prev) => {
-                        const exists = dayData.shifts.some((s) => String(s.mealTypeId) === String(prev));
-                        return exists ? prev : String(dayData.shifts[0].mealTypeId);
-                    });
-                } else {
-                    setSelectedMealTypeId('');
-                }
+                applyDayData(dayData);
+                setPlanData((prev) => {
+                    if (!prev || !Array.isArray(prev.days)) return prev;
+                    return {
+                        ...prev,
+                        days: prev.days.map((d) =>
+                            Number(d.id) === Number(dayData.id) ? dayData : d
+                        ),
+                    };
+                });
             }
         } catch (err) {
             console.error('Failed to load day schedule:', err);
@@ -838,9 +857,16 @@ const MenuRecipeCosting = () => {
     }, [passedPlanId]);
 
     const applySelectDay = (dayId) => {
+        const existingDay = (planData?.days || []).find(
+            (d) => Number(d.id) === Number(dayId)
+        );
         setSelectedDayId(dayId);
         lastLoadedShiftKeyRef.current = '';
-        loadDayData(dayId);
+        if (existingDay && Array.isArray(existingDay.shifts) && existingDay.shifts.length > 0) {
+            applyDayData(existingDay);
+        } else {
+            loadDayData(dayId);
+        }
     };
 
     const handleSelectDay = (dayId, targetWeekNum = null) => {
@@ -2483,6 +2509,19 @@ const MenuRecipeCosting = () => {
 
     const handleOpenAddForSlot = (slotDetailId) => {
         const existingInSlot = slotRecipes[slotDetailId] || [];
+        const matchedSlot = activeShiftSlots.find((s) => getSlotKey(s) === String(slotDetailId));
+        const maxItems = Number(matchedSlot?.maximumItems) || 0;
+        if (maxItems > 0 && existingInSlot.length >= maxItems) {
+            const label =
+                matchedSlot?.slotName ||
+                matchedSlot?.kitchenMenuCategoryName ||
+                matchedSlot?.mealSlotName ||
+                'Category';
+            notify.warning(
+                `Maximum ${maxItems} recipe${maxItems > 1 ? 's' : ''} allowed for "${label}".`
+            );
+            return;
+        }
         setModalMode('add');
         setModalPreselectedSlotId(slotDetailId);
         setModalInitialItemIds([]);
@@ -2976,7 +3015,12 @@ const MenuRecipeCosting = () => {
             return;
         }
 
-        // Validate destination allocations across all slots before saving
+        // Validate category min/max item limits and destination allocations before saving
+        const limitCheck = validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKey);
+        if (!limitCheck.valid) {
+            notify.warning(limitCheck.message);
+            return;
+        }
         if (!validateShiftDestinationAllocations()) {
             return;
         }
@@ -3019,6 +3063,12 @@ const MenuRecipeCosting = () => {
 
     const handleSaveDraftAndContinue = async () => {
         if (!activeDay || !activeShift) return;
+        const limitCheck = validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKey);
+        if (!limitCheck.valid) {
+            notify.warning(limitCheck.message);
+            setUnsavedSwitchModal((prev) => ({ ...prev, isOpen: false, saving: false }));
+            return;
+        }
         if (!validateShiftDestinationAllocations()) {
             setUnsavedSwitchModal((prev) => ({ ...prev, isOpen: false, saving: false }));
             return;
@@ -3059,6 +3109,14 @@ const MenuRecipeCosting = () => {
         if (scope === 'DAYS' && selectedDayIdsForApproval.length === 0) {
             notify.warning('Please select at least one submitted day checkbox on the left.');
             return;
+        }
+
+        if (action === 'SEND_FOR_APPROVAL') {
+            const limitCheck = validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKey);
+            if (!limitCheck.valid) {
+                notify.warning(limitCheck.message);
+                return;
+            }
         }
 
         // At Approval Time, calculate & validate destination allocations and recipes before allowing approval
@@ -3722,6 +3780,17 @@ const MenuRecipeCosting = () => {
                                                         slot.kitchenMenuCategoryName ||
                                                         slot.mealSlotName ||
                                                         'Category';
+                                                    const slotMinItems = Number(slot.minimumItems) || 0;
+                                                    const slotMaxItems = Number(slot.maximumItems) || 0;
+                                                    const slotLimitText =
+                                                        slotMinItems > 0 || slotMaxItems > 0
+                                                            ? [
+                                                                  slotMinItems > 0 ? `Min ${slotMinItems}` : null,
+                                                                  slotMaxItems > 0 ? `Max ${slotMaxItems}` : null,
+                                                              ]
+                                                                  .filter(Boolean)
+                                                                  .join(' • ')
+                                                            : '';
                                                     const canRemoveCustomSlot =
                                                         Boolean(slot.isCustomSlot) && !(Number(slot.daySlotId) > 0);
 
@@ -3735,6 +3804,11 @@ const MenuRecipeCosting = () => {
                                                                     <span className="inline-block max-w-[96px] truncate text-xs font-semibold text-[#084E92]">
                                                                         {categoryLabel}
                                                                     </span>
+                                                                    {slotLimitText && (
+                                                                        <span className="block text-[10px] text-slate-400">
+                                                                            {slotLimitText}
+                                                                        </span>
+                                                                    )}
                                                                 </td>
                                                                 <td className="py-2.5 px-1.5 text-slate-400 italic whitespace-nowrap">Not Added</td>
                                                                 <td className="py-2.5 px-1 text-slate-400">-</td>
@@ -3812,6 +3886,11 @@ const MenuRecipeCosting = () => {
                                                                         >
                                                                             {item.categoryName || categoryLabel}
                                                                         </span>
+                                                                        {slotLimitText && (
+                                                                            <span className="block text-[10px] text-slate-400">
+                                                                                {slotLimitText}
+                                                                            </span>
+                                                                        )}
                                                                     </td>
 
                                                                     <td className="py-2.5 px-1.5">
@@ -4662,6 +4741,7 @@ const MenuRecipeCosting = () => {
                     initialSelectedItems={modalInitialSelectedItems}
                     mode={modalMode}
                     excludeMenuItemIds={modalExcludeItemIds}
+                    existingSlotItemCount={(slotRecipes[modalPreselectedSlotId] || EMPTY_ARRAY).length}
                 />
 
                 <AddStructureCategoryModal
@@ -4692,6 +4772,22 @@ const MenuRecipeCosting = () => {
                     onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
                     showBrand
                     onUpdateRawMaterialBrand={handleUpdateRawMaterialBrand}
+                    onTargetPaxChange={(val) => {
+                        if (!activeSnapshotItem) return;
+                        const matchSlotKey = Object.keys(slotRecipesRef.current || {}).find((sKey) =>
+                            (slotRecipesRef.current[sKey] || []).some(
+                                (it) => it.rowKey === activeSnapshotItem.rowKey
+                            )
+                        );
+                        if (matchSlotKey) {
+                            handleActualPaxChange(
+                                matchSlotKey,
+                                activeSnapshotItem.rowKey,
+                                val,
+                                activeSnapshotItem
+                            );
+                        }
+                    }}
                     menuPlanContext={{
                         dayId: Number(activeDay?.id) || 0,
                         shiftId: Number(activeShift?.id ?? activeShift?.menuPlanShiftId) || 0,

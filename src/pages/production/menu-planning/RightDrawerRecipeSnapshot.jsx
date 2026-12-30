@@ -23,7 +23,8 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import SearchableSelect from '@/utils/SearchableSelect';
-import BrandDropdown, { toBrandIdPayload } from '@/components/common/BrandDropdown';
+import BrandDropdown, { readBrandId, readBrandName, toBrandIdPayload } from '@/components/common/BrandDropdown';
+import BrandSplitEditor from '@/components/common/BrandSplitEditor';
 import {
   getRecipeCosting,
   getKitchenMenuItemRecipe,
@@ -255,6 +256,17 @@ const findEffectivePrice = (entries, rawMaterialId, brandId) => {
 const EMPTY_ARRAY = [];
 const EMPTY_OBJECT = {};
 
+const BRAND_SPLIT_QTY_KEY = 'requiredQty';
+
+const normalizeDrawerBrandSplits = (splits) =>
+  (Array.isArray(splits) ? splits : []).map((s) => ({
+    ...s,
+    brandId: s?.brandId === undefined && !s?.brand ? undefined : readBrandId(s),
+    brandName: readBrandName(s),
+    [BRAND_SPLIT_QTY_KEY]:
+      s?.[BRAND_SPLIT_QTY_KEY] ?? s?.quantity ?? s?.qty ?? s?.allocatedQty ?? '',
+  }));
+
 const RightDrawerRecipeSnapshot = ({
   isOpen,
   onClose,
@@ -272,7 +284,9 @@ const RightDrawerRecipeSnapshot = ({
   materialsByType = EMPTY_OBJECT,
   readOnly = false,
   showBrand = false,
+  allowBrandSplit = false,
   onUpdateRawMaterialBrand,
+  onTargetPaxChange,
   // Menu Planning: { dayId, shiftId, mealTypeId }. When set, View loads rows from
   // /menu-plan/raw-materials (not recipe costing) and a brand selection re-prices the row.
   menuPlanContext = null,
@@ -293,6 +307,16 @@ const RightDrawerRecipeSnapshot = ({
   // Captain-recipe raw-material rates from effective-price, keyed `${captainKey}|${rawMaterialId}`.
   const [captainPriceOverrides, setCaptainPriceOverrides] = useState({});
   const priceReqSeqRef = useRef({});
+  const paxRecalcTimerRef = useRef(null);
+  const paxEditedInDrawerRef = useRef(false);
+  const paxRecalcPendingRef = useRef(false);
+  const lastSentPaxRef = useRef(null);
+  const wasOpenForPaxRef = useRef(false);
+  const lastItemKeyForPaxRef = useRef(null);
+  const [paxDraft, setPaxDraft] = useState(() => {
+    const init = item?.actualPax ?? item?.plannedPax ?? targetPax;
+    return init !== undefined && init !== null && init !== '' ? String(init) : '';
+  });
 
   // Local state for recipe raw materials (master recipe + additional RM)
   const [recipeRawMaterials, setRecipeRawMaterials] = useState(() => {
@@ -525,11 +549,15 @@ const RightDrawerRecipeSnapshot = ({
     }
   };
 
-  const recalculateWithAddons = async (additionals) => {
+  const recalculateWithAddons = async (additionals, paxOverride = null) => {
     if (!itemId) {
       console.warn('Cannot calculate recipe costing: itemId is missing');
       return;
     }
+    const resolvedReqPax =
+      paxOverride !== null && paxOverride !== undefined && Number(paxOverride) > 0
+        ? Number(paxOverride)
+        : effectivePax;
     setLoadingCosting(true);
     try {
       const addOnList = (additionals || []).map((m) => ({
@@ -564,7 +592,7 @@ const RightDrawerRecipeSnapshot = ({
         pricingBasis: rateBasis || 'LAST_PURCHASE',
         ...(item?.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
         subOutletId: Number(subUnitId || 0),
-        targetPax: effectivePax,
+        targetPax: resolvedReqPax,
         targetWeight: Number(item?.targetWeight || 0),
         targetWeightUnitId: Number(item?.targetWeightUnitId || 0),
         toDate: formatForBackend(toDateStr || ''),
@@ -1402,8 +1430,11 @@ const RightDrawerRecipeSnapshot = ({
       (r) => !removedSet.has(String(r.rawMaterialId || r.id))
     );
 
+    const isPaxRecalc = paxRecalcPendingRef.current;
+    paxRecalcPendingRef.current = false;
+
     setRecipeRawMaterials((prev) => {
-      if (hasModifiedRef.current) {
+      if (hasModifiedRef.current && !isPaxRecalc) {
         return prev;
       }
       if (prev && prev.length > 0) {
@@ -1411,7 +1442,7 @@ const RightDrawerRecipeSnapshot = ({
           prev.map((p) => [String(p.rawMaterialId || p.id), p])
         );
 
-        const baseList = isSavedRecipe
+        const baseList = isSavedRecipe && !isPaxRecalc
           ? returnedAll.filter((ret) => prevMap.has(String(ret.rawMaterialId || ret.id)))
           : returnedAll;
 
@@ -1419,12 +1450,19 @@ const RightDrawerRecipeSnapshot = ({
           const retKey = String(ret.rawMaterialId || ret.id);
           const prevItem = prevMap.get(retKey);
           if (prevItem) {
+            const carriedMeta = {
+              ...(prevItem.brandId !== undefined ? { brandId: prevItem.brandId } : {}),
+              ...(prevItem.brandName ? { brandName: prevItem.brandName } : {}),
+              ...(Array.isArray(prevItem.brandSplits) ? { brandSplits: prevItem.brandSplits } : {}),
+              ...(prevItem.brandSplitMode !== undefined ? { brandSplitMode: prevItem.brandSplitMode } : {}),
+            };
             if (prevItem.isEdited) {
               const q = Number(prevItem.requiredQty);
               const r = Number(prevItem.unitRate);
               const c = Number((q * r).toFixed(2));
               return {
                 ...ret,
+                ...carriedMeta,
                 materialSource: prevItem.materialSource || ret.materialSource,
                 requiredQty: q,
                 convertedIngredientWeight: q,
@@ -1444,6 +1482,7 @@ const RightDrawerRecipeSnapshot = ({
               const c = Number((q * r).toFixed(2));
               return {
                 ...ret,
+                ...carriedMeta,
                 materialSource: prevItem.materialSource === 'ADDITIONAL_RM' ? 'ADDITIONAL_RM' : ret.materialSource,
                 remarks: prevItem.remarks || ret.remarks,
                 unitRate: r,
@@ -1456,6 +1495,7 @@ const RightDrawerRecipeSnapshot = ({
             }
             return {
               ...ret,
+              ...carriedMeta,
               materialSource: prevItem.materialSource === 'ADDITIONAL_RM' ? 'ADDITIONAL_RM' : ret.materialSource,
               remarks: prevItem.remarks || ret.remarks,
             };
@@ -1489,12 +1529,20 @@ const RightDrawerRecipeSnapshot = ({
       setCostingData(null);
       setCaptainPriceOverrides({});
       lastCostingKeyRef.current = '';
+      paxEditedInDrawerRef.current = false;
+      if (paxRecalcTimerRef.current) clearTimeout(paxRecalcTimerRef.current);
       return;
     }
 
     if (!itemId) return;
 
     const currentKey = `${isMenuPlanMode ? `mp_${menuPlanContext?.dayId || 0}_${menuPlanContext?.shiftId || 0}_${item?.dayItemId || 0}_pp_${productionPlanContext?.productionPlanId || 0}_${productionPlanContext?.productionPlanItemId || 0}_` : ''}${itemId}_${item?.recipeHeaderId || 0}_${effectiveOrgId}_${subUnitId || 0}_${effectivePax}_${portionQty}_${rateBasis}_${portionUnitIdVal || 0}_${fromDateStr}_${toDateStr}`;
+
+    // When the user edits PAX inside the drawer, the debounced recalculateCostingForPax handles scaling
+    // so we do not re-fetch stale saved DB rows (/menu-plan/raw-materials or /production-plan/raw-materials).
+    if (paxEditedInDrawerRef.current) {
+      return;
+    }
 
     // If already calculated or fetched for this exact key, prevent duplicate calls
     if (lastCostingKeyRef.current === currentKey) {
@@ -1865,6 +1913,115 @@ const RightDrawerRecipeSnapshot = ({
     }
   };
 
+  const recalculateCostingForPax = async (newPaxNum) => {
+    if (!itemId || !(Number(newPaxNum) > 0)) return;
+    paxRecalcPendingRef.current = true;
+    const additionals = (recipeRawMaterials || []).filter(
+      (m) => m.materialSource === 'ADDITIONAL_RM'
+    );
+    if (additionals.length > 0) {
+      await recalculateWithAddons(additionals, Number(newPaxNum));
+      return;
+    }
+
+    setLoadingCosting(true);
+    try {
+      const queryParams = {
+        isLpgRequired: false,
+        isOtherCostRequired: false,
+        isPerPersonConsumptionBasedCalculate: true,
+        materialCenterOrgId: effectiveOrgId,
+        organizationId: effectiveOrgId,
+        ...(portionQty > 0
+          ? { perPersonPortionQuantity: portionQty, portionSize: 1 }
+          : {}),
+        pricingBasis: rateBasis,
+        targetPax: Number(newPaxNum),
+        ...(item?.recipeHeaderId ? { recipeHeaderId: Number(item.recipeHeaderId) } : {}),
+        ...(subUnitId && Number(subUnitId) > 0
+          ? {
+            subOutletId: Number(subUnitId),
+            materialCenterSubOutletId: Number(subUnitId),
+          }
+          : {}),
+        ...(portionUnitIdVal ? { perPersonPortionUnitId: Number(portionUnitIdVal) } : {}),
+        ...(fromDateStr
+          ? {
+            fromDate: formatForBackend(fromDateStr),
+            toDate: formatForBackend(toDateStr || ''),
+          }
+          : {}),
+      };
+
+      const res = await getRecipeCosting(itemId, queryParams);
+      const d = res?.data?.data ?? res?.data;
+      if (d) {
+        setCostingData(d);
+        if (isMenuPlanMode) {
+          seedSavedBrandsAndPrices(d);
+        }
+        if (typeof onCostingCalculated === 'function') {
+          onCostingCalculated(item, d);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to recalculate recipe costing for PAX:', err);
+    } finally {
+      setLoadingCosting(false);
+    }
+  };
+
+  useEffect(() => {
+    const parentRaw = item?.actualPax ?? item?.plannedPax ?? targetPax;
+    const openedNow = isOpen && !wasOpenForPaxRef.current;
+    const switchedItem = isOpen && lastItemKeyForPaxRef.current !== itemKey;
+    wasOpenForPaxRef.current = Boolean(isOpen);
+    lastItemKeyForPaxRef.current = isOpen ? itemKey : null;
+
+    if (!isOpen) {
+      lastSentPaxRef.current = null;
+      return;
+    }
+
+    if (openedNow || switchedItem) {
+      paxEditedInDrawerRef.current = false;
+      lastSentPaxRef.current = null;
+      setPaxDraft(
+        parentRaw !== undefined && parentRaw !== null && parentRaw !== ''
+          ? String(parentRaw)
+          : String(effectivePax || 1)
+      );
+      return;
+    }
+
+    if (
+      lastSentPaxRef.current !== null &&
+      String(parentRaw ?? '') === String(lastSentPaxRef.current)
+    ) {
+      return;
+    }
+
+    if (parentRaw !== undefined && parentRaw !== null) {
+      setPaxDraft(String(parentRaw));
+    }
+  }, [isOpen, itemKey, item?.actualPax, item?.plannedPax, targetPax, effectivePax]);
+
+  const handleDrawerPaxChange = (val) => {
+    if (val !== '' && !/^\d*\.?\d*$/.test(val)) return;
+    paxEditedInDrawerRef.current = true;
+    lastSentPaxRef.current = val;
+    setPaxDraft(val);
+    onTargetPaxChange?.(val);
+
+    if (paxRecalcTimerRef.current) clearTimeout(paxRecalcTimerRef.current);
+    const num = Number(val);
+    if (val !== '' && num > 0) {
+      paxRecalcTimerRef.current = setTimeout(() => {
+        recalculateCostingForPax(num);
+      }, 450);
+    }
+  };
+
   // After /menu-plan/raw-materials loads: adopt brands saved on the rows (if none chosen yet) and
   // price every row that already has a brand in one effective-prices call. Rows without one are
   // priced when their dropdown auto-selects the default brand.
@@ -1875,14 +2032,22 @@ const RightDrawerRecipeSnapshot = ({
       const rmId = Number(rm?.rawMaterialId) || 0;
       if (!(rmId > 0)) return;
       let sel = getRawMaterialBrand(map, rmId, crKey);
-      if (!sel && rm?.brandId !== undefined) {
-        sel = { brandId: toBrandIdPayload(rm.brandId), brandName: rm.brandName || '' };
+      const savedSplits = Array.isArray(rm?.brandSplits) ? normalizeDrawerBrandSplits(rm.brandSplits) : [];
+      if (!sel && (rm?.brandId !== undefined || savedSplits.length > 0)) {
+        sel = {
+          brandId: rm?.brandId === undefined ? undefined : toBrandIdPayload(rm.brandId),
+          brandName: rm?.brandName || '',
+          ...(savedSplits.length > 0 ? { brandSplits: savedSplits } : {}),
+          ...(savedSplits.length > 1 ? { brandSplitMode: true } : {}),
+        };
         if (canEditBrand) {
           onUpdateRawMaterialBrand(itemKey, {
             rawMaterialId: rmId,
             captainRecipeKey: crKey,
             brandId: sel.brandId,
             brandName: sel.brandName,
+            ...(savedSplits.length > 0 ? { brandSplits: savedSplits } : {}),
+            ...(savedSplits.length > 1 ? { brandSplitMode: true } : {}),
           });
         }
       } else if (!sel && canEditBrand && Array.isArray(rm?.brandMappings)) {
@@ -1901,7 +2066,9 @@ const RightDrawerRecipeSnapshot = ({
           brandName: sel.brandName,
         });
       }
-      if (sel) toPrice.push({ rawMaterialId: rmId, captainRecipeKey: crKey, brandId: sel.brandId });
+      if (sel && sel.brandId !== undefined) {
+        toPrice.push({ rawMaterialId: rmId, captainRecipeKey: crKey, brandId: sel.brandId });
+      }
     };
     (data?.rawMaterials || data?.ingredients || []).forEach((rm) => visit(rm, undefined));
     (data?.captainRecipes || []).forEach((cr) => {
@@ -1911,31 +2078,134 @@ const RightDrawerRecipeSnapshot = ({
     applyBrandPrices(toPrice);
   };
 
-  const renderBrandSelect = (rawMaterialId, captainRecipeKey, brandMappings) => {
+  const renderBrandSelect = (
+    rawMaterialId,
+    captainRecipeKey,
+    brandMappings,
+    totalQty = 0,
+    unitSymbol = ''
+  ) => {
     const rmId = Number(rawMaterialId) || 0;
     const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+    const existingSplits = normalizeDrawerBrandSplits(sel?.brandSplits);
+    const splitMode = Boolean(allowBrandSplit) && (sel?.brandSplitMode ?? existingSplits.length > 1);
+    const targetItemKey = item.rowKey || item.id || item.kitchenMenuItemId;
+
+    if (splitMode) {
+      return (
+        <div className="space-y-1 min-w-[220px]">
+          <BrandSplitEditor
+            rawMaterialId={rmId}
+            outletId={effectiveOrgId || undefined}
+            subOutletId={Number(subUnitId) || undefined}
+            brandMappings={brandMappings}
+            splits={existingSplits}
+            onChange={(nextSplits) => {
+              const first = (nextSplits || [])[0];
+              const nextBrandId = !first
+                ? null
+                : first.brandId === undefined
+                  ? undefined
+                  : toBrandIdPayload(first.brandId);
+              const nextBrandName = first?.brandName || '';
+              onUpdateRawMaterialBrand?.(targetItemKey, {
+                rawMaterialId: rmId,
+                captainRecipeKey,
+                brandId: nextBrandId,
+                brandName: nextBrandName,
+                brandSplits: nextSplits || [],
+                brandSplitMode: true,
+              });
+              if (canEditBrand && nextBrandId !== undefined) {
+                applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId: nextBrandId }]);
+              }
+            }}
+            totalQty={Number(totalQty) || 0}
+            qtyKey={BRAND_SPLIT_QTY_KEY}
+            unitSymbol={getShortUnit(unitSymbol)}
+            disabled={!canEditBrand}
+          />
+          {rmId > 0 && canEditBrand && allowBrandSplit && (
+            <button
+              type="button"
+              onClick={() => {
+                const firstValid = existingSplits.find((s) => s.brandId !== undefined);
+                const fallbackBrandId = firstValid
+                  ? toBrandIdPayload(firstValid.brandId)
+                  : sel?.brandId;
+                const fallbackBrandName = firstValid?.brandName || sel?.brandName || '';
+                onUpdateRawMaterialBrand?.(targetItemKey, {
+                  rawMaterialId: rmId,
+                  captainRecipeKey,
+                  brandId: fallbackBrandId,
+                  brandName: fallbackBrandName,
+                  brandSplits: [],
+                  brandSplitMode: false,
+                });
+              }}
+              className="text-[10px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+            >
+              Use single brand
+            </button>
+          )}
+        </div>
+      );
+    }
+
     return (
-      <BrandDropdown
-        name={`brand-${captainRecipeKey ?? 'rm'}-${rmId}`}
-        rawMaterialId={rmId}
-        outletId={effectiveOrgId || undefined}
-        subOutletId={Number(subUnitId) || undefined}
-        value={sel ? sel.brandId : undefined}
-        savedBrandName={sel?.brandName || ''}
-        brandMappings={brandMappings}
-        onChange={(brandId, brand) => {
-          onUpdateRawMaterialBrand?.(item.rowKey || item.id || item.kitchenMenuItemId, {
-            rawMaterialId: rmId,
-            captainRecipeKey,
-            brandId,
-            brandName: brand?.name || (sel && sel.brandId === brandId ? sel.brandName : ''),
-          });
-          if (canEditBrand) applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId }]);
-        }}
-        autoSelectDefault={canEditBrand}
-        readOnly={!canEditBrand}
-        className="w-full min-w-[170px]"
-      />
+      <div className="space-y-1 min-w-[170px]">
+        <BrandDropdown
+          name={`brand-${captainRecipeKey ?? 'rm'}-${rmId}`}
+          rawMaterialId={rmId}
+          outletId={effectiveOrgId || undefined}
+          subOutletId={Number(subUnitId) || undefined}
+          value={sel ? sel.brandId : undefined}
+          savedBrandName={sel?.brandName || ''}
+          brandMappings={brandMappings}
+          onChange={(brandId, brand) => {
+            onUpdateRawMaterialBrand?.(targetItemKey, {
+              rawMaterialId: rmId,
+              captainRecipeKey,
+              brandId,
+              brandName: brand?.name || (sel && sel.brandId === brandId ? sel.brandName : ''),
+              ...(allowBrandSplit ? { brandSplits: [], brandSplitMode: false } : {}),
+            });
+            if (canEditBrand) applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId }]);
+          }}
+          autoSelectDefault={canEditBrand}
+          readOnly={!canEditBrand}
+          className="w-full min-w-[170px]"
+        />
+        {rmId > 0 && canEditBrand && allowBrandSplit && (
+          <button
+            type="button"
+            onClick={() => {
+              const total = Number(totalQty) || 0;
+              const initialSplits =
+                existingSplits.length > 0
+                  ? existingSplits
+                  : [
+                      {
+                        brandId: sel ? sel.brandId : undefined,
+                        brandName: sel?.brandName || '',
+                        [BRAND_SPLIT_QTY_KEY]: total > 0 ? String(total) : '',
+                      },
+                    ];
+              onUpdateRawMaterialBrand?.(targetItemKey, {
+                rawMaterialId: rmId,
+                captainRecipeKey,
+                brandId: sel ? sel.brandId : undefined,
+                brandName: sel?.brandName || '',
+                brandSplits: initialSplits,
+                brandSplitMode: true,
+              });
+            }}
+            className="text-[10px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+          >
+            Split by brand
+          </button>
+        )}
+      </div>
     );
   };
 
@@ -2150,9 +2420,24 @@ const RightDrawerRecipeSnapshot = ({
               <span className="text-[10px] text-gray-400 font-semibold flex items-center justify-center gap-1">
                 <Calendar size={10} /> Target PAX
               </span>
-              <span className="font-bold text-gray-800 mt-0.5 block">
-                {resolvedTargetPax} PAX
-              </span>
+              {!readOnly ? (
+                <div className="mt-1 flex items-center justify-center gap-1">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={paxDraft}
+                    onChange={(e) => handleDrawerPaxChange(e.target.value)}
+                    placeholder="0"
+                    aria-label="Target PAX"
+                    className="w-20 h-7 px-2 text-center text-xs font-bold text-gray-800 bg-white rounded-lg border border-slate-200 focus:outline-none focus:border-[#084E92]"
+                  />
+                  <span className="text-[11px] font-bold text-gray-600">PAX</span>
+                </div>
+              ) : (
+                <span className="font-bold text-gray-800 mt-0.5 block">
+                  {resolvedTargetPax} PAX
+                </span>
+              )}
             </div>
 
             <div className="border border-gray-100 bg-gray-50/40 rounded-xl p-2.5">
@@ -2411,7 +2696,11 @@ const RightDrawerRecipeSnapshot = ({
                   <thead className="bg-gray-50 text-gray-500 font-semibold border-b border-gray-200">
                     <tr>
                       <th className="py-2 px-3 text-left min-w-[180px]">Ingredient</th>
-                      {showBrand && <th className="py-2 px-3 text-left w-[200px] min-w-[190px]">Brand</th>}
+                      {showBrand && (
+                        <th className={`py-2 px-3 text-left ${allowBrandSplit ? 'w-[250px] min-w-[240px]' : 'w-[200px] min-w-[190px]'}`}>
+                          Brand
+                        </th>
+                      )}
                       <th className="py-2 px-3 text-left whitespace-nowrap">Gross Qty</th>
                       <th className="py-2 px-3 text-left whitespace-nowrap">Base UOM Rate</th>
                       <th className="py-2 px-3 text-right whitespace-nowrap">Amount</th>
@@ -2462,8 +2751,14 @@ const RightDrawerRecipeSnapshot = ({
                               </div>
                             </td>
                             {showBrand && (
-                              <td className="py-2 px-3">
-                                {renderBrandSelect(ing.rawMaterialId || ing.id, undefined, ing.brandMappings)}
+                              <td className="py-2 px-3 align-top">
+                                {renderBrandSelect(
+                                  ing.rawMaterialId || ing.id,
+                                  undefined,
+                                  ing.brandMappings,
+                                  grossQtyVal,
+                                  ing.uomSymbol || 'kg'
+                                )}
                               </td>
                             )}
                             <td className="py-2 px-3 text-gray-500 whitespace-nowrap">
@@ -2707,7 +3002,9 @@ const RightDrawerRecipeSnapshot = ({
                                         <tr>
                                           <th className="py-1 px-1.5 text-left font-semibold min-w-[150px]">Raw Material</th>
                                           {showBrand && (
-                                            <th className="py-1 px-1.5 text-left font-semibold w-[200px] min-w-[190px]">Brand</th>
+                                            <th className={`py-1 px-1.5 text-left font-semibold ${allowBrandSplit ? 'w-[250px] min-w-[240px]' : 'w-[200px] min-w-[190px]'}`}>
+                                              Brand
+                                            </th>
                                           )}
                                           <th className="py-1 px-1.5 text-left font-semibold whitespace-nowrap">Gross Qty</th>
                                           <th className="py-1 px-1.5 text-left font-semibold whitespace-nowrap">Rate</th>
@@ -2736,11 +3033,13 @@ const RightDrawerRecipeSnapshot = ({
                                                 {sub.rawMaterialName}
                                               </td>
                                               {showBrand && (
-                                                <td className="py-1 px-1.5">
+                                                <td className="py-1 px-1.5 align-top">
                                                   {renderBrandSelect(
                                                     sub.rawMaterialId,
                                                     getCaptainRecipeBrandKey(cr),
-                                                    sub.brandMappings
+                                                    sub.brandMappings,
+                                                    Number(subQty),
+                                                    sub.uomSymbol || 'kg'
                                                   )}
                                                 </td>
                                               )}

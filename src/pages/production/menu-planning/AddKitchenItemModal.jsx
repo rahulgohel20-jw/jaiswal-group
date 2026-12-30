@@ -379,6 +379,7 @@ const AddKitchenItemModal = ({
   initialSelectedItems = [],
   mode = 'add',
   excludeMenuItemIds = [],
+  existingSlotItemCount,
 }) => {
   const isEditMode = mode === 'edit' || initialSelectedMenuItemIds.length > 0;
   const [selectedSlotDetailId, setSelectedSlotDetailId] = useState('');
@@ -760,10 +761,32 @@ const AddKitchenItemModal = ({
 
   if (!isOpen) return null;
 
+  const minSlotItems = Number(activeSlotObj?.minimumItems) || 0;
+  const maxSlotItems = Number(activeSlotObj?.maximumItems) || 0;
+  const existingSlotCount = isEditMode
+    ? 0
+    : existingSlotItemCount !== undefined && existingSlotItemCount !== null
+      ? Number(existingSlotItemCount) || 0
+      : Array.isArray(excludeMenuItemIds)
+        ? excludeMenuItemIds.length
+        : 0;
+  const effectiveSelectedCount = existingSlotCount + selectedIds.length;
+  const isMaxExceeded = maxSlotItems > 0 && effectiveSelectedCount > maxSlotItems;
+  const isBelowMin = minSlotItems > 0 && effectiveSelectedCount < minSlotItems;
+
   const handleToggle = (item) => {
     const strId = String(item.id);
     if (item?.id != null) {
       itemCacheRef.current.set(strId, item);
+    }
+    const alreadySelected = selectedIds.includes(strId);
+    if (!alreadySelected && maxSlotItems > 0 && effectiveSelectedCount >= maxSlotItems) {
+      notify.warning(
+        `Maximum ${maxSlotItems} recipe${maxSlotItems > 1 ? 's' : ''} allowed for "${activeCategoryName}".${
+          !isEditMode && existingSlotCount > 0 ? ` (${existingSlotCount} already added)` : ''
+        }`
+      );
+      return;
     }
     setSelectedIds((prev) =>
       prev.includes(strId) ? prev.filter((id) => id !== strId) : [...prev, strId]
@@ -785,6 +808,12 @@ const AddKitchenItemModal = ({
     }
     if (selectedIds.length === 0) {
       notify.warning('Please select at least one menu item.');
+      return;
+    }
+    if (maxSlotItems > 0 && effectiveSelectedCount > maxSlotItems) {
+      notify.warning(
+        `Maximum ${maxSlotItems} recipe${maxSlotItems > 1 ? 's' : ''} allowed for "${activeCategoryName}". Please remove ${effectiveSelectedCount - maxSlotItems} item(s).`
+      );
       return;
     }
 
@@ -922,10 +951,28 @@ const AddKitchenItemModal = ({
         {/* Content Body */}
         <div className="p-6 space-y-3">
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-gray-700">
-                Meal Item(s) <span className="text-red-500">*</span>
-              </label>
+            <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-gray-700">
+                  Meal Item(s) <span className="text-red-500">*</span>
+                </label>
+                {(minSlotItems > 0 || maxSlotItems > 0) && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                      isMaxExceeded
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : isBelowMin
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {minSlotItems > 0 && `Min: ${minSlotItems}`}
+                    {minSlotItems > 0 && maxSlotItems > 0 && ' • '}
+                    {maxSlotItems > 0 && `Max: ${maxSlotItems}`}
+                    {` (${effectiveSelectedCount}${maxSlotItems > 0 ? `/${maxSlotItems}` : ''})`}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2.5">
                 <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer select-none">
                   <input
@@ -968,6 +1015,16 @@ const AddKitchenItemModal = ({
                   : 'No eligible recipes for this slot.'
               }
             />
+            {isMaxExceeded && (
+              <p className="mt-1.5 text-[11px] font-medium text-rose-600">
+                Maximum {maxSlotItems} recipe{maxSlotItems > 1 ? 's' : ''} allowed for &quot;{activeCategoryName}&quot;. Please remove {effectiveSelectedCount - maxSlotItems} item(s).
+              </p>
+            )}
+            {!isMaxExceeded && isBelowMin && (
+              <p className="mt-1.5 text-[11px] font-medium text-amber-600">
+                Minimum {minSlotItems} recipe{minSlotItems > 1 ? 's' : ''} required for &quot;{activeCategoryName}&quot; ({minSlotItems - effectiveSelectedCount} more needed).
+              </p>
+            )}
           </div>
 
           {selectedIds.length > 0 && (
@@ -1049,7 +1106,7 @@ const AddKitchenItemModal = ({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={selectedIds.length === 0 || savingSlot}
+            disabled={selectedIds.length === 0 || savingSlot || isMaxExceeded}
             className="inline-flex items-center gap-2 px-5 py-2 text-xs font-medium text-white bg-[#084E92] rounded-xl hover:bg-[#00376C] transition disabled:opacity-50 cursor-pointer"
           >
             {savingSlot ? (

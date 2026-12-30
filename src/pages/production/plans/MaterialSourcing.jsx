@@ -179,15 +179,23 @@ export const MaterialSourcing = () => {
       : [],
   });
 
-  const recipeAllocQty = (ra) =>
-    Number(
-      ra?.allocatedQty ??
-      ra?.allocatedIssueQty ??
-      ra?.issueQty ??
-      ra?.requiredQty ??
-      ra?.quantity ??
-      0
-    );
+  const recipeAllocQty = (ra) => {
+    const candidates = [
+      ra?.allocatedQty,
+      ra?.allocatedIssueQty,
+      ra?.issueQty,
+      ra?.requiredQty,
+      ra?.totalRequiredQty,
+      ra?.plannedQty,
+      ra?.qty,
+      ra?.quantity,
+    ];
+    for (const c of candidates) {
+      const n = Number(c);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return 0;
+  };
 
   const recipeAllocName = (ra, idx) =>
     ra?.recipeName ||
@@ -1097,77 +1105,31 @@ export const MaterialSourcing = () => {
     syncIngredientIssueFromUsages(itemId, updatedUsages);
   };
 
-  // ── Brand-wise store allocation & recipe allocation ──
+  // ── Recipe-wise brand allocation ──
   const [expandedBrandItemIds, setExpandedBrandItemIds] = useState(() => new Set());
-  const isSubOutletPlan = Number(subOutletId || savedPlan?.subOutletId) > 0;
 
-  // Store ids for a store option, using the same unit / sub-unit rule as the save payload.
-  const storeIdsForOption = (st) =>
-    isSubOutletPlan
-      ? {
-        storeSubOutletId: 0,
-        storeSubLocationId: Number(st?.subLocationId || (st?.isSubUnit ? (st?.storeId || st?.id) : 0) || 0),
-      }
-      : {
-        storeSubOutletId: Number(st?.subOutletId || (!st?.isSubUnit ? (st?.storeId || st?.id) : 0) || 0),
-        storeSubLocationId: 0,
-      };
-
-  const storeIdsForName = (name) => {
-    const st = storeOptions.find((s) => s.name === name);
-    return st ? storeIdsForOption(st) : null;
-  };
-
-  const storeNameForSplit = (sp) => {
-    const so = Number(sp?.storeSubOutletId || 0);
-    const sl = Number(sp?.storeSubLocationId || 0);
-    const match = (so || sl)
-      ? storeOptions.find((st) => {
-        const ids = storeIdsForOption(st);
-        return ids.storeSubOutletId === so && ids.storeSubLocationId === sl;
-      })
-      : null;
-    return match?.name || sp?.storeName || sp?.storeSubOutletName || sp?.storeSubLocationName || '';
-  };
-
-  // Row identity in store allocation = (store, brandId). Row 0 always uses the ingredient's Issue Store.
-  const splitStoreKey = (item, sp, idx) => {
-    const ids = idx === 0 ? (storeIdsForName(item.issueStore) || sp) : sp;
-    const so = Number(ids?.storeSubOutletId || 0);
-    const sl = Number(ids?.storeSubLocationId || 0);
-    if (so || sl) return `${so}|${sl}`;
-    return `name:${idx === 0 ? item.issueStore || '' : storeNameForSplit(sp)}`;
-  };
-  const splitPairKey = (item, sp, idx) =>
-    `${splitStoreKey(item, sp, idx)}#${String(toBrandIdPayload(sp?.brandId))}`;
-
-  const findDuplicateSplitPair = (item, splits) => {
-    const seen = new Set();
-    for (let i = 0; i < splits.length; i += 1) {
-      const key = splitPairKey(item, splits[i], i);
-      if (seen.has(key)) return i;
-      seen.add(key);
-    }
-    return -1;
-  };
-
-  const splitRowQty = (item, sp, splits) =>
-    splits.length > 1 ? Number(sp?.allocatedIssueQty || 0) : Number(item.issueQty || 0);
-
-  const brandStockFor = (item, brandId) =>
-    (item.availableBrandStocks || []).find(
-      (bs) => String(readBrandId(bs)) === String(toBrandIdPayload(brandId))
-    ) || null;
-
-  // Non-blocking: allocated qty per brand vs availableBrandStocks[].availableQty
+  // Non-blocking: recipe-allocated qty per brand vs availableBrandStocks[].availableQty
   const getBrandOverAllocations = (item) => {
     const stocks = Array.isArray(item.availableBrandStocks) ? item.availableBrandStocks : [];
     if (stocks.length === 0) return [];
-    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
+    const ras = Array.isArray(item.recipeAllocations) ? item.recipeAllocations : [];
     const totals = new Map();
-    splits.forEach((sp) => {
-      const k = String(toBrandIdPayload(sp.brandId));
-      totals.set(k, (totals.get(k) || 0) + splitRowQty(item, sp, splits));
+    const names = new Map();
+    ras.forEach((ra) => {
+      const splits = Array.isArray(ra.brandSplits) ? ra.brandSplits : [];
+      if (splits.length > 0) {
+        splits.forEach((bs) => {
+          const bId = toBrandIdPayload(bs.brandId);
+          const k = String(bId);
+          totals.set(k, (totals.get(k) || 0) + (Number(bs.allocatedQty) || 0));
+          if (bs.brandName && !names.has(k)) names.set(k, bs.brandName);
+        });
+      } else if (ra.brandId !== undefined) {
+        const bId = toBrandIdPayload(ra.brandId);
+        const k = String(bId);
+        totals.set(k, (totals.get(k) || 0) + recipeAllocQty(ra));
+        if (ra.brandName && !names.has(k)) names.set(k, ra.brandName);
+      }
     });
     const out = [];
     totals.forEach((qty, k) => {
@@ -1178,7 +1140,7 @@ export const MaterialSourcing = () => {
         out.push({
           brandName:
             (stock && readBrandName(stock)) ||
-            splits.find((sp) => String(toBrandIdPayload(sp.brandId)) === k)?.brandName ||
+            names.get(k) ||
             (k === 'null' ? 'Without Brand' : `Brand #${k}`),
           qty: Number(qty.toFixed(3)),
           avail,
@@ -1198,85 +1160,6 @@ export const MaterialSourcing = () => {
       else next.add(item.id);
       return next;
     });
-    // Materialize the default single allocation row so a brand can be chosen on it.
-    if (!Array.isArray(item.storeSplits) || item.storeSplits.length === 0) {
-      updateIngredientById(item.id, (it) =>
-        Array.isArray(it.storeSplits) && it.storeSplits.length > 0
-          ? it
-          : {
-            ...it,
-            storeSplits: [
-              {
-                id: 0,
-                allocatedIssueQty: Number(it.issueQty || 0),
-                availableQtySnapshot: Number(it.availableStore || 0),
-                remarks: String(it.allocationRemarks || ''),
-                storeType: 'STORE',
-                storeName: it.issueStore,
-                brandId: undefined,
-                brandName: '',
-              },
-            ],
-          }
-      );
-    }
-  };
-
-  const handleStoreSplitChange = (itemId, splitIdx, patch) => {
-    const item = ingredients.find((it) => it.id === itemId);
-    if (!item) return;
-    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
-    const nextSplits = splits.map((sp, i) => (i === splitIdx ? { ...sp, ...patch } : sp));
-    if (('brandId' in patch || 'storeName' in patch) && findDuplicateSplitPair(item, nextSplits) >= 0) {
-      notify.warning('This store and brand combination is already allocated for this ingredient.');
-      return;
-    }
-    updateIngredientById(itemId, (it) => ({ ...it, storeSplits: nextSplits }));
-  };
-
-  const handleStoreSplitStoreChange = (itemId, splitIdx, storeName) => {
-    const ids = storeIdsForName(storeName) || { storeSubOutletId: 0, storeSubLocationId: 0 };
-    handleStoreSplitChange(itemId, splitIdx, { storeName, ...ids });
-  };
-
-  const handleAddStoreSplit = (itemId) => {
-    updateIngredientById(itemId, (it) => {
-      const splits = Array.isArray(it.storeSplits) ? it.storeSplits : [];
-      // Going from one row to many: row 0 keeps the current issue qty as its own allocation.
-      const base =
-        splits.length === 1
-          ? [{ ...splits[0], allocatedIssueQty: Number(it.issueQty || 0) }]
-          : splits;
-      const allocated = base.reduce((sum, sp) => sum + Number(sp.allocatedIssueQty || 0), 0);
-      const remaining = Math.max(0, Number((Number(it.issueQty || 0) - allocated).toFixed(3)));
-      const ids = storeIdsForName(it.issueStore) || { storeSubOutletId: 0, storeSubLocationId: 0 };
-      return {
-        ...it,
-        storeSplits: [
-          ...base,
-          {
-            id: 0,
-            allocatedIssueQty: remaining,
-            availableQtySnapshot: 0,
-            remarks: '',
-            storeOrganizationId: Number(organizationId || 0),
-            storeType: 'STORE',
-            storeName: it.issueStore,
-            ...ids,
-            brandId: null,
-            brandName: '',
-          },
-        ],
-      };
-    });
-  };
-
-  const handleRemoveStoreSplit = (itemId, splitIdx) => {
-    if (splitIdx === 0) return;
-    updateIngredientById(itemId, (it) => ({
-      ...it,
-      storeSplits: (it.storeSplits || []).filter((_, i) => i !== splitIdx),
-    }));
   };
 
   const handleRecipeAllocationChange = (itemId, raIdx, patch) =>
@@ -1318,19 +1201,6 @@ export const MaterialSourcing = () => {
   const validateBrandAllocations = () => {
     for (const ing of ingredients) {
       const name = ing.ingredient || ing.rawMaterialName || 'Ingredient';
-      const splits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
-      if (findDuplicateSplitPair(ing, splits) >= 0) {
-        return `${name}: the same store and brand is allocated more than once.`;
-      }
-      if (splits.length > 1) {
-        const sum = Number(
-          splits.reduce((acc, sp) => acc + Number(sp.allocatedIssueQty || 0), 0).toFixed(3)
-        );
-        const issue = Number(Number(ing.issueQty || 0).toFixed(3));
-        if (Math.abs(sum - issue) > 1e-6) {
-          return `${name}: store/brand allocation total (${sum}) must equal issue qty (${issue}).`;
-        }
-      }
       const ras = Array.isArray(ing.recipeAllocations) ? ing.recipeAllocations : [];
       for (let i = 0; i < ras.length; i += 1) {
         const ra = ras[i];
@@ -1718,16 +1588,9 @@ export const MaterialSourcing = () => {
   };
 
   const renderBrandPanel = (item, overAllocations) => {
-    const splits = Array.isArray(item.storeSplits) ? item.storeSplits : [];
     const recipeAllocations = Array.isArray(item.recipeAllocations) ? item.recipeAllocations : [];
     const brandStocks = Array.isArray(item.availableBrandStocks) ? item.availableBrandStocks : [];
     const rawMaterialId = Number(item.rawMaterialId || 0);
-    const allocatedSum = Number(
-      splits.reduce((acc, sp) => acc + splitRowQty(item, sp, splits), 0).toFixed(3)
-    );
-    const sumMismatch =
-      splits.length > 1 && Math.abs(allocatedSum - Number(item.issueQty || 0)) > 1e-6;
-    const seenPairs = new Set();
 
     return (
       <tr className="bg-slate-50/60">
@@ -1747,121 +1610,14 @@ export const MaterialSourcing = () => {
               </div>
             )}
 
-            {/* Store allocation: one row per (store, brand) */}
+            {/* Recipe-wise brand allocation: single brand or brand splits */}
             <div>
-              <div className="text-[11px] font-bold text-gray-700 mb-1.5">Store / Brand Allocation</div>
-              <div className="space-y-1.5">
-                {splits.map((sp, spIdx) => {
-                  const pairKey = splitPairKey(item, sp, spIdx);
-                  const isDuplicate = seenPairs.has(pairKey);
-                  seenPairs.add(pairKey);
-                  const stock = brandStockFor(item, sp.brandId);
-                  const rowStoreName = spIdx === 0 ? item.issueStore : storeNameForSplit(sp);
-                  return (
-                    <div key={spIdx} className="flex flex-wrap items-center gap-2 text-[11px]">
-                      {spIdx === 0 ? (
-                        <span className="w-36 truncate font-semibold text-gray-800" title={rowStoreName}>
-                          {rowStoreName || '—'}
-                        </span>
-                      ) : (
-                        <select
-                          value={rowStoreName}
-                          onChange={(e) => handleStoreSplitStoreChange(item.id, spIdx, e.target.value)}
-                          className="h-7 w-36 px-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-800 focus:border-[#084E92] focus:outline-none truncate cursor-pointer"
-                        >
-                          {!storeOptions.some((st) => st.name === rowStoreName) && (
-                            <option value={rowStoreName}>{rowStoreName || 'Select store'}</option>
-                          )}
-                          {storeOptions.map((st) => (
-                            <option key={st.id || st.name} value={st.name}>
-                              {st.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      <div className="w-48">
-                        <BrandDropdown
-                          rawMaterialId={rawMaterialId}
-                          outletId={Number(organizationId) || undefined}
-                          subOutletId={Number(subOutletId) || undefined}
-                          value={sp.brandId}
-                          savedBrandName={sp.brandName || ''}
-                          autoSelectDefault={spIdx === 0}
-                          hasError={isDuplicate}
-                          onChange={(brandId, brand) =>
-                            handleStoreSplitChange(item.id, spIdx, {
-                              brandId,
-                              brandName: brand?.name || '',
-                            })
-                          }
-                        />
-                      </div>
-                      {splits.length > 1 ? (
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={sp.allocatedIssueQty ?? ''}
-                          onWheel={(e) => e.currentTarget.blur()}
-                          onChange={(e) =>
-                            handleStoreSplitChange(item.id, spIdx, { allocatedIssueQty: e.target.value })
-                          }
-                          className="w-20 h-7 px-2 text-[11px] border border-gray-200 rounded-lg"
-                          placeholder="Qty"
-                        />
-                      ) : (
-                        <span className="w-20 font-bold text-gray-900">{item.issueQty}</span>
-                      )}
-                      <span className="text-gray-500">
-                        Avail ({sp.brandName || readBrandName(stock) || (toBrandIdPayload(sp.brandId) ? `Brand #${toBrandIdPayload(sp.brandId)}` : 'Without Brand')}):{' '}
-                        {stock ? Number(stock.availableQty ?? 0) : brandStocks.length > 0 ? 0 : '—'} {item.baseUom}
-                      </span>
-                      {isDuplicate && (
-                        <span className="text-rose-600 font-semibold">Duplicate store + brand</span>
-                      )}
-                      {spIdx > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStoreSplit(item.id, spIdx)}
-                          className="p-1 text-red-500 hover:bg-red-50 rounded"
-                          title="Remove allocation row"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleAddStoreSplit(item.id)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00376C] hover:underline cursor-pointer"
-                >
-                  <PlusCircle size={12} /> Add store / brand row
-                </button>
-                {splits.length > 1 && (
-                  <span className={`text-[11px] ${sumMismatch ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
-                    {allocatedSum} / {item.issueQty} {item.baseUom}
-                  </span>
-                )}
-              </div>
-              {overAllocations.length > 0 && (
-                <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-amber-700">
-                  <AlertTriangle size={13} className="shrink-0 mt-px" />
-                  <span>
-                    Allocated qty exceeds available brand stock:{' '}
-                    {overAllocations.map((o) => `${o.brandName} (${o.qty} > ${o.avail})`).join(', ')}
-                  </span>
+              <div className="text-[11px] font-bold text-gray-700 mb-1.5">Recipe Brand Allocation</div>
+              {recipeAllocations.length === 0 ? (
+                <div className="text-[11px] text-gray-500">
+                  No recipe allocations available for this ingredient.
                 </div>
-              )}
-            </div>
-
-            {/* Recipe allocations: single brand or brand splits */}
-            {recipeAllocations.length > 0 && (
-              <div>
-                <div className="text-[11px] font-bold text-gray-700 mb-1.5">Recipe Brand Allocation</div>
+              ) : (
                 <div className="space-y-2">
                   {recipeAllocations.map((ra, raIdx) => {
                     const qty = recipeAllocQty(ra);
@@ -1917,8 +1673,17 @@ export const MaterialSourcing = () => {
                     );
                   })}
                 </div>
-              </div>
-            )}
+              )}
+              {overAllocations.length > 0 && (
+                <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-amber-700">
+                  <AlertTriangle size={13} className="shrink-0 mt-px" />
+                  <span>
+                    Allocated qty exceeds available brand stock:{' '}
+                    {overAllocations.map((o) => `${o.brandName} (${o.qty} > ${o.avail})`).join(', ')}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
         </td>
       </tr>
@@ -2326,7 +2091,7 @@ export const MaterialSourcing = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  title="Store / brand allocation"
+                                  title="Recipe brand allocation"
                                   onClick={() => toggleBrandPanel(item)}
                                   className={`p-1 rounded-lg transition cursor-pointer hover:bg-blue-50 ${isBrandPanelOpen ? 'text-[#084E92]' : brandOverAllocations.length > 0 ? 'text-amber-500' : 'text-gray-400 hover:text-[#084E92]'}`}
                                 >

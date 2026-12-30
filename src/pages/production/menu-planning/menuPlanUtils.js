@@ -370,11 +370,24 @@ export const buildShiftSnapshot = (recipesMap) => {
 export const getCaptainRecipeBrandKey = (cr) => String(cr?.captainRecipeId || cr?.id || 0);
 
 const hasSavedBrand = (rm) =>
-  Boolean(rm) && (rm.brandId !== undefined || Boolean(rm.brand));
+  Boolean(rm) &&
+  (rm.brandId !== undefined ||
+    Boolean(rm.brand) ||
+    (Array.isArray(rm.brandSplits) && rm.brandSplits.length > 0) ||
+    Boolean(rm.brandSplitMode));
 
 /** Builds the brand selections from saved rows (GET /menu-plan/day/get/{dayId}). */
 export const buildRawMaterialBrandMap = (item) => {
-  const toEntry = (rm) => ({ brandId: readBrandId(rm), brandName: readBrandName(rm) });
+  const toEntry = (rm) => ({
+    brandId: rm.brandId === undefined && !rm.brand ? undefined : readBrandId(rm),
+    brandName: readBrandName(rm),
+    ...(Array.isArray(rm.brandSplits) && rm.brandSplits.length > 0
+      ? { brandSplits: rm.brandSplits }
+      : {}),
+    ...(rm.brandSplitMode !== undefined
+      ? { brandSplitMode: Boolean(rm.brandSplitMode) }
+      : {}),
+  });
   const direct = {};
   (Array.isArray(item?.rawMaterials) ? item.rawMaterials : []).forEach((rm) => {
     const rmId = Number(rm?.rawMaterialId) || 0;
@@ -413,20 +426,45 @@ export const getRawMaterialBrand = (brandMap, rawMaterialId, captainRecipeKey) =
   return brandMap.direct?.[rmId];
 };
 
-/** Immutably sets (or clears, when brandId is undefined) a row's brand selection. */
-export const setRawMaterialBrand = (brandMap, { rawMaterialId, captainRecipeKey, brandId, brandName }) => {
+/** Immutably sets (or clears, when brandId is undefined and no split state) a row's brand selection. */
+export const setRawMaterialBrand = (
+  brandMap,
+  { rawMaterialId, captainRecipeKey, brandId, brandName, brandSplits, brandSplitMode }
+) => {
   const rmId = Number(rawMaterialId) || 0;
   if (!(rmId > 0)) return brandMap;
   const current = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
-  const unchanged =
-    brandId === undefined
-      ? current === undefined
-      : Boolean(current) && current.brandId === brandId && current.brandName === (brandName || '');
+  const hasSplitMeta = brandSplits !== undefined || brandSplitMode !== undefined;
+  const isClear =
+    brandId === undefined &&
+    !brandSplitMode &&
+    !(Array.isArray(brandSplits) && brandSplits.length > 0);
+  const unchanged = isClear
+    ? current === undefined
+    : !hasSplitMeta &&
+      Boolean(current) &&
+      current.brandId === brandId &&
+      current.brandName === (brandName || '');
   if (unchanged) return brandMap;
   const applyTo = (list = {}) => {
     const next = { ...list };
-    if (brandId === undefined) delete next[rmId];
-    else next[rmId] = { brandId, brandName: brandName || '' };
+    if (isClear) delete next[rmId];
+    else {
+      next[rmId] = {
+        brandId,
+        brandName: brandName || '',
+        ...(brandSplits !== undefined
+          ? { brandSplits }
+          : current?.brandSplits !== undefined
+            ? { brandSplits: current.brandSplits }
+            : {}),
+        ...(brandSplitMode !== undefined
+          ? { brandSplitMode: Boolean(brandSplitMode) }
+          : current?.brandSplitMode !== undefined
+            ? { brandSplitMode: Boolean(current.brandSplitMode) }
+            : {}),
+      };
+    }
     return next;
   };
   const base = { direct: brandMap?.direct || {}, captain: brandMap?.captain || {} };
@@ -800,6 +838,115 @@ const doesShiftHaveRecipes = (dayData, shiftObj, activeContext) => {
   return false;
 };
 
+export const validateShiftSlotItemLimits = (
+  slots = [],
+  slotRecipes = {},
+  getSlotKeyFn = defaultSlotKeyResolver
+) => {
+  for (const slot of slots || []) {
+    const slotKey = getSlotKeyFn(slot);
+    const count = Array.isArray(slotRecipes?.[slotKey]) ? slotRecipes[slotKey].length : 0;
+    const minItems = Number(slot?.minimumItems) || 0;
+    const maxItems = Number(slot?.maximumItems) || 0;
+    const label =
+      slot?.slotName ||
+      slot?.kitchenMenuCategoryName ||
+      slot?.mealSlotName ||
+      'Category';
+
+    if (maxItems > 0 && count > maxItems) {
+      return {
+        valid: false,
+        message: `"${label}" allows a maximum of ${maxItems} recipe${maxItems > 1 ? 's' : ''} (currently ${count}).`,
+      };
+    }
+    if (minItems > 0 && count < minItems) {
+      return {
+        valid: false,
+        message: `"${label}" requires at least ${minItems} recipe${minItems > 1 ? 's' : ''} (currently ${count}).`,
+      };
+    }
+  }
+  return { valid: true };
+};
+
+const countDaySlotRecipes = (dayData, shiftObj, slot) => {
+  const dayItems = Array.isArray(dayData?.items) ? dayData.items : [];
+  const shiftMealTypeId = Number(shiftObj?.mealTypeId || 0);
+  const currentShiftDayItems = dayItems.filter(
+    (item) => Number(item?.mealTypeId) === shiftMealTypeId
+  );
+
+  const matchingFromDayItems = currentShiftDayItems.filter((it) => {
+    if (slot?.mealStructureDetailId && Number(slot.mealStructureDetailId) > 0) {
+      return Number(it?.mealStructureDetailId) === Number(slot.mealStructureDetailId);
+    }
+    if (slot?.daySlotId && Number(slot.daySlotId) > 0) {
+      return Number(it?.daySlotId) === Number(slot.daySlotId);
+    }
+    if (slot?.kitchenMenuCategoryId) {
+      return (
+        !(Number(it?.mealStructureDetailId) > 0) &&
+        Number(it?.kitchenMenuCategoryId || it?.recipeCategoryId) ===
+          Number(slot.kitchenMenuCategoryId)
+      );
+    }
+    return false;
+  });
+
+  if (matchingFromDayItems.length > 0) {
+    const seen = new Set();
+    return matchingFromDayItems.filter((r) => {
+      const kId = Number(r?.kitchenMenuItemId || r?.id);
+      if (seen.has(kId)) return false;
+      seen.add(kId);
+      return true;
+    }).length;
+  }
+
+  if (Array.isArray(slot?.recipes) && slot.recipes.length > 0) return slot.recipes.length;
+  if (Array.isArray(slot?.items) && slot.items.length > 0) return slot.items.length;
+  return Number(slot?.recipesCount ?? slot?.itemsCount ?? 0) || 0;
+};
+
+const getShiftSlotLimitError = (dayData, shiftObj, activeContext) => {
+  if (
+    activeContext &&
+    Number(dayData?.id || 0) > 0 &&
+    Number(dayData?.id) === Number(activeContext.activeDayId) &&
+    Number(shiftObj?.mealTypeId || 0) === Number(activeContext.activeMealTypeId)
+  ) {
+    const check = validateShiftSlotItemLimits(
+      activeContext.activeShiftSlots,
+      activeContext.slotRecipes,
+      activeContext.getSlotKeyFn
+    );
+    return check.valid ? null : check.message;
+  }
+
+  const slots = Array.isArray(shiftObj?.slots) ? shiftObj.slots : [];
+  for (const slot of slots) {
+    const minItems = Number(slot?.minimumItems) || 0;
+    const maxItems = Number(slot?.maximumItems) || 0;
+    if (minItems <= 0 && maxItems <= 0) continue;
+
+    const count = countDaySlotRecipes(dayData, shiftObj, slot);
+    const label =
+      slot?.slotName ||
+      slot?.kitchenMenuCategoryName ||
+      slot?.mealSlotName ||
+      'Category';
+
+    if (maxItems > 0 && count > maxItems) {
+      return `"${label}" allows a maximum of ${maxItems} recipe${maxItems > 1 ? 's' : ''} (currently ${count}).`;
+    }
+    if (minItems > 0 && count < minItems) {
+      return `"${label}" requires at least ${minItems} recipe${minItems > 1 ? 's' : ''} (currently ${count}).`;
+    }
+  }
+  return null;
+};
+
 /**
  * Validates that every shift being approved (SHIFT, selected DAYS, or whole PLAN)
  * has at least one recipe configured before allowing approval.
@@ -827,7 +974,7 @@ export const validateMenuPlanApprovalRecipes = async ({
         message: `Cannot approve ${shiftName} shift without a recipe. Please add at least one recipe before approving.`,
       };
     }
-    return { valid: true };
+    return validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKeyFn);
   }
 
   const targetDays =
@@ -863,6 +1010,9 @@ export const validateMenuPlanApprovalRecipes = async ({
         if (dId > 0 && dId === Number(activeDay?.id)) {
           return { dayData: activeDay, idx };
         }
+        if (Array.isArray(d?.shifts) && d.shifts.length > 0) {
+          return { dayData: d, idx };
+        }
         if (dId > 0 && typeof fetchDayById === 'function') {
           const res = await fetchDayById(dId);
           const fetched = res?.data?.data ?? res?.data;
@@ -882,6 +1032,7 @@ export const validateMenuPlanApprovalRecipes = async ({
   }
 
   const missingShifts = [];
+  const slotLimitErrors = [];
   let validRecipeShiftCount = 0;
 
   for (const { dayData, idx } of hydratedDays) {
@@ -906,6 +1057,10 @@ export const validateMenuPlanApprovalRecipes = async ({
     for (const shiftObj of activeShifts) {
       if (doesShiftHaveRecipes(dayData, shiftObj, activeContext)) {
         validRecipeShiftCount += 1;
+        const limitErr = getShiftSlotLimitError(dayData, shiftObj, activeContext);
+        if (limitErr) {
+          slotLimitErrors.push(`${dayLabel} – ${shiftObj?.mealTypeName || 'Shift'}: ${limitErr}`);
+        }
       } else {
         missingShifts.push(`${dayLabel} – ${shiftObj?.mealTypeName || 'Shift'}`);
       }
@@ -919,6 +1074,13 @@ export const validateMenuPlanApprovalRecipes = async ({
     return {
       valid: false,
       message: `Cannot approve ${targetLabel} because ${preview}${extra} has no recipe. Every shift must have at least one recipe before approval.`,
+    };
+  }
+
+  if (slotLimitErrors.length > 0) {
+    return {
+      valid: false,
+      message: slotLimitErrors[0],
     };
   }
 

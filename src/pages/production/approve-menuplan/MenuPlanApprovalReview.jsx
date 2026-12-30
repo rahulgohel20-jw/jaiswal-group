@@ -89,6 +89,7 @@ import {
   resolveRawMaterialUnitIdBySymbol,
   setRawMaterialBrand,
   validateMenuPlanApprovalRecipes,
+  validateShiftSlotItemLimits,
 } from '../menu-planning/menuPlanUtils';
 
 const EMPTY_ARRAY = [];
@@ -612,33 +613,50 @@ const MenuPlanApprovalReviewContent = () => {
     ]
   );
 
-  // Fetch specific day schedule & shifts
-  const loadDayData = useCallback(async (dayId) => {
-    if (!dayId) return;
-    setLoadingDaySchedule(true);
-    try {
-      const res = await getMenuPlanDayById(dayId);
-      const dayData = res?.data?.data ?? res?.data;
-
-      if (dayData) {
-        setActiveDayData(dayData);
-        if (Array.isArray(dayData.shifts) && dayData.shifts.length > 0) {
-          setSelectedMealTypeId((prev) => {
-            const exists = dayData.shifts.some(
-              (s) => String(s.mealTypeId) === String(prev)
-            );
-            return exists ? prev : String(dayData.shifts[0].mealTypeId);
-          });
-        } else {
-          setSelectedMealTypeId('');
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load day schedule:', err);
-    } finally {
-      setLoadingDaySchedule(false);
+  const applyDayData = useCallback((dayData) => {
+    if (!dayData) return;
+    setActiveDayData(dayData);
+    if (Array.isArray(dayData.shifts) && dayData.shifts.length > 0) {
+      setSelectedMealTypeId((prev) => {
+        const exists = dayData.shifts.some(
+          (s) => String(s.mealTypeId) === String(prev)
+        );
+        return exists ? prev : String(dayData.shifts[0].mealTypeId);
+      });
+    } else {
+      setSelectedMealTypeId('');
     }
   }, []);
+
+  // Fetch specific day schedule & shifts
+  const loadDayData = useCallback(
+    async (dayId) => {
+      if (!dayId) return;
+      setLoadingDaySchedule(true);
+      try {
+        const res = await getMenuPlanDayById(dayId);
+        const dayData = res?.data?.data ?? res?.data;
+
+        if (dayData) {
+          applyDayData(dayData);
+          setPlanData((prev) => {
+            if (!prev || !Array.isArray(prev.days)) return prev;
+            return {
+              ...prev,
+              days: prev.days.map((d) =>
+                Number(d.id) === Number(dayData.id) ? dayData : d
+              ),
+            };
+          });
+        }
+      } catch (err) {
+        console.error('Failed to load day schedule:', err);
+      } finally {
+        setLoadingDaySchedule(false);
+      }
+    },
+    [applyDayData]
+  );
 
   // Fetch plan details + hydrate config + load target day
   const fetchPlanDetails = useCallback(
@@ -660,7 +678,11 @@ const MenuPlanApprovalReviewContent = () => {
               ) || data.days[0];
             setSelectedDayId(targetDay.id);
             lastLoadedShiftKeyRef.current = '';
-            await loadDayData(targetDay.id);
+            if (Array.isArray(targetDay.shifts) && targetDay.shifts.length > 0) {
+              applyDayData(targetDay);
+            } else {
+              await loadDayData(targetDay.id);
+            }
           } else {
             setSelectedDayId(null);
             setActiveDayData(null);
@@ -673,7 +695,7 @@ const MenuPlanApprovalReviewContent = () => {
         setLoadingPlan(false);
       }
     },
-    [hydratePlanConfig, loadDayData]
+    [hydratePlanConfig, loadDayData, applyDayData]
   );
 
   useEffect(() => {
@@ -1331,9 +1353,16 @@ const MenuPlanApprovalReviewContent = () => {
   }, [selectedSnapshotItem, allActiveItems]);
 
   const applySelectDay = (dayId) => {
+    const existingDay = (planData?.days || []).find(
+      (d) => Number(d.id) === Number(dayId)
+    );
     setSelectedDayId(dayId);
     lastLoadedShiftKeyRef.current = '';
-    loadDayData(dayId);
+    if (existingDay && Array.isArray(existingDay.shifts) && existingDay.shifts.length > 0) {
+      applyDayData(existingDay);
+    } else {
+      loadDayData(dayId);
+    }
   };
 
   const handleSelectDay = (dayId, targetWeekNum = null) => {
@@ -2294,6 +2323,19 @@ const MenuPlanApprovalReviewContent = () => {
   // Open BOM modal when user clicks Edit Recipes on a slot row
   const handleOpenAddForSlot = (slotDetailId) => {
     const existingInSlot = slotRecipes[slotDetailId] || [];
+    const matchedSlot = activeShiftSlots.find((s) => getSlotKey(s) === String(slotDetailId));
+    const maxItems = Number(matchedSlot?.maximumItems) || 0;
+    if (maxItems > 0 && existingInSlot.length >= maxItems) {
+      const label =
+        matchedSlot?.slotName ||
+        matchedSlot?.kitchenMenuCategoryName ||
+        matchedSlot?.mealSlotName ||
+        'Category';
+      notify.warning(
+        `Maximum ${maxItems} recipe${maxItems > 1 ? 's' : ''} allowed for "${label}".`
+      );
+      return;
+    }
     setModalMode('add');
     setModalPreselectedSlotId(slotDetailId);
     setModalInitialItemIds([]);
@@ -2830,6 +2872,11 @@ const MenuPlanApprovalReviewContent = () => {
       notify.warning('No active day or shift selected.');
       return;
     }
+    const limitCheck = validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKey);
+    if (!limitCheck.valid) {
+      notify.warning(limitCheck.message);
+      return;
+    }
     if (!validateShiftDestinationAllocations()) return;
 
     setSavingShift(true);
@@ -2863,6 +2910,11 @@ const MenuPlanApprovalReviewContent = () => {
   const handleSaveDraftAndContinue = async () => {
     if (!activeDay || !activeShift) {
       handleContinueWithoutSave();
+      return;
+    }
+    const limitCheck = validateShiftSlotItemLimits(activeShiftSlots, slotRecipes, getSlotKey);
+    if (!limitCheck.valid) {
+      notify.warning(limitCheck.message);
       return;
     }
     if (!validateShiftDestinationAllocations()) return;
@@ -4664,6 +4716,7 @@ const MenuPlanApprovalReviewContent = () => {
           initialSelectedItems={modalInitialSelectedItems}
           mode={modalMode}
           excludeMenuItemIds={modalExcludeItemIds}
+          existingSlotItemCount={(slotRecipes[modalPreselectedSlotId] || EMPTY_ARRAY).length}
         />
 
         <AddStructureCategoryModal
@@ -4694,6 +4747,22 @@ const MenuPlanApprovalReviewContent = () => {
           onUpdateRecipeRawMaterials={handleUpdateRecipeRawMaterials}
           showBrand
           onUpdateRawMaterialBrand={handleUpdateRawMaterialBrand}
+          onTargetPaxChange={(val) => {
+            if (!activeSnapshotItem) return;
+            const matchSlotKey = Object.keys(slotRecipes || {}).find((sKey) =>
+              (slotRecipes[sKey] || []).some(
+                (it) => it.rowKey === activeSnapshotItem.rowKey
+              )
+            );
+            if (matchSlotKey) {
+              handleActualPaxChange(
+                matchSlotKey,
+                activeSnapshotItem.rowKey,
+                val,
+                activeSnapshotItem
+              );
+            }
+          }}
         />
 
         {/* Decision Confirmation Modal */}

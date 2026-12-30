@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -12,7 +12,6 @@ import {
   Eye,
   FilePlus2,
   History,
-  Printer,
   Send,
   SquarePen,
   Trash2,
@@ -28,7 +27,6 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { DataGrid } from '@/components/ui/data-grid';
 import { DataGridColumnHeader } from '@/components/ui/data-grid-column-header';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
@@ -49,7 +47,6 @@ import { formatCurrency } from '@/pages/purchase-order-requests/utils/taxUtils';
 import {
   cancelJobWorkOrder,
   deleteJobWorkOrder,
-  downloadJobWorkOrderPdf,
   getJobWorkOrdersPaginated,
   issueJobWorkOrder,
   markJobWorkOrderReturned,
@@ -58,7 +55,6 @@ import {
   getJwoStatusMeta,
   JWO_STATUS,
   JWO_STATUS_OPTIONS,
-  openBlobPdf,
 } from './jobWorkUtils';
 
 const StatCard = ({ icon, iconBg, iconFg, label, value }) => (
@@ -218,18 +214,6 @@ const JobWorkOrderList = () => {
     }
   };
 
-  const handlePrintPdf = async (row) => {
-    setActionLoadingId(row.id);
-    try {
-      const res = await downloadJobWorkOrderPdf(row.id);
-      openBlobPdf(res.data, `${row.jwoNumber || `JWO-${row.id}`}.pdf`);
-    } catch (err) {
-      notify.error(getApiErrorMessage(err, 'Failed to download JWO PDF.'));
-    } finally {
-      setActionLoadingId(null);
-    }
-  };
-
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleteSaving(true);
@@ -264,32 +248,32 @@ const JobWorkOrderList = () => {
       {
         id: 'jwoNumber',
         accessorKey: 'jwoNumber',
-        size: 155,
+        size: 130,
         header: ({ column }) => <DataGridColumnHeader column={column} title="JWO Number" />,
         cell: ({ row }) => (
-          <div className="whitespace-nowrap">
-            <CodeCell
-              code={row.original.jwoNumber}
-              onClick={() => navigate(`/assets/job-work-orders/view/${row.original.id}`)}
-            />
-          </div>
+          <CodeCell
+            code={row.original.jwoNumber}
+            maxWidth="max-w-[130px]"
+            className="text-xs"
+            onClick={() => navigate(`/assets/job-work-orders/view/${row.original.id}`)}
+          />
         ),
       },
       {
         id: 'jwoDate',
         accessorKey: 'jwoDate',
-        size: 110,
+        size: 90,
         header: ({ column }) => <DataGridColumnHeader column={column} title="JWO Date" />,
         cell: ({ row }) => <span className="text-xs text-gray-700 whitespace-nowrap">{row.original.jwoDate || '—'}</span>,
       },
       {
         id: 'assetName',
         accessorKey: 'assetName',
-        size: 210,
+        size: 165,
         enableSorting: false,
         header: 'Asset',
         cell: ({ row }) => (
-          <div className="min-w-[180px] max-w-[220px]">
+          <div className="min-w-0 max-w-[165px]">
             <p className="text-xs font-semibold text-gray-900 truncate" title={row.original.assetName}>
               {row.original.assetName || '—'}
             </p>
@@ -302,11 +286,11 @@ const JobWorkOrderList = () => {
       {
         id: 'subOutletName',
         accessorKey: 'subOutletName',
-        size: 150,
+        size: 110,
         enableSorting: false,
         header: 'Site / Unit',
         cell: ({ row }) => (
-          <span className="text-xs text-gray-700 whitespace-nowrap block max-w-[150px] truncate" title={row.original.subOutletName || row.original.organizationName}>
+          <span className="text-xs text-gray-700 block max-w-[110px] truncate" title={row.original.subOutletName || row.original.organizationName}>
             {row.original.subOutletName || row.original.organizationName || '—'}
           </span>
         ),
@@ -314,31 +298,19 @@ const JobWorkOrderList = () => {
       {
         id: 'vendorName',
         accessorKey: 'vendorName',
-        size: 160,
+        size: 120,
         enableSorting: false,
         header: 'Supplier',
         cell: ({ row }) => (
-          <span className="text-xs font-medium text-gray-800 whitespace-nowrap block max-w-[160px] truncate" title={row.original.vendorName}>
+          <span className="text-xs font-medium text-gray-800 block max-w-[120px] truncate" title={row.original.vendorName}>
             {row.original.vendorName || '—'}
-          </span>
-        ),
-      },
-      {
-        id: 'faultDescription',
-        accessorKey: 'faultDescription',
-        size: 200,
-        enableSorting: false,
-        header: 'Fault Description',
-        cell: ({ row }) => (
-          <span className="text-xs text-gray-600 line-clamp-2 min-w-[160px] max-w-[220px]" title={row.original.faultDescription}>
-            {row.original.faultDescription || '—'}
           </span>
         ),
       },
       {
         id: 'expectedReturnDate',
         accessorKey: 'expectedReturnDate',
-        size: 145,
+        size: 115,
         enableSorting: false,
         header: 'Return Date',
         cell: ({ row }) => (
@@ -359,45 +331,15 @@ const JobWorkOrderList = () => {
         cell: ({ row }) => {
           const meta = getJwoStatusMeta(row.original.status);
           return (
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${meta.badge}`}>
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dot}`} />
+            <span className={`text-xs font-semibold whitespace-nowrap ${meta.text}`}>
               {meta.label}
             </span>
           );
         },
       },
       {
-        id: 'purchaseCode',
-        accessorKey: 'purchaseCode',
-        size: 145,
-        enableSorting: false,
-        header: 'Purchase Invoice',
-        cell: ({ row }) =>
-          row.original.manualPurchaseId ? (
-            <Link
-              to={`/purchase/manual-purchase/view/${row.original.manualPurchaseId}`}
-              className="text-xs font-semibold text-[#084E92] hover:underline whitespace-nowrap"
-            >
-              {row.original.purchaseCode}
-            </Link>
-          ) : (
-            <span className="text-xs text-gray-400 whitespace-nowrap">Pending</span>
-          ),
-      },
-      {
-        id: 'repairCost',
-        accessorKey: 'repairCost',
-        size: 120,
-        header: ({ column }) => <DataGridColumnHeader column={column} title="Repair Cost" />,
-        cell: ({ row }) => (
-          <span className="text-xs font-semibold text-gray-900 whitespace-nowrap">
-            {Number(row.original.repairCost || 0) > 0 ? formatCurrency(row.original.repairCost) : '—'}
-          </span>
-        ),
-      },
-      {
         id: 'actions',
-        size: 170,
+        size: 150,
         enableSorting: false,
         header: 'Actions',
         cell: ({ row }) => {
@@ -463,15 +405,6 @@ const JobWorkOrderList = () => {
                   <CheckCircle2 size={15} />
                 </button>
               )}
-              <button
-                type="button"
-                disabled={busy}
-                title="Print / Download JWO PDF"
-                onClick={() => handlePrintPdf(r)}
-                className="p-1.5 rounded-lg text-gray-600 hover:text-[#084E92] hover:bg-gray-100"
-              >
-                <Printer size={15} />
-              </button>
               {(isDraft || isIssued) && !r.manualPurchaseId && canEdit && (
                 <button
                   type="button"
@@ -521,7 +454,7 @@ const JobWorkOrderList = () => {
       <div className="pt-2 pb-6 space-y-4">
         <PageHeader
           title="Job Work Orders"
-          description="Manage asset repairs sent to external suppliers and track return status"
+          description=''
           actions={
             <div className="flex items-center gap-2 flex-wrap">
               <HeaderActionButton
@@ -629,12 +562,14 @@ const JobWorkOrderList = () => {
           </div>
         </div>
 
-        <DataGrid table={table} recordCount={pageInfo.totalElements} isLoading={loading}>
+        <DataGrid
+          table={table}
+          recordCount={pageInfo.totalElements}
+          isLoading={loading}
+          tableLayout={{ dense: true }}
+        >
           <CardTable>
-            <ScrollArea className="w-full">
-              <DataGridTable />
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <DataGridTable />
           </CardTable>
           <CardFooter className="border-t border-[#E2E8F0] px-4 py-3">
             <DataGridPagination />
