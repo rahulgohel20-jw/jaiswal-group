@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Calendar, CheckSquare, Plus, Trash2 } from 'lucide-react';
 import { notify } from '@/utils/toast';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -104,6 +104,10 @@ const OpbStockCreateRequest = () => {
     const itemsSearchTimerRef = useRef(null);
     const itemsCacheRef = useRef(new Map());
     const [selectedItems, setSelectedItems] = useState([]);
+    const [checkedRowIds, setCheckedRowIds] = useState([]);
+    const [bulkQty, setBulkQty] = useState('');
+    const [bulkPrice, setBulkPrice] = useState('');
+    const [bulkExpiryDate, setBulkExpiryDate] = useState('');
     const [saving, setSaving] = useState(false);
 
     const isFinishedFoodMode = activeItemType === ITEM_TYPE_FINISHED_FOOD;
@@ -627,6 +631,84 @@ const OpbStockCreateRequest = () => {
 
     const handleDeleteItem = (rowId) => {
         setSelectedItems((prev) => prev.filter((row) => row.rowId !== rowId));
+        setCheckedRowIds((prev) => prev.filter((id) => id !== rowId));
+    };
+
+    const validCheckedRowIds = useMemo(() => {
+        const existingRowIds = new Set(selectedItems.map((r) => r.rowId));
+        return checkedRowIds.filter((id) => existingRowIds.has(id));
+    }, [checkedRowIds, selectedItems]);
+
+    const checkedRowIdSet = useMemo(
+        () => new Set(validCheckedRowIds),
+        [validCheckedRowIds]
+    );
+
+    const isAllRowsSelected =
+        selectedItems.length > 0 && validCheckedRowIds.length === selectedItems.length;
+    const isSomeRowsSelected =
+        validCheckedRowIds.length > 0 && validCheckedRowIds.length < selectedItems.length;
+
+    const handleToggleSelectAllRows = (checked) => {
+        if (checked) {
+            setCheckedRowIds(selectedItems.map((r) => r.rowId));
+        } else {
+            setCheckedRowIds([]);
+        }
+    };
+
+    const handleToggleRowSelection = (rowId) => {
+        setCheckedRowIds((prev) =>
+            prev.includes(rowId) ? prev.filter((id) => id !== rowId) : [...prev, rowId]
+        );
+    };
+
+    const handleApplyBulkValues = (scope) => {
+        if (selectedItems.length === 0) {
+            notify.warning('Add at least one item first.');
+            return;
+        }
+        if (scope === 'selected' && validCheckedRowIds.length === 0) {
+            notify.warning('Select at least one row or use Apply to All.');
+            return;
+        }
+
+        const hasQty = bulkQty !== '';
+        const hasPrice = bulkPrice !== '';
+        const hasExpiry = bulkExpiryDate !== '';
+
+        if (!hasQty && !hasPrice && !hasExpiry) {
+            notify.warning('Enter OPB Qty, Price, or Expiry Date to apply.');
+            return;
+        }
+
+        const applyToAll = scope === 'all' || isAllRowsSelected;
+        const nextQty = hasQty ? sanitizeNonNegative(bulkQty) : null;
+        const nextPrice = hasPrice ? sanitizeNonNegative(bulkPrice) : null;
+
+        setSelectedItems((prev) =>
+            prev.map((row) => {
+                if (!applyToAll && !checkedRowIdSet.has(row.rowId)) {
+                    return row;
+                }
+                return {
+                    ...row,
+                    ...(hasQty ? { opb: nextQty } : {}),
+                    ...(hasPrice ? { price: nextPrice } : {}),
+                    ...(hasExpiry ? { expiryDate: bulkExpiryDate } : {}),
+                };
+            })
+        );
+
+        const updatedFields = [
+            hasQty ? 'OPB Qty' : null,
+            hasPrice ? 'Price' : null,
+            hasExpiry ? 'Expiry Date' : null,
+        ].filter(Boolean);
+        const count = applyToAll ? selectedItems.length : validCheckedRowIds.length;
+        notify.success(
+            `Updated ${updatedFields.join(', ')} for ${count} ${count === 1 ? 'item' : 'items'}.`
+        );
     };
 
     const handleCancel = () => {
@@ -939,12 +1021,116 @@ const OpbStockCreateRequest = () => {
                 </div>
 
                 <div className="bg-white border border-[#E2E8F0] rounded-2xl mt-4 overflow-hidden">
-                
-                    <div className="w-full overflow-x-hidden">
+                    {selectedItems.length > 0 && (
+                        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-end justify-between gap-3">
+                            <div className="flex flex-wrap items-end gap-3">
+                                <label className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border border-[#C3C6D1] bg-white text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={isAllRowsSelected}
+                                        ref={(el) => {
+                                            if (el) el.indeterminate = isSomeRowsSelected;
+                                        }}
+                                        onChange={(e) => handleToggleSelectAllRows(e.target.checked)}
+                                        className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer"
+                                    />
+                                    <span>
+                                        Select All ({validCheckedRowIds.length}/{selectedItems.length})
+                                    </span>
+                                </label>
+
+                                <div>
+                                    <label className="text-[11px] font-semibold text-gray-600 block mb-1">
+                                        Set OPB Qty
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={bulkQty}
+                                        onKeyDown={blockNegativeKeys}
+                                        onWheel={(e) => e.currentTarget.blur()}
+                                        onChange={(e) => setBulkQty(sanitizeNonNegative(e.target.value))}
+                                        placeholder="Qty"
+                                        className="w-24 h-8 bg-white border border-[#C3C6D1] rounded-lg px-2.5 text-xs outline-none focus:border-[#084E92]"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-[11px] font-semibold text-gray-600 block mb-1">
+                                        Set Price (₹)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={bulkPrice}
+                                        onKeyDown={blockNegativeKeys}
+                                        onWheel={(e) => e.currentTarget.blur()}
+                                        onChange={(e) => setBulkPrice(sanitizeNonNegative(e.target.value))}
+                                        placeholder="Price"
+                                        className="w-24 h-8 bg-white border border-[#C3C6D1] rounded-lg px-2.5 text-xs outline-none focus:border-[#084E92]"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-[11px] font-semibold text-gray-600 block mb-1">
+                                        Set Expiry Date
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={bulkExpiryDate}
+                                        onChange={(e) => setBulkExpiryDate(e.target.value)}
+                                        className="w-36 h-8 bg-white border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none text-gray-700 focus:border-[#084E92]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => handleApplyBulkValues('selected')}
+                                    disabled={validCheckedRowIds.length === 0}
+                                    title={
+                                        validCheckedRowIds.length === 0
+                                            ? 'Select rows in the table first'
+                                            : `Apply entered values to ${validCheckedRowIds.length} selected row(s)`
+                                    }
+                                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#084E92] bg-white text-[#084E92] hover:bg-blue-50 text-xs font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                >
+                                    <CheckSquare size={13} />
+                                    <span>
+                                        Apply to Selected ({validCheckedRowIds.length})
+                                    </span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleApplyBulkValues('all')}
+                                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#084E92] text-white hover:bg-[#063c70] text-xs font-semibold transition cursor-pointer"
+                                >
+                                    <span>Apply to All ({selectedItems.length})</span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="w-full overflow-x-auto">
                         <table className="w-full text-xs">
                             <thead>
                                 <tr className="text-gray-500 text-[11px] border-b border-[#E2E8F0] bg-[#F8FAFC]">
-                                    <th className="pl-4 pr-2 py-2.5 text-left font-semibold whitespace-nowrap">
+                                    <th className="pl-3 pr-1 py-2.5 w-8 text-center">
+                                        <input
+                                            type="checkbox"
+                                            checked={isAllRowsSelected}
+                                            disabled={selectedItems.length === 0}
+                                            ref={(el) => {
+                                                if (el) el.indeterminate = isSomeRowsSelected;
+                                            }}
+                                            onChange={(e) => handleToggleSelectAllRows(e.target.checked)}
+                                            title="Select all items"
+                                            className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                        />
+                                    </th>
+                                    <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Category
                                     </th>
                                     <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
@@ -968,7 +1154,7 @@ const OpbStockCreateRequest = () => {
                                     <th className="px-2 py-2.5 text-left font-semibold whitespace-nowrap">
                                         Batch Number
                                     </th>
-                                    <th className="pl-2 pr-4 py-2.5 text-center font-semibold whitespace-nowrap">
+                                    <th className="pl-2 pr-3 py-2.5 text-center font-semibold whitespace-nowrap">
                                         Action
                                     </th>
                                 </tr>
@@ -978,7 +1164,7 @@ const OpbStockCreateRequest = () => {
                                 {selectedItems.length === 0 ? (
                                     <tr>
                                         <td
-                                            colSpan={9}
+                                            colSpan={10}
                                             className="px-6 py-8 text-center text-gray-400 text-sm"
                                         >
                                             No items selected yet — search and add items above.
@@ -987,6 +1173,7 @@ const OpbStockCreateRequest = () => {
                                 ) : (
                                     selectedItems.map((row) => {
                                         const isFinishedRow = row.itemType === ITEM_TYPE_FINISHED_FOOD;
+                                        const isRowChecked = checkedRowIdSet.has(row.rowId);
                                         const rowUnitOptions =
                                             row.allowedUnits?.length
                                                 ? row.allowedUnits
@@ -999,171 +1186,179 @@ const OpbStockCreateRequest = () => {
                                         return (
                                         <tr
                                             key={row.rowId}
-                                            className="border-t border-[#F1F5F9]"
+                                            className={`border-t border-[#F1F5F9] ${isRowChecked ? 'bg-blue-50/30' : ''}`}
                                         >
-                                            <td className="pl-4 pr-2 py-2.5 text-gray-700 leading-tight max-w-[95px]">
+                                            <td className="pl-3 pr-1 py-2.5 text-center">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isRowChecked}
+                                                    onChange={() => handleToggleRowSelection(row.rowId)}
+                                                    aria-label={`Select ${row.itemName || 'item'}`}
+                                                    className="w-3.5 h-3.5 accent-[#084E92] rounded cursor-pointer"
+                                                />
+                                            </td>
+                                            <td className="px-2 py-2.5 text-gray-700 leading-tight max-w-[95px]">
                                                 {row.category || '-'}
                                             </td>
 
-                                            <td className="px-2 py-2.5 text-[#084E92] font-medium whitespace-nowrap">
-                                                <div className="whitespace-nowrap">{row.itemName}</div>
-                                                <span
-                                                    className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
-                                                        isFinishedRow
+                                                <td className="px-2 py-2.5 text-[#084E92] font-medium whitespace-nowrap">
+                                                    <div className="whitespace-nowrap">{row.itemName}</div>
+                                                    <span
+                                                        className={`inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${isFinishedRow
                                                             ? 'bg-emerald-50 text-emerald-700'
                                                             : 'bg-blue-50 text-[#084E92]'
-                                                    }`}
-                                                >
-                                                    {isFinishedRow ? 'Finished Food' : 'Raw Material'}
-                                                </span>
-                                            </td>
+                                                            }`}
+                                                    >
+                                                        {isFinishedRow ? 'Finished Food' : 'Raw Material'}
+                                                    </span>
+                                                </td>
 
-                                            <td className="px-2 py-2.5 min-w-[140px] w-[140px]">
-                                                {isFinishedRow ? (
-                                                    <span className="text-xs text-gray-400">N/A</span>
-                                                ) : (
-                                                    <BrandDropdown
-                                                        rawMaterialId={row.itemId}
-                                                        outletId={Number(outlet || effectiveOutletId) || undefined}
-                                                        subOutletId={Number(subOutlet) || undefined}
-                                                        value={row.brandId}
-                                                        savedBrandName={row.brandName}
-                                                        className="h-8 !px-2.5 !pr-10 !text-xs"
-                                                        onChange={(brandId, brand) =>
-                                                            setSelectedItems((prev) =>
-                                                                prev.map((r) =>
-                                                                    r.rowId === row.rowId
-                                                                        ? { ...r, brandId, brandName: brand?.name || '' }
-                                                                        : r
+                                                <td className="px-2 py-2.5 min-w-[140px] w-[140px]">
+                                                    {isFinishedRow ? (
+                                                        <span className="text-xs text-gray-400">N/A</span>
+                                                    ) : (
+                                                        <BrandDropdown
+                                                            rawMaterialId={row.itemId}
+                                                            outletId={Number(outlet || effectiveOutletId) || undefined}
+                                                            subOutletId={Number(subOutlet) || undefined}
+                                                            value={row.brandId}
+                                                            savedBrandName={row.brandName}
+                                                            className="h-8 !px-2.5 !pr-10 !text-xs"
+                                                            onChange={(brandId, brand) =>
+                                                                setSelectedItems((prev) =>
+                                                                    prev.map((r) =>
+                                                                        r.rowId === row.rowId
+                                                                            ? { ...r, brandId, brandName: brand?.name || '' }
+                                                                            : r
+                                                                    )
                                                                 )
+                                                            }
+                                                        />
+                                                    )}
+                                                </td>
+
+                                                <td className="px-2 py-2.5">
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        value={row.opb}
+                                                        onKeyDown={blockNegativeKeys}
+                                                        onWheel={e => e.currentTarget.blur()}
+                                                        onChange={(e) =>
+                                                            updateItemField(
+                                                                row.rowId,
+                                                                'opb',
+                                                                e.target.value
                                                             )
                                                         }
+                                                        className="w-14 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
                                                     />
-                                                )}
-                                            </td>
+                                                </td>
 
-                                            <td className="px-2 py-2.5">
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    value={row.opb}
-                                                    onKeyDown={blockNegativeKeys}
-                                                    onWheel={e => e.currentTarget.blur()}
-                                                    onChange={(e) =>
-                                                        updateItemField(
-                                                            row.rowId,
-                                                            'opb',
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    className="w-14 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
-                                                />
-                                            </td>
+                                                <td className="px-2 py-2.5">
+                                                    <Select
+                                                        value={row.unit || undefined}
+                                                        onValueChange={(value) => {
+                                                            setSelectedItems((prev) =>
+                                                                prev.map((r) => {
+                                                                    if (r.rowId !== row.rowId) {
+                                                                        return r;
+                                                                    }
 
-                                            <td className="px-2 py-2.5">
-                                                <Select
-                                                    value={row.unit || undefined}
-                                                    onValueChange={(value) => {
-                                                        setSelectedItems((prev) =>
-                                                            prev.map((r) => {
-                                                                if (r.rowId !== row.rowId) {
-                                                                    return r;
-                                                                }
+                                                                    const selectedUnit = rowUnitOptions.find(
+                                                                        (u) => u.name === value
+                                                                    );
 
-                                                                const selectedUnit = rowUnitOptions.find(
-                                                                    (u) => u.name === value
-                                                                );
+                                                                    return {
+                                                                        ...r,
+                                                                        unit: value,
+                                                                        unitId:
+                                                                            selectedUnit?.id ??
+                                                                            r.unitId,
+                                                                    };
+                                                                })
+                                                            );
+                                                        }}
+                                                    >
+                                                        <SelectTrigger className="h-8 w-20 border-[#C3C6D1] rounded-lg px-2 text-xs">
+                                                            <SelectValue placeholder="Unit" />
+                                                        </SelectTrigger>
 
-                                                                return {
-                                                                    ...r,
-                                                                    unit: value,
-                                                                    unitId:
-                                                                        selectedUnit?.id ??
-                                                                        r.unitId,
-                                                                };
-                                                            })
-                                                        );
-                                                    }}
-                                                >
-                                                    <SelectTrigger className="h-8 w-20 border-[#C3C6D1] rounded-lg px-2 text-xs">
-                                                        <SelectValue placeholder="Unit" />
-                                                    </SelectTrigger>
+                                                        <SelectContent>
+                                                            {rowUnitOptions.map((u) => (
+                                                                <SelectItem
+                                                                    key={u.id ?? u.name}
+                                                                    value={u.name}
+                                                                >
+                                                                    {u.name}
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                </td>
 
-                                                    <SelectContent>
-                                                        {rowUnitOptions.map((u) => (
-                                                            <SelectItem
-                                                                key={u.id ?? u.name}
-                                                                value={u.name}
-                                                            >
-                                                                {u.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </td>
+                                                <td className="px-2 py-2.5">
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        value={row.price}
+                                                        onKeyDown={blockNegativeKeys}
+                                                        onWheel={e => e.currentTarget.blur()}
+                                                        onChange={(e) =>
+                                                            updateItemField(
+                                                                row.rowId,
+                                                                'price',
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        className="w-16 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
+                                                    />
+                                                </td>
 
-                                            <td className="px-2 py-2.5">
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    value={row.price}
-                                                    onKeyDown={blockNegativeKeys}
-                                                    onWheel={e => e.currentTarget.blur()}
-                                                    onChange={(e) =>
-                                                        updateItemField(
-                                                            row.rowId,
-                                                            'price',
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    className="w-16 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
-                                                />
-                                            </td>
+                                                <td className="px-2 py-2.5">
+                                                    <input
+                                                        type="date"
+                                                        value={row.expiryDate}
+                                                        onChange={(e) =>
+                                                            updateItemField(
+                                                                row.rowId,
+                                                                'expiryDate',
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        className="w-[116px] h-8 border border-[#C3C6D1] rounded-lg px-1.5 text-xs outline-none text-gray-600"
+                                                    />
+                                                </td>
 
-                                            <td className="px-2 py-2.5">
-                                                <input
-                                                    type="date"
-                                                    value={row.expiryDate}
-                                                    onChange={(e) =>
-                                                        updateItemField(
-                                                            row.rowId,
-                                                            'expiryDate',
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    className="w-[116px] h-8 border border-[#C3C6D1] rounded-lg px-1.5 text-xs outline-none text-gray-600"
-                                                />
-                                            </td>
+                                                <td className="px-2 py-2.5">
+                                                    <input
+                                                        type="text"
+                                                        value={row.batchNumber}
+                                                        onChange={(e) =>
+                                                            updateItemField(
+                                                                row.rowId,
+                                                                'batchNumber',
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        placeholder="BAT-XXX"
+                                                        className="w-20 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
+                                                    />
+                                                </td>
 
-                                            <td className="px-2 py-2.5">
-                                                <input
-                                                    type="text"
-                                                    value={row.batchNumber}
-                                                    onChange={(e) =>
-                                                        updateItemField(
-                                                            row.rowId,
-                                                            'batchNumber',
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    placeholder="BAT-XXX"
-                                                    className="w-20 h-8 border border-[#C3C6D1] rounded-lg px-2 text-xs outline-none"
-                                                />
-                                            </td>
-
-                                            <td className="pl-2 pr-4 py-2.5 text-center">
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleDeleteItem(row.rowId)
-                                                    }
-                                                    className="inline-flex items-center justify-center text-red-400 hover:text-red-600 cursor-pointer"
-                                                    title="Delete item"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            </td>
-                                        </tr>
+                                                <td className="pl-2 pr-4 py-2.5 text-center">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            handleDeleteItem(row.rowId)
+                                                        }
+                                                        className="inline-flex items-center justify-center text-red-400 hover:text-red-600 cursor-pointer"
+                                                        title="Delete item"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </td>
+                                            </tr>
                                         );
                                     })
                                 )}
