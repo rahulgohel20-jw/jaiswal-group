@@ -16,6 +16,7 @@
     Copy,
     Filter,
     Loader2,
+    Download,
   } from 'lucide-react';
   import { Link, useNavigate } from 'react-router';
   import { Container } from '@/components/common/container';
@@ -39,6 +40,7 @@ import { SearchBar } from '@/components/common/SearchBar';
 import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { useServerSort } from '@/hooks/useServerSort';
+import { PurchaseExportReportModal } from '../purchase-reports/PurchaseExportReportModal';
 import {
   Select,
   SelectContent,
@@ -219,6 +221,7 @@ import {
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleteSaving, setDeleteSaving] = useState(false);
+    const [reportModalOpen, setReportModalOpen] = useState(false);
 
     const loadData = useCallback(async () => {
       if (scopeLoading || scopeError) return;
@@ -510,11 +513,21 @@ import {
           <PageHeader
             title="Purchase Requisition List"
             actions={
-              canAdd && (
-                <HeaderActionButton to="/purchase-requisition/add">
-                  Create Purchase Requisition
-                </HeaderActionButton>
-              )
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#084E92]" />
+                  PR Reports
+                </button>
+                {canAdd && (
+                  <HeaderActionButton to="/purchase-requisition/add">
+                    Create Purchase Requisition
+                  </HeaderActionButton>
+                )}
+              </div>
             }
           />
 
@@ -577,6 +590,12 @@ import {
             onConfirm={confirmDelete}
             itemLabel={deleteTarget?.itemLabel}
             saving={deleteSaving}
+          />
+
+          <PurchaseExportReportModal
+            isOpen={reportModalOpen}
+            onClose={() => setReportModalOpen(false)}
+            categoryKey="PR"
           />
         </div>
       </Container>

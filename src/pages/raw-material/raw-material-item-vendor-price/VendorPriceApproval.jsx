@@ -5,6 +5,7 @@ import {
     CheckCircle2,
     ClipboardList,
     Clock,
+    Download,
     Eye,
     Loader2,
     Plus,
@@ -47,6 +48,7 @@ import { useOrgScope } from '../../../hooks/useOrgScope';
 import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import SearchableSelect from '../../../utils/SearchableSelect';
+import { PurchaseExportReportModal } from '../../purchase-reports/PurchaseExportReportModal';
 
 const STATUS_STYLES = {
     PENDING: { label: 'Pending', color: 'text-amber-600' },
@@ -134,6 +136,7 @@ const OutletsModal = ({ isOpen, onClose, rowData }) => {
 const VendorPriceApproval = () => {
     const { canAdd, canEdit, canView } = usePagePermissions('Vendor Price Approval');
     const navigate = useNavigate();
+    const [reportModalOpen, setReportModalOpen] = useState(false);
 
     const {
         loading: orgScopeLoading,
@@ -631,13 +634,23 @@ const VendorPriceApproval = () => {
                     title="Vendor Price Approval"
                     description=""
                     actions={
-                        canAdd && (
-                            <HeaderActionButton
-                                to="/material/vendor-price-association"
-                                icon={Plus}
-                                label="Associate Vendor Price"
-                            />
-                        )
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <button
+                                type="button"
+                                onClick={() => setReportModalOpen(true)}
+                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                            >
+                                <Download className="w-3.5 h-3.5 text-[#084E92]" />
+                                Rate Reports
+                            </button>
+                            {canAdd && (
+                                <HeaderActionButton
+                                    to="/material/vendor-price-association"
+                                    icon={Plus}
+                                    label="Associate Vendor Price"
+                                />
+                            )}
+                        </div>
                     }
                 />
 
@@ -759,6 +772,12 @@ const VendorPriceApproval = () => {
                 isOpen={!!viewingOutletsModal}
                 onClose={() => setViewingOutletsModal(null)}
                 rowData={viewingOutletsModal}
+            />
+
+            <PurchaseExportReportModal
+                isOpen={reportModalOpen}
+                onClose={() => setReportModalOpen(false)}
+                categoryKey="RATE"
             />
         </Container>
     );

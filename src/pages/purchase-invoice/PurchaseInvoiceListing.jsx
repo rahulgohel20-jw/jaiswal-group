@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCoreRowModel, getPaginationRowModel, useReactTable, getSortedRowModel} from '@tanstack/react-table';
-import { Calendar, ChevronDown, Eye, Loader2, RotateCcw, Search, ChevronRight, Pen, SquarePen } from 'lucide-react';
+import { Calendar, ChevronDown, Download, Eye, Loader2, RotateCcw, Search, ChevronRight, Pen, SquarePen } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -18,6 +18,7 @@ import { useOrgScope } from '../../hooks/useOrgScope';
 import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { PurchaseExportReportModal } from '../purchase-reports/PurchaseExportReportModal';
 
 const STATUS_OPTIONS = ['All Status', 'Approved', 'Draft'];
 const STATUS_VALUE_MAP = { Draft: 'DRAFT', Approved: 'APPROVED' };
@@ -70,6 +71,7 @@ const PurchaseInvoiceListing = () => {
     const [pageInfo, setPageInfo] = useState({ totalPages: 0, totalElements: 0 });
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
     const [sorting, setSorting] = useState([]);
+    const [reportModalOpen, setReportModalOpen] = useState(false);
 
     const scope = useOrgScope();
     const {
@@ -374,6 +376,16 @@ const PurchaseInvoiceListing = () => {
       <div className="pt-2 pb-6 w-full space-y-3.5">
         <PageHeader
           title="Purchase Invoice List"
+          actions={
+            <button
+              type="button"
+              onClick={() => setReportModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#084E92]" />
+              Purchase Reports
+            </button>
+          }
         />
 
                 {scopeError && (
@@ -487,6 +499,12 @@ const PurchaseInvoiceListing = () => {
                     )}
                 </div>
             </div>
+
+            <PurchaseExportReportModal
+                isOpen={reportModalOpen}
+                onClose={() => setReportModalOpen(false)}
+                categoryKey="PURCHASE_ENTRY"
+            />
         </Container>
     );
 };

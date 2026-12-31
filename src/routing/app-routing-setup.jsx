@@ -227,6 +227,7 @@ import PurchaseInvoiceListing from '../pages/purchase-invoice/PurchaseInvoiceLis
 import CreatePurchaseOrder from '../pages/purchase-order-requests/CreatePurchaseOrder';
 import PurchaseOrderDetail from '../pages/purchase-order-requests/PurchaseOrderDetail';
 import PurchaseOrderRequest from '../pages/purchase-order-requests/PurchaseOrderRequest';
+import PurchaseReports from '../pages/purchase-reports/PurchaseReports';
 import AddPurchaseOrder from '../pages/purchase-order/AddPurchaseOrder';
 import AddPurchaseRequisition from '../pages/purchase-requisition/AddPurchaseRequisition';
 import PurchaseRequisitionApproval from '../pages/purchase-requisition/PurchaseRequisitionApproval';
@@ -421,6 +422,7 @@ export function AppRoutingSetup() {
           <Route path="/assets/job-work-orders/view/:id" element={<JobWorkOrderView />} />
           <Route path="/assets/repair-history" element={<AssetRepairHistory />} />
           <Route path="/purchase/job-work-reports" element={<JobWorkReports />} />
+          <Route path="/purchase/reports" element={<PurchaseReports />} />
 
           <Route path="/assigned-assets" element={<AssignAssets />} />
           <Route path="/assets/assign-asset" element={<AddAssignAsset />} />
