@@ -7,6 +7,7 @@ import {
   XCircle,
   Loader2,
   Eye,
+  Download,
 } from "lucide-react";
 import { Container } from "@/components/common/container";
 import { Card, CardFooter, CardTable } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import { DataGridTable } from "@/components/ui/data-grid-table";
 import SearchableSelect from "@/utils/SearchableSelect";
 import { getPurchaseRequisitionsByOutlet } from "@/services/apiServices";
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { CompanyScopeFilter } from "@/components/common/CompanyScopeFilter";
 import { PR_STATUS, PR_STATUS_LIST, getStatusLabel } from './utils/prStatus';
 import {
   getCoreRowModel,
@@ -29,6 +31,7 @@ import { CodeCell } from "@/components/common/CodeCell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { SearchBar } from "@/components/common/SearchBar";
 import { useServerSort } from "@/hooks/useServerSort";
+import { PurchaseExportReportModal } from "../purchase-reports/PurchaseExportReportModal";
 import {
   Select,
   SelectContent,
@@ -116,7 +119,9 @@ function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pag
       const pageSize = customSize !== undefined ? customSize : pagination?.pageSize;
       const search = customQuery !== undefined ? customQuery : query;
 
-      const outletId = effectiveOutletId === 'ALL' || !effectiveOutletId ? 0 : Number(effectiveOutletId);
+      const outletId = Array.isArray(effectiveOutletId)
+        ? effectiveOutletId
+        : (effectiveOutletId === 'ALL' || !effectiveOutletId ? 0 : Number(effectiveOutletId));
       const reqPayload = {
         outletId,
         status: statusFilter && statusFilter !== ALL_STATUS ? statusFilter : undefined,
@@ -228,6 +233,7 @@ function StatusDropdown({ value, onChange }) {
 const PAGE_SIZE = 10;
 
 function ListView({ onApprove, onReject, onView }) {
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState(ALL_STATUS);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
@@ -257,6 +263,7 @@ function ListView({ onApprove, onReject, onView }) {
     loading: scopeLoading,
     error: scopeError,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
@@ -265,12 +272,15 @@ function ListView({ onApprove, onReject, onView }) {
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     companyId,
     filterRowsByScope,
   } = useOrgScope();
 
   const targetOutletId = isOutletUser
     ? Number(effectiveOutletId)
+    : isMultiCompanyMode && !selectedUnitId
+    ? effectiveOutletIds
     : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
 
   const {
@@ -478,6 +488,16 @@ function ListView({ onApprove, onReject, onView }) {
       <div className="pt-2 pb-6 space-y-3.5">
         <PageHeader
           title="Purchase Requisition Approval"
+          actions={
+            <button
+              type="button"
+              onClick={() => setReportModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#084E92]" />
+              PR Reports
+            </button>
+          }
         />
 
         <div className="grid grid-cols-3 gap-4 mb-7">
@@ -496,6 +516,7 @@ function ListView({ onApprove, onReject, onView }) {
               placeholder="Search PR code or unit..."
             />
           </div>
+          <CompanyScopeFilter />
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
           )}
@@ -534,6 +555,11 @@ function ListView({ onApprove, onReject, onView }) {
             </DataGrid>
           )}
         </div>
+        <PurchaseExportReportModal
+          isOpen={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          categoryKey="PR"
+        />
       </div>
     </Container>
   );

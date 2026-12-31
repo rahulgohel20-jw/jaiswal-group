@@ -16,6 +16,7 @@
     Copy,
     Filter,
     Loader2,
+    Download,
   } from 'lucide-react';
   import { Link, useNavigate } from 'react-router';
   import { Container } from '@/components/common/container';
@@ -36,8 +37,10 @@
 import { PageHeader } from '@/components/common/PageHeader';
 import { CodeCell } from '@/components/common/CodeCell';
 import { SearchBar } from '@/components/common/SearchBar';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { useServerSort } from '@/hooks/useServerSort';
+import { PurchaseExportReportModal } from '../purchase-reports/PurchaseExportReportModal';
 import {
   Select,
   SelectContent,
@@ -174,14 +177,17 @@ import {
       loading: scopeLoading,
       error: scopeError,
       orgType,
+      isMultiCompanyMode,
       isOutletUser,
       isCompanyUser,
       isGroupUser,
       showUnitDropdown,
       units,
+      selectedCompanyIds,
       selectedUnitId,
       setSelectedUnitId,
       effectiveOutletId,
+      effectiveOutletIds,
       companyId,
       filterRowsByScope,
     } = useOrgScope();
@@ -215,6 +221,7 @@ import {
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleteSaving, setDeleteSaving] = useState(false);
+    const [reportModalOpen, setReportModalOpen] = useState(false);
 
     const loadData = useCallback(async () => {
       if (scopeLoading || scopeError) return;
@@ -222,6 +229,8 @@ import {
       try {
         const outletId = isOutletUser
           ? Number(effectiveOutletId)
+          : isMultiCompanyMode && !selectedUnitId
+          ? effectiveOutletIds
           : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
         const reqPayload = {
           outletId,
@@ -253,9 +262,12 @@ import {
     }, [
       scopeLoading,
       scopeError,
+      isMultiCompanyMode,
       isOutletUser,
       effectiveOutletId,
+      effectiveOutletIds,
       companyId,
+      selectedCompanyIds,
       selectedUnitId,
       isCompanyUser,
       statusFilter,
@@ -270,7 +282,7 @@ import {
 
     useEffect(() => {
       resetPage();
-    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedUnitId, companyId, sortBy, direction, resetPage]);
+    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedCompanyIds, selectedUnitId, companyId, sortBy, direction, resetPage]);
 
     useEffect(() => {
       loadData();
@@ -501,11 +513,21 @@ import {
           <PageHeader
             title="Purchase Requisition List"
             actions={
-              canAdd && (
-                <HeaderActionButton to="/purchase-requisition/add">
-                  Create Purchase Requisition
-                </HeaderActionButton>
-              )
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#084E92]" />
+                  PR Reports
+                </button>
+                {canAdd && (
+                  <HeaderActionButton to="/purchase-requisition/add">
+                    Create Purchase Requisition
+                  </HeaderActionButton>
+                )}
+              </div>
             }
           />
 
@@ -519,6 +541,8 @@ import {
                 placeholder="Search PR Code, Unit..."
               />
             </div>
+
+            <CompanyScopeFilter />
 
             {showUnitDropdown && (
               <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
@@ -566,6 +590,12 @@ import {
             onConfirm={confirmDelete}
             itemLabel={deleteTarget?.itemLabel}
             saving={deleteSaving}
+          />
+
+          <PurchaseExportReportModal
+            isOpen={reportModalOpen}
+            onClose={() => setReportModalOpen(false)}
+            categoryKey="PR"
           />
         </div>
       </Container>

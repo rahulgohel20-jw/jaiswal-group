@@ -95,6 +95,11 @@ axiosInstance.interceptors.request.use((config) => {
 
   if (config.params && typeof config.params === 'object') {
     config.params = transformRemarksInPayload(config.params);
+    ['organizationId', 'outletId', 'organizationIds', 'outletIds'].forEach((key) => {
+      if (Array.isArray(config.params[key])) {
+        config.params[key] = config.params[key].join(',');
+      }
+    });
   }
 
   if (typeof config.url === 'string' && /remarks?=/i.test(config.url)) {
@@ -262,8 +267,52 @@ axiosInstance.interceptors.response.use(
 );
 
 // === Helpers ===
+const inFlightGets = new Map();
+
+function stableSerialize(value) {
+  if (value === null || value === undefined) return '';
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value).sort();
+    return `{${keys
+      .filter((k) => value[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${stableSerialize(value[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function buildGetDedupeKey(url, params, config = {}) {
+  const token =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('userToken') || sessionStorage.getItem('shareToken') || ''
+      : '';
+  const tokenSuffix = token ? token.slice(-12) : '';
+  const respType = config.responseType || 'json';
+  return `${url}|${stableSerialize(params)}|${respType}|${tokenSuffix}`;
+}
+
 export const POST = (url, data, config = {}) => axiosInstance.post(url, data, config);
-export const GET = (url, params, config = {}) => axiosInstance.get(url, { params, ...config });
+export const GET = (url, params, config = {}) => {
+  if (config?.dedupe === false || config?.signal) {
+    return axiosInstance.get(url, { params, ...config });
+  }
+  const key = buildGetDedupeKey(url, params, config);
+  const existing = inFlightGets.get(key);
+  if (existing) {
+    return existing;
+  }
+  const reqPromise = axiosInstance.get(url, { params, ...config }).finally(() => {
+    inFlightGets.delete(key);
+  });
+  inFlightGets.set(key, reqPromise);
+  return reqPromise;
+};
 export const PUT = (url, data, params, config = {}) => axiosInstance.put(url, data, { params, ...config });
 export const DELETE = (url, params, config = {}) => axiosInstance.delete(url, { params, ...config });
 export const UPLOAD = (url, formData, config = {}) =>

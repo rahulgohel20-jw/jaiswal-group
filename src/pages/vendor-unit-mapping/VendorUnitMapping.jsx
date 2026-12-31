@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/select';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
@@ -1076,6 +1077,8 @@ const VendorUnitMapping = () => {
               ))}
             </SelectContent>
           </Select>
+
+          <CompanyScopeFilter className="w-full sm:w-56" />
 
           <Select
             value={unitFilter || 'all'}

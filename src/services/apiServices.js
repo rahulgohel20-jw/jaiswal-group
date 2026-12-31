@@ -224,10 +224,22 @@ const triggerHierarchyInvalidation = () => {
 
 // --- Organization Hierarchy API ---
 export const getOrganizationHierarchy = (organizationId, subOutletId, subLocationId) => {
-  if (typeof organizationId === 'object' && organizationId !== null) {
-    return GET('/organization/hierarchy', organizationId);
+  if (typeof organizationId === 'object' && !Array.isArray(organizationId) && organizationId !== null) {
+    const nextParams = { ...organizationId };
+    if (Array.isArray(nextParams.organizationId)) {
+      nextParams.organizationId = nextParams.organizationId.join(',');
+    }
+    return GET('/organization/hierarchy', nextParams);
   }
-  const params = { organizationId };
+  const params = {};
+  if (Array.isArray(organizationId)) {
+    const validIds = organizationId.map(Number).filter((id) => Number.isFinite(id) && id > 0);
+    if (validIds.length > 0) {
+      params.organizationId = validIds.join(',');
+    }
+  } else if (organizationId != null && Number(organizationId) > 0) {
+    params.organizationId = Number(organizationId);
+  }
   if (subOutletId != null && Number(subOutletId) > 0) {
     params.subOutletId = Number(subOutletId);
   }
@@ -1410,7 +1422,7 @@ export const getPurchaseRequisitionById = (id) => {
 
 export const getPurchaseRequisitionsByOutlet = (outletId, status, page, size, search, sortBy, direction) => {
   let params = {};
-  if (typeof outletId === 'object' && outletId !== null) {
+  if (typeof outletId === 'object' && !Array.isArray(outletId) && outletId !== null) {
     params = { ...outletId };
   } else {
     if (outletId !== undefined && outletId !== null && outletId !== 'ALL') {
@@ -1422,6 +1434,9 @@ export const getPurchaseRequisitionsByOutlet = (outletId, status, page, size, se
     if (search) params.search = search;
     if (sortBy) params.sortBy = sortBy;
     if (direction) params.direction = direction;
+  }
+  if (Array.isArray(params.outletId)) {
+    params.outletId = params.outletId.join(',');
   }
   if (!params.sortBy) params.sortBy = 'createdAt';
   if (!params.direction) params.direction = 'DESC';
@@ -1505,7 +1520,7 @@ export const getPOByidandopenitems = getPOByIdAndOpenItem;
 
 export const getPurchaseOrdersByOutlet = (outletId, status, page, size, search, sortBy, direction) => {
   let params = {};
-  if (typeof outletId === 'object' && outletId !== null) {
+  if (typeof outletId === 'object' && !Array.isArray(outletId) && outletId !== null) {
     params = { ...outletId };
   } else {
     if (outletId !== undefined && outletId !== null && outletId !== 'ALL' && outletId !== 0) {
@@ -1518,7 +1533,9 @@ export const getPurchaseOrdersByOutlet = (outletId, status, page, size, search, 
     if (sortBy) params.sortBy = sortBy;
     if (direction) params.direction = direction;
   }
-  if (params.outletId === 'ALL' || params.outletId === 0 || params.outletId === '0') {
+  if (Array.isArray(params.outletId)) {
+    params.outletId = params.outletId.join(',');
+  } else if (params.outletId === 'ALL' || params.outletId === 0 || params.outletId === '0') {
     delete params.outletId;
   }
   if (!params.sortBy) params.sortBy = 'createdAt';
@@ -1587,7 +1604,7 @@ export const getAllGrns = () => {
 
 export const getGrnByOutletOrStatus = (outletId, status, page, size) => {
   let params = {};
-  if (typeof outletId === 'object' && outletId !== null) {
+  if (typeof outletId === 'object' && !Array.isArray(outletId) && outletId !== null) {
     params = { ...outletId };
   } else {
     if (outletId !== undefined && outletId !== 'ALL' && outletId !== null && outletId !== 0) {
@@ -1598,6 +1615,9 @@ export const getGrnByOutletOrStatus = (outletId, status, page, size) => {
     }
     if (page !== undefined && page !== null) params.page = page;
     if (size !== undefined && size !== null) params.size = size;
+  }
+  if (Array.isArray(params.outletId)) {
+    params.outletId = params.outletId.join(',');
   }
   return GET('/grn/getbyoutletorstatus', params);
 };
@@ -1940,12 +1960,10 @@ export const getOpbById = (id) => {
 //Purchase Invoice API
 export const getEligibleGrns = ({ outletId, organizationId, vendorId } = {}) => {
   const params = {};
+  const targetOutletId = outletId !== undefined && outletId !== null && outletId !== '' ? outletId : organizationId;
 
-  if (outletId !== undefined && outletId !== null && outletId !== '') {
-    params.outletId = outletId;
-  }
-  if (organizationId !== undefined && organizationId !== null && organizationId !== '') {
-    params.organizationId = organizationId;
+  if (targetOutletId !== undefined && targetOutletId !== null && targetOutletId !== '') {
+    params.outletId = targetOutletId;
   }
   if (vendorId !== undefined && vendorId !== null && vendorId !== '') {
     params.vendorId = vendorId;

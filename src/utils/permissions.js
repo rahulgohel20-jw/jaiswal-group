@@ -31,16 +31,20 @@ export const PAGE_ALIASES = {
   'stock transfer': ['stock transfer request', 'stock transfer', 'str request', 'str'],
 
   // Purchase Order Requests => Generate Purchase Order
-  'generate purchase order': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests'],
-  'purchase order requests': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests'],
-  'purchase order request': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests'],
-  'purchase order': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests'],
+  'generate purchase order': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests', 'purchase reports'],
+  'purchase order requests': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests', 'purchase reports'],
+  'purchase order request': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests', 'purchase reports'],
+  'purchase order': ['generate purchase order', 'purchase order requests', 'purchase order request', 'purchase order', 'purchase orders', 'po requests', 'purchase reports'],
+  'purchase requisition': ['purchase requisition', 'purchase requisitions', 'purchase reports'],
+  'approve purchase order': ['approve purchase order', 'purchase order approval', 'purchase reports'],
 
   // Purchase Invoice => Purchase Invoice List
-  'purchase invoice list': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list'],
-  'purchase invoice listing': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list'],
-  'purchase invoice': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list'],
-  'purchase invoices': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list'],
+  'purchase invoice list': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list', 'purchase invoice report', 'purchase reports'],
+  'purchase invoice listing': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list', 'purchase invoice report', 'purchase reports'],
+  'purchase invoice report': ['purchase invoice report', 'purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase reports'],
+  'purchase invoice': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list', 'purchase reports'],
+  'purchase invoices': ['purchase invoice list', 'purchase invoice listing', 'purchase invoice', 'purchase invoices', 'invoice listing', 'invoice list', 'purchase reports'],
+  'purchase reports': ['purchase reports', 'purchase invoice list', 'purchase invoice report', 'generate purchase order', 'purchase requisition', 'approve purchase order'],
   'generate purchase invoice': ['generate purchase invoice', 'generate purchase invoices', 'purchase invoice', 'purchase invoice list'],
 
   // Debit / Credit Note

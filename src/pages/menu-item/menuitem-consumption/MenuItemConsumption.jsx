@@ -22,6 +22,7 @@ import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import {
     getConsumptionConfigList,
     deleteConsumptionConfigById,
@@ -39,10 +40,13 @@ const MenuItemConsumption = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isMultiCompanyMode,
         isOutletUser,
         isCompanyUser,
         units,
         effectiveOutletId,
+        effectiveOutletIds,
+        selectedCompanyIds,
         selfOrg,
         retry: retryScope,
     } = useOrgScope();
@@ -161,15 +165,18 @@ const MenuItemConsumption = () => {
     }, [menuItems]);
 
     const fetchConfigs = useCallback(async () => {
-    // 1. Resolve Org ID in priority order: Selected Outlet -> Effective Outlet -> Self Org -> Token Org ID
+    // 1. Resolve Org ID in priority order: Selected Outlet -> Multi-Company IDs -> Effective Outlet -> Self Org -> Token Org ID
     const targetOrgId =
         selectedOutlet ||
+        (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0 ? effectiveOutletIds : null) ||
         (isOutletUser && effectiveOutletId ? String(effectiveOutletId) : '') ||
         (selfOrg?.id ? String(selfOrg.id) : '') ||
         (getOrgIdFromToken() ? String(getOrgIdFromToken()) : '');
 
     // If targetOrgId exists, pass it; otherwise call without it or with company ID
-    const params = targetOrgId ? { organizationId: Number(targetOrgId) } : {};
+    const params = targetOrgId
+        ? { organizationId: Array.isArray(targetOrgId) ? targetOrgId : Number(targetOrgId) }
+        : {};
 
     setLoading(true);
     setError(null);
@@ -185,7 +192,7 @@ const MenuItemConsumption = () => {
     } finally {
         setLoading(false);
     }
-}, [selectedOutlet, isOutletUser, effectiveOutletId, selfOrg]);
+}, [selectedOutlet, isMultiCompanyMode, effectiveOutletIds, selectedCompanyIds, isOutletUser, effectiveOutletId, selfOrg]);
 
     // Auto-fetch on scope resolution and selection changes
     useEffect(() => {
@@ -428,6 +435,12 @@ const filteredRecords = useMemo(() => {
                                 wrapperClassName="w-full"
                             />
                         </div>
+
+                        {!isOutletUser && (
+                            <div className="md:col-span-3">
+                                <CompanyScopeFilter className="w-full" />
+                            </div>
+                        )}
 
                         {!isOutletUser && (
                             <div className="md:col-span-3">

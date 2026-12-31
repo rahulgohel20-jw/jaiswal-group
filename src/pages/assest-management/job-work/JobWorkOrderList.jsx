@@ -140,7 +140,7 @@ const JobWorkOrderList = () => {
         size: pagination.pageSize,
         sortBy,
         direction,
-        organizationId: resolvedOrgId || undefined,
+        outletId: resolvedOrgId || undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,

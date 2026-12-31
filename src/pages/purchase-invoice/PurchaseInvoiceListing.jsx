@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCoreRowModel, getPaginationRowModel, useReactTable, getSortedRowModel} from '@tanstack/react-table';
-import { Calendar, ChevronDown, Eye, Loader2, RotateCcw, Search, ChevronRight, Pen, SquarePen } from 'lucide-react';
+import { Calendar, ChevronDown, Download, Eye, Loader2, RotateCcw, Search, ChevronRight, Pen, SquarePen } from 'lucide-react';
 import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardFooter, CardTable } from '@/components/ui/card';
@@ -15,8 +15,10 @@ import { OrgTypes } from '../../constants/orgTypes';
 import { getOrganizationByType, getAllActiveVendors, getPurchaseInvoices } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { PurchaseExportReportModal } from '../purchase-reports/PurchaseExportReportModal';
 
 const STATUS_OPTIONS = ['All Status', 'Approved', 'Draft'];
 const STATUS_VALUE_MAP = { Draft: 'DRAFT', Approved: 'APPROVED' };
@@ -69,16 +71,19 @@ const PurchaseInvoiceListing = () => {
     const [pageInfo, setPageInfo] = useState({ totalPages: 0, totalElements: 0 });
     const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: PAGE_SIZE });
     const [sorting, setSorting] = useState([]);
+    const [reportModalOpen, setReportModalOpen] = useState(false);
 
     const scope = useOrgScope();
     const {
         loading: scopeLoading,
         error: scopeError,
+        isMultiCompanyMode,
         showUnitDropdown,
         units,
         selectedUnitId,
         setSelectedUnitId,
         effectiveOutletId,
+        effectiveOutletIds,
         filterRowsByScope,
         retry: retryScope,
     } = scope;
@@ -92,10 +97,15 @@ const PurchaseInvoiceListing = () => {
     };
 
     // 1. If user selected an outlet from dropdown, prioritize it.
-    // 2. Otherwise fall back to effectiveOutletId or main group organization ID.
+    // 2. If in multi-company mode, pass effectiveOutletIds.
+    // 3. Otherwise fall back to effectiveOutletId or main group organization ID.
     const resolvedOrgId = useMemo(() => {
         const fromDropdown = cleanId(selectedUnitId);
         if (fromDropdown !== null) return fromDropdown;
+
+        if (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0) {
+            return effectiveOutletIds;
+        }
 
         const fromOutlet = cleanId(effectiveOutletId);
         if (fromOutlet !== null) return fromOutlet;
@@ -104,7 +114,7 @@ const PurchaseInvoiceListing = () => {
         if (fromScope !== null) return fromScope;
 
         return null;
-    }, [selectedUnitId, effectiveOutletId, scope]);
+    }, [selectedUnitId, effectiveOutletId, isMultiCompanyMode, effectiveOutletIds, scope]);
 
     useEffect(() => {
         const fetchVendors = async () => {
@@ -366,6 +376,16 @@ const PurchaseInvoiceListing = () => {
       <div className="pt-2 pb-6 w-full space-y-3.5">
         <PageHeader
           title="Purchase Invoice List"
+          actions={
+            <button
+              type="button"
+              onClick={() => setReportModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#084E92]" />
+              Purchase Reports
+            </button>
+          }
         />
 
                 {scopeError && (
@@ -388,6 +408,8 @@ const PurchaseInvoiceListing = () => {
                                 className="w-full h-10 pl-10 pr-4 rounded-lg border border-[#C3C6D1] bg-white text-sm text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:ring-2 focus:ring-[#2952E3]/30 focus:border-[#2952E3]"
                             />
                         </div>
+
+                        <CompanyScopeFilter />
 
                         {showUnitDropdown && (
                             <div className="w-full sm:w-48 lg:w-56 shrink-0">
@@ -477,6 +499,12 @@ const PurchaseInvoiceListing = () => {
                     )}
                 </div>
             </div>
+
+            <PurchaseExportReportModal
+                isOpen={reportModalOpen}
+                onClose={() => setReportModalOpen(false)}
+                categoryKey="PURCHASE_ENTRY"
+            />
         </Container>
     );
 };

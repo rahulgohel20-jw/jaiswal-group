@@ -231,8 +231,16 @@ export const usePurchaseOrders = () => {
         sortBy: sortBy || 'createdAt',
         direction: direction || 'DESC',
       };
-      if (finalOutletId && finalOutletId !== 'ALL') {
-        queryParams.outletId = Number(finalOutletId);
+      if (Array.isArray(finalOutletId)) {
+        const validIds = finalOutletId.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+        if (validIds.length > 0) {
+          queryParams.outletId = validIds;
+        }
+      } else if (finalOutletId && finalOutletId !== 'ALL') {
+        const num = Number(finalOutletId);
+        if (Number.isFinite(num) && num > 0) {
+          queryParams.outletId = num;
+        }
       }
       if (statusParam) queryParams.status = statusParam;
       if (page !== undefined && page !== null) queryParams.page = page;

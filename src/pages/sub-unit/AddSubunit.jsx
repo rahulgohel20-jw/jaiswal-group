@@ -32,6 +32,8 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { Container } from '@/components/common/container';
 import { invalidateOrgHierarchy } from "@/utils/hierarchyUtils";
 import { QuickAddIcon, LocationMasterModals, findCreatedMasterItem } from '../location/QuickAddIcon';
+import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyFormSelect } from '@/components/common/CompanyFormSelect';
 
 const inputCls =
   "w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white " +
@@ -296,8 +298,18 @@ const AddSubUnit = () => {
   const editingSubUnit = location.state?.subUnit ?? null;
   const isEditMode = !!editingSubUnit;
 
+  const { units: scopeUnits, isMultiCompanyMode } = useOrgScope();
+  const [formCompanyId, setFormCompanyId] = useState(null);
   const [outlets, setOutlets] = useState([]);
   const [loadingOutlets, setLoadingOutlets] = useState(true);
+
+  useEffect(() => {
+    if (!form.outletId || formCompanyId) return;
+    const scopeMatch = scopeUnits.find((u) => String(u.id) === String(form.outletId));
+    const rawMatch = outlets.find((o) => String(o.id) === String(form.outletId));
+    const compId = scopeMatch?.companyId ?? scopeMatch?.subCompanyId ?? scopeMatch?.parentId ?? rawMatch?.parentId;
+    if (compId) setFormCompanyId(Number(compId));
+  }, [form.outletId, formCompanyId, scopeUnits, outlets]);
 
   const [countries, setCountries] = useState([]);
   const [states, setStates] = useState([]);
@@ -326,7 +338,11 @@ const AddSubUnit = () => {
   const rawSubUnit = editingSubUnit?.originalData || editingSubUnit;
 
   const outletOptions = useMemo(() => {
-    const opts = outlets.map((o) => ({ value: String(o.id), label: getOrgLabel(o) }));
+    const baseList = isMultiCompanyMode && scopeUnits.length > 0 ? scopeUnits : outlets;
+    const filtered = formCompanyId
+      ? baseList.filter((o) => Number(o.companyId ?? o.subCompanyId ?? o.parentId) === Number(formCompanyId))
+      : baseList;
+    const opts = filtered.map((o) => ({ value: String(o.id), label: getOrgLabel(o) }));
     if (form.outletId && !opts.some((o) => String(o.value) === String(form.outletId))) {
       const fallbackName =
         rawSubUnit?.organizationName ||
@@ -675,7 +691,16 @@ const AddSubUnit = () => {
             onToggle={() => toggleSection("outlet")}
           />
           {openSections.outlet && (
-            <div className="px-6 py-6">
+            <div className="px-6 py-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <CompanyFormSelect
+                value={formCompanyId}
+                onChange={(cid) => {
+                  setFormCompanyId(cid);
+                  handleOutletChange({ target: { value: '' } });
+                }}
+                disabled={loadingOutlets}
+                labelClassName="block text-xs font-semibold text-gray-700 mb-1.5"
+              />
               <div>
                 <Label required>Unit</Label>
                 <SearchableSelect

@@ -35,6 +35,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { getOrgIdFromToken } from '@/utils/auth';
 import {
@@ -1241,6 +1242,10 @@ export const StoreKitchenStock = () => {
                   isClearable={true}
                 />
               </div>
+            )}
+
+            {!isOutletUser && (
+              <CompanyScopeFilter className="w-full" />
             )}
 
             {!isOutletUser && (

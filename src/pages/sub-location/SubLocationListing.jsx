@@ -28,6 +28,7 @@ import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { CompanyScopeFilter } from "@/components/common/CompanyScopeFilter";
 import {
   getSubLocationById,
   deleteSubLocationById,
@@ -552,6 +553,8 @@ const SubLocationListing = () => {
               placeholder="Search sub locations..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {/* Unit Filter (only shown for non-outlet / admin users) */}
           {showUnitDropdown && (

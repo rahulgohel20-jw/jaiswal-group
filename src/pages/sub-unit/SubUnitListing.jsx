@@ -36,6 +36,7 @@ import { PageErrorAlert } from "@/components/common/PageErrorAlert";
 import { SearchBar } from "@/components/common/SearchBar";
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { CompanyScopeFilter } from "@/components/common/CompanyScopeFilter";
 import {
   Select,
   SelectContent,
@@ -517,6 +518,8 @@ const SubUnitListing = () => {
               placeholder="Search sub units..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {/* Unit Filter */}
             <div className="w-55 shrink-0">

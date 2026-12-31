@@ -12,6 +12,7 @@ import {
 import {
   CalendarRange,
   ChevronRight,
+  Download,
   Eye,
   Filter,
   Loader2,
@@ -41,8 +42,10 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useExportReport } from '@/hooks/useExportReport';
 import { useServerPagination } from '@/hooks/useServerPagination';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { notify } from '@/utils/toast';
 import GRNDetailsViewModal from './GRNDetailsViewModal';
+import { PurchaseExportReportModal } from '../../purchase-reports/PurchaseExportReportModal';
 
 const STATUS_TEXT_COLORS = {
   OPEN: 'text-emerald-600',
@@ -152,14 +155,17 @@ const GRNListing = () => {
   const {
     loading: scopeLoading,
     error: scopeError,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     companyId,
     showUnitDropdown,
     units,
+    selectedCompanyIds,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
     retry: retryScope,
   } = useOrgScope();
@@ -186,6 +192,7 @@ const GRNListing = () => {
   const [grnTarget, setGrnTarget] = useState(null);
   const [viewLoading, setViewLoading] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const { exporting: exportingGrn, exportReport: exportGrnReport } = useExportReport();
 
   const loadData = useCallback(async () => {
@@ -195,6 +202,8 @@ const GRNListing = () => {
     try {
       const outletParam = isOutletUser
         ? Number(effectiveOutletId)
+        : isMultiCompanyMode && !selectedUnitId
+        ? effectiveOutletIds
         : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
       const statusParam = statusFilter === 'ALL' ? '' : statusFilter;
 
@@ -691,11 +700,21 @@ const GRNListing = () => {
           title="GRN List"
           description=""
           actions={
-            (canGenerateGrn || canAdd) && (
-              <HeaderActionButton to="/inventory/generate-grn">
-                Generate GRN
-              </HeaderActionButton>
-            )
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-[#084E92]" />
+                GRN Reports
+              </button>
+              {(canGenerateGrn || canAdd) && (
+                <HeaderActionButton to="/inventory/generate-grn">
+                  Generate GRN
+                </HeaderActionButton>
+              )}
+            </div>
           }
         />
 
@@ -714,6 +733,8 @@ const GRNListing = () => {
               placeholder="Search GRN Code, PO Code, Unit..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
@@ -813,6 +834,12 @@ const GRNListing = () => {
           acknowledging={acknowledging}
           loading={viewLoading}
           exporting={exportingGrn}
+        />
+
+        <PurchaseExportReportModal
+          isOpen={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          categoryKey="GRN"
         />
       </div>
     </Container>

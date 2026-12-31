@@ -30,6 +30,7 @@ import SearchableSelect from '@/utils/SearchableSelect';
 import { getAllActiveVendors, getAllDebitCreditNotesPaginated } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { useExportReport } from '@/hooks/useExportReport';
@@ -156,20 +157,25 @@ const DebitCreditNoteListing = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isMultiCompanyMode,
         showUnitDropdown,
         units,
         selectedUnitId,
         setSelectedUnitId,
+        effectiveOutletIds,
         retry: retryScope,
     } = scope;
 
-    // Only set orgId if user explicitly chose a positive unit ID from dropdown
+    // Only set orgId if user explicitly chose a positive unit ID from dropdown, or multi-company mode is active
     const chosenOrgId = useMemo(() => {
         if (selectedUnitId && Number(selectedUnitId) > 0) {
             return Number(selectedUnitId);
         }
+        if (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0) {
+            return effectiveOutletIds;
+        }
         return null;
-    }, [selectedUnitId]);
+    }, [selectedUnitId, isMultiCompanyMode, effectiveOutletIds]);
 
     useEffect(() => {
         const fetchVendors = async () => {
@@ -211,7 +217,7 @@ const DebitCreditNoteListing = () => {
             };
 
             if (chosenOrgId !== null) {
-                params.organizationId = chosenOrgId;
+                params.outletId = chosenOrgId;
             }
 
             if (selectedVendorId) params.vendorId = Number(selectedVendorId);
@@ -514,6 +520,8 @@ const DebitCreditNoteListing = () => {
                                 className="w-full h-10 pl-10 pr-4 rounded-lg border border-[#C3C6D1] bg-white text-sm text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:ring-2 focus:ring-[#2952E3]/30 focus:border-[#2952E3]"
                             />
                         </div>
+
+                        <CompanyScopeFilter className="lg:col-span-1" />
 
                         {showUnitDropdown && (
                             <div className="lg:col-span-1">

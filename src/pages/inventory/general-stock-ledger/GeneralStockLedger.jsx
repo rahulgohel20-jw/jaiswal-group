@@ -38,6 +38,7 @@ import { DataGridTable } from '@/components/ui/data-grid-table';
 import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { getOrgIdFromToken } from '@/utils/auth';
 import {
   getLedgerList,
@@ -1162,6 +1163,10 @@ const GeneralStockLedger = () => {
             )}
 
             {/* 2. Unit Selection (Compulsory, Hidden for Unit user, visible for Group & Company users) */}
+            {!isOutletUser && (
+              <CompanyScopeFilter className="w-full" />
+            )}
+
             {!isOutletUser && (
               <div>
                 <label className="text-xs font-medium text-gray-600 block">

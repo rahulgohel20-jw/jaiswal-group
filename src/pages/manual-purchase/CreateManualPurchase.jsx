@@ -27,6 +27,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import SearchableSelect from '@/utils/SearchableSelect';
 import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
+import { CompanyFormSelect } from '@/components/common/CompanyFormSelect';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
 import {
   Select,
@@ -140,7 +141,20 @@ const CreateManualPurchase = () => {
   const [currentStatus, setCurrentStatus] = useState(MANUAL_PURCHASE_STATUS.PENDING);
 
   // Organization / Location
+  const [formCompanyId, setFormCompanyId] = useState(null);
   const [outletId, setOutletId] = useState('');
+
+  useEffect(() => {
+    if (!outletId || formCompanyId) return;
+    const match = units.find((u) => String(u.id) === String(outletId));
+    const compId = match?.companyId ?? match?.subCompanyId ?? match?.parentId;
+    if (compId) setFormCompanyId(Number(compId));
+  }, [outletId, formCompanyId, units]);
+
+  const filteredUnits = useMemo(() => {
+    if (!formCompanyId) return units;
+    return units.filter((u) => Number(u.companyId ?? u.subCompanyId ?? u.parentId) === Number(formCompanyId));
+  }, [units, formCompanyId]);
   const [subOutletId, setSubOutletId] = useState('');
   const [subLocationId, setSubLocationId] = useState('');
   const [outletStateId, setOutletStateId] = useState(null);
@@ -1265,6 +1279,17 @@ const CreateManualPurchase = () => {
         <SectionCard>
           <SectionHeader icon={Building2} title="Purchase & Location Information" />
           <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <CompanyFormSelect
+              value={formCompanyId}
+              onChange={(cid) => {
+                setFormCompanyId(cid);
+                setOutletId('');
+                setSubOutletId('');
+                setSubLocationId('');
+              }}
+              disabled={isOutletUser || scopeLoading}
+              labelClassName="text-xs font-medium text-[#475569] mb-1 block"
+            />
             <div>
               <label className="text-xs font-medium text-[#475569] mb-1 block">
                 Unit <span className="text-red-500">*</span>
@@ -1277,7 +1302,7 @@ const CreateManualPurchase = () => {
                   setSubOutletId('');
                   setSubLocationId('');
                 }}
-                options={units.map((u) => ({
+                options={filteredUnits.map((u) => ({
                   value: String(u.id),
                   label: u.code ? `${u.name} (${u.code})` : u.name,
                 }))}

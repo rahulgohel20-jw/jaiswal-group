@@ -34,6 +34,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import SearchableSelect from '../../../utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { notify } from '@/utils/toast';
 import BrandUnitMappingFormModal from './BrandUnitMappingFormModal';
 import {
@@ -643,6 +644,10 @@ const BrandUnitMapping = () => {
               isClearable
               clearable
             />
+          </div>
+
+          <div className="lg:col-span-2">
+            <CompanyScopeFilter className="w-full" />
           </div>
 
           <div className="lg:col-span-3">

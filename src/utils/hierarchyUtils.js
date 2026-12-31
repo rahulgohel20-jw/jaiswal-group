@@ -71,6 +71,7 @@ export function parseOrgHierarchy(rootNode) {
       subOutletType: node.subOutletType || node.locationType || node.subLocationType || node.type || '',
       type: node.type || node.subOutletType || node.locationType || node.subLocationType || '',
       parentId: parents.currentParentId || null,
+      companyId: parents.companyId || null,
       outletId: parents.outletId || null,
       organizationId: parents.outletId || nodeId,
       subOutletId: parents.subOutletId || null,
@@ -94,6 +95,7 @@ export function parseOrgHierarchy(rootNode) {
 
     if (isCompany) {
       companies.push(currentInfo);
+      parents = { ...parents, companyId: nodeId };
     } else if (isOutlet) {
       outlets.push(currentInfo);
       parents = { ...parents, outletId: nodeId };

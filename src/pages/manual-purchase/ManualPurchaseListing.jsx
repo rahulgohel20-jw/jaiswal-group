@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { useServerSort } from '@/hooks/useServerSort';
 import { getUserIdFromToken } from '@/utils/auth';
@@ -91,11 +92,13 @@ const ManualPurchaseListing = () => {
   const {
     loading: scopeLoading,
     error: scopeError,
+    isMultiCompanyMode,
     showUnitDropdown,
     units,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     isOutletUser,
     retry: retryScope,
   } = useOrgScope();
@@ -152,8 +155,11 @@ const ManualPurchaseListing = () => {
   const resolvedOutletFilterId = useMemo(() => {
     if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
     if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
+    if (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0) {
+      return effectiveOutletIds;
+    }
     return null;
-  }, [isOutletUser, effectiveOutletId, selectedUnitId]);
+  }, [isOutletUser, effectiveOutletId, selectedUnitId, isMultiCompanyMode, effectiveOutletIds]);
 
   const loadManualPurchases = useCallback(async () => {
     if (scopeLoading) return;
@@ -570,6 +576,8 @@ const ManualPurchaseListing = () => {
               placeholder="Search by code or vendor name..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <div className="w-full sm:w-52 shrink-0">

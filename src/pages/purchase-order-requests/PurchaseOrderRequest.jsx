@@ -21,6 +21,7 @@ import {
   Eye,
   SquarePen,
   Trash2,
+  Download,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import DeleteConfirmModal from '@/utils/DeleteConfirmModal';
@@ -43,8 +44,10 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { CodeCell } from '@/components/common/CodeCell';
 import { useServerSort } from '@/hooks/useServerSort';
+import { PurchaseExportReportModal } from '../purchase-reports/PurchaseExportReportModal';
 import {
   Select,
   SelectContent,
@@ -227,18 +230,22 @@ const PurchaseOrderRequest = () => {
   const canAddMp = mpPerms.canAdd || canAdd;
   const canEditMp = mpPerms.canEdit || canEdit;
   const canDeleteMp = mpPerms.canDelete || canDelete;
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const {
     loading: scopeLoading,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
     showUnitDropdown,
     units,
+    selectedCompanyIds,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
   } = useOrgScope();
 
@@ -293,7 +300,7 @@ const PurchaseOrderRequest = () => {
   const [mpLoading, setMpLoading] = useState(false);
   const [mpTotalElements, setMpTotalElements] = useState(0);
 
-  const currentUnitId = effectiveOutletId;
+  const currentUnitId = isMultiCompanyMode && !selectedUnitId ? effectiveOutletIds : effectiveOutletId;
   const resolvedMpOutletId = useMemo(() => {
     if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
     if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
@@ -966,23 +973,29 @@ const PurchaseOrderRequest = () => {
         <PageHeader
           title="Generate Purchase Order"
           actions={
-            (canAddMp || canAdd) && (
-              <div className="flex items-center gap-2.5 flex-wrap">
-                {canAddMp && (
-                  <HeaderActionButton
-                    to="/purchase/manual-purchase/create"
-                    variant="outline"
-                  >
-                    Manual Purchase
-                  </HeaderActionButton>
-                )}
-                {canAdd && (
-                  <HeaderActionButton to="/purchase/create-purchase-order-requests">
-                    Create New PO
-                  </HeaderActionButton>
-                )}
-              </div>
-            )
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#E7EAF0] text-[#101828] text-xs font-semibold hover:bg-gray-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-[#084E92]" />
+                PO Reports
+              </button>
+              {canAddMp && (
+                <HeaderActionButton
+                  to="/purchase/manual-purchase/create"
+                  variant="outline"
+                >
+                  Manual Purchase
+                </HeaderActionButton>
+              )}
+              {canAdd && (
+                <HeaderActionButton to="/purchase/create-purchase-order-requests">
+                  Create New PO
+                </HeaderActionButton>
+              )}
+            </div>
           }
         />
 
@@ -1027,6 +1040,8 @@ const PurchaseOrderRequest = () => {
               placeholder="Search by PR Code, PO Code, or Raised By..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
@@ -1079,6 +1094,12 @@ const PurchaseOrderRequest = () => {
             ? 'Delete Manual Purchase'
             : 'Delete Purchase Order'
         }
+      />
+
+      <PurchaseExportReportModal
+        isOpen={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        categoryKey="PO"
       />
     </Container>
   );
