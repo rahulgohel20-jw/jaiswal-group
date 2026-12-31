@@ -149,7 +149,7 @@ export const ProposalApproval = () => {
       });
 
       const mapped = pendingOnly.map((p) => {
-        const ownerName = p.clientContactPerson || p.clientName || 'Admin';
+        const ownerName = p.createdByName || (p.createdBy ? String(p.createdBy) : '—');
         const outletDisplay = p.organizationName || p.outlet || '—';
         const subOutletDisplay = p.subOutletName || p.subLocation || '';
 
@@ -182,6 +182,7 @@ export const ProposalApproval = () => {
           status: 'Pending Approval',
           rawStatus: p.status,
           currentStep: p.currentStep || 1,
+          createdByName: p.createdByName || '',
           owner: {
             name: ownerName,
           },
@@ -385,7 +386,7 @@ export const ProposalApproval = () => {
           <DataGridColumnHeader title="SUBMITTED BY" column={column} className="my-1 text-[11px] font-bold px-0 gap-1" />
         ),
         cell: ({ row }) => {
-          const name = row.original.owner?.name || row.original.clientContactPerson;
+          const name = row.original.createdByName || row.original.owner?.name;
           return <TruncatedCell value={name || '—'} widthClass="max-w-full" />;
         },
         enableSorting: true,

@@ -245,7 +245,7 @@ const ProposalListing = () => {
           statusLabel = 'Cancelled';
         }
 
-        const ownerName = p.clientContactPerson || p.clientName || 'Admin';
+        const ownerName = p.createdByName || (p.createdBy ? String(p.createdBy) : '—');
 
         const outletDisplay = p.organizationName || p.outlet || '—';
         const subOutletDisplay = p.subOutletName || p.subLocation || '';
@@ -279,6 +279,7 @@ const ProposalListing = () => {
           status: statusLabel,
           rawStatus: p.status,
           currentStep: p.currentStep || 1,
+          createdByName: p.createdByName || '',
           owner: {
             name: ownerName,
           },
@@ -541,7 +542,7 @@ const ProposalListing = () => {
           <DataGridColumnHeader title="RAISED BY" column={column} className="my-1 text-[11px] font-bold -ms-1 px-1 gap-1" />
         ),
         cell: ({ row }) => {
-          const name = row.original.owner?.name || row.original.clientContactPerson;
+          const name = row.original.createdByName || row.original.owner?.name;
           return <TruncatedCell value={name || '—'} widthClass="max-w-full" />;
         },
         enableSorting: true,
