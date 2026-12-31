@@ -27,6 +27,8 @@ import { DataGridTable } from '@/components/ui/data-grid-table';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { getPurchaseOrdersByOutlet } from '@/services/apiServices';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { getOrgIdFromToken } from '@/utils/auth';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { CodeCell } from '@/components/common/CodeCell';
@@ -157,6 +159,7 @@ const GenerateGRN = () => {
   const {
     loading: scopeLoading,
     error: scopeError,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     companyId,
@@ -165,6 +168,7 @@ const GenerateGRN = () => {
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
     retry: retryScope,
   } = useOrgScope();
@@ -194,6 +198,8 @@ const GenerateGRN = () => {
     try {
       const outletId = isOutletUser
         ? Number(effectiveOutletId)
+        : isMultiCompanyMode && !selectedUnitId
+        ? effectiveOutletIds
         : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
       const statusParam = statusFilter === 'ALL' ? 'APPROVED,CLOSED' : statusFilter;
       const res = await getPurchaseOrdersByOutlet({
@@ -695,6 +701,8 @@ const GenerateGRN = () => {
               placeholder="Search PO Code, Unit, Raised By..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />

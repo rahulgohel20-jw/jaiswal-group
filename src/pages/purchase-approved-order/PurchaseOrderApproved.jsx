@@ -31,6 +31,7 @@ import { DataGridPagination } from '@/components/ui/data-grid-pagination';
 import { DataGridTable } from '@/components/ui/data-grid-table';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePurchaseOrders } from '../purchase-order-requests/utils/usePurchaseOrders';
 import { PO_STATUS, getPoStatusLabel } from '../purchase-order-requests/utils/poStatus';
 import { closePurchaseOrder, getManualPurchasesPaginated } from '@/services/apiServices';
@@ -260,6 +261,7 @@ const PurchaseOrderApproval = () => {
     loading: scopeLoading,
     error: scopeError,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
@@ -268,6 +270,7 @@ const PurchaseOrderApproval = () => {
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     companyId,
     filterRowsByScope,
   } = useOrgScope();
@@ -290,6 +293,8 @@ const PurchaseOrderApproval = () => {
 
   const currentUnitId = isOutletUser
     ? Number(effectiveOutletId)
+    : isMultiCompanyMode && !selectedUnitId
+    ? effectiveOutletIds
     : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
 
   const resolvedMpOutletId = useMemo(() => {
@@ -1037,6 +1042,7 @@ const PurchaseOrderApproval = () => {
               placeholder="Search PO code or unit..."
             />
           </div>
+          <CompanyScopeFilter />
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
           )}

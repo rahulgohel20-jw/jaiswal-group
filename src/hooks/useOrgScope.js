@@ -16,11 +16,13 @@ function normalizeType(t) {
 
 export function useOrgScope() {
   const store = useOrgHierarchyStore();
-  const { loading, error, parsedScope, selectedUnitId, selectedSubOutletId } = store;
+  const { loading, error, parsedScope, selectedCompanyIds, selectedUnitId, selectedSubOutletId } = store;
 
   useEffect(() => {
     orgHierarchyStore.fetchHierarchy();
   }, []);
+
+  const isMultiCompanyMode = typeof window !== 'undefined' && localStorage.getItem('multiCompanyMode') === 'true';
 
   const activeRole = getActiveRoleLevel();
   const activeUnit = getActiveUnitId();
@@ -39,7 +41,12 @@ export function useOrgScope() {
 
   const orgType = isOutletRole ? 'OUTLET' : normalizedLevel;
 
-  const isGroupUser = !isOutletRole && (orgType === OrgTypes.GROUP || orgType === 'GROUP');
+  const isGroupUser = !isOutletRole && (
+    orgType === OrgTypes.GROUP ||
+    orgType === 'GROUP' ||
+    orgType === 'MULTI_COMPANY' ||
+    isMultiCompanyMode
+  );
   const isCompanyUser = !isOutletRole && (
     orgType === OrgTypes.SUB_COMPANY ||
     orgType === 'SUB_COMPANY' ||
@@ -53,19 +60,31 @@ export function useOrgScope() {
   // It should only be visible for company level or group level users.
   const showUnitDropdown = !isOutletUser && (isGroupUser || isCompanyUser);
 
-  // Flattened Outlets list (Backward compatible with existing "units")
+  // Flattened Outlets list (Backward compatible with existing "units"), filtered by selectedCompanyIds in multi-company mode
   const units = useMemo(() => {
     if (!parsedScope?.outlets) return EMPTY_ARRAY;
-    return parsedScope.outlets.map((o) => ({
-      ...o,
-      id: o.id,
-      name: o.name || o.companyNameEnglish || o.organizationName || `Outlet #${o.id}`,
-      companyNameEnglish: o.companyNameEnglish || o.name || o.organizationName || `Outlet #${o.id}`,
-      companyCode: o.companyCode || o.code || o.shortCode || o.organizationCode || null,
-      code: o.code || o.shortCode || null,
-      subCompanyId: o.parentId || null,
-    }));
-  }, [parsedScope]);
+    const activeCompanyFilter =
+      isMultiCompanyMode && Array.isArray(selectedCompanyIds) && selectedCompanyIds.length > 0
+        ? new Set(selectedCompanyIds.map(Number))
+        : null;
+
+    return parsedScope.outlets
+      .filter((o) => {
+        if (!activeCompanyFilter) return true;
+        const compId = Number(o.companyId ?? o.parentId);
+        return activeCompanyFilter.has(compId);
+      })
+      .map((o) => ({
+        ...o,
+        id: o.id,
+        name: o.name || o.companyNameEnglish || o.organizationName || `Outlet #${o.id}`,
+        companyNameEnglish: o.companyNameEnglish || o.name || o.organizationName || `Outlet #${o.id}`,
+        companyCode: o.companyCode || o.code || o.shortCode || o.organizationCode || null,
+        code: o.code || o.shortCode || null,
+        companyId: o.companyId || o.parentId || null,
+        subCompanyId: o.parentId || null,
+      }));
+  }, [parsedScope, isMultiCompanyMode, selectedCompanyIds]);
 
   const allowedOutletIds = useMemo(
     () => new Set(units.map((u) => Number(u.id))),
@@ -144,10 +163,29 @@ export function useOrgScope() {
     return parsedScope?.subLocations || EMPTY_ARRAY;
   }, [selectedSubOutletId, parsedScope]);
 
+  const effectiveOutletIds = useMemo(() => {
+    if (isOutletUser) {
+      const id = Number(effectiveOutletId);
+      return id > 0 ? [id] : EMPTY_ARRAY;
+    }
+    if (selectedUnitId) {
+      return [Number(selectedUnitId)];
+    }
+    if (isMultiCompanyMode) {
+      if (Array.isArray(selectedCompanyIds) && selectedCompanyIds.length > 0) {
+        return selectedCompanyIds.map(Number);
+      }
+      const allCompIds = (parsedScope?.companies || []).map((c) => Number(c.id)).filter((n) => n > 0);
+      if (allCompIds.length > 0) return allCompIds;
+    }
+    return effectiveOutletId ? [Number(effectiveOutletId)] : EMPTY_ARRAY;
+  }, [isOutletUser, effectiveOutletId, selectedUnitId, isMultiCompanyMode, selectedCompanyIds, parsedScope]);
+
   return {
     loading,
     error,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
@@ -155,6 +193,8 @@ export function useOrgScope() {
     units,
     outlets: units,
     companies: parsedScope?.companies || EMPTY_ARRAY,
+    selectedCompanyIds: selectedCompanyIds || EMPTY_ARRAY,
+    setSelectedCompanyIds: orgHierarchyStore.setSelectedCompanyIds,
     subOutlets,
     subLocations,
     allowedOutletIds,
@@ -165,6 +205,7 @@ export function useOrgScope() {
     selectedSubOutletId,
     setSelectedSubOutletId: orgHierarchyStore.setSelectedSubOutletId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
     selfOrg: parsedScope?.userOrg || null,
     rawHierarchy: parsedScope?.rawTree || null,

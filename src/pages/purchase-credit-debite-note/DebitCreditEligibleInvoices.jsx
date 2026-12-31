@@ -152,11 +152,8 @@ const DebitCreditEligibleInvoices = () => {
 
         try {
             const params = {
-                organizationId: resolvedOrgId,
+                outletId: (isOutletUser || resolvedOutletId !== null) ? resolvedOutletId : resolvedOrgId,
             };
-            if (isOutletUser || resolvedOutletId !== null) {
-                params.outletId = resolvedOutletId;
-            }
             if (selectedVendorId) {
                 params.vendorId = Number(selectedVendorId);
             }

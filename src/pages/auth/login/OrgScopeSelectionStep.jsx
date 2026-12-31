@@ -129,20 +129,29 @@ export const OrgScopeSelectionStep = ({
       targetOutletId = u.id;
       targetCompanyId = u.companyId || null;
     } else if (userLevel === 'COMPANY' || userLevel === 'GROUP') {
-      const c = assignedCompanies.find((item) => String(item.id) === String(selectedCompanyId));
-      if (!c && assignedCompanies.length > 0) {
-        setError('Please select a company to proceed.');
-        return;
+      const c =
+        selectedCompanyId && selectedCompanyId !== 'ALL'
+          ? assignedCompanies.find((item) => String(item.id) === String(selectedCompanyId))
+          : null;
+      if (c) {
+        targetCompanyId = c.id;
       }
-      targetCompanyId = c ? c.id : (selectedGroupId ? Number(selectedGroupId) : null);
     }
 
-    const orgId = targetCompanyId || (selectedGroupId ? Number(selectedGroupId) : 0);
+    const isMultiCompany =
+      (userLevel === 'COMPANY' || userLevel === 'GROUP') &&
+      !targetCompanyId &&
+      assignedCompanies.length > 0;
+
+    const orgId = isMultiCompany
+      ? null
+      : (targetCompanyId || (selectedGroupId ? Number(selectedGroupId) : 0));
 
     const payload = {
       userCode: credentials?.userCode || loginData?.userCode,
       password: credentials?.password,
       organizationId: orgId,
+      ...(isMultiCompany ? { skipOrganizationSelection: true } : {}),
     };
 
     if (targetOutletId) {
@@ -168,6 +177,8 @@ export const OrgScopeSelectionStep = ({
       onSuccess(data, {
         groupId: selectedGroupId ? Number(selectedGroupId) : null,
         companyId: targetCompanyId ? Number(targetCompanyId) : null,
+        companyIds: isMultiCompany ? assignedCompanies.map((c) => Number(c.id)) : [],
+        multiCompanyMode: isMultiCompany,
         outletId: targetOutletId ? Number(targetOutletId) : null,
         subOutletId: targetSubOutletId ? Number(targetSubOutletId) : null,
         subLocationId: targetSubLocationId ? Number(targetSubLocationId) : null,
@@ -191,9 +202,7 @@ export const OrgScopeSelectionStep = ({
     submitting ||
     (userLevel === 'SUBLOCATION' && !selectedSubLocationId) ||
     (userLevel === 'SUBUNIT' && !selectedSubOutletId) ||
-    (userLevel === 'UNIT' && !selectedOutletId) ||
-    (userLevel === 'COMPANY' && !selectedCompanyId) ||
-    (userLevel === 'GROUP' && assignedCompanies.length > 0 && !selectedCompanyId);
+    (userLevel === 'UNIT' && !selectedOutletId);
 
   return (
     <div className="space-y-4.5 animate-in fade-in-50 duration-200">
@@ -264,7 +273,7 @@ export const OrgScopeSelectionStep = ({
             <div>
               <label className="flex items-center gap-1.5 text-[12px] font-semibold text-[#54607A] mb-1">
                 <Building2 className="w-3.5 h-3.5 text-[#1D4E89]" />
-                Company <span className="text-red-500">*</span>
+                Company <span className="text-[11px] font-normal text-gray-400">(Optional)</span>
               </label>
               <div className="relative">
                 <select
@@ -273,7 +282,7 @@ export const OrgScopeSelectionStep = ({
                   disabled={submitting}
                   className="w-full appearance-none rounded-lg border border-[#E1E4E9] bg-white px-3 py-2 text-[12.5px] text-[#0F2A4A] outline-none transition focus:border-[#1D4E89] hover:border-gray-300 cursor-pointer pr-8 disabled:opacity-60"
                 >
-                  <option value="">Select Company</option>
+                  <option value="">All Accessible Companies</option>
                   {assignedCompanies.map((comp) => (
                     <option key={comp.id} value={comp.id}>
                       {comp.name} {comp.code ? `(${comp.code})` : ''}
@@ -291,7 +300,7 @@ export const OrgScopeSelectionStep = ({
           <div>
             <label className="flex items-center gap-1.5 text-[12px] font-semibold text-[#54607A] mb-1">
               <Building2 className="w-3.5 h-3.5 text-[#1D4E89]" />
-              Company <span className="text-red-500">*</span>
+              Company <span className="text-[11px] font-normal text-gray-400">(Optional)</span>
             </label>
             <div className="relative">
               <select
@@ -300,7 +309,7 @@ export const OrgScopeSelectionStep = ({
                 disabled={submitting}
                 className="w-full appearance-none rounded-lg border border-[#E1E4E9] bg-white px-3 py-2 text-[12.5px] text-[#0F2A4A] outline-none transition focus:border-[#1D4E89] hover:border-gray-300 cursor-pointer pr-8 disabled:opacity-60"
               >
-                <option value="">Select Company</option>
+                <option value="">All Accessible Companies</option>
                 {assignedCompanies.map((comp) => (
                   <option key={comp.id} value={comp.id}>
                     {comp.name} {comp.code ? `(${comp.code})` : ''}

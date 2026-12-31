@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { notify, getApiErrorMessage } from '@/utils/toast';
 import { formatCurrency } from '@/pages/purchase-order-requests/utils/taxUtils';
@@ -38,10 +39,12 @@ const JobWorkReports = () => {
 
   const {
     showUnitDropdown,
+    isMultiCompanyMode,
     units,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     isOutletUser,
     getSubOutlets,
   } = useOrgScope();
@@ -62,19 +65,23 @@ const JobWorkReports = () => {
   const resolvedOrgId = useMemo(() => {
     if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
     if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
+    if (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0) {
+      return effectiveOutletIds;
+    }
     return null;
-  }, [isOutletUser, effectiveOutletId, selectedUnitId]);
+  }, [isOutletUser, effectiveOutletId, selectedUnitId, isMultiCompanyMode, effectiveOutletIds]);
 
   const subOutlets = useMemo(() => {
-    if (!resolvedOrgId || !getSubOutlets) return [];
+    if (!resolvedOrgId || Array.isArray(resolvedOrgId) || !getSubOutlets) return [];
     return getSubOutlets(resolvedOrgId) || [];
   }, [resolvedOrgId, getSubOutlets]);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
     try {
+      const singleOrgId = Array.isArray(resolvedOrgId) ? undefined : (resolvedOrgId || undefined);
       const common = {
-        organizationId: resolvedOrgId || undefined,
+        outletId: singleOrgId,
         subOutletId: subOutletId ? Number(subOutletId) : undefined,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
@@ -82,6 +89,7 @@ const JobWorkReports = () => {
       if (activeTab === 'PURCHASES') {
         const res = await getJobWorkPurchaseReport({
           ...common,
+          outletId: resolvedOrgId || undefined,
           purchaseCategory,
           search: search.trim() || undefined,
           page,
@@ -175,6 +183,8 @@ const JobWorkReports = () => {
               </div>
             </>
           )}
+          <CompanyScopeFilter />
+
           {showUnitDropdown && (
             <div className="w-48">
               <SearchableSelect

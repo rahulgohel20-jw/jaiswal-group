@@ -25,6 +25,7 @@ import { filterActiveApprovedVendors } from '../vendors/vendorHelper';
 import { getAllActiveVendors, getEligibleGrnDetails, getEligibleGrns } from '../../services/apiServices';
 import { useNavigate } from 'react-router';
 import { useOrgScope } from '../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 
@@ -115,13 +116,16 @@ const PurchaseInvoice = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isMultiCompanyMode,
         isOutletUser,
         companyId,
         showUnitDropdown,
         units,
+        selectedCompanyIds,
         selectedUnitId,
         setSelectedUnitId,
         effectiveOutletId,
+        effectiveOutletIds,
         retry: retryScope,
     } = useOrgScope();
 
@@ -177,11 +181,14 @@ const PurchaseInvoice = () => {
 
         try {
             const params = {};
-            if (resolvedOutletId) {
-                params.outletId = resolvedOutletId;
-            }
-            if (resolvedCompanyId) {
-                params.organizationId = resolvedCompanyId;
+            const targetOutletId =
+                resolvedOutletId ||
+                resolvedCompanyId ||
+                (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0
+                    ? effectiveOutletIds
+                    : null);
+            if (targetOutletId) {
+                params.outletId = targetOutletId;
             }
             if (selectedVendorId) {
                 params.vendorId = Number(selectedVendorId);
@@ -783,7 +790,9 @@ const PurchaseInvoice = () => {
                             />
                         </div>
 
-                        {/* 2. Unit / Outlet Dropdown */}
+                        {/* 2. Company & Unit / Outlet Dropdowns */}
+                        <CompanyScopeFilter />
+
                         {showUnitDropdown && (
                             <div className="w-full sm:w-48 lg:w-56 shrink-0">
                                 <SearchableSelect

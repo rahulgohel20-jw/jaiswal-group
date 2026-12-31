@@ -44,6 +44,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { getAllVendorPriceConfigurations } from '../../../services/apiServices';
 import { useOrgScope } from '../../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import SearchableSelect from '../../../utils/SearchableSelect';
 
@@ -688,6 +689,8 @@ const VendorPriceApproval = () => {
                             placeholder="Search by material, vendor or unit..."
                             wrapperClassName="md:col-span-2"
                         />
+
+                        <CompanyScopeFilter />
 
                         {!isOutletUser && (
                             <div>

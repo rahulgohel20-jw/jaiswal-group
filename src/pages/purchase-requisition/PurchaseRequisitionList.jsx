@@ -36,6 +36,7 @@
 import { PageHeader } from '@/components/common/PageHeader';
 import { CodeCell } from '@/components/common/CodeCell';
 import { SearchBar } from '@/components/common/SearchBar';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { useServerSort } from '@/hooks/useServerSort';
 import {
@@ -174,14 +175,17 @@ import {
       loading: scopeLoading,
       error: scopeError,
       orgType,
+      isMultiCompanyMode,
       isOutletUser,
       isCompanyUser,
       isGroupUser,
       showUnitDropdown,
       units,
+      selectedCompanyIds,
       selectedUnitId,
       setSelectedUnitId,
       effectiveOutletId,
+      effectiveOutletIds,
       companyId,
       filterRowsByScope,
     } = useOrgScope();
@@ -222,6 +226,8 @@ import {
       try {
         const outletId = isOutletUser
           ? Number(effectiveOutletId)
+          : isMultiCompanyMode && !selectedUnitId
+          ? effectiveOutletIds
           : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
         const reqPayload = {
           outletId,
@@ -253,9 +259,12 @@ import {
     }, [
       scopeLoading,
       scopeError,
+      isMultiCompanyMode,
       isOutletUser,
       effectiveOutletId,
+      effectiveOutletIds,
       companyId,
+      selectedCompanyIds,
       selectedUnitId,
       isCompanyUser,
       statusFilter,
@@ -270,7 +279,7 @@ import {
 
     useEffect(() => {
       resetPage();
-    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedUnitId, companyId, sortBy, direction, resetPage]);
+    }, [searchQuery, statusFilter, isOutletUser, effectiveOutletId, selectedCompanyIds, selectedUnitId, companyId, sortBy, direction, resetPage]);
 
     useEffect(() => {
       loadData();
@@ -519,6 +528,8 @@ import {
                 placeholder="Search PR Code, Unit..."
               />
             </div>
+
+            <CompanyScopeFilter />
 
             {showUnitDropdown && (
               <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />

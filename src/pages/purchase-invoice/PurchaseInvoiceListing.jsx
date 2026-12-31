@@ -15,6 +15,7 @@ import { OrgTypes } from '../../constants/orgTypes';
 import { getOrganizationByType, getAllActiveVendors, getPurchaseInvoices } from '@/services/apiServices';
 import { notify } from '@/utils/toast';
 import { useOrgScope } from '../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
 
@@ -74,11 +75,13 @@ const PurchaseInvoiceListing = () => {
     const {
         loading: scopeLoading,
         error: scopeError,
+        isMultiCompanyMode,
         showUnitDropdown,
         units,
         selectedUnitId,
         setSelectedUnitId,
         effectiveOutletId,
+        effectiveOutletIds,
         filterRowsByScope,
         retry: retryScope,
     } = scope;
@@ -92,10 +95,15 @@ const PurchaseInvoiceListing = () => {
     };
 
     // 1. If user selected an outlet from dropdown, prioritize it.
-    // 2. Otherwise fall back to effectiveOutletId or main group organization ID.
+    // 2. If in multi-company mode, pass effectiveOutletIds.
+    // 3. Otherwise fall back to effectiveOutletId or main group organization ID.
     const resolvedOrgId = useMemo(() => {
         const fromDropdown = cleanId(selectedUnitId);
         if (fromDropdown !== null) return fromDropdown;
+
+        if (isMultiCompanyMode && Array.isArray(effectiveOutletIds) && effectiveOutletIds.length > 0) {
+            return effectiveOutletIds;
+        }
 
         const fromOutlet = cleanId(effectiveOutletId);
         if (fromOutlet !== null) return fromOutlet;
@@ -104,7 +112,7 @@ const PurchaseInvoiceListing = () => {
         if (fromScope !== null) return fromScope;
 
         return null;
-    }, [selectedUnitId, effectiveOutletId, scope]);
+    }, [selectedUnitId, effectiveOutletId, isMultiCompanyMode, effectiveOutletIds, scope]);
 
     useEffect(() => {
         const fetchVendors = async () => {
@@ -388,6 +396,8 @@ const PurchaseInvoiceListing = () => {
                                 className="w-full h-10 pl-10 pr-4 rounded-lg border border-[#C3C6D1] bg-white text-sm text-[#101828] placeholder:text-[#98A2B3] focus:outline-none focus:ring-2 focus:ring-[#2952E3]/30 focus:border-[#2952E3]"
                             />
                         </div>
+
+                        <CompanyScopeFilter />
 
                         {showUnitDropdown && (
                             <div className="w-full sm:w-48 lg:w-56 shrink-0">

@@ -15,6 +15,7 @@ import { Container } from '@/components/common/container';
 import OpbStockRequestDetailsModal from './OpbStockRequestDetailsModal';
 import { getOpbById, getOpbList, getAllSubOutlets } from '../../../services/apiServices';
 import { useOrgScope } from '../../../hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import HeaderActionButton from '../../../components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PageErrorAlert } from '@/components/common/PageErrorAlert';
@@ -101,9 +102,12 @@ const OpbStockCreateRequestListing = () => {
         loading: orgScopeLoading,
         error: orgScopeError,
         retry: retryScope,
+        isMultiCompanyMode,
         isOutletUser,
         units,
         effectiveOutletId,
+        effectiveOutletIds,
+        selectedCompanyIds,
     } = useOrgScope();
 
     const [requests, setRequests] = useState([]);
@@ -184,9 +188,13 @@ const OpbStockCreateRequestListing = () => {
                 pageSize: pagination.pageSize,
             };
 
-            const targetOrgId = isOutletUser && effectiveOutletId ? effectiveOutletId : selectedOutletId;
+            const targetOrgId = isOutletUser && effectiveOutletId
+                ? effectiveOutletId
+                : isMultiCompanyMode && !selectedOutletId
+                ? effectiveOutletIds
+                : selectedOutletId;
             if (targetOrgId) {
-                params.organizationId = Number(targetOrgId);
+                params.organizationId = Array.isArray(targetOrgId) ? targetOrgId : Number(targetOrgId);
             }
 
             if (selectedSubOutletId) {
@@ -226,6 +234,9 @@ const OpbStockCreateRequestListing = () => {
         orgScopeError,
         isOutletUser,
         effectiveOutletId,
+        isMultiCompanyMode,
+        effectiveOutletIds,
+        selectedCompanyIds,
     ]);
 
     useEffect(() => {
@@ -517,6 +528,11 @@ const OpbStockCreateRequestListing = () => {
                             wrapperClassName="w-full"
                         />
                     </div>
+
+                    {/* Company Filter (Multi-company mode) */}
+                    {!isOutletUser && (
+                        <CompanyScopeFilter className="w-full lg:w-48 shrink-0" />
+                    )}
 
                     {/* Outlet Filter (Hidden for Outlet-locked Users) */}
                     {!isOutletUser && (

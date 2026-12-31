@@ -30,6 +30,7 @@ import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { Link, useNavigate } from 'react-router';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { useOrgScope } from '@/hooks/useOrgScope';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import {
   getAdjustmentList,
   postAdjustment,
@@ -195,11 +196,14 @@ const ManualAdjustmentScreenListing = () => {
     loading: scopeLoading,
     error: scopeError,
     retry: retryScope,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
     units: scopeUnits,
     effectiveOutletId,
+    effectiveOutletIds,
+    selectedCompanyIds,
     getSubOutlets,
   } = useOrgScope();
 
@@ -322,6 +326,8 @@ const ManualAdjustmentScreenListing = () => {
 
     const activeOrgId = isOutletUser
       ? (effectiveOutletId || getOrgIdFromToken() || selectedOutletId)
+      : isMultiCompanyMode && !selectedOutletId
+      ? effectiveOutletIds
       : selectedOutletId;
 
     setLoading(true);
@@ -331,7 +337,7 @@ const ManualAdjustmentScreenListing = () => {
         page: pagination.pageIndex,
         size: pagination.pageSize,
       };
-      if (activeOrgId) params.organizationId = Number(activeOrgId);
+      if (activeOrgId) params.organizationId = Array.isArray(activeOrgId) ? activeOrgId : Number(activeOrgId);
       if (selectedSubOutletId) {
         params.subOutletId = Number(selectedSubOutletId);
         params.suboutletId = Number(selectedSubOutletId);
@@ -450,6 +456,9 @@ const ManualAdjustmentScreenListing = () => {
     search,
     isOutletUser,
     effectiveOutletId,
+    isMultiCompanyMode,
+    effectiveOutletIds,
+    selectedCompanyIds,
   ]);
 
   useEffect(() => {
@@ -960,6 +969,10 @@ const ManualAdjustmentScreenListing = () => {
               wrapperClassName="w-full"
             />
           </div>
+
+          {!isOutletUser && (
+            <CompanyScopeFilter className="lg:col-span-2" />
+          )}
 
           {!isOutletUser && (
             <div className="lg:col-span-3">

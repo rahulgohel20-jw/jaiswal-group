@@ -3,10 +3,39 @@ import { getOrganizationHierarchy } from '@/services/apiServices';
 import { getOrgIdFromToken, getActiveRoleLevel, getActiveUnitId } from '@/utils/auth';
 import { parseOrgHierarchy } from '@/utils/hierarchyUtils';
 
+function loadStoredCompanyIds() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('selectedCompanyIds');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+      }
+    }
+  } catch {}
+  return [];
+}
+
+function loadStoredFilterCompanyIds() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('filterCompanyIds');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+      }
+    }
+  } catch {}
+  return [];
+}
+
 let state = {
   loading: false,
   error: null,
   parsedScope: null,
+  selectedCompanyIds: loadStoredFilterCompanyIds(),
   selectedUnitId: null,
   selectedSubOutletId: null,
   selectedSubLocationId: null,
@@ -62,6 +91,42 @@ export const orgHierarchyStore = {
 
   getState: () => state,
 
+  setSelectedCompanyIds: (ids) => {
+    const nextIds = Array.isArray(ids)
+      ? Array.from(new Set(ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
+      : [];
+    if (typeof window !== 'undefined') {
+      try {
+        if (nextIds.length > 0) {
+          localStorage.setItem('filterCompanyIds', JSON.stringify(nextIds));
+        } else {
+          localStorage.removeItem('filterCompanyIds');
+        }
+      } catch {}
+    }
+    let nextUnitId = state.selectedUnitId;
+    if (nextUnitId && nextIds.length > 0 && state.parsedScope?.outlets) {
+      const allowedSet = new Set(nextIds);
+      const selectedOutlet = state.parsedScope.outlets.find((o) => Number(o.id) === Number(nextUnitId));
+      const outletCompId = Number(selectedOutlet?.companyId ?? selectedOutlet?.parentId);
+      if (selectedOutlet && outletCompId && !allowedSet.has(outletCompId)) {
+        nextUnitId = null;
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem('selectedUnitId');
+          } catch {}
+        }
+      }
+    }
+    state = {
+      ...state,
+      selectedCompanyIds: nextIds,
+      selectedUnitId: nextUnitId,
+      selectedSubOutletId: nextUnitId !== state.selectedUnitId ? null : state.selectedSubOutletId,
+    };
+    emitChange();
+  },
+
   setSelectedUnitId: (id) => {
     const nextId = id ? Number(id) : null;
     if (typeof window !== 'undefined') {
@@ -110,14 +175,23 @@ export const orgHierarchyStore = {
     const isUnitRole = Boolean(activeUnit && activeRole === 'OUTLET');
     const tokenOrgId = getOrgIdFromToken();
     const storedCompId = typeof window !== 'undefined' ? localStorage.getItem('selectedCompanyId') : null;
+    const isMultiCompany = typeof window !== 'undefined' && localStorage.getItem('multiCompanyMode') === 'true';
+    const storedCompanyIds = loadStoredCompanyIds();
 
     // When switched to unit level role, pass outletId in organizationId!
-    // When in company level role, pass companyId in organizationId!
-    const orgId = isUnitRole
+    // When in multi-company mode, pass array of accessible company IDs!
+    // When in single company level role, pass companyId in organizationId!
+    const orgIdParam = isUnitRole
       ? Number(activeUnit)
+      : isMultiCompany && storedCompanyIds.length > 0
+      ? storedCompanyIds
       : (storedCompId ? Number(storedCompId) : Number(tokenOrgId));
 
-    if (!orgId) {
+    const cacheKeyId = Array.isArray(orgIdParam)
+      ? `multi_${[...orgIdParam].sort((a, b) => a - b).join('_')}`
+      : orgIdParam;
+
+    if (!orgIdParam || (Array.isArray(orgIdParam) && orgIdParam.length === 0)) {
       return null;
     }
 
@@ -128,7 +202,7 @@ export const orgHierarchyStore = {
       if (isUnitRole || (state.parsedScope.userLevel === 'OUTLET' && !state.selectedUnitId)) {
         state = {
           ...state,
-          selectedUnitId: isUnitRole ? Number(activeUnit) : Number(orgId),
+          selectedUnitId: isUnitRole ? Number(activeUnit) : Number(Array.isArray(orgIdParam) ? orgIdParam[0] : orgIdParam),
           parsedScope: isUnitRole ? { ...state.parsedScope, userLevel: 'OUTLET' } : state.parsedScope,
         };
         emitChange();
@@ -138,7 +212,7 @@ export const orgHierarchyStore = {
 
     // Try loading from sessionStorage first if not forced
     if (!force) {
-      const cached = loadFromSessionStorage(orgId);
+      const cached = loadFromSessionStorage(cacheKeyId);
       if (cached) {
         const isOutlet = isUnitRole || cached.userLevel === 'OUTLET';
         let validUnitId = isUnitRole
@@ -154,7 +228,7 @@ export const orgHierarchyStore = {
           parsedScope: isUnitRole ? { ...cached, userLevel: 'OUTLET' } : cached,
           loading: false,
           error: null,
-          selectedUnitId: isOutlet ? Number(orgId) : validUnitId,
+          selectedUnitId: isOutlet ? Number(Array.isArray(orgIdParam) ? orgIdParam[0] : orgIdParam) : validUnitId,
         };
         emitChange();
         return cached;
@@ -171,12 +245,12 @@ export const orgHierarchyStore = {
 
     activeFetchPromise = (async () => {
       try {
-        const res = await getOrganizationHierarchy(orgId);
+        const res = await getOrganizationHierarchy(orgIdParam);
         const rootData = res?.data?.data ?? res?.data ?? res;
         const parsed = parseOrgHierarchy(rootData);
 
         if (parsed) {
-          saveToSessionStorage(orgId, parsed);
+          saveToSessionStorage(cacheKeyId, parsed);
         }
 
         const isOutlet = isUnitRole || parsed?.userLevel === 'OUTLET';
@@ -193,7 +267,7 @@ export const orgHierarchyStore = {
           parsedScope: isUnitRole && parsed ? { ...parsed, userLevel: 'OUTLET' } : parsed,
           loading: false,
           error: null,
-          selectedUnitId: isOutlet ? Number(orgId) : validUnitId,
+          selectedUnitId: isOutlet ? Number(Array.isArray(orgIdParam) ? orgIdParam[0] : orgIdParam) : validUnitId,
         };
         emitChange();
         return parsed;

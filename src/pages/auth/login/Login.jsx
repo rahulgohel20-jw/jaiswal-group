@@ -89,10 +89,21 @@ export default function LoginPage() {
       orgHierarchyStore.setSelectedSubLocationId(null);
       localStorage.removeItem('selectedSubLocationId');
     }
-    if (selectedScope?.companyId) {
+    if (selectedScope?.multiCompanyMode || (!selectedScope?.companyId && Array.isArray(selectedScope?.companyIds) && selectedScope.companyIds.length > 0)) {
+      localStorage.removeItem('selectedCompanyId');
+      localStorage.setItem('multiCompanyMode', 'true');
+      localStorage.setItem('selectedCompanyIds', JSON.stringify(selectedScope.companyIds || []));
+      localStorage.removeItem('filterCompanyIds');
+    } else if (selectedScope?.companyId) {
       localStorage.setItem('selectedCompanyId', String(selectedScope.companyId));
+      localStorage.removeItem('multiCompanyMode');
+      localStorage.removeItem('selectedCompanyIds');
+      localStorage.removeItem('filterCompanyIds');
     } else {
       localStorage.removeItem('selectedCompanyId');
+      localStorage.removeItem('multiCompanyMode');
+      localStorage.removeItem('selectedCompanyIds');
+      localStorage.removeItem('filterCompanyIds');
     }
 
     const enriched = {
@@ -103,9 +114,6 @@ export default function LoginPage() {
     saveAuth(enriched);
     const user = enriched?.user || enriched?.data || enriched;
     setUser(user);
-
-    // Explicitly fetch and warm up hierarchy on login
-    orgHierarchyStore.fetchHierarchy(true);
 
     const next = searchParams.get('next');
     navigate(next || '/companies', { replace: true });

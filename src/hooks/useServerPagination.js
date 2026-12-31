@@ -78,8 +78,8 @@ export function useServerPagination({ defaultPageSize = 10 } = {}) {
    * Typically called when search queries or filters change.
    */
   const resetPage = useCallback(() => {
-    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
-  }, []);
+    setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+  }, [setPagination]);
 
   const pageCount = useMemo(() => {
     if (totalPages > 0) return totalPages;

@@ -17,6 +17,7 @@ import { DataGridTable } from "@/components/ui/data-grid-table";
 import SearchableSelect from "@/utils/SearchableSelect";
 import { getPurchaseRequisitionsByOutlet } from "@/services/apiServices";
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { CompanyScopeFilter } from "@/components/common/CompanyScopeFilter";
 import { PR_STATUS, PR_STATUS_LIST, getStatusLabel } from './utils/prStatus';
 import {
   getCoreRowModel,
@@ -116,7 +117,9 @@ function useRequisitions(effectiveOutletId, filterRowsByScope, scopeLoading, pag
       const pageSize = customSize !== undefined ? customSize : pagination?.pageSize;
       const search = customQuery !== undefined ? customQuery : query;
 
-      const outletId = effectiveOutletId === 'ALL' || !effectiveOutletId ? 0 : Number(effectiveOutletId);
+      const outletId = Array.isArray(effectiveOutletId)
+        ? effectiveOutletId
+        : (effectiveOutletId === 'ALL' || !effectiveOutletId ? 0 : Number(effectiveOutletId));
       const reqPayload = {
         outletId,
         status: statusFilter && statusFilter !== ALL_STATUS ? statusFilter : undefined,
@@ -257,6 +260,7 @@ function ListView({ onApprove, onReject, onView }) {
     loading: scopeLoading,
     error: scopeError,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
@@ -265,12 +269,15 @@ function ListView({ onApprove, onReject, onView }) {
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     companyId,
     filterRowsByScope,
   } = useOrgScope();
 
   const targetOutletId = isOutletUser
     ? Number(effectiveOutletId)
+    : isMultiCompanyMode && !selectedUnitId
+    ? effectiveOutletIds
     : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
 
   const {
@@ -496,6 +503,7 @@ function ListView({ onApprove, onReject, onView }) {
               placeholder="Search PR code or unit..."
             />
           </div>
+          <CompanyScopeFilter />
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />
           )}

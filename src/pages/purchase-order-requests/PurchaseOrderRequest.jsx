@@ -43,6 +43,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { CodeCell } from '@/components/common/CodeCell';
 import { useServerSort } from '@/hooks/useServerSort';
 import {
@@ -231,14 +232,17 @@ const PurchaseOrderRequest = () => {
   const {
     loading: scopeLoading,
     orgType,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     isGroupUser,
     showUnitDropdown,
     units,
+    selectedCompanyIds,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
   } = useOrgScope();
 
@@ -293,7 +297,7 @@ const PurchaseOrderRequest = () => {
   const [mpLoading, setMpLoading] = useState(false);
   const [mpTotalElements, setMpTotalElements] = useState(0);
 
-  const currentUnitId = effectiveOutletId;
+  const currentUnitId = isMultiCompanyMode && !selectedUnitId ? effectiveOutletIds : effectiveOutletId;
   const resolvedMpOutletId = useMemo(() => {
     if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
     if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
@@ -1027,6 +1031,8 @@ const PurchaseOrderRequest = () => {
               placeholder="Search by PR Code, PO Code, or Raised By..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />

@@ -22,6 +22,7 @@ import { OrgTypes } from "@/constants/orgTypes";
 import { notify } from "@/utils/toast";
 import { useAuth } from '@/auth/context/auth-context';
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { CompanyFormSelect } from "@/components/common/CompanyFormSelect";
 import {
   validateRequired,
   validateEmail,
@@ -407,8 +408,20 @@ const AddSubLocation = () => {
   const setErrorFor = (key, err) =>
     setErrors((prev) => ({ ...prev, [key]: err || undefined }));
 
+  const [formCompanyId, setFormCompanyId] = useState(null);
+
+  useEffect(() => {
+    if (!form.organizationId || formCompanyId) return;
+    const match = units.find((u) => String(u.id) === String(form.organizationId));
+    const compId = match?.companyId ?? match?.subCompanyId ?? match?.parentId;
+    if (compId) setFormCompanyId(Number(compId));
+  }, [form.organizationId, formCompanyId, units]);
+
   const unitOptions = useMemo(() => {
-    const opts = units.map((u) => ({
+    const filtered = formCompanyId
+      ? units.filter((u) => Number(u.companyId ?? u.subCompanyId ?? u.parentId) === Number(formCompanyId))
+      : units;
+    const opts = filtered.map((u) => ({
       value: String(u.id),
       label: u.name || u.companyNameEnglish || u.organizationName || u.companyCode || u.code || `Unit #${u.id}`,
     }));
@@ -782,7 +795,18 @@ const AddSubLocation = () => {
           />
           {openSections.hierarchy && (
             <div className="px-6 py-6">
-              <div className={`grid gap-4 ${showUnitDropdown ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 max-w-2xl"}`}>
+              <div className={`grid gap-4 ${showUnitDropdown ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2 max-w-2xl"}`}>
+                {showUnitDropdown && (
+                  <CompanyFormSelect
+                    value={formCompanyId}
+                    onChange={(cid) => {
+                      setFormCompanyId(cid);
+                      handleUnitChange("");
+                    }}
+                    disabled={loadingUnits}
+                    labelClassName="block text-xs font-semibold text-gray-700 mb-1.5"
+                  />
+                )}
                 {showUnitDropdown && (
                   <div>
                     <Label required>Unit</Label>

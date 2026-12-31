@@ -48,7 +48,7 @@ const AssetRepairHistory = () => {
     setLoading(true);
     try {
       const res = await getAssetRepairHistoryReport({
-        organizationId: resolvedOrgId || undefined,
+        outletId: resolvedOrgId || undefined,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
         search: search.trim() || undefined,

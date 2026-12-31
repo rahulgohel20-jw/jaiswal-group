@@ -41,6 +41,7 @@ import { AccessDenied } from '@/components/common/AccessDenied';
 import { SearchBar } from '@/components/common/SearchBar';
 import { useExportReport } from '@/hooks/useExportReport';
 import { useServerPagination } from '@/hooks/useServerPagination';
+import { CompanyScopeFilter } from '@/components/common/CompanyScopeFilter';
 import { notify } from '@/utils/toast';
 import GRNDetailsViewModal from './GRNDetailsViewModal';
 
@@ -152,14 +153,17 @@ const GRNListing = () => {
   const {
     loading: scopeLoading,
     error: scopeError,
+    isMultiCompanyMode,
     isOutletUser,
     isCompanyUser,
     companyId,
     showUnitDropdown,
     units,
+    selectedCompanyIds,
     selectedUnitId,
     setSelectedUnitId,
     effectiveOutletId,
+    effectiveOutletIds,
     filterRowsByScope,
     retry: retryScope,
   } = useOrgScope();
@@ -195,6 +199,8 @@ const GRNListing = () => {
     try {
       const outletParam = isOutletUser
         ? Number(effectiveOutletId)
+        : isMultiCompanyMode && !selectedUnitId
+        ? effectiveOutletIds
         : (selectedUnitId ? Number(selectedUnitId) : Number(companyId || effectiveOutletId || getOrgIdFromToken() || 0));
       const statusParam = statusFilter === 'ALL' ? '' : statusFilter;
 
@@ -714,6 +720,8 @@ const GRNListing = () => {
               placeholder="Search GRN Code, PO Code, Unit..."
             />
           </div>
+
+          <CompanyScopeFilter />
 
           {showUnitDropdown && (
             <UnitDropdown units={units} selectedUnitId={selectedUnitId} onChange={setSelectedUnitId} />

@@ -40,6 +40,7 @@ import {
   RAW_MATERIAL_SEARCH_DEBOUNCE_MS,
 } from '@/utils/rawMaterialPagination';
 import BrandDropdown, { toBrandIdPayload, readBrandId, readBrandName } from '@/components/common/BrandDropdown';
+import { CompanyFormSelect } from '@/components/common/CompanyFormSelect';
 
 const inputCls =
   'w-full border border-gray-200 rounded-lg px-3.5 py-2.5 text-sm text-gray-800 bg-white ' +
@@ -119,12 +120,14 @@ const AddPurchaseRequisition = () => {
   const {
     loading: outletsLoading,
     orgType,
+    isMultiCompanyMode,
     units: outlets, // [{ id, name, code }]
     selectedUnitId: orgScopeOutletId,
     getSubOutlets,
   } = useOrgScope();
 
-  const hasOutletDropdownAccess = orgType === OrgTypes.GROUP || orgType === OrgTypes.SUB_COMPANY;
+  const hasOutletDropdownAccess = orgType === OrgTypes.GROUP || orgType === OrgTypes.SUB_COMPANY || orgType === 'MULTI_COMPANY' || isMultiCompanyMode;
+  const [formCompanyId, setFormCompanyId] = useState(null);
 
   // ---- Raw materials ----
   const [rawMaterials, setRawMaterials] = useState([]);
@@ -188,6 +191,19 @@ const AddPurchaseRequisition = () => {
     }
     return '';
   }, [rawMaterials]);
+
+  // Sync formCompanyId when outletId is populated (e.g. edit/copy mode)
+  useEffect(() => {
+    if (!outletId || formCompanyId) return;
+    const match = outlets.find((o) => String(o.id) === String(outletId));
+    const compId = match?.companyId ?? match?.subCompanyId ?? match?.parentId;
+    if (compId) setFormCompanyId(Number(compId));
+  }, [outletId, formCompanyId, outlets]);
+
+  const filteredOutlets = useMemo(() => {
+    if (!formCompanyId) return outlets;
+    return outlets.filter((o) => Number(o.companyId ?? o.subCompanyId ?? o.parentId) === Number(formCompanyId));
+  }, [outlets, formCompanyId]);
 
   const isOutletUser = orgType === OrgTypes.OUTLET || orgType === 'OUTLET' || (!hasOutletDropdownAccess && !outletsLoading);
   const effectiveOutletId =
@@ -849,6 +865,18 @@ const AddPurchaseRequisition = () => {
 
   <div className={`grid grid-cols-1 ${hasOutletDropdownAccess ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-4`}>
     {hasOutletDropdownAccess && (
+      <CompanyFormSelect
+        value={formCompanyId}
+        onChange={(cid) => {
+          setFormCompanyId(cid);
+          setOutletId('');
+          setSubOutletId('');
+        }}
+        disabled={outletsLoading || !outletFieldIsEditable}
+        labelClassName={labelCls}
+      />
+    )}
+    {hasOutletDropdownAccess && (
       <div>
         <label className={labelCls}>
           Unit <span className="text-red-500">*</span>
@@ -859,7 +887,7 @@ const AddPurchaseRequisition = () => {
                     name="outletId"
                     value={outletId ? String(outletId) : ''}
                     onChange={handleOutletSelectChange}
-                    options={outlets.map((o) => ({
+                    options={filteredOutlets.map((o) => ({
                       value: String(o.id),
                       label: `${o.name}${o.code ? ` (${o.code})` : ''}`,
                     }))}
