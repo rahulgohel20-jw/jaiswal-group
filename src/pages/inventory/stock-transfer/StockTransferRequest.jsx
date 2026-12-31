@@ -1795,12 +1795,22 @@ const StockTransferRequest = () => {
       return false;
     }
     for (const item of manifestItems) {
+      const itemTypeVal =
+        normalizeStockTransferItemType(item.itemType) ||
+        (isFinishedFoodTransfer ? 'FINISHED_FOOD' : 'RAW_MATERIAL');
+      const isRawMaterial = itemTypeVal === 'RAW_MATERIAL';
+
       const qty = Number(
         item.transferQty !== undefined && item.transferQty !== ''
           ? item.transferQty
           : item.orderQty || 0
       );
-      if (!qty || qty <= 0) {
+      if (isRawMaterial) {
+        if (Number.isNaN(qty) || qty < 0) {
+          notify.warning(`Please enter a valid transfer quantity for ${item.itemName}`);
+          return false;
+        }
+      } else if (!qty || qty <= 0) {
         notify.warning(`Please enter a valid transfer quantity for ${item.itemName}`);
         return false;
       }
@@ -1813,9 +1823,9 @@ const StockTransferRequest = () => {
         }
       }
 
-      // Batch selection is strictly mandatory for manual Dispatch mode
-      if (isDispatchMode) {
-        const batches = Array.isArray(item.selectedBatches) ? item.selectedBatches : [];
+      // Batch selection is optional for RAW_MATERIAL (save & dispatch); mandatory for non-raw-material dispatch
+      const batches = Array.isArray(item.selectedBatches) ? item.selectedBatches : [];
+      if (isDispatchMode && !isRawMaterial) {
         if (batches.length === 0) {
           notify.warning(`Please select batch(es) for ${item.itemName}. Batch selection is mandatory before dispatch.`);
           return false;
@@ -1827,17 +1837,14 @@ const StockTransferRequest = () => {
           );
           return false;
         }
-      } else {
+      } else if (batches.length > 0) {
         // If batches were partially selected, ensure they match requested qty
-        const batches = Array.isArray(item.selectedBatches) ? item.selectedBatches : [];
-        if (batches.length > 0) {
-          const totalBatchQty = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
-          if (Math.abs(totalBatchQty - qty) > 0.0001) {
-            notify.error(
-              `Total allocated batch quantity (${totalBatchQty} ${item.unit}) does not match requested transfer quantity (${qty} ${item.unit}) for ${item.itemName}.`
-            );
-            return false;
-          }
+        const totalBatchQty = batches.reduce((sum, b) => sum + (Number(b.quantity) || 0), 0);
+        if (Math.abs(totalBatchQty - qty) > 0.0001) {
+          notify.error(
+            `Total allocated batch quantity (${totalBatchQty} ${item.unit}) does not match requested transfer quantity (${qty} ${item.unit}) for ${item.itemName}.`
+          );
+          return false;
         }
       }
     }

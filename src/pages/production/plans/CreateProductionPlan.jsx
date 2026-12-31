@@ -1430,30 +1430,7 @@ export const CreateProductionPlan = () => {
         />
 
         {/* Stepper */}
-        <PlanStepper
-          currentStep={1}
-          onStepClick={(num) => {
-            if (isEditMode && prefillLoading) return;
-            const { activePlanId, navStatePayload } = buildStep1NavigationState();
-            if (num === 2) {
-              navigate(`/production/plans/${activePlanId || 1}/allocation`, {
-                state: navStatePayload,
-              });
-            }
-            if (num === 3) {
-              if (activePlanId > 0) {
-                navigate(`/production/plans/${activePlanId}/sourcing`, {
-                  state: navStatePayload,
-                });
-              } else {
-                notify.info('Proceeding to Step 2 first. Save Recipe Allocation to continue to Material Sourcing.');
-                navigate(`/production/plans/1/allocation`, {
-                  state: navStatePayload,
-                });
-              }
-            }
-          }}
-        />
+        <PlanStepper currentStep={1} />
 
         {isEditMode && prefillLoading ? (
           <div className="bg-white border border-[#E7EAF0] rounded-2xl py-24 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm shadow-xs">

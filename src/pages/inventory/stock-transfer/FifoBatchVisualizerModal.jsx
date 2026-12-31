@@ -53,8 +53,13 @@ const isFullConsumedStatus = (b) => {
   return ['FULL_CONSUMED', 'FULLY_CONSUMED', 'EXHAUSTED', 'EMPTY'].includes(st);
 };
 
-const getBatchAvailableQty = (b) => {
+const getBatchAvailableQty = (b, isSelection = false) => {
   if (!b) return 0;
+  if (isSelection) {
+    const liveQty =
+      b.initialAvailableQuantity ?? b.availableQuantity ?? b.remainingQuantity ?? 0;
+    return Math.max(0, Number(liveQty) || 0);
+  }
   if (isFullConsumedStatus(b)) {
     return 0;
   }
@@ -84,12 +89,15 @@ const getBatchAvailableQty = (b) => {
   return 0;
 };
 
-const isConsumedBatch = (b) => {
+const isConsumedBatch = (b, isSelection = false) => {
   if (!b) return false;
+  if (isSelection) {
+    return getBatchAvailableQty(b, true) <= 0;
+  }
   if (isFullConsumedStatus(b)) {
     return true;
   }
-  return getBatchAvailableQty(b) <= 0;
+  return getBatchAvailableQty(b, false) <= 0;
 };
 
 const formatQty = (val) => {
@@ -98,8 +106,9 @@ const formatQty = (val) => {
   return Number(num.toFixed(3));
 };
 
-const isPartiallyConsumedBatch = (b) => {
-  if (!b || isConsumedBatch(b)) return false;
+const isPartiallyConsumedBatch = (b, isSelection = false) => {
+  if (!b || isConsumedBatch(b, isSelection)) return false;
+  if (isSelection) return false;
   return getConsumptionType(b) === 'PARTIAL_CONSUMED' || Number(b.consumedQuantity || 0) > 0;
 };
 
@@ -214,7 +223,7 @@ const FifoBatchVisualizerModal = ({
             requestedQuantity,
             unitId: safeUnitId,
             toOrganizationId: Number(toOrganizationId),
-            showFullConsumed: Boolean(showFullConsumed),
+            showFullConsumed: allowBatchSelection ? true : Boolean(showFullConsumed),
             ...(fromSubOutletId != null && fromSubOutletId !== '' ? { fromSubOutletId: Number(fromSubOutletId) } : {}),
             ...(fromSubLocationId != null && fromSubLocationId !== '' ? { fromSubLocationId: Number(fromSubLocationId) } : {}),
             ...(toSubOutletId != null && toSubOutletId !== '' ? { toSubOutletId: Number(toSubOutletId) } : {}),
@@ -275,7 +284,7 @@ const FifoBatchVisualizerModal = ({
       : [];
 
     const merged = [...baseList];
-    if (showFullConsumed && Array.isArray(batchData?.consumedBatches)) {
+    if ((showFullConsumed || allowBatchSelection) && Array.isArray(batchData?.consumedBatches)) {
       const seen = new Set(
         merged.map((b) => String(b?.batchId ?? b?.id ?? b?.batchNumber ?? ''))
       );
@@ -288,17 +297,23 @@ const FifoBatchVisualizerModal = ({
       });
     }
 
-    const filtered = showFullConsumed ? merged : merged.filter((b) => !isConsumedBatch(b));
+    const filtered = showFullConsumed
+      ? merged
+      : merged.filter((b) => !isConsumedBatch(b, allowBatchSelection));
 
     return [...filtered].sort((a, b) => {
-      const aConsumed = isConsumedBatch(a);
-      const bConsumed = isConsumedBatch(b);
+      const aConsumed = isConsumedBatch(a, allowBatchSelection);
+      const bConsumed = isConsumedBatch(b, allowBatchSelection);
       if (aConsumed !== bConsumed) return aConsumed ? 1 : -1;
       const dateA = a.expiryDate ? new Date(a.expiryDate).getTime() : Infinity;
       const dateB = b.expiryDate ? new Date(b.expiryDate).getTime() : Infinity;
       return dateA - dateB;
     });
-  }, [batchData, showFullConsumed]);
+  }, [batchData, showFullConsumed, allowBatchSelection]);
+
+  const alternateBrandBatches = useMemo(() => {
+    return Array.isArray(batchData?.alternateBrandBatches) ? batchData.alternateBrandBatches : [];
+  }, [batchData]);
 
   const sourceTotalAvailable =
     batchData?.sourceTotalAvailableQuantity !== undefined && batchData?.sourceTotalAvailableQuantity !== null
@@ -308,11 +323,11 @@ const FifoBatchVisualizerModal = ({
   const calculatedAvailableStock = useMemo(() => {
     if (sourceBatches.length > 0) {
       return Number(
-        sourceBatches.reduce((acc, b) => acc + getBatchAvailableQty(b), 0).toFixed(4)
+        sourceBatches.reduce((acc, b) => acc + getBatchAvailableQty(b, allowBatchSelection), 0).toFixed(4)
       );
     }
     return sourceTotalAvailable !== null ? sourceTotalAvailable : 0;
-  }, [sourceTotalAvailable, sourceBatches]);
+  }, [sourceTotalAvailable, sourceBatches, allowBatchSelection]);
 
   // Sanitize editableQuantity if it exceeds total calculated available stock (when stock is known and > 0)
   const handleTransferQtyChange = (valStr) => {
@@ -342,7 +357,7 @@ const FifoBatchVisualizerModal = ({
         const numId = Number(bId);
         if (validBatchIds.has(numId) && Number(qty) > 0) {
           const batchObj = sourceBatches.find((b) => Number(b.batchId) === numId);
-          const maxAvail = batchObj ? getBatchAvailableQty(batchObj) : 0;
+          const maxAvail = batchObj ? getBatchAvailableQty(batchObj, allowBatchSelection) : 0;
           const safeQty = Math.min(Number(qty), maxAvail);
           if (safeQty > 0) {
             updated[numId] = safeQty;
@@ -390,10 +405,13 @@ const FifoBatchVisualizerModal = ({
   // Earliest expiring active batch ID
   const earliestExpiringBatchId = useMemo(() => {
     const withExpiry = sourceBatches.filter(
-      (b) => b.expiryDate && !isConsumedBatch(b) && getBatchAvailableQty(b) > 0
+      (b) =>
+        b.expiryDate &&
+        !isConsumedBatch(b, allowBatchSelection) &&
+        getBatchAvailableQty(b, allowBatchSelection) > 0
     );
     return withExpiry.length > 0 ? withExpiry[0].batchId : null;
-  }, [sourceBatches]);
+  }, [sourceBatches, allowBatchSelection]);
 
   // View-mode specific source batches (transferred batches)
   const viewTransferredBatches = useMemo(() => {
@@ -521,8 +539,8 @@ const FifoBatchVisualizerModal = ({
     const newMap = {};
 
     for (const b of sourceBatches) {
-      if (isConsumedBatch(b)) continue;
-      const avail = getBatchAvailableQty(b);
+      if (isConsumedBatch(b, allowBatchSelection)) continue;
+      const avail = getBatchAvailableQty(b, allowBatchSelection);
       if (avail <= 0) continue;
 
       const take = Number(Math.min(avail, toAllocate).toFixed(4));
@@ -551,9 +569,9 @@ const FifoBatchVisualizerModal = ({
    * Checkbox Toggle Handler with Case 1, 2, 3 Logic
    */
   const handleCheckboxToggle = (batch) => {
-    if (isConsumedBatch(batch)) return;
+    if (isConsumedBatch(batch, allowBatchSelection)) return;
     const bId = batch.batchId;
-    const available = getBatchAvailableQty(batch);
+    const available = getBatchAvailableQty(batch, allowBatchSelection);
 
     if (available <= 0) {
       return;
@@ -885,15 +903,59 @@ const FifoBatchVisualizerModal = ({
                 <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
                   {allowBatchSelection ? (
                     sourceBatches.length === 0 ? (
-                      <div className="p-8 text-center text-xs text-gray-400 border border-dashed rounded-lg">
-                        No stock batches available for this item in source outlet.
+                      <div className="space-y-2.5">
+                        <div className="p-8 text-center text-xs text-gray-400 border border-dashed rounded-lg">
+                          No stock batches available for this item in source outlet.
+                        </div>
+                        {alternateBrandBatches.length > 0 && (
+                          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs text-amber-900 space-y-1.5">
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              <AlertTriangle size={14} className="text-amber-600 shrink-0" />
+                              <span>
+                                Batches found under other brand selection ({alternateBrandBatches.length})
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-amber-800 leading-relaxed">
+                              Change the <strong>Brand</strong> on this row (e.g. to{' '}
+                              <strong>&quot;Without Brand&quot;</strong> or the matching brand below) to select these batches:
+                            </p>
+                            <div className="space-y-1 pt-0.5">
+                              {alternateBrandBatches.slice(0, 5).map((ab, idx) => {
+                                const abBrand =
+                                  ab.brandName ||
+                                  (ab.brandId ? `Brand #${ab.brandId}` : 'Without Brand');
+                                const abCode =
+                                  ab.batchNumber || ab.batchCode || ab.referenceCode || `Batch #${ab.batchId || idx + 1}`;
+                                const abQty = formatQty(getBatchAvailableQty(ab, true));
+                                return (
+                                  <div
+                                    key={ab.batchId || idx}
+                                    className="flex items-center justify-between gap-2 text-[11px] bg-white/80 border border-amber-200/80 rounded-lg px-2.5 py-1"
+                                  >
+                                    <span className="font-mono font-semibold text-gray-800 truncate">
+                                      {abCode} · <span className="font-sans text-amber-800">{abBrand}</span>
+                                    </span>
+                                    <span className="font-mono font-semibold text-gray-900 shrink-0">
+                                      {abQty} {effectiveUnit}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                              {alternateBrandBatches.length > 5 && (
+                                <p className="text-[10.5px] text-amber-700">
+                                  +{alternateBrandBatches.length - 5} more batch(es) under alternate brands
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       sourceBatches.map((batch, idx) => {
                         const bId = batch.batchId || batch.id || idx;
-                        const consumed = isConsumedBatch(batch);
-                        const partiallyConsumed = isPartiallyConsumedBatch(batch);
-                        const available = formatQty(getBatchAvailableQty(batch));
+                        const consumed = isConsumedBatch(batch, allowBatchSelection);
+                        const partiallyConsumed = isPartiallyConsumedBatch(batch, allowBatchSelection);
+                        const available = formatQty(getBatchAvailableQty(batch, allowBatchSelection));
                         const consumedQty = formatQty(batch.consumedQuantity);
                         const initialAvail =
                           batch.initialAvailableQuantity !== undefined &&
@@ -1011,7 +1073,7 @@ const FifoBatchVisualizerModal = ({
                                     / {initialAvail} {effectiveUnit}
                                   </span>
                                 )}
-                                {consumedQty > 0 && (
+                                {!allowBatchSelection && consumedQty > 0 && (
                                   <span className="text-[10.5px] font-semibold text-amber-700 bg-amber-50/80 px-1.5 py-0.5 rounded border border-amber-200/80">
                                     Transferred: {consumedQty} {effectiveUnit}
                                   </span>

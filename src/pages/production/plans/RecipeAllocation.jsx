@@ -5016,9 +5016,6 @@ export const RecipeAllocation = () => {
                 });
               }
             }
-            if (num === 3 && !saving) {
-              handleContinue();
-            }
           }}
         />
 

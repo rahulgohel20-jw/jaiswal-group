@@ -3647,7 +3647,27 @@ export const generateProductionPlanStoreIndent = (payload) => {
 export const GenerateProductionPlanStoreIndent = generateProductionPlanStoreIndent;
 
 export const saveProductionPlanStoreIndent = (payload) => {
-  return POST('/production-plan/store-indent/save', payload);
+  const sanitizedPayload =
+    payload && Array.isArray(payload.storeIndents)
+      ? {
+          ...payload,
+          storeIndents: payload.storeIndents.map((indent) => {
+            if (!indent || typeof indent !== 'object') return indent;
+            const { storeSplits, ...rest } = indent;
+            const storeAllocations =
+              Array.isArray(indent.storeAllocations) && indent.storeAllocations.length > 0
+                ? indent.storeAllocations
+                : Array.isArray(storeSplits)
+                  ? storeSplits
+                  : [];
+            return {
+              ...rest,
+              storeAllocations,
+            };
+          }),
+        }
+      : payload;
+  return POST('/production-plan/store-indent/save', sanitizedPayload);
 };
 
 export const SaveProductionPlanStoreIndent = saveProductionPlanStoreIndent;

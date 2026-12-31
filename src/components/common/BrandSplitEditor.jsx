@@ -61,7 +61,10 @@ const BrandSplitEditor = ({
   const list = splits || [];
   const sum = sumBrandSplits(list, qtyKey);
   const total = round(totalQty);
-  const mismatch = list.length > 0 && Math.abs(sum - total) > 1e-6;
+  const diff = round(total - sum);
+  const mismatch = list.length > 0 && Math.abs(diff) > 1e-6;
+  const isOver = diff < -1e-6;
+  const isExact = list.length > 0 && !mismatch;
 
   const updateRow = (idx, patch) =>
     onChange?.(list.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
@@ -72,10 +75,10 @@ const BrandSplitEditor = ({
   };
 
   return (
-    <div className={`space-y-1.5 ${className}`}>
+    <div className={`space-y-2 ${className}`}>
       {list.map((s, idx) => (
-        <div key={idx} className="flex items-center gap-1.5">
-          <div className="flex-1 min-w-35">
+        <div key={idx} className="flex items-center gap-2">
+          <div className="flex-1 min-w-[165px]">
             <BrandDropdown
               rawMaterialId={rawMaterialId}
               outletId={outletId}
@@ -90,43 +93,66 @@ const BrandSplitEditor = ({
               disabled={disabled}
             />
           </div>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            disabled={disabled}
-            value={s?.[qtyKey] ?? ''}
-            onWheel={(e) => e.currentTarget.blur()}
-            onChange={(e) => updateRow(idx, { [qtyKey]: e.target.value })}
-            className="w-20 h-9 px-2 text-xs border border-[#C3C6D1] rounded-lg disabled:bg-gray-100"
-            placeholder="Qty"
-          />
+          <div className="relative w-28 shrink-0">
+            <input
+              type="number"
+              min="0"
+              step="any"
+              disabled={disabled}
+              value={s?.[qtyKey] ?? ''}
+              onWheel={(e) => e.currentTarget.blur()}
+              onChange={(e) => updateRow(idx, { [qtyKey]: e.target.value })}
+              className={`w-full h-9 pl-2.5 ${unitSymbol ? 'pr-9' : 'pr-2.5'} text-xs font-medium text-right border border-[#C3C6D1] rounded-lg bg-white focus:outline-none focus:border-[#084E92] disabled:bg-gray-100`}
+              placeholder="0"
+            />
+            {unitSymbol && (
+              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-gray-400 uppercase">
+                {unitSymbol}
+              </span>
+            )}
+          </div>
           {!disabled && (
             <button
               type="button"
               onClick={() => removeRow(idx)}
-              className="p-1.5 text-red-500 hover:bg-red-50 rounded"
+              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition shrink-0 cursor-pointer"
               title="Remove split"
             >
-              <Trash2 size={13} />
+              <Trash2 size={14} />
             </button>
           )}
         </div>
       ))}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
         {!disabled ? (
           <button
             type="button"
             onClick={addRow}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00376C] hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#084E92] hover:underline cursor-pointer"
           >
             <Plus size={12} /> Add brand split
           </button>
         ) : (
           <span />
         )}
-        <span className={`text-[11px] ${mismatch ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
-          {sum} / {total} {unitSymbol}
+        <span
+          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-semibold ${
+            isExact
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : isOver
+                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                : mismatch
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : 'text-gray-500'
+          }`}
+        >
+          {isExact
+            ? `Allocated: ${sum} / ${total} ${unitSymbol}`.trim()
+            : isOver
+              ? `Exceeds by ${round(-diff)} ${unitSymbol} (${sum} / ${total})`.trim()
+              : mismatch
+                ? `Remaining: ${diff} ${unitSymbol} (${sum} / ${total})`.trim()
+                : `${sum} / ${total} ${unitSymbol}`.trim()}
         </span>
       </div>
     </div>

@@ -2078,6 +2078,117 @@ const RightDrawerRecipeSnapshot = ({
     applyBrandPrices(toPrice);
   };
 
+  const isRowInSplitMode = (rawMaterialId, captainRecipeKey) => {
+    if (!allowBrandSplit) return false;
+    const rmId = Number(rawMaterialId) || 0;
+    const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+    const existingSplits = normalizeDrawerBrandSplits(sel?.brandSplits);
+    return Boolean(sel?.brandSplitMode ?? existingSplits.length > 1);
+  };
+
+  const exitSplitMode = (rawMaterialId, captainRecipeKey) => {
+    const rmId = Number(rawMaterialId) || 0;
+    const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+    const existingSplits = normalizeDrawerBrandSplits(sel?.brandSplits);
+    const firstValid = existingSplits.find((s) => s.brandId !== undefined);
+    const fallbackBrandId = firstValid ? toBrandIdPayload(firstValid.brandId) : sel?.brandId;
+    const fallbackBrandName = firstValid?.brandName || sel?.brandName || '';
+    const targetItemKey = item.rowKey || item.id || item.kitchenMenuItemId;
+    onUpdateRawMaterialBrand?.(targetItemKey, {
+      rawMaterialId: rmId,
+      captainRecipeKey,
+      brandId: fallbackBrandId,
+      brandName: fallbackBrandName,
+      brandSplits: [],
+      brandSplitMode: false,
+    });
+  };
+
+  const renderBrandSplitSubRow = ({
+    rawMaterialId,
+    rawMaterialName,
+    captainRecipeKey,
+    brandMappings,
+    totalQty = 0,
+    unitSymbol = '',
+    colSpan = 6,
+    rowKey,
+  }) => {
+    if (!showBrand || !isRowInSplitMode(rawMaterialId, captainRecipeKey)) return null;
+    const rmId = Number(rawMaterialId) || 0;
+    const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
+    const existingSplits = normalizeDrawerBrandSplits(sel?.brandSplits);
+    const targetItemKey = item.rowKey || item.id || item.kitchenMenuItemId;
+    const shortUom = getShortUnit(unitSymbol || 'kg');
+
+    return (
+      <tr key={`${rowKey}-splits`} className="bg-blue-50/20">
+        <td colSpan={colSpan} className="px-3 pb-3 pt-1">
+          <div className="ml-2 rounded-xl border border-blue-200/80 bg-white p-3 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-bold text-[#084E92]">
+                  Brand Split — {rawMaterialName}
+                </span>
+                <span className="text-[10.5px] text-slate-500 font-medium">
+                  Required Qty:{' '}
+                  <strong className="text-slate-800">
+                    {Number(totalQty || 0).toFixed(3)} {shortUom}
+                  </strong>
+                </span>
+              </div>
+              {rmId > 0 && canEditBrand && (
+                <button
+                  type="button"
+                  onClick={() => exitSplitMode(rmId, captainRecipeKey)}
+                  className="text-[10.5px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                >
+                  Use single brand
+                </button>
+              )}
+            </div>
+            <BrandSplitEditor
+              rawMaterialId={rmId}
+              outletId={effectiveOrgId || undefined}
+              subOutletId={Number(subUnitId) || undefined}
+              brandMappings={brandMappings}
+              splits={existingSplits}
+              onChange={(nextSplits) => {
+                const list = nextSplits || [];
+                if (list.length === 0) {
+                  exitSplitMode(rmId, captainRecipeKey);
+                  return;
+                }
+                const first = list[0];
+                const nextBrandId = !first
+                  ? null
+                  : first.brandId === undefined
+                    ? undefined
+                    : toBrandIdPayload(first.brandId);
+                const nextBrandName = first?.brandName || '';
+                onUpdateRawMaterialBrand?.(targetItemKey, {
+                  rawMaterialId: rmId,
+                  captainRecipeKey,
+                  brandId: nextBrandId,
+                  brandName: nextBrandName,
+                  brandSplits: list,
+                  brandSplitMode: true,
+                });
+                if (canEditBrand && nextBrandId !== undefined) {
+                  applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId: nextBrandId }]);
+                }
+              }}
+              totalQty={Number(totalQty) || 0}
+              qtyKey={BRAND_SPLIT_QTY_KEY}
+              unitSymbol={shortUom}
+              disabled={!canEditBrand}
+            />
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
   const renderBrandSelect = (
     rawMaterialId,
     captainRecipeKey,
@@ -2088,62 +2199,38 @@ const RightDrawerRecipeSnapshot = ({
     const rmId = Number(rawMaterialId) || 0;
     const sel = getRawMaterialBrand(brandMap, rmId, captainRecipeKey);
     const existingSplits = normalizeDrawerBrandSplits(sel?.brandSplits);
-    const splitMode = Boolean(allowBrandSplit) && (sel?.brandSplitMode ?? existingSplits.length > 1);
+    const splitMode = isRowInSplitMode(rmId, captainRecipeKey);
     const targetItemKey = item.rowKey || item.id || item.kitchenMenuItemId;
 
     if (splitMode) {
+      const splitCount = existingSplits.length;
+      const allocatedSum = existingSplits.reduce(
+        (acc, s) => acc + (Number(s?.[BRAND_SPLIT_QTY_KEY]) || 0),
+        0
+      );
+      const totalRounded = Math.round(Number(totalQty || 0) * 1e6) / 1e6;
+      const sumRounded = Math.round(allocatedSum * 1e6) / 1e6;
+      const isBalanced = splitCount > 0 && Math.abs(totalRounded - sumRounded) <= 1e-6;
+      const shortUom = getShortUnit(unitSymbol || 'kg');
+
       return (
-        <div className="space-y-1 min-w-[220px]">
-          <BrandSplitEditor
-            rawMaterialId={rmId}
-            outletId={effectiveOrgId || undefined}
-            subOutletId={Number(subUnitId) || undefined}
-            brandMappings={brandMappings}
-            splits={existingSplits}
-            onChange={(nextSplits) => {
-              const first = (nextSplits || [])[0];
-              const nextBrandId = !first
-                ? null
-                : first.brandId === undefined
-                  ? undefined
-                  : toBrandIdPayload(first.brandId);
-              const nextBrandName = first?.brandName || '';
-              onUpdateRawMaterialBrand?.(targetItemKey, {
-                rawMaterialId: rmId,
-                captainRecipeKey,
-                brandId: nextBrandId,
-                brandName: nextBrandName,
-                brandSplits: nextSplits || [],
-                brandSplitMode: true,
-              });
-              if (canEditBrand && nextBrandId !== undefined) {
-                applyBrandPrices([{ rawMaterialId: rmId, captainRecipeKey, brandId: nextBrandId }]);
-              }
-            }}
-            totalQty={Number(totalQty) || 0}
-            qtyKey={BRAND_SPLIT_QTY_KEY}
-            unitSymbol={getShortUnit(unitSymbol)}
-            disabled={!canEditBrand}
-          />
-          {rmId > 0 && canEditBrand && allowBrandSplit && (
+        <div className="space-y-1 min-w-[170px]">
+          <div
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold border ${
+              isBalanced
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-amber-50 text-amber-700 border-amber-200'
+            }`}
+          >
+            <span>
+              Split ({splitCount} {splitCount === 1 ? 'brand' : 'brands'}) · {sumRounded}/{totalRounded} {shortUom}
+            </span>
+          </div>
+          {rmId > 0 && canEditBrand && (
             <button
               type="button"
-              onClick={() => {
-                const firstValid = existingSplits.find((s) => s.brandId !== undefined);
-                const fallbackBrandId = firstValid
-                  ? toBrandIdPayload(firstValid.brandId)
-                  : sel?.brandId;
-                const fallbackBrandName = firstValid?.brandName || sel?.brandName || '';
-                onUpdateRawMaterialBrand?.(targetItemKey, {
-                  rawMaterialId: rmId,
-                  captainRecipeKey,
-                  brandId: fallbackBrandId,
-                  brandName: fallbackBrandName,
-                  brandSplits: [],
-                  brandSplitMode: false,
-                });
-              }}
-              className="text-[10px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
+              onClick={() => exitSplitMode(rmId, captainRecipeKey)}
+              className="block text-[10px] font-semibold text-[#084E92] hover:underline bg-transparent border-0 p-0 cursor-pointer"
             >
               Use single brand
             </button>
@@ -2697,7 +2784,7 @@ const RightDrawerRecipeSnapshot = ({
                     <tr>
                       <th className="py-2 px-3 text-left min-w-[180px]">Ingredient</th>
                       {showBrand && (
-                        <th className={`py-2 px-3 text-left ${allowBrandSplit ? 'w-[250px] min-w-[240px]' : 'w-[200px] min-w-[190px]'}`}>
+                        <th className="py-2 px-3 text-left w-[200px] min-w-[190px]">
                           Brand
                         </th>
                       )}
@@ -2727,8 +2814,8 @@ const RightDrawerRecipeSnapshot = ({
                         const amountVal = Number(ing.amount ?? ing.totalMaterialCost ?? ing.totalIngredientCost ?? 0);
 
                         return (
+                          <React.Fragment key={ing.rawMaterialId || ing.id || idx}>
                           <tr
-                            key={ing.rawMaterialId || ing.id || idx}
                             className={`hover:bg-slate-50/50 transition ${isEditing ? 'bg-blue-50/40' : ''}`}
                           >
                             <td className="py-2 px-3 font-medium text-slate-800">
@@ -2858,6 +2945,16 @@ const RightDrawerRecipeSnapshot = ({
                               )}
                             </td>
                           </tr>
+                          {renderBrandSplitSubRow({
+                            rawMaterialId: ing.rawMaterialId || ing.id,
+                            rawMaterialName: ing.rawMaterialName,
+                            brandMappings: ing.brandMappings,
+                            totalQty: grossQtyVal,
+                            unitSymbol: ing.uomSymbol || 'kg',
+                            colSpan: showBrand ? 6 : 5,
+                            rowKey: `direct-${ing.rawMaterialId || ing.id || idx}`,
+                          })}
+                          </React.Fragment>
                         );
                       })
                     )}
@@ -3002,7 +3099,7 @@ const RightDrawerRecipeSnapshot = ({
                                         <tr>
                                           <th className="py-1 px-1.5 text-left font-semibold min-w-[150px]">Raw Material</th>
                                           {showBrand && (
-                                            <th className={`py-1 px-1.5 text-left font-semibold ${allowBrandSplit ? 'w-[250px] min-w-[240px]' : 'w-[200px] min-w-[190px]'}`}>
+                                            <th className="py-1 px-1.5 text-left font-semibold w-[200px] min-w-[190px]">
                                               Brand
                                             </th>
                                           )}
@@ -3028,7 +3125,8 @@ const RightDrawerRecipeSnapshot = ({
                                               : sub.totalIngredientCost || 0;
 
                                           return (
-                                            <tr key={sub.rawMaterialId || sIdx} className="hover:bg-slate-50/60">
+                                            <React.Fragment key={sub.rawMaterialId || sIdx}>
+                                            <tr className="hover:bg-slate-50/60">
                                               <td className="py-1 px-1.5 font-medium text-slate-800">
                                                 {sub.rawMaterialName}
                                               </td>
@@ -3053,6 +3151,17 @@ const RightDrawerRecipeSnapshot = ({
                                                 ₹{Number(subAmt).toFixed(2)}
                                               </td>
                                             </tr>
+                                            {renderBrandSplitSubRow({
+                                              rawMaterialId: sub.rawMaterialId,
+                                              rawMaterialName: sub.rawMaterialName,
+                                              captainRecipeKey: getCaptainRecipeBrandKey(cr),
+                                              brandMappings: sub.brandMappings,
+                                              totalQty: Number(subQty),
+                                              unitSymbol: sub.uomSymbol || 'kg',
+                                              colSpan: showBrand ? 5 : 4,
+                                              rowKey: `cr-${crKey}-${sub.rawMaterialId || sIdx}`,
+                                            })}
+                                            </React.Fragment>
                                           );
                                         })}
                                       </tbody>

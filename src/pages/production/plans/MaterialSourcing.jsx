@@ -218,6 +218,7 @@ export const MaterialSourcing = () => {
     const liveStockQty = Number(
       it.liveStockQty ??
       it.availableQtySnapshot ??
+      (Array.isArray(it.storeAllocations) ? it.storeAllocations[0]?.availableQtySnapshot : undefined) ??
       (Array.isArray(it.storeSplits) ? it.storeSplits[0]?.availableQtySnapshot : undefined) ??
       0
     );
@@ -261,7 +262,9 @@ export const MaterialSourcing = () => {
       it.estimatedShortfallCost ?? Number((shortfall * rate).toFixed(2))
     );
     const isShortfall = shortfall > 0;
-    const firstSplit = Array.isArray(it.storeSplits) ? it.storeSplits[0] : null;
+    const firstSplit =
+      (Array.isArray(it.storeAllocations) ? it.storeAllocations[0] : null) ||
+      (Array.isArray(it.storeSplits) ? it.storeSplits[0] : null);
     const rawMatId = Number(it.rawMaterialId || it.kitchenMenuItemRawMaterialId || 0);
 
     return {
@@ -317,7 +320,11 @@ export const MaterialSourcing = () => {
       openProcurementReferences: Array.isArray(it.openProcurementReferences)
         ? it.openProcurementReferences
         : [],
-      storeSplits: (it.storeSplits || []).map(mapStoreSplit),
+      storeAllocations: (
+        Array.isArray(it.storeAllocations) && it.storeAllocations.length > 0
+          ? it.storeAllocations
+          : it.storeSplits || []
+      ).map(mapStoreSplit),
       batches: Array.isArray(it.batches) ? it.batches : [],
       ...pickBrandFields(it),
     };
@@ -585,9 +592,12 @@ export const MaterialSourcing = () => {
                   : (existingItem.openProcurementReferences || []),
                 estimatedShortfallCost: shortfallCost,
                 status: isShortfall ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-                storeSplits: Array.isArray(matchedApiItem.storeSplits)
-                  ? matchedApiItem.storeSplits.map(mapStoreSplit)
-                  : (existingItem.storeSplits || []),
+                storeAllocations:
+                  Array.isArray(matchedApiItem.storeAllocations) && matchedApiItem.storeAllocations.length > 0
+                    ? matchedApiItem.storeAllocations.map(mapStoreSplit)
+                    : Array.isArray(matchedApiItem.storeSplits)
+                      ? matchedApiItem.storeSplits.map(mapStoreSplit)
+                      : (existingItem.storeAllocations || []),
                 ...pickBrandFields(matchedApiItem),
                 batches:
                   Array.isArray(matchedApiItem.batches) && matchedApiItem.batches.length > 0
@@ -688,8 +698,12 @@ export const MaterialSourcing = () => {
                 id: rawId || key,
                 name,
                 isSubUnit: isSub,
-                subOutletId: Number(st.subOutletId ?? (!isSub ? (st.id ?? st.storeId) : 0)) || 0,
-                subLocationId: Number(st.subLocationId ?? (isSub ? (st.id ?? st.storeId) : 0)) || 0,
+                subOutletId: isSub
+                  ? Number(st.subOutletId ?? subOutletId) || 0
+                  : Number(st.subOutletId ?? (st.id ?? st.storeId)) || 0,
+                subLocationId: isSub
+                  ? Number(st.subLocationId ?? (st.id ?? st.storeId)) || 0
+                  : Number(st.subLocationId || 0),
                 storeId: Number(rawId || 0),
               });
             });
@@ -999,9 +1013,12 @@ export const MaterialSourcing = () => {
             shortfall,
             isShortfall: shortfall > 0,
             status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-            storeSplits: Array.isArray(matchedApiItem.storeSplits)
-              ? matchedApiItem.storeSplits.map(mapStoreSplit)
-              : (item.storeSplits || []),
+            storeAllocations:
+              Array.isArray(matchedApiItem.storeAllocations) && matchedApiItem.storeAllocations.length > 0
+                ? matchedApiItem.storeAllocations.map(mapStoreSplit)
+                : Array.isArray(matchedApiItem.storeSplits)
+                  ? matchedApiItem.storeSplits.map(mapStoreSplit)
+                  : (item.storeAllocations || []),
             ...pickBrandFields(matchedApiItem),
           };
         })
@@ -1047,13 +1064,18 @@ export const MaterialSourcing = () => {
           ing.shortfall ?? Math.max(0, Number((reqQty - availQty).toFixed(3)))
         );
         const rate = Number(ing.rate || 0);
-        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
-        const updatedSplits =
-          existingSplits.length > 0
-            ? existingSplits.map((sp, spIdx) =>
+        const existingAllocs =
+          Array.isArray(ing.storeAllocations) && ing.storeAllocations.length > 0
+            ? ing.storeAllocations
+            : Array.isArray(ing.storeSplits)
+              ? ing.storeSplits
+              : [];
+        const updatedAllocs =
+          existingAllocs.length > 0
+            ? existingAllocs.map((sp, spIdx) =>
               spIdx === 0 ? { ...sp, allocatedIssueQty: totalIssueQty } : sp
             )
-            : existingSplits;
+            : existingAllocs;
         return {
           ...ing,
           issueQty: totalIssueQty,
@@ -1061,7 +1083,7 @@ export const MaterialSourcing = () => {
           isShortfall: shortfall > 0,
           estimatedShortfallCost: Number((shortfall * rate).toFixed(2)),
           status: shortfall > 0 ? 'SHORTFALL' : 'FULLY_AVAILABLE',
-          storeSplits: updatedSplits,
+          storeAllocations: updatedAllocs,
         };
       })
     );
@@ -1339,11 +1361,24 @@ export const MaterialSourcing = () => {
       );
       const currentStoreId = Number(selectedStoreId || matchedStore?.id || 0);
 
+      const isSubStoreSelected = Boolean(
+        matchedStore?.isSubUnit ||
+        Number(matchedStore?.subLocationId) > 0 ||
+        (!matchedStore && isSubOutletMenuPlan)
+      );
       let resolvedStockInSubOutletId = 0;
       let resolvedStockInLocationId = 0;
 
-      if (isSubOutletMenuPlan) {
-        // Subunit level: store will be at stockInLocationId for the sub unit
+      if (isSubStoreSelected) {
+        // Suboutlet store/kitchen (sublocation): keep subOutletId AND set subLocationId
+        resolvedStockInSubOutletId = Number(
+          matchedStore?.subOutletId ||
+          subOutletId ||
+          savedPlan?.subOutletId ||
+          savedPlan?.stockInSubOutletId ||
+          state.stockInSubOutletId ||
+          0
+        );
         resolvedStockInLocationId = Number(
           matchedStore?.subLocationId ||
           (matchedStore?.isSubUnit ? (matchedStore?.storeId || matchedStore?.id) : 0) ||
@@ -1352,9 +1387,8 @@ export const MaterialSourcing = () => {
           state.stockInLocationId ||
           0
         );
-        resolvedStockInSubOutletId = 0;
       } else {
-        // Unit level: pass stockInSubOutletId when menu plan is at unit level, so we get stock of store of unit
+        // Unit-level store: pass store id in subOutletId, subLocationId = 0
         resolvedStockInSubOutletId = Number(
           matchedStore?.subOutletId ||
           (!matchedStore?.isSubUnit ? (matchedStore?.storeId || matchedStore?.id) : 0) ||
@@ -1370,20 +1404,35 @@ export const MaterialSourcing = () => {
       const formattedStoreIndents = ingredients.map((ing) => {
         const matchedItemStore =
           storeOptions.find((s) => s.name === ing.issueStore) || matchedStore;
-        const itemSubOutletId = isSubOutletMenuPlan
-          ? 0
+        const isSubStore = Boolean(
+          matchedItemStore?.isSubUnit ||
+          Number(matchedItemStore?.subLocationId) > 0 ||
+          (!matchedItemStore && isSubOutletMenuPlan)
+        );
+        const itemSubOutletId = isSubStore
+          ? Number(
+            matchedItemStore?.subOutletId ||
+            subOutletId ||
+            savedPlan?.subOutletId ||
+            resolvedStockInSubOutletId ||
+            0
+          )
           : Number(
             matchedItemStore?.subOutletId ||
-            (!matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
-            resolvedStockInSubOutletId
+            matchedItemStore?.storeId ||
+            matchedItemStore?.id ||
+            resolvedStockInSubOutletId ||
+            0
           );
-        const itemSubLocationId = isSubOutletMenuPlan
+        const itemSubLocationId = isSubStore
           ? Number(
             matchedItemStore?.subLocationId ||
-            (matchedItemStore?.isSubUnit ? (matchedItemStore?.storeId || matchedItemStore?.id) : 0) ||
-            resolvedStockInLocationId
+            matchedItemStore?.storeId ||
+            matchedItemStore?.id ||
+            resolvedStockInLocationId ||
+            0
           )
-          : 0;
+          : Number(matchedItemStore?.subLocationId || 0);
 
         const reqQty = Number(ing.requiredQty || ing.recipeRequiredQty || 0);
         const availQty = Number(ing.availableStore || 0);
@@ -1397,36 +1446,28 @@ export const MaterialSourcing = () => {
           ing.estimatedShortfallCost != null ? ing.estimatedShortfallCost : shortfall * rate
         );
 
-        const existingSplits = Array.isArray(ing.storeSplits) ? ing.storeSplits : [];
-        // One row per (store, brandId); with several rows each keeps its own allocatedIssueQty.
-        const hasMultipleSplits = existingSplits.length > 1;
-        const resolvedStoreSplits =
-          existingSplits.length > 0
-            ? existingSplits.map((sp, spIdx) =>
-              spIdx === 0
-                ? {
-                  ...sp,
-                  allocatedIssueQty: hasMultipleSplits ? Number(sp.allocatedIssueQty || 0) : issueQty,
-                  availableQtySnapshot: availQty,
-                  storeOrganizationId: Number(organizationId || sp.storeOrganizationId || 0),
-                  storeSubLocationId: Number(itemSubLocationId || 0),
-                  storeSubOutletId: Number(itemSubOutletId || 0),
-                  storeType: sp.storeType || 'STORE',
-                  brandId: toBrandIdPayload(sp.brandId),
-                }
-                : {
-                  ...sp,
-                  allocatedIssueQty: Number(sp.allocatedIssueQty || 0),
-                  availableQtySnapshot: Number(sp.availableQtySnapshot || 0),
-                  id: Number(sp.id || 0),
-                  remarks: String(sp.remarks || ''),
-                  storeOrganizationId: Number(sp.storeOrganizationId || organizationId || 0),
-                  storeSubLocationId: Number(sp.storeSubLocationId || 0),
-                  storeSubOutletId: Number(sp.storeSubOutletId || 0),
-                  storeType: sp.storeType || 'STORE',
-                  brandId: toBrandIdPayload(sp.brandId),
-                }
-            )
+        const existingAllocs =
+          Array.isArray(ing.storeAllocations) && ing.storeAllocations.length > 0
+            ? ing.storeAllocations
+            : Array.isArray(ing.storeSplits)
+              ? ing.storeSplits
+              : [];
+        const hasMultipleAllocs = existingAllocs.length > 1;
+        const resolvedStoreAllocations =
+          existingAllocs.length > 0
+            ? existingAllocs.map((sp, spIdx) => ({
+              allocatedIssueQty:
+                spIdx === 0 && !hasMultipleAllocs ? issueQty : Number(sp.allocatedIssueQty || 0),
+              availableQtySnapshot:
+                spIdx === 0 ? availQty : Number(sp.availableQtySnapshot || 0),
+              brandId: toBrandIdPayload(sp.brandId),
+              id: Number(sp.id || sp.productionPlanStoreAllocationId || 0),
+              remarks: String(sp.remarks ?? ing.allocationRemarks ?? ''),
+              storeOrganizationId: Number(organizationId || sp.storeOrganizationId || 0),
+              storeSubLocationId: Number(itemSubLocationId || 0),
+              storeSubOutletId: Number(itemSubOutletId || sp.storeSubOutletId || 0),
+              storeType: sp.storeType || 'STORE',
+            }))
             : [
               {
                 allocatedIssueQty: issueQty,
@@ -1474,13 +1515,20 @@ export const MaterialSourcing = () => {
           recipeRequiredQty: Number(ing.recipeRequiredQty || reqQty),
           remarks: String(ing.remarks || ''),
           shortfallQty: shortfall,
-          storeAllocations: resolvedStoreSplits,
-          storeSplits: resolvedStoreSplits,
+          storeAllocations: resolvedStoreAllocations,
           totalAllocatedIssueQty: issueQty,
           totalAvailableQty: availQty,
           totalRequiredQty: reqQty,
         };
       });
+
+      const resolvedMealTypeId = Number(
+        savedPlan?.mealTypeId ||
+        state.mealTypeId ||
+        state.recipes?.[0]?.mealTypeId ||
+        formattedStoreIndents[0]?.mealTypeId ||
+        0
+      );
 
       const currentUserId = Number(
         getUserIdFromToken() || savedPlan?.userId || state.userId || 0
@@ -1497,6 +1545,7 @@ export const MaterialSourcing = () => {
       if (!isConfirm) {
         // Save Draft: only call /production-plan/store-indent/save, not /production-plan/save
         const storeIndentSavePayload = {
+          mealTypeId: resolvedMealTypeId,
           productionPlanId: targetPlanId,
           storeIndents: formattedStoreIndents,
           userId: currentUserId,
@@ -1565,6 +1614,7 @@ export const MaterialSourcing = () => {
       );
 
       const storeIndentSavePayload = {
+        mealTypeId: resolvedMealTypeId,
         productionPlanId: resolvedPlanId,
         storeIndents: formattedStoreIndents,
         userId: currentUserId,
@@ -1630,7 +1680,7 @@ export const MaterialSourcing = () => {
                         <span className="w-20 text-gray-700 pt-1.5">
                           {qty} {item.baseUom}
                         </span>
-                        <div className="w-72">
+                        <div className={isSplit ? 'flex-1 min-w-[300px] max-w-md' : 'w-72'}>
                           {isSplit ? (
                             <BrandSplitEditor
                               rawMaterialId={rawMaterialId}
