@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Ban,
   CheckCircle2,
+  Download,
   History,
   Loader2,
   RefreshCw,
@@ -18,6 +19,7 @@ import { PageErrorAlert } from '@/components/common/PageErrorAlert';
 import { usePagePermissions } from '@/utils/permissions';
 import { getUserIdFromToken } from '@/utils/auth';
 import { getApiErrorMessage, notify } from '@/utils/toast';
+import { AssetExportReportModal } from '../asset-reports/AssetExportReportModal';
 import {
   approveAssetAudit,
   getScanReportById,
@@ -72,6 +74,7 @@ const AssetAuditApprovalView = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   const [userNameMap, setUserNameMap] = useState({});
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   const routeEventRef = React.useRef(location.state?.auditEvent || null);
 
@@ -312,6 +315,16 @@ const AssetAuditApprovalView = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setExportModalOpen(true)}
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition cursor-pointer"
+              title="Export Audit Report (PDF / CSV & Filters)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export</span>
+            </button>
+
             <button
               type="button"
               disabled={loading || loadingUnscanned}
@@ -689,6 +702,23 @@ const AssetAuditApprovalView = () => {
           </div>
         </div>
       )}
+
+      <AssetExportReportModal
+        isOpen={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        categoryKey="AUDIT_QR"
+        initialReportType="ASSET_AUDIT_EVENT_REPORT"
+        allowedReportTypes={['ASSET_AUDIT_EVENT_REPORT', 'ASSET_AUDIT_DISCREPANCY_REPORT']}
+        initialFilters={{
+          format: 'PDF',
+          auditEventId: String(resolvedEventId),
+          auditEventLabel: `${report.eventCode || `EVT-${String(resolvedEventId).padStart(4, '0')}`}${
+            report.organizationName ? ` • ${report.organizationName}` : ''
+          }${report.assetUnitLocationName ? ` (${report.assetUnitLocationName})` : ''}`,
+          organizationId: report.organizationId ? String(report.organizationId) : '',
+          locationId: report.assetUnitLocationId ? String(report.assetUnitLocationId) : '',
+        }}
+      />
     </Container>
   );
 };

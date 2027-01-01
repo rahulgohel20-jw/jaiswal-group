@@ -9,7 +9,7 @@ export const JWO_STATUS = {
 };
 
 export const JWO_STATUS_OPTIONS = [
-  { value: 'ALL', label: 'All Statuses' },
+  { value: 'ALL', label: 'All Status' },
   { value: 'DRAFT', label: 'Draft' },
   { value: 'ISSUED', label: 'Out for Repair (Issued)' },
   { value: 'IN_REPAIR', label: 'In Repair' },

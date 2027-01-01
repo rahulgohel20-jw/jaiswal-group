@@ -281,6 +281,7 @@ export const MENU_SIDEBAR = [
       { title: 'Export Assets QR', path: '/assets/export-assets-qr' },
       { title: 'Asset Audit Event', path: '/assets/asset-audit-event' },
       { title: 'Asset Audit Approval', path: '/assets/asset-audit-approval' },
+      { title: 'Asset Reports', path: '/assets/reports' },
     ],
   },
   {

@@ -303,14 +303,6 @@ const AddSubUnit = () => {
   const [outlets, setOutlets] = useState([]);
   const [loadingOutlets, setLoadingOutlets] = useState(true);
 
-  useEffect(() => {
-    if (!form.outletId || formCompanyId) return;
-    const scopeMatch = scopeUnits.find((u) => String(u.id) === String(form.outletId));
-    const rawMatch = outlets.find((o) => String(o.id) === String(form.outletId));
-    const compId = scopeMatch?.companyId ?? scopeMatch?.subCompanyId ?? scopeMatch?.parentId ?? rawMatch?.parentId;
-    if (compId) setFormCompanyId(Number(compId));
-  }, [form.outletId, formCompanyId, scopeUnits, outlets]);
-
   const [countries, setCountries] = useState([]);
   const [states, setStates] = useState([]);
   const [cities, setCities] = useState([]);
@@ -333,6 +325,14 @@ const AddSubUnit = () => {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!form.outletId || formCompanyId) return;
+    const scopeMatch = scopeUnits.find((u) => String(u.id) === String(form.outletId));
+    const rawMatch = outlets.find((o) => String(o.id) === String(form.outletId));
+    const compId = scopeMatch?.companyId ?? scopeMatch?.subCompanyId ?? scopeMatch?.parentId ?? rawMatch?.parentId;
+    if (compId) setFormCompanyId(Number(compId));
+  }, [form.outletId, formCompanyId, scopeUnits, outlets]);
+
   const selectedOutlet = outlets.find((o) => o.id === Number(form.outletId));
 
   const rawSubUnit = editingSubUnit?.originalData || editingSubUnit;
@@ -353,7 +353,7 @@ const AddSubUnit = () => {
       opts.unshift({ value: String(form.outletId), label: fallbackName });
     }
     return opts;
-  }, [outlets, form.outletId, rawSubUnit]);
+  }, [outlets, form.outletId, rawSubUnit, isMultiCompanyMode, scopeUnits, formCompanyId]);
 
   const countryOptions = useMemo(() => {
     const opts = (countries || []).map((c) => ({ value: String(c.id), label: c.name }));

@@ -530,7 +530,7 @@ const PreparationWasteListing = () => {
             (Array.isArray(row.original.entries) ? row.original.entries.length : null) ??
             1;
           return (
-            <span className="block px-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            <span className="block px-1.5 text-xs font-semibold text-slate-700 truncate">
               {count} {count === 1 ? 'Item' : 'Items'}
             </span>
           );
@@ -558,7 +558,7 @@ const PreparationWasteListing = () => {
             row.original.totalWasteQuantity ?? row.original.wasteQuantity ?? computedWaste
           );
           return (
-            <span className="block px-1.5 text-xs font-bold text-rose-600 whitespace-nowrap">
+            <span className="block px-1.5 text-xs font-bold text-rose-600 truncate">
               {Number(qty.toFixed(2))} kg
             </span>
           );
@@ -853,6 +853,7 @@ const PreparationWasteListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,

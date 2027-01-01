@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  Download,
   Eye,
   Loader2,
   Package,
@@ -34,10 +35,12 @@ import { DataGridTable } from '@/components/ui/data-grid-table';
 import { Container } from '@/components/common/container';
 import { usePagePermissions } from '@/utils/permissions';
 import { AccessDenied } from '@/components/common/AccessDenied';
+import { HeaderActionButton } from '@/components/common/HeaderActionButton';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { notify } from '@/utils/toast';
+import { AssetExportReportModal } from '../asset-reports/AssetExportReportModal';
 
 const extractArray = (res) => {
   if (Array.isArray(res)) return res;
@@ -76,6 +79,7 @@ const AssetAuditApproval = () => {
   const [unitLocations, setUnitLocations] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
   const [userNameMap, setUserNameMap] = useState({});
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   useEffect(() => {
     if (isOutletUser) {
@@ -420,7 +424,14 @@ const AssetAuditApproval = () => {
       <div className="mx-auto pt-2 pb-6 space-y-4">
         <PageHeader
           title="Asset Audit Approval"
-          actions=""
+          actions={
+            <HeaderActionButton
+              variant="outline"
+              onClick={() => setExportModalOpen(true)}
+              icon={<Download className="w-3.5 h-3.5" />}
+              label="Export"
+            />
+          }
         />
 
         {/* Pending Approval Stats Row */}
@@ -550,6 +561,20 @@ const AssetAuditApproval = () => {
             </DataGrid>
           )}
         </div>
+
+        <AssetExportReportModal
+          isOpen={exportModalOpen}
+          onClose={() => setExportModalOpen(false)}
+          categoryKey="AUDIT_QR"
+          initialReportType="ASSET_AUDIT_EVENT_REPORT"
+          allowedReportTypes={['ASSET_AUDIT_EVENT_REPORT', 'ASSET_AUDIT_DISCREPANCY_REPORT']}
+          initialFilters={{
+            format: 'PDF',
+            organizationId: outletInput !== 'All' ? outletInput : '',
+            locationId: locationInput !== 'All' ? locationInput : '',
+            auditStatus: 'PENDING_APPROVAL',
+          }}
+        />
       </div>
     </Container>
   );

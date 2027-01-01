@@ -47,15 +47,8 @@ export const OrgScopeSelectionStep = ({
     return groups[0]?.id ? String(groups[0].id) : '';
   });
 
-  const [selectedCompanyId, setSelectedCompanyId] = useState(() => {
-    if (defaultAssignment?.companyId && assignedCompanies.some((c) => Number(c.id) === Number(defaultAssignment.companyId))) {
-      return String(defaultAssignment.companyId);
-    }
-    if (userLevel === 'COMPANY' && assignedCompanies.length > 0) {
-      return String(assignedCompanies[0].id);
-    }
-    return '';
-  });
+  // Default to All Accessible Companies ('') so company selection remains optional unless user picks one
+  const [selectedCompanyId, setSelectedCompanyId] = useState('');
 
   const [selectedOutletId, setSelectedOutletId] = useState(() => {
     if (defaultAssignment?.outletId && assignedUnits.some((u) => Number(u.id) === Number(defaultAssignment.outletId))) {

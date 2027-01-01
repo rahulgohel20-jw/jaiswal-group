@@ -20,6 +20,10 @@ export const getAssetCategories = () => {
   return GET('/assets-category/getall');
 };
 
+export const getActiveAssetCategories = () => {
+  return GET('/assets-category/getallactive');
+};
+
 export const createAssetCategory = (payload) => {
   return POST('/assets-category/create', payload);
 };
@@ -1287,6 +1291,19 @@ export const updateAssignAsset = (payload) => {
 
 export const deleteAssignAsset = (id) => {
   return DELETE('/assign-assets/delete', { id });
+};
+
+export const transferAssignedAsset = (payload) => {
+  return POST('/assign-assets/transfer', payload);
+};
+
+export const getAssetTransferHistory = (params = {}) => {
+  const cleanParams = Object.fromEntries(
+    Object.entries(params || {}).filter(
+      ([, v]) => v !== '' && v !== null && v !== undefined && v !== 'ALL' && v !== 'All'
+    )
+  );
+  return GET('/assign-assets/transfer-history', cleanParams);
 };
 
 const toCommaParam = (val) => {

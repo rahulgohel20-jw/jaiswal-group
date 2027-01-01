@@ -9,6 +9,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock3,
+  Download,
   Eye,
   Filter,
   PauseCircle,
@@ -49,6 +50,7 @@ import { CodeCell } from '@/components/common/CodeCell';
 import { SearchBar } from '@/components/common/SearchBar';
 import SearchableSelect from '@/utils/SearchableSelect';
 import { notify } from '@/utils/toast';
+import { AssetExportReportModal } from '../asset-reports/AssetExportReportModal';
 
 // Helper to normalize backend response arrays
 const extractArray = (res) => {
@@ -104,6 +106,7 @@ const ListAssetAuditEvent = () => {
   const [locationInput, setLocationInput] = useState('All');
   const [unitLocations, setUnitLocations] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   const navigate = useNavigate();
 
@@ -496,6 +499,12 @@ const ListAssetAuditEvent = () => {
           title="Asset Audit Events"
           actions={
             <div className="flex items-center gap-2 flex-wrap">
+              <HeaderActionButton
+                variant="outline"
+                onClick={() => setExportModalOpen(true)}
+                icon={<Download className="w-3.5 h-3.5" />}
+                label="Export"
+              />
               {canAdd && (
                 <HeaderActionButton to="/assets/asset-audit-event/create">
                   Create New Audit Event
@@ -615,6 +624,20 @@ const ListAssetAuditEvent = () => {
             </DataGrid>
           )}
         </div>
+
+        <AssetExportReportModal
+          isOpen={exportModalOpen}
+          onClose={() => setExportModalOpen(false)}
+          categoryKey="AUDIT_QR"
+          initialReportType="ASSET_AUDIT_EVENT_REPORT"
+          allowedReportTypes={['ASSET_AUDIT_EVENT_REPORT', 'ASSET_AUDIT_DISCREPANCY_REPORT']}
+          initialFilters={{
+            format: 'CSV',
+            organizationId: outletInput !== 'All' ? outletInput : '',
+            locationId: locationInput !== 'All' ? locationInput : '',
+            auditStatus: statusInput !== 'All' ? statusInput : '',
+          }}
+        />
 
       </div>
     </Container>

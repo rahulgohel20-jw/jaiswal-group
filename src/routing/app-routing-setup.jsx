@@ -228,6 +228,7 @@ import CreatePurchaseOrder from '../pages/purchase-order-requests/CreatePurchase
 import PurchaseOrderDetail from '../pages/purchase-order-requests/PurchaseOrderDetail';
 import PurchaseOrderRequest from '../pages/purchase-order-requests/PurchaseOrderRequest';
 import PurchaseReports from '../pages/purchase-reports/PurchaseReports';
+import AssetReports from '../pages/assest-management/asset-reports/AssetReports';
 import AddPurchaseOrder from '../pages/purchase-order/AddPurchaseOrder';
 import AddPurchaseRequisition from '../pages/purchase-requisition/AddPurchaseRequisition';
 import PurchaseRequisitionApproval from '../pages/purchase-requisition/PurchaseRequisitionApproval';
@@ -549,6 +550,7 @@ export function AppRoutingSetup() {
           <Route path="/assets/asset-audit-event/view/:id" element={<ViewAssetAuditEvent />} />
           <Route path="/assets/asset-audit-approval" element={<AssetAuditApproval />} />
           <Route path="/assets/asset-audit-approval/view/:id" element={<AssetAuditApprovalView />} />
+          <Route path="/assets/reports" element={<AssetReports />} />
 
           <Route path="/location/state" element={<StateMaster />} />
           <Route path="/location/city" element={<CityMaster />} />

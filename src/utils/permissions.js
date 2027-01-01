@@ -157,6 +157,7 @@ export const PAGE_ALIASES = {
   // Asset Audit Module
   'asset audit approval': ['asset audit approval', 'approve asset audit', 'audit approval'],
   'approve asset audit': ['asset audit approval', 'approve asset audit', 'audit approval'],
+  'asset reports': ['asset reports', 'assets', 'assigned asset', 'unassigned assets', 'asset maintenance', 'asset disposal', 'asset audit event'],
 
   // Menu Item Module
   'meal items categories': ['meal items categories', 'meal item categories', 'meal items category', 'menu categories', 'menu category', 'kitchen menu category', 'kitchen menu categories'],
