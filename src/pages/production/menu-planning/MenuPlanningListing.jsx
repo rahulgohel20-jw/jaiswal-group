@@ -380,7 +380,8 @@ const MenuPlanListing = () => {
                 state: { planId: row.original.id },
               })
             }
-            className="block px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left whitespace-nowrap bg-transparent border-0"
+            className="block px-2 font-bold text-xs text-[#084E92] hover:underline cursor-pointer text-left truncate max-w-full bg-transparent border-0"
+            title={row.original.planCode || `#${row.original.id}`}
           >
             {row.original.planCode || `#${row.original.id}`}
           </button>
@@ -398,11 +399,14 @@ const MenuPlanListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 text-xs text-gray-800 font-medium whitespace-nowrap">
+          <span
+            title={row.original.organizationName || ''}
+            className="block px-2 text-xs text-gray-800 font-medium truncate max-w-[200px]"
+          >
             {row.original.organizationName || '—'}
           </span>
         ),
-        size: 100,
+        size: 150,
         enableSorting: false,
       },
       {
@@ -414,14 +418,21 @@ const MenuPlanListing = () => {
             className="text-[#43474F] font-semibold uppercase text-xs"
           />
         ),
-        cell: ({ row }) => (
-          <span className="block px-2 text-xs text-slate-700 font-medium whitespace-nowrap">
-            {row.original.fromDate && row.original.toDate
+        cell: ({ row }) => {
+          const dateText =
+            row.original.fromDate && row.original.toDate
               ? `${formatDateDot(row.original.fromDate)} - ${formatDateDot(row.original.toDate)}`
-              : '-'}
-          </span>
-        ),
-        size: 165,
+              : '-';
+          return (
+            <span
+              title={dateText}
+              className="block px-2 text-xs text-slate-700 font-medium whitespace-nowrap truncate"
+            >
+              {dateText}
+            </span>
+          );
+        },
+        size: 175,
       },
       {
         id: 'totalDays',
@@ -434,11 +445,11 @@ const MenuPlanListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 text-xs font-semibold text-slate-800 whitespace-nowrap">
+          <span className="block px-2 text-xs font-semibold text-slate-800 whitespace-nowrap truncate">
             {row.original.totalDays ?? (row.original.days?.length || '—')} Days
           </span>
         ),
-        size: 75,
+        size: 80,
       },
       {
         id: 'avgFoodCostPerMeal',
@@ -450,11 +461,11 @@ const MenuPlanListing = () => {
           />
         ),
         cell: ({ row }) => (
-          <span className="block px-2 text-xs font-bold text-emerald-700 whitespace-nowrap">
+          <span className="block px-2 text-xs font-bold text-emerald-700 whitespace-nowrap truncate">
             ₹{Number(row.original.avgFoodCostPerMeal || 0).toFixed(2)}
           </span>
         ),
-        size: 110,
+        size: 115,
       },
       {
         id: 'status',
@@ -474,7 +485,10 @@ const MenuPlanListing = () => {
           };
 
           return (
-            <span className={`block px-2 text-xs font-semibold whitespace-nowrap ${meta.textClass}`}>
+            <span
+              title={meta.label}
+              className={`block px-2 text-xs font-semibold whitespace-nowrap truncate ${meta.textClass}`}
+            >
               {meta.label}
             </span>
           );
@@ -785,6 +799,7 @@ const MenuPlanListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,

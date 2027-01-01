@@ -320,7 +320,7 @@ const ViewAssetAuditEvent = () => {
             onClick={() => setActiveTab('scanned')}
             className="bg-white border border-blue-100 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs hover:border-blue-300 transition text-left cursor-pointer"
           >
-            <span className="text-[10px] font-semibold text-blue-700 uppercase truncate">Unique Scanned</span>
+            <span className="text-[10px] font-semibold text-blue-700 uppercase truncate">Total Unique Assets Scanned</span>
             <span className="text-base font-bold text-gray-900 mt-0.5 tabular-nums">{report.totalAssetsScanned ?? 0}</span>
           </button>
 
@@ -329,7 +329,7 @@ const ViewAssetAuditEvent = () => {
             onClick={() => setActiveTab('scanned')}
             className="bg-white border border-emerald-100 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs hover:border-emerald-300 transition text-left cursor-pointer"
           >
-            <span className="text-[10px] font-semibold text-emerald-700 uppercase truncate">Items Scanned</span>
+            <span className="text-[10px] font-semibold text-emerald-700 uppercase truncate">Total Assets Item Scanned</span>
             <span className="text-base font-bold text-emerald-800 mt-0.5 tabular-nums">{itemsScannedCount}</span>
           </button>
 
@@ -338,7 +338,7 @@ const ViewAssetAuditEvent = () => {
             onClick={() => setActiveTab('remaining')}
             className="bg-white border border-amber-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs hover:border-amber-400 transition text-left cursor-pointer"
           >
-            <span className="text-[10px] font-semibold text-amber-800 uppercase truncate">Unaccounted</span>
+            <span className="text-[10px] font-semibold text-amber-800 uppercase truncate">Total Unaccounted Assets</span>
             <span className="text-base font-bold text-amber-900 mt-0.5 tabular-nums">
               {loadingUnscanned ? '...' : totalUnaccountedQty}
             </span>
@@ -349,12 +349,12 @@ const ViewAssetAuditEvent = () => {
             onClick={() => setActiveTab('discrepancies')}
             className="bg-white border border-purple-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs hover:border-purple-400 transition text-left cursor-pointer"
           >
-            <span className="text-[10px] font-semibold text-purple-800 uppercase truncate">Discrepancies</span>
+            <span className="text-[10px] font-semibold text-purple-800 uppercase truncate">Total Discrepancies</span>
             <span className="text-base font-bold text-purple-900 mt-0.5 tabular-nums">{totalDiscrepancyCount}</span>
           </button>
 
           <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs">
-            <span className="text-[10px] font-semibold text-slate-600 uppercase truncate">Total Assigned</span>
+            <span className="text-[10px] font-semibold text-slate-600 uppercase truncate">Total Assets Assigned</span>
             <span className="text-base font-bold text-gray-900 mt-0.5 tabular-nums">
               {report.totalAssignedQty ?? itemsScannedCount + totalUnscannedItems}
             </span>
@@ -365,19 +365,19 @@ const ViewAssetAuditEvent = () => {
             onClick={() => setActiveTab('remaining')}
             className="bg-white border border-yellow-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs hover:border-yellow-400 transition text-left cursor-pointer"
           >
-            <span className="text-[10px] font-semibold text-yellow-800 uppercase truncate">Remaining Assets</span>
+            <span className="text-[10px] font-semibold text-yellow-800 uppercase truncate">Total Remaining Assets</span>
             <span className="text-base font-bold text-yellow-900 mt-0.5 tabular-nums">
               {loadingUnscanned ? '...' : totalUnscannedAssets}
             </span>
           </button>
 
           <div className="bg-white border border-orange-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs">
-            <span className="text-[10px] font-semibold text-orange-700 uppercase truncate">Location Mismatches</span>
+            <span className="text-[10px] font-semibold text-orange-700 uppercase truncate">Total Location Mismatches</span>
             <span className="text-base font-bold text-orange-900 mt-0.5 tabular-nums">{totalLocMismatches}</span>
           </div>
 
           <div className="bg-white border border-rose-200 rounded-xl px-3 py-2 flex flex-col justify-between shadow-2xs">
-            <span className="text-[10px] font-semibold text-rose-700 uppercase truncate">Custodian Mismatches</span>
+            <span className="text-[10px] font-semibold text-rose-700 uppercase truncate">Total Custodian Mismatches</span>
             <span className="text-base font-bold text-rose-900 mt-0.5 tabular-nums">{totalCustMismatches}</span>
           </div>
         </div>

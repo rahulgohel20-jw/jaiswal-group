@@ -381,18 +381,24 @@ const DayWiseProductionPlan = () => {
           />
         ),
         cell: ({ row }) => (
-          <div className="px-2">
-            <span className="block text-xs text-gray-800 font-medium">
+          <div className="px-2 min-w-0 overflow-hidden">
+            <span
+              title={row.original.organizationName || ''}
+              className="block text-xs text-gray-800 font-medium truncate"
+            >
               {row.original.organizationName || '—'}
             </span>
             {row.original.subOutletName && (
-              <span className="block text-[11px] text-slate-400">
+              <span
+                title={row.original.subOutletName}
+                className="block text-[11px] text-slate-400 truncate"
+              >
                 {row.original.subOutletName}
               </span>
             )}
           </div>
         ),
-        size: 150,
+        size: 160,
         enableSorting: false,
       },
       {

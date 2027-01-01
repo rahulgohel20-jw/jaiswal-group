@@ -370,12 +370,16 @@ const ProductionExecutionListing = () => {
             className="text-[#43474F] font-semibold uppercase text-xs"
           />
         ),
-        cell: ({ row }) => (
-          <span className="block px-2 text-xs font-medium text-gray-800 whitespace-nowrap">
-            {row.original.mealTypeName ||
-              (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : 'All Day')}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const mtLabel =
+            row.original.mealTypeName ||
+            (row.original.mealTypeId ? `Meal #${row.original.mealTypeId}` : 'All Day');
+          return (
+            <span title={mtLabel} className="block px-2 text-xs font-medium text-gray-800 truncate">
+              {mtLabel}
+            </span>
+          );
+        },
         size: 110,
       },
       {
@@ -697,6 +701,7 @@ const ProductionExecutionListing = () => {
               className="rounded-2xl"
               tableLayout={{
                 dense: true,
+                width: 'auto',
                 cellBorder: true,
                 headerBorder: true,
                 rowBorder: true,

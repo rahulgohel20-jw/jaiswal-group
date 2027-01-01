@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
     UtensilsCrossed,
     Sparkles,
@@ -280,6 +280,7 @@ const MenuItemThumbnail = ({ src, alt = '' }) => {
 const MenuRecipeCosting = () => {
     const location = useLocation();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const currentOrgId = Number(localStorage.getItem('organizationId') || 18);
     const currentUserId = Number(localStorage.getItem('userId') || 1);
 
@@ -290,7 +291,11 @@ const MenuRecipeCosting = () => {
         effectiveOutletId,
     } = useOrgScope();
 
-    const passedPlanId = location.state?.menuPlanId || location.state?.planId || null;
+    const passedPlanId =
+        searchParams.get('id') ||
+        location.state?.menuPlanId ||
+        location.state?.planId ||
+        null;
     const approvalMode = location.state?.approvalMode || null; // 'APPROVED' | 'REJECTED' | null
     const isApprovalFlow = Boolean(approvalMode || location.state?.fromApproval);
 
@@ -3363,7 +3368,7 @@ const MenuRecipeCosting = () => {
                             type="button"
                             onClick={() => {
                                 if (passedPlanId) {
-                                    navigate('/production/menu-planning/create', {
+                                    navigate(`/production/menu-planning/create?id=${Number(passedPlanId)}`, {
                                         state: {
                                             planId: passedPlanId,
                                             approvalMode,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   TrendingUp,
   Plus,
@@ -71,8 +71,13 @@ const formatDisplayTime = (time24) => {
 const CreateMenuPlanning = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
 
-  const passedPlanId = location.state?.planId || location.state?.menuPlanId || null;
+  const passedPlanId =
+    searchParams.get('id') ||
+    location.state?.planId ||
+    location.state?.menuPlanId ||
+    null;
   const approvalMode = location.state?.approvalMode || null; // 'APPROVED' | 'REJECTED' | null
   const isApprovalFlow = Boolean(approvalMode || location.state?.fromApproval);
 
@@ -1066,7 +1071,33 @@ const CreateMenuPlanning = () => {
       notes: d.notes || '',
     }));
 
-    navigate('/production/menu-planning/costing', {
+    const syncPlanIdToHistory = (idVal) => {
+      const numericId = Number(idVal || 0);
+      if (!(numericId > 0) || typeof window === 'undefined') return;
+      const currentHistState = window.history.state || {};
+      const nextUsr = {
+        ...(currentHistState.usr && typeof currentHistState.usr === 'object' ? currentHistState.usr : {}),
+        ...(location.state && typeof location.state === 'object' ? location.state : {}),
+        planId: numericId,
+        menuPlanId: numericId,
+      };
+      const targetSearch = `?id=${numericId}`;
+      if (window.location.search !== targetSearch) {
+        window.history.replaceState(
+          { ...currentHistState, usr: nextUsr },
+          '',
+          `${window.location.pathname}${targetSearch}`
+        );
+      }
+    };
+
+    syncPlanIdToHistory(targetId);
+
+    navigate(
+      targetId && Number(targetId) > 0
+        ? `/production/menu-planning/costing?id=${Number(targetId)}`
+        : '/production/menu-planning/costing',
+      {
       state: {
         menuPlanId: targetId,
         planId: targetId,
@@ -1188,6 +1219,22 @@ const CreateMenuPlanning = () => {
     if (meta.toDate) setToDate(meta.toDate);
 
     if (newPlanId > 0) {
+      if (typeof window !== 'undefined') {
+        const currentHistState = window.history.state || {};
+        const nextUsr = {
+          ...(currentHistState.usr && typeof currentHistState.usr === 'object' ? currentHistState.usr : {}),
+          planId: newPlanId,
+          menuPlanId: newPlanId,
+        };
+        const targetSearch = `?id=${newPlanId}`;
+        if (window.location.search !== targetSearch) {
+          window.history.replaceState(
+            { ...currentHistState, usr: nextUsr },
+            '',
+            `${window.location.pathname}${targetSearch}`
+          );
+        }
+      }
       setFetchingPlan(true);
       try {
         const res = await getMenuPlanById(newPlanId);
