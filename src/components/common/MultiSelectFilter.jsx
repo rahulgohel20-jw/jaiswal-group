@@ -30,6 +30,7 @@ export const MultiSelectFilter = ({
   onSearch,
   loadMoreLabel = 'Loading more...',
   className = '',
+  contentClassName = '',
 }) => {
   const observerRef = useRef(null);
   const scrollContainerRef = useRef(null);
@@ -270,7 +271,7 @@ export const MultiSelectFilter = ({
         align="start"
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="p-1 w-(--radix-popover-trigger-width) min-w-64 max-h-60 overflow-y-auto bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs"
+        className={`p-1 w-(--radix-popover-trigger-width) min-w-64 max-h-60 overflow-y-auto bg-white border border-[#C3C6D1] rounded-xl shadow-xl z-50 text-xs ${contentClassName}`}
       >
         {loading ? (
           <p className="px-3 py-3 text-gray-400 text-center">
