@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ClipboardList,
   Download,
@@ -15,13 +15,20 @@ import { Container } from '@/components/common/container';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchBar } from '@/components/common/SearchBar';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import SearchableSelect from '@/utils/SearchableSelect';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import { useOrgScope } from '@/hooks/useOrgScope';
 import { usePagePermissions } from '@/utils/permissions';
 import { useExportReport } from '@/hooks/useExportReport';
 import { notify } from '@/utils/toast';
 import { PURCHASE_REPORT_CATEGORIES } from './purchaseReportsConfig';
 import { PurchaseExportReportModal } from './PurchaseExportReportModal';
+import {
+  buildReportPayload,
+  clearSavedFilters,
+  describeFilters,
+  getSavedFilters,
+  saveFilters,
+} from './reportFilterMemory';
 
 const CATEGORY_ICONS = {
   PR: ClipboardList,
@@ -46,7 +53,6 @@ export const PurchaseReports = () => {
     showUnitDropdown,
     units,
     selectedUnitId,
-    setSelectedUnitId,
     effectiveOutletId,
     companyId,
     isOutletUser,
@@ -57,7 +63,8 @@ export const PurchaseReports = () => {
 
   const [activeCategoryKey, setActiveCategoryKey] = useState('PR');
   const [search, setSearch] = useState('');
-  const [subOutletId, setSubOutletId] = useState('');
+  const [unitIds, setUnitIds] = useState(() => (selectedUnitId ? [String(selectedUnitId)] : []));
+  const [subOutletIds, setSubOutletIds] = useState([]);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [activeExportingKey, setActiveExportingKey] = useState('');
@@ -65,17 +72,40 @@ export const PurchaseReports = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalCategoryKey, setModalCategoryKey] = useState('PR');
   const [modalReportType, setModalReportType] = useState('');
+  const [modalOverrides, setModalOverrides] = useState({});
 
-  const resolvedOrgId = useMemo(() => {
-    if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
-    if (selectedUnitId && Number(selectedUnitId) > 0) return Number(selectedUnitId);
-    return null;
-  }, [isOutletUser, effectiveOutletId, selectedUnitId]);
+  const [savedFilters, setSavedFilters] = useState({});
+  const [barChangedAt, setBarChangedAt] = useState({ units: 0, sites: 0, dates: 0 });
 
-  const subOutlets = useMemo(() => {
-    if (!resolvedOrgId || !getSubOutlets) return [];
-    return getSubOutlets(resolvedOrgId) || [];
-  }, [resolvedOrgId, getSubOutlets]);
+  const refreshSavedFilters = useCallback(
+    () => setSavedFilters(getSavedFilters(companyId)),
+    [companyId]
+  );
+  useEffect(refreshSavedFilters, [refreshSavedFilters]);
+
+  const markBarChanged = (part) =>
+    setBarChangedAt((prev) => ({ ...prev, [part]: Date.now() }));
+
+  const selectedOutletIds = useMemo(() => {
+    if (isOutletUser && effectiveOutletId > 0) return [String(effectiveOutletId)];
+    return unitIds;
+  }, [isOutletUser, effectiveOutletId, unitIds]);
+
+  const unitOptions = useMemo(
+    () => units.map((u) => ({ id: String(u.id), name: u.name || u.companyNameEnglish })),
+    [units]
+  );
+
+  const subOutletOptions = useMemo(
+    () =>
+      selectedOutletIds.flatMap((id) =>
+        (getSubOutlets?.(Number(id)) || []).map((s) => ({
+          id: String(s.id),
+          name: s.subOutletName || s.name,
+        }))
+      ),
+    [selectedOutletIds, getSubOutlets]
+  );
 
   const activeCategory = useMemo(
     () =>
@@ -94,37 +124,50 @@ export const PurchaseReports = () => {
     );
   }, [activeCategory, search]);
 
+  // Page filter bar values the user changed after the report was last run
+  const barOverrides = (type) => {
+    const savedAt = savedFilters[type]?.savedAt || 0;
+    const sitesChanged = barChangedAt.units > savedAt || barChangedAt.sites > savedAt;
+    return {
+      ...(sitesChanged && { outletIds: selectedOutletIds, subOutletIds }),
+      ...(barChangedAt.dates > savedAt && { fromDate, toDate }),
+    };
+  };
+
+  // What a card's export buttons will use
+  const filtersFor = (type) => ({
+    fromDate,
+    toDate,
+    outletIds: selectedOutletIds,
+    subOutletIds,
+    ...savedFilters[type],
+    ...barOverrides(type),
+    ...(isOutletUser && effectiveOutletId > 0 && { outletIds: selectedOutletIds }),
+  });
+
   const handleQuickExport = async (report, format) => {
-    if (report.pairedDatesRequired && ((fromDate && !toDate) || (!fromDate && toDate))) {
-      notify.error('Both From Date and To Date are required when filtering by date for this report.');
-      return;
-    }
-    if (fromDate && toDate && new Date(fromDate) > new Date(toDate)) {
+    const filters = filtersFor(report.type);
+    if (filters.fromDate && filters.toDate && new Date(filters.fromDate) > new Date(filters.toDate)) {
       notify.error('From Date cannot be after To Date.');
       return;
     }
 
-    const effectiveFormat = report.pdfOnly ? 'PDF' : format;
-    const key = `${report.type}_${effectiveFormat}`;
+    const key = `${report.type}_${format}`;
     setActiveExportingKey(key);
 
     try {
-      const payload = {
-        type: report.type,
-        format: effectiveFormat,
-        fromDate: fromDate || null,
-        toDate: toDate || null,
-        companyId: !resolvedOrgId && companyId ? Number(companyId) : null,
-        outletId: resolvedOrgId || null,
-        subOutletId: subOutletId ? Number(subOutletId) : null,
-      };
-      const ext = effectiveFormat === 'CSV' ? 'csv' : 'pdf';
+      const payload = buildReportPayload(report, format, filters, companyId);
+      const ext = format === 'CSV' ? 'csv' : 'pdf';
       const safeTitle = report.title.replace(/[^a-zA-Z0-9]+/g, '_');
-      await runExportReport(payload, {
+      const res = await runExportReport(payload, {
         fileName: `${safeTitle}_${Date.now()}.${ext}`,
         successMessage: `${report.title} exported successfully.`,
         errorMessage: 'Failed to export report.',
       });
+      if (res?.success) {
+        saveFilters(companyId, report.type, filters);
+        refreshSavedFilters();
+      }
     } finally {
       setActiveExportingKey('');
     }
@@ -133,7 +176,14 @@ export const PurchaseReports = () => {
   const openReportWithFilters = (report) => {
     setModalCategoryKey(activeCategory.key);
     setModalReportType(report.type);
+    setModalOverrides(barOverrides(report.type));
     setModalOpen(true);
+  };
+
+  const clearReportFilters = (type) => {
+    clearSavedFilters(companyId, type);
+    setBarChangedAt({ units: 0, sites: 0, dates: 0 });
+    refreshSavedFilters();
   };
 
   if (!canView) {
@@ -192,41 +242,27 @@ export const PurchaseReports = () => {
 
             {showUnitDropdown && (
               <div className="w-52">
-                <SearchableSelect
-                  name="purchaseReportsUnit"
-                  options={[
-                    { value: '', label: 'All Units' },
-                    ...units.map((u) => ({
-                      value: String(u.id),
-                      label: u.name || u.companyNameEnglish,
-                    })),
-                  ]}
-                  value={selectedUnitId ? String(selectedUnitId) : ''}
-                  onChange={(e) => {
-                    const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                    setSelectedUnitId(val ? String(val) : '');
-                    setSubOutletId('');
+                <MultiSelectFilter
+                  options={unitOptions}
+                  selected={unitIds}
+                  onChange={(vals) => {
+                    setUnitIds(vals);
+                    setSubOutletIds([]);
+                    markBarChanged('units');
                   }}
                   placeholder="All Units"
                 />
               </div>
             )}
 
-            {subOutlets.length > 0 && (
+            {subOutletOptions.length > 0 && (
               <div className="w-48">
-                <SearchableSelect
-                  name="purchaseReportsSubOutlet"
-                  options={[
-                    { value: '', label: 'All Sites' },
-                    ...subOutlets.map((s) => ({
-                      value: String(s.id),
-                      label: s.subOutletName || s.name,
-                    })),
-                  ]}
-                  value={subOutletId}
-                  onChange={(e) => {
-                    const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                    setSubOutletId(val ? String(val) : '');
+                <MultiSelectFilter
+                  options={subOutletOptions}
+                  selected={subOutletIds}
+                  onChange={(vals) => {
+                    setSubOutletIds(vals);
+                    markBarChanged('sites');
                   }}
                   placeholder="All Sites"
                 />
@@ -237,7 +273,10 @@ export const PurchaseReports = () => {
               <input
                 type="date"
                 value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  markBarChanged('dates');
+                }}
                 title="From Date"
                 className="h-10 px-3 rounded-xl border border-[#E2E8F0] text-xs bg-white text-[#101828]"
               />
@@ -245,7 +284,10 @@ export const PurchaseReports = () => {
                 type="date"
                 value={toDate}
                 min={fromDate || undefined}
-                onChange={(e) => setToDate(e.target.value)}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  markBarChanged('dates');
+                }}
                 title="To Date"
                 className="h-10 px-3 rounded-xl border border-[#E2E8F0] text-xs bg-white text-[#101828]"
               />
@@ -263,10 +305,9 @@ export const PurchaseReports = () => {
             {filteredReports.map((report) => {
               const isPdfBusy = exporting && activeExportingKey === `${report.type}_PDF`;
               const isCsvBusy = exporting && activeExportingKey === `${report.type}_CSV`;
-              const hasExtraFilters = report.filters.some(
-                (f) => !['dateRange', 'outlet', 'subOutlet'].includes(f)
-              );
-
+              const summary = savedFilters[report.type]
+                ? describeFilters(filtersFor(report.type))
+                : '';
               return (
                 <div
                   key={report.type}
@@ -278,17 +319,27 @@ export const PurchaseReports = () => {
                       <p className="text-xs text-[#667085] mt-1 leading-relaxed">
                         {report.description}
                       </p>
+                      {summary && (
+                        <p className="text-[11px] text-[#084E92] mt-2">
+                          Last used: {summary}
+                          <button
+                            type="button"
+                            onClick={() => clearReportFilters(report.type)}
+                            className="ml-2 font-semibold underline cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </p>
+                      )}
                     </div>
-                    {hasExtraFilters && (
-                      <button
+                    <button
                         type="button"
                         onClick={() => openReportWithFilters(report)}
-                        title="More filters (Vendor, Item, Status...)"
+                        title="Filters"
                         className="p-1.5 rounded-lg border border-[#E7EAF0] text-[#667085] hover:text-[#084E92] hover:bg-[#EEF2FE] transition cursor-pointer shrink-0"
                       >
                         <Filter size={14} />
                       </button>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-2 pt-2 border-t border-[#F2F4F7]">
@@ -306,8 +357,7 @@ export const PurchaseReports = () => {
                       Export PDF
                     </button>
 
-                    {!report.pdfOnly && (
-                      <button
+                    <button
                         type="button"
                         disabled={exporting}
                         onClick={() => handleQuickExport(report, 'CSV')}
@@ -320,7 +370,6 @@ export const PurchaseReports = () => {
                         )}
                         Export CSV
                       </button>
-                    )}
                   </div>
                 </div>
               );
@@ -334,6 +383,12 @@ export const PurchaseReports = () => {
           categoryKey={modalCategoryKey}
           initialReportType={modalReportType}
           lockReportType={true}
+          initialFromDate={fromDate}
+          initialToDate={toDate}
+          initialOutletIds={selectedOutletIds}
+          initialSubOutletIds={subOutletIds}
+          overrides={modalOverrides}
+          onFiltersChanged={refreshSavedFilters}
         />
       </div>
     </Container>

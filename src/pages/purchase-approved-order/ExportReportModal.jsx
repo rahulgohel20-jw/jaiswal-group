@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Download, Calendar, X, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
 import { notify } from '@/utils/toast';
 import { useExportReport } from '@/hooks/useExportReport';
+import { useOrgScope } from '@/hooks/useOrgScope';
 
 /**
  * Modal component for exporting PO Reports (Short Items in PO & Pending GRN)
@@ -21,6 +22,7 @@ export const ExportReportModal = ({
   const [dateError, setDateError] = useState('');
 
   const { exporting, exportReport: runExportReport } = useExportReport();
+  const { companyId } = useOrgScope();
 
   const isShortItems = reportType === 'short items in PO' || reportType === 'Short Item Received';
 
@@ -69,6 +71,7 @@ export const ExportReportModal = ({
       id: isShortItems && selectedPoId ? Number(selectedPoId) : 0,
       fromDate: fromDate || '',
       toDate: toDate || '',
+      companyId: companyId ? Number(companyId) : null,
     };
 
     const fileName = isShortItems

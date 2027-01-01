@@ -8,7 +8,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
-import SearchableSelect from '@/utils/SearchableSelect';
+import { MultiSelectFilter } from '@/components/common/MultiSelectFilter';
 import {
   Select,
   SelectContent,
@@ -30,6 +30,16 @@ import {
   findReportMeta,
   getReportCategory,
 } from './purchaseReportsConfig';
+import {
+  buildReportPayload,
+  clearSavedFilters,
+  getSavedFilters,
+  saveFilters,
+} from './reportFilterMemory';
+
+// Drops remembered ids that no longer exist, once the list has loaded
+const stillListed = (values, options) =>
+  options.length ? values.filter((v) => options.some((o) => o.id === v)) : values;
 
 export const PurchaseExportReportModal = ({
   isOpen,
@@ -37,6 +47,12 @@ export const PurchaseExportReportModal = ({
   categoryKey = 'PR',
   initialReportType = '',
   lockReportType = false,
+  initialFromDate = '',
+  initialToDate = '',
+  initialOutletIds = [],
+  initialSubOutletIds = [],
+  overrides = {},
+  onFiltersChanged,
 }) => {
   const category = useMemo(() => getReportCategory(categoryKey), [categoryKey]);
   const availableReports = category?.reports || [];
@@ -47,12 +63,12 @@ export const PurchaseExportReportModal = ({
   const [format, setFormat] = useState('PDF');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [outletId, setOutletId] = useState('');
-  const [subOutletId, setSubOutletId] = useState('');
-  const [vendorId, setVendorId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [rawMaterialId, setRawMaterialId] = useState('');
-  const [status, setStatus] = useState('ALL');
+  const [outletIds, setOutletIds] = useState([]);
+  const [subOutletIds, setSubOutletIds] = useState([]);
+  const [vendorIds, setVendorIds] = useState([]);
+  const [categoryIds, setCategoryIds] = useState([]);
+  const [rawMaterialIds, setRawMaterialIds] = useState([]);
+  const [statuses, setStatuses] = useState([]);
   const [expiringDays, setExpiringDays] = useState('30');
   const [dateError, setDateError] = useState('');
 
@@ -64,7 +80,6 @@ export const PurchaseExportReportModal = ({
   const {
     showUnitDropdown,
     units,
-    selectedUnitId,
     effectiveOutletId,
     companyId,
     isOutletUser,
@@ -81,37 +96,39 @@ export const PurchaseExportReportModal = ({
     [activeMeta]
   );
 
-  // Sync defaults when modal opens
+  // What was used last time for this report wins over the page's starting values;
+  // `overrides` holds what the user changed on the page since then
+  const fillFilters = (type) => {
+    const f = {
+      fromDate: initialFromDate,
+      toDate: initialToDate,
+      outletIds: initialOutletIds,
+      subOutletIds: initialSubOutletIds,
+      ...getSavedFilters(companyId)[type],
+      ...overrides,
+    };
+    setFormat(f.format || 'PDF');
+    setFromDate(f.fromDate || '');
+    setToDate(f.toDate || '');
+    setOutletIds(f.outletIds || []);
+    setSubOutletIds(f.subOutletIds || []);
+    setVendorIds(f.vendorIds || []);
+    setCategoryIds(f.categoryIds || []);
+    setRawMaterialIds(f.rawMaterialIds || []);
+    setStatuses(f.statuses || []);
+    setExpiringDays(f.expiringDays || '30');
+    setDateError('');
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const defaultType =
       initialReportType || availableReports[0]?.type || '';
     setReportType(defaultType);
-    setFormat('PDF');
-    setFromDate('');
-    setToDate('');
-    setOutletId(
-      isOutletUser && effectiveOutletId > 0
-        ? String(effectiveOutletId)
-        : selectedUnitId
-          ? String(selectedUnitId)
-          : ''
-    );
-    setSubOutletId('');
-    setVendorId('');
-    setCategoryId('');
-    setRawMaterialId('');
-    setStatus('ALL');
-    setExpiringDays('30');
-    setDateError('');
-  }, [isOpen, initialReportType, availableReports, isOutletUser, effectiveOutletId, selectedUnitId]);
-
-  // Ensure format stays PDF for pdfOnly reports
-  useEffect(() => {
-    if (activeMeta?.pdfOnly) {
-      setFormat('PDF');
-    }
-  }, [activeMeta]);
+    fillFilters(defaultType);
+    // Values are filled once, when the dialog opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialReportType]);
 
   // Lazy-load dropdown masters only when needed by active report
   useEffect(() => {
@@ -129,67 +146,91 @@ export const PurchaseExportReportModal = ({
     if (activeFilters.has('category') && categories.length === 0) {
       getAllRawMaterialCategory(0)
         .then((res) => {
-          const raw = res?.data?.data ?? res?.data ?? [];
+          const data = res?.data?.data ?? res?.data ?? [];
+          const raw = data?.['Raw Material Category Details'] ?? data;
           setCategories(Array.isArray(raw) ? raw : []);
         })
         .catch(() => {});
     }
 
     if (activeFilters.has('rawMaterial') && rawMaterials.length === 0) {
-      getAllRawMaterialItems({ page: 1, size: 500 })
+      getAllRawMaterialItems()
         .then((res) => {
-          const { items } = extractRawMaterialPage(res, 1, 500);
+          const { items } = extractRawMaterialPage(res);
           setRawMaterials(Array.isArray(items) ? items : []);
         })
         .catch(() => {});
     }
   }, [isOpen, activeFilters, vendors.length, categories.length, rawMaterials.length]);
 
-  const resolvedOrgId = useMemo(() => {
-    if (isOutletUser && effectiveOutletId > 0) return Number(effectiveOutletId);
-    if (outletId && Number(outletId) > 0) return Number(outletId);
-    return null;
-  }, [isOutletUser, effectiveOutletId, outletId]);
+  const selectedOutletIds = useMemo(() => {
+    if (isOutletUser && effectiveOutletId > 0) return [String(effectiveOutletId)];
+    return outletIds;
+  }, [isOutletUser, effectiveOutletId, outletIds]);
 
-  const subOutlets = useMemo(() => {
-    if (!resolvedOrgId || !getSubOutlets) return [];
-    return getSubOutlets(resolvedOrgId) || [];
-  }, [resolvedOrgId, getSubOutlets]);
+  const unitOptions = useMemo(
+    () => units.map((u) => ({ id: String(u.id), name: u.name || u.companyNameEnglish })),
+    [units]
+  );
+
+  const subOutletOptions = useMemo(
+    () =>
+      selectedOutletIds.flatMap((id) =>
+        (getSubOutlets?.(Number(id)) || []).map((s) => ({
+          id: String(s.id),
+          name: s.subOutletName || s.name,
+        }))
+      ),
+    [selectedOutletIds, getSubOutlets]
+  );
 
   const vendorOptions = useMemo(
-    () => [
-      { value: '', label: 'All Vendors' },
-      ...vendors.map((v) => ({
-        value: String(v.id ?? v.userId),
-        label: v.companyName || v.fullName || v.vendorName || `Vendor #${v.id}`,
+    () =>
+      vendors.map((v) => ({
+        id: String(v.id ?? v.userId),
+        name: v.companyName || v.fullName || v.vendorName || `Vendor #${v.id}`,
       })),
-    ],
     [vendors]
   );
 
   const categoryOptions = useMemo(
-    () => [
-      { value: '', label: 'All Categories' },
-      ...categories.map((c) => ({
-        value: String(c.id),
-        label: c.nameEnglish || c.name || `Category #${c.id}`,
+    () =>
+      categories.map((c) => ({
+        id: String(c.id),
+        name: c.nameEnglish || c.name || `Category #${c.id}`,
       })),
-    ],
     [categories]
   );
 
   const rawMaterialOptions = useMemo(
-    () => [
-      { value: '', label: 'All Raw Materials' },
-      ...rawMaterials.map((rm) => ({
-        value: String(rm.id ?? rm.rawMaterialId),
-        label: rm.nameEnglish || rm.name || `Item #${rm.id}`,
+    () =>
+      rawMaterials.map((rm) => ({
+        id: String(rm.id ?? rm.rawMaterialId),
+        name: rm.nameEnglish || rm.name || `Item #${rm.id}`,
       })),
-    ],
     [rawMaterials]
   );
 
+  const statusOptions = (activeMeta?.statusOptions || [])
+    .filter((o) => o.value !== 'ALL')
+    .map((o) => ({ id: o.value, name: o.label }));
+
   if (!isOpen) return null;
+
+  const handleReset = () => {
+    clearSavedFilters(companyId, reportType);
+    setFromDate('');
+    setToDate('');
+    setOutletIds([]);
+    setSubOutletIds([]);
+    setVendorIds([]);
+    setCategoryIds([]);
+    setRawMaterialIds([]);
+    setStatuses([]);
+    setExpiringDays('30');
+    setDateError('');
+    onFiltersChanged?.();
+  };
 
   const handleClose = () => {
     if (exporting) return;
@@ -205,15 +246,6 @@ export const PurchaseExportReportModal = ({
       return;
     }
 
-    if (activeMeta?.pairedDatesRequired) {
-      if ((fromDate && !toDate) || (!fromDate && toDate)) {
-        const err = 'Both From Date and To Date are required when filtering by date for this report.';
-        setDateError(err);
-        notify.error(err);
-        return;
-      }
-    }
-
     if (fromDate && toDate && new Date(fromDate) > new Date(toDate)) {
       const err = 'From Date cannot be after To Date.';
       setDateError(err);
@@ -221,24 +253,21 @@ export const PurchaseExportReportModal = ({
       return;
     }
 
-    const effectiveFormat = activeMeta?.pdfOnly ? 'PDF' : format;
-    const payload = {
-      type: reportType,
+    const effectiveFormat = format;
+    const offered = (name, values) => (activeFilters.has(name) ? values : []);
+    const applied = {
       format: effectiveFormat,
-      fromDate: fromDate || null,
-      toDate: toDate || null,
-      companyId: !resolvedOrgId && companyId ? Number(companyId) : null,
-      outletId: resolvedOrgId || null,
-      subOutletId: subOutletId ? Number(subOutletId) : null,
-      vendorId: vendorId ? Number(vendorId) : null,
-      categoryId: categoryId ? Number(categoryId) : null,
-      rawMaterialId: rawMaterialId ? Number(rawMaterialId) : null,
-      status: status && status !== 'ALL' ? status : null,
-      expiringDays:
-        activeFilters.has('expiringDays') && Number(expiringDays) > 0
-          ? Number(expiringDays)
-          : null,
+      fromDate,
+      toDate,
+      outletIds: selectedOutletIds,
+      subOutletIds: offered('subOutlet', stillListed(subOutletIds, subOutletOptions)),
+      vendorIds: offered('vendor', stillListed(vendorIds, vendorOptions)),
+      categoryIds: offered('category', stillListed(categoryIds, categoryOptions)),
+      rawMaterialIds: offered('rawMaterial', stillListed(rawMaterialIds, rawMaterialOptions)),
+      statuses: offered('status', statuses),
+      expiringDays: activeFilters.has('expiringDays') ? expiringDays : '30',
     };
+    const payload = buildReportPayload(activeMeta, effectiveFormat, applied, companyId);
 
     const ext = effectiveFormat === 'CSV' ? 'csv' : 'pdf';
     const safeTitle = (activeMeta?.title || reportType).replace(/[^a-zA-Z0-9]+/g, '_');
@@ -251,6 +280,8 @@ export const PurchaseExportReportModal = ({
     });
 
     if (res?.success) {
+      saveFilters(companyId, reportType, applied);
+      onFiltersChanged?.();
       handleClose();
     }
   };
@@ -295,8 +326,7 @@ export const PurchaseExportReportModal = ({
                 value={reportType}
                 onValueChange={(val) => {
                   setReportType(val);
-                  setStatus('ALL');
-                  setDateError('');
+                  fillFilters(val);
                 }}
               >
                 <SelectTrigger className="w-full h-10 rounded-xl border-[#E7EAF0] text-xs font-medium text-[#101828]">
@@ -314,196 +344,147 @@ export const PurchaseExportReportModal = ({
           )}
 
           {/* Export Format */}
-          {!activeMeta?.pdfOnly && (
-            <div>
-              <label className="block text-xs font-semibold text-[#344054] mb-1.5">
-                Export Format
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setFormat('PDF')}
-                  className={`flex items-center justify-center gap-2 h-10 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-                    format === 'PDF'
-                      ? 'bg-[#EEF2FE] border-[#2952E3] text-[#084E92]'
-                      : 'bg-white border-[#E7EAF0] text-[#344054] hover:bg-gray-50'
-                  }`}
-                >
-                  <FileText size={15} />
-                  PDF Document
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormat('CSV')}
-                  className={`flex items-center justify-center gap-2 h-10 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-                    format === 'CSV'
-                      ? 'bg-[#EEF2FE] border-[#2952E3] text-[#084E92]'
-                      : 'bg-white border-[#E7EAF0] text-[#344054] hover:bg-gray-50'
-                  }`}
-                >
-                  <FileSpreadsheet size={15} />
-                  CSV / Excel
-                </button>
+          <div>
+            <label className="block text-xs font-semibold text-[#344054] mb-1.5">
+              Export Format
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setFormat('PDF')}
+                className={`flex items-center justify-center gap-2 h-10 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                  format === 'PDF'
+                    ? 'bg-[#EEF2FE] border-[#2952E3] text-[#084E92]'
+                    : 'bg-white border-[#E7EAF0] text-[#344054] hover:bg-gray-50'
+                }`}
+              >
+                <FileText size={15} />
+                PDF Document
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('CSV')}
+                className={`flex items-center justify-center gap-2 h-10 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                  format === 'CSV'
+                    ? 'bg-[#EEF2FE] border-[#2952E3] text-[#084E92]'
+                    : 'bg-white border-[#E7EAF0] text-[#344054] hover:bg-gray-50'
+                }`}
+              >
+                <FileSpreadsheet size={15} />
+                CSV / Excel
+              </button>
+            </div>
+          </div>
+
+          {/* Filters: every list allows several values; nothing selected means all */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {activeFilters.has('outlet') && showUnitDropdown && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Unit / Outlet
+                </label>
+                <MultiSelectFilter
+                  options={unitOptions}
+                  selected={outletIds}
+                  onChange={(vals) => {
+                    setOutletIds(vals);
+                    setSubOutletIds([]);
+                  }}
+                  placeholder="All Units"
+                  contentClassName="z-[70]"
+                />
               </div>
-            </div>
-          )}
-
-          {/* Location Filters */}
-          {(activeFilters.has('outlet') || activeFilters.has('subOutlet')) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {activeFilters.has('outlet') && showUnitDropdown && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Unit / Outlet
-                  </label>
-                  <SearchableSelect
-                    name="reportOutletId"
-                    value={outletId}
-                    onChange={(e) => {
-                      const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                      setOutletId(val ? String(val) : '');
-                      setSubOutletId('');
-                    }}
-                    options={[
-                      { value: '', label: 'All Units' },
-                      ...units.map((u) => ({
-                        value: String(u.id),
-                        label: u.name || u.companyNameEnglish,
-                      })),
-                    ]}
-                    placeholder="All Units"
-                  />
-                </div>
-              )}
-
-              {activeFilters.has('subOutlet') && subOutlets.length > 0 && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Site / Sub-Outlet
-                  </label>
-                  <SearchableSelect
-                    name="reportSubOutletId"
-                    value={subOutletId}
-                    onChange={(e) => {
-                      const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                      setSubOutletId(val ? String(val) : '');
-                    }}
-                    options={[
-                      { value: '', label: 'All Sites' },
-                      ...subOutlets.map((s) => ({
-                        value: String(s.id),
-                        label: s.subOutletName || s.name,
-                      })),
-                    ]}
-                    placeholder="All Sites"
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Contextual Filters (Vendor / Category / Raw Material / Status / Expiring Days) */}
-          {(activeFilters.has('vendor') ||
-            activeFilters.has('category') ||
-            activeFilters.has('rawMaterial') ||
-            activeFilters.has('status') ||
-            activeFilters.has('expiringDays')) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {activeFilters.has('vendor') && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Vendor
-                  </label>
-                  <SearchableSelect
-                    name="reportVendorId"
-                    value={vendorId}
-                    onChange={(e) => {
-                      const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                      setVendorId(val ? String(val) : '');
-                    }}
-                    options={vendorOptions}
-                    placeholder="All Vendors"
-                  />
-                </div>
-              )}
-
-              {activeFilters.has('category') && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Category
-                  </label>
-                  <SearchableSelect
-                    name="reportCategoryId"
-                    value={categoryId}
-                    onChange={(e) => {
-                      const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                      setCategoryId(val ? String(val) : '');
-                    }}
-                    options={categoryOptions}
-                    placeholder="All Categories"
-                  />
-                </div>
-              )}
-
-              {activeFilters.has('rawMaterial') && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Raw Material Item
-                  </label>
-                  <SearchableSelect
-                    name="reportRawMaterialId"
-                    value={rawMaterialId}
-                    onChange={(e) => {
-                      const val = e?.target ? e.target.value : e?.value ?? e ?? '';
-                      setRawMaterialId(val ? String(val) : '');
-                    }}
-                    options={rawMaterialOptions}
-                    placeholder="All Raw Materials"
-                  />
-                </div>
-              )}
-
-              {activeFilters.has('status') && activeMeta?.statusOptions && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Status
-                  </label>
-                  <Select value={status} onValueChange={setStatus}>
-                    <SelectTrigger className="w-full h-10 rounded-xl border-[#E7EAF0] text-xs">
-                      <SelectValue placeholder="All Status" />
-                    </SelectTrigger>
-                    <SelectContent className="z-[70]">
-                      {activeMeta.statusOptions.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {activeFilters.has('expiringDays') && (
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                    Expiring Within (Days)
-                  </label>
-                  <Select value={expiringDays} onValueChange={setExpiringDays}>
-                    <SelectTrigger className="w-full h-10 rounded-xl border-[#E7EAF0] text-xs">
-                      <SelectValue placeholder="Next 30 Days" />
-                    </SelectTrigger>
-                    <SelectContent className="z-[70]">
-                      <SelectItem value="7">Next 7 Days</SelectItem>
-                      <SelectItem value="15">Next 15 Days</SelectItem>
-                      <SelectItem value="30">Next 30 Days</SelectItem>
-                      <SelectItem value="60">Next 60 Days</SelectItem>
-                      <SelectItem value="90">Next 90 Days</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-            </div>
-          )}
+            )}
+            {activeFilters.has('subOutlet') && subOutletOptions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Site / Sub-Outlet
+                </label>
+                <MultiSelectFilter
+                  options={subOutletOptions}
+                  selected={stillListed(subOutletIds, subOutletOptions)}
+                  onChange={setSubOutletIds}
+                  placeholder="All Sites"
+                  contentClassName="z-[70]"
+                />
+              </div>
+            )}
+            {activeFilters.has('vendor') && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Vendor
+                </label>
+                <MultiSelectFilter
+                  options={vendorOptions}
+                  selected={stillListed(vendorIds, vendorOptions)}
+                  onChange={setVendorIds}
+                  placeholder="All Vendors"
+                  contentClassName="z-[70]"
+                />
+              </div>
+            )}
+            {activeFilters.has('category') && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Category
+                </label>
+                <MultiSelectFilter
+                  options={categoryOptions}
+                  selected={stillListed(categoryIds, categoryOptions)}
+                  onChange={setCategoryIds}
+                  placeholder="All Categories"
+                  contentClassName="z-[70]"
+                />
+              </div>
+            )}
+            {activeFilters.has('rawMaterial') && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Raw Material Item
+                </label>
+                <MultiSelectFilter
+                  options={rawMaterialOptions}
+                  selected={stillListed(rawMaterialIds, rawMaterialOptions)}
+                  onChange={setRawMaterialIds}
+                  placeholder="All Raw Materials"
+                  contentClassName="z-[70]"
+                />
+              </div>
+            )}
+            {activeFilters.has('status') && statusOptions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Status
+                </label>
+                <MultiSelectFilter
+                  options={statusOptions}
+                  selected={statuses}
+                  onChange={setStatuses}
+                  placeholder="All Status"
+                  contentClassName="z-[70]"
+                />
+              </div>
+            )}
+            {activeFilters.has('expiringDays') && (
+              <div>
+                <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                  Expiring Within (Days)
+                </label>
+                <Select value={expiringDays} onValueChange={setExpiringDays}>
+                  <SelectTrigger className="w-full h-10 rounded-xl border-[#E7EAF0] text-xs">
+                    <SelectValue placeholder="Next 30 Days" />
+                  </SelectTrigger>
+                  <SelectContent className="z-[70]">
+                    <SelectItem value="7">Next 7 Days</SelectItem>
+                    <SelectItem value="15">Next 15 Days</SelectItem>
+                    <SelectItem value="30">Next 30 Days</SelectItem>
+                    <SelectItem value="60">Next 60 Days</SelectItem>
+                    <SelectItem value="90">Next 90 Days</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
 
           {/* Date Range */}
           {activeFilters.has('dateRange') && (
@@ -579,6 +560,14 @@ export const PurchaseExportReportModal = ({
         <div className="flex items-center justify-end gap-3 p-4 border-t border-[#E7EAF0] bg-[#F9FAFC]">
           <button
             type="button"
+            onClick={handleReset}
+            disabled={exporting}
+            className="mr-auto text-xs font-semibold text-[#2952E3] hover:underline cursor-pointer disabled:opacity-50"
+          >
+            Reset filters
+          </button>
+          <button
+            type="button"
             onClick={handleClose}
             disabled={exporting}
             className="px-4 py-2 rounded-xl border border-[#E7EAF0] text-xs font-semibold text-[#344054] hover:bg-white transition-colors cursor-pointer disabled:opacity-50"
@@ -599,7 +588,7 @@ export const PurchaseExportReportModal = ({
             ) : (
               <>
                 <Download size={14} />
-                Export {activeMeta?.pdfOnly ? 'PDF' : format}
+                Export {format}
               </>
             )}
           </button>
